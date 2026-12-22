@@ -96,6 +96,8 @@ let
     ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
+    # the drive's provider test reads who may call it (provider_tests.rs)
+    ./android/app/src/main/AndroidManifest.xml
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";

@@ -553,9 +553,11 @@ Storage     sealed bundles until they are Stored on the boxes     no other copy
 WebKit      disk cache                                            cut past 100 MB
 Files, Mail read through storage; nothing kept beside it          none
 Drive       pins ("Keep on this device"), sealed                  small
-            files opened lately: Linux, sealed chunks by name     recent cache
-            in the storage folder (others: each system's layer)
-            pinned files: Linux, the same sealed chunks           the person's choice
+            files opened lately: Linux and Android, sealed        recent cache
+            chunks by name in the storage folder (others: each
+            system's layer)
+            pinned files: Linux, Windows and Android, the same    the person's choice
+            sealed chunks (Windows: and the system's copy)
             files being saved: sealed scratches, then sealed      until committed
             staged saves (storage's staging)
 Git         mirrors of the person's own repositories opened here  recent cache

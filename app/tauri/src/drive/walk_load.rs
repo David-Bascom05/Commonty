@@ -5,7 +5,7 @@
 //! the drive's listing timed meanwhile. The walk's step (DriveDownloads)
 //! draws frames while they wait.
 use super::fs::{Backend, Fs, Notice, Res};
-use super::linux::{snapshot_with, Spaces};
+use super::worker::{snapshot_with, Spaces};
 use commonty_drive::tree::{Id, Tree};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
@@ -121,12 +121,18 @@ impl PieceStore for Slow {
 
 struct Quiet;
 
-impl Backend for Quiet {
+impl super::local::Host for Quiet {
     fn offline(&self) -> bool {
         false
     }
     fn tell(&self, _: Notice) {}
     fn kick(&self) {}
+    fn now(&self) -> u64 {
+        commonty_app_device::device::now()
+    }
+}
+
+impl Backend for Quiet {
     fn pinned(&self, _: &Id) -> bool {
         false
     }
@@ -136,9 +142,6 @@ impl Backend for Quiet {
     fn opened(&self, _: &Id, _: u64) {}
     fn fetched(&self, _: &Id, _: u64) {}
     fn closed(&self, _: &Id) {}
-    fn now(&self) -> u64 {
-        commonty_app_device::device::now()
-    }
 }
 
 #[derive(Default)]

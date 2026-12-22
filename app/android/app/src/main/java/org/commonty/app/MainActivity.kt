@@ -14,6 +14,8 @@ class MainActivity : TauriActivity() {
         current = WeakReference(this)
         Crash.install(applicationContext)
         Phone.opened(intent)
+        // the drive's way back from Rust (notifyChange, the emulator test)
+        Drive.init(this)
         Phone.secure(this)
         // the page sits between the system bars and above the keyboard
         val content = findViewById<View>(android.R.id.content)

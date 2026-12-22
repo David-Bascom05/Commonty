@@ -78,6 +78,18 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <!-- Commonty in the Files app and every file picker (DriveProvider.kt): only the
+             system may call it, and apps get only the documents the person picks -->
+        <provider
+            android:name=".DriveProvider"
+            android:authorities="org.commonty.app.drive"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->

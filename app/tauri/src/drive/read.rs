@@ -90,6 +90,7 @@ impl Kept {
         if fresh || !self.path(n).exists() {
             let mut b = std::fs::DirBuilder::new();
             b.recursive(true);
+            #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
             if b.create(&self.dir).is_err() || commonty_storage::boxes::atomic_write(&self.dir, &hex::encode(n), sealed, None).is_err() {
                 return;
@@ -109,6 +110,12 @@ impl Kept {
     pub fn bytes_of(&self, file: &Id) -> u64 {
         let ix = self.index();
         ix.files.get(file).map_or(0, |c| c.iter().filter_map(|n| ix.lens.get(n)).sum())
+    }
+
+    /// Every chunk of a version is kept here, or in storage's own cache
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn whole(&self, src: &Source) -> bool {
+        src.names.iter().enumerate().all(|(i, (n, _))| self.path(n).exists() || src.plan.chunk_here(i))
     }
 
     /// A file's chunks found on this device after a restart, by its plan
@@ -153,7 +160,7 @@ impl Kept {
     }
 
     /// Once no read-ahead is still fetching and writing chunks
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn quiet(&self) {
         let (n, cv) = &*self.ahead;
         let mut g = n.lock().unwrap_or_else(|e| e.into_inner());
@@ -207,6 +214,18 @@ impl Source {
 
     pub fn len(&self) -> u64 {
         self.names.iter().map(|(_, l)| l).sum()
+    }
+
+    /// Where chunk `i` starts in the file
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn chunk_start(&self, i: usize) -> u64 {
+        self.starts[i]
+    }
+
+    /// Where chunk `i` ends in the file
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn chunk_end(&self, i: usize) -> u64 {
+        self.starts[i] + self.names[i].1
     }
 
     /// The chunks covering [offset, offset+len)

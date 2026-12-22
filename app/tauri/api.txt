@@ -111,68 +111,125 @@ crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Status
 crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Trash
 crate::drive: impl DriveExt for Device
 crate::drive: impl commonty_app_device::hooks::Service for Hooks
+crate::drive::android: impl Layer for Provider
+crate::drive::android: impl Surface for Provider
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeCall<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, op: JString<'l>, args: JString<'l>, uid: jint, packages: JString<'l>) -> jstring
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeCheck<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, args: JString<'l>) -> jstring
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeFsync(_: JNIEnv, _: JClass, fh: jlong) -> jint
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeInit(env: JNIEnv, class: JClass)
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeRead<'l>(env: JNIEnv<'l>, _: JClass<'l>, fh: jlong, offset: jlong, size: jint, into: JByteArray<'l>) -> jint
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeRelease(_: JNIEnv, _: JClass, fh: jlong)
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeSize(_: JNIEnv, _: JClass, fh: jlong) -> jlong
+crate::drive::android: pub extern "system" fn Java_org_commonty_app_Drive_nativeWrite<'l>(env: JNIEnv<'l>, _: JClass<'l>, fh: jlong, offset: jlong, size: jint, from: JByteArray<'l>) -> jint
 crate::drive::bookmarks: impl Places
 crate::drive::bookmarks: impl Places :: pub fn here() -> Option<Places>
+crate::drive::cf: impl Drop for Connection
+crate::drive::cf: impl Drop for Handle
+crate::drive::cf: impl Drop for Watcher
+crate::drive::cf: impl Fail
+crate::drive::cf: impl State
+crate::drive::cf: impl State :: pub fn hydrated(&self) -> bool
+crate::drive::cf: impl State :: pub fn pinned(&self) -> bool
+crate::drive::cf: impl State :: pub fn unpinned(&self) -> bool
+crate::drive::cf: unsafe impl Send for Connection
+crate::drive::cf: unsafe impl Send for Handle
+crate::drive::cf: unsafe impl Sync for Connection
 crate::drive::content: impl SharedFiles for ContentFiles<'_, '_>
 crate::drive::content: impl SpacesOpen for DeviceSpaces<'_>
 crate::drive::fs: impl Below for StoredBelow
 crate::drive::fs: impl Fs
 crate::drive::fs: impl Fs :: pub fn access(&self, ino: u64, mask: i32) -> Res<()>
-crate::drive::fs: impl Fs :: pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot>
 crate::drive::fs: impl Fs :: pub fn attr(&self, ino: u64, e: &Entry) -> FileAttr
 crate::drive::fs: impl Fs :: pub fn backend(&self) -> &Arc<dyn Backend>
 crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
+crate::drive::fs: impl Fs :: pub fn callers(mut self, who: impl Fn(u32) -> String + Send + Sync + 'static) -> Fs
 crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
 crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
+crate::drive::fs: impl Fs :: pub fn docs(&self) -> std::sync::MutexGuard<'_, super::provider::Docs>
 crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
 crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn fsync(&self, fh: u64) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn getattr(&self, ino: u64) -> Res<FileAttr>
 crate::drive::fs: impl Fs :: pub fn getxattr(&self, ino: u64, name: &OsStr) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn here(&self, fh: u64) -> Res<bool>
 crate::drive::fs: impl Fs :: pub fn ino(&self, k: &Key) -> u64
-crate::drive::fs: impl Fs :: pub fn kept_dir(&self) -> &Path
 crate::drive::fs: impl Fs :: pub fn known(&self, k: &Key) -> Option<u64>
 crate::drive::fs: impl Fs :: pub fn known_entry(&self, tree: &Tree, n: &Node) -> Option<(u64, String)>
 crate::drive::fs: impl Fs :: pub fn known_node(&self, n: &Node) -> Option<u64>
+crate::drive::fs: impl Fs :: pub fn list(&self, key: &Key) -> Vec<(String, Entry)>
 crate::drive::fs: impl Fs :: pub fn listxattr(&self, ino: u64) -> Res<Vec<u8>>
 crate::drive::fs: impl Fs :: pub fn locked(&self)
 crate::drive::fs: impl Fs :: pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr>
 crate::drive::fs: impl Fs :: pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr>
 crate::drive::fs: impl Fs :: pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs
 crate::drive::fs: impl Fs :: pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)>
+crate::drive::fs: impl Fs :: pub fn open_handles(&self) -> usize
 crate::drive::fs: impl Fs :: pub fn read(&self, fh: u64, offset: u64, size: u32) -> Res<Vec<u8>>
 crate::drive::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>>
-crate::drive::fs: impl Fs :: pub fn record_restored(&self, now: u64)
 crate::drive::fs: impl Fs :: pub fn refuse_link(&self) -> Errno
 crate::drive::fs: impl Fs :: pub fn release(&self, fh: u64) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()>
-crate::drive::fs: impl Fs :: pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()>
-crate::drive::fs: impl Fs :: pub fn revoked(&self)
 crate::drive::fs: impl Fs :: pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
-crate::drive::fs: impl Fs :: pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>>
 crate::drive::fs: impl Fs :: pub fn set_size(&self, ino: u64, size: u64, fh: Option<u64>, pid: u32) -> Res<FileAttr>
 crate::drive::fs: impl Fs :: pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()>
-crate::drive::fs: impl Fs :: pub fn snap(&self) -> Arc<Snap>
-crate::drive::fs: impl Fs :: pub fn swap(&self, s: Snap) -> Arc<Snap>
-crate::drive::fs: impl Fs :: pub fn take_unused(&self) -> Vec<Arc<Scratch>>
+crate::drive::fs: impl Fs :: pub fn size(&self, fh: u64) -> Res<u64>
 crate::drive::fs: impl Fs :: pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32>
 crate::drive::fs: impl Inodes
 crate::drive::fs: impl Key
+crate::drive::fs: impl Layer for Fs
+crate::drive::fs: impl std::ops::Deref for Fs
+crate::drive::fs: impl std::ops::DerefMut for Fs
 crate::drive::fuse: impl Filesystem for Fuse
-crate::drive::linux: impl AppBackend
-crate::drive::linux: impl Backend for AppBackend
-crate::drive::linux: impl Drop for Uploading
-crate::drive::linux: impl HeldSpaces
-crate::drive::linux: impl HeldSpaces :: pub fn due(&self, every: Duration) -> bool
-crate::drive::linux: impl HeldSpaces :: pub fn forget(&self)
-crate::drive::linux: impl HeldSpaces :: pub fn get(&self) -> Arc<Spaces>
-crate::drive::linux: impl HeldSpaces :: pub fn keep(&self, s: Spaces, still: impl FnOnce() -> bool) -> bool
-crate::drive::linux: impl Linux
-crate::drive::linux: impl Linux :: pub fn status(&self, on: bool) -> Value
-crate::drive::linux: impl std::io::Read for Uploading
+crate::drive::linux: impl Layer for Mount
+crate::drive::linux: impl Mount
+crate::drive::linux: impl Surface for Mount
+crate::drive::local: impl Layer for Local
+crate::drive::local: impl Local
+crate::drive::local: impl Local :: pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot>
+crate::drive::local: impl Local :: pub fn host(&self) -> &Arc<dyn Host>
+crate::drive::local: impl Local :: pub fn kept_dir(&self) -> &Path
+crate::drive::local: impl Local :: pub fn lock_snap(&self)
+crate::drive::local: impl Local :: pub fn new(dir: &Path, host: Arc<dyn Host>) -> Local
+crate::drive::local: impl Local :: pub fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Result<Arc<Scratch>, ReadErr>
+crate::drive::local: impl Local :: pub fn offline_fn(&self) -> Arc<dyn Fn() -> bool + Send + Sync>
+crate::drive::local: impl Local :: pub fn record_restored(&self, now: u64)
+crate::drive::local: impl Local :: pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Result<(), ReadErr>
+crate::drive::local: impl Local :: pub fn revoked(&self)
+crate::drive::local: impl Local :: pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>>
+crate::drive::local: impl Local :: pub fn snap(&self) -> Arc<Snap>
+crate::drive::local: impl Local :: pub fn swap(&self, s: Snap) -> Arc<Snap>
+crate::drive::local: impl Local :: pub fn take_unused(&self) -> Vec<Arc<Scratch>>
+crate::drive::local: impl Local :: pub fn wait_unlocked(&self) -> Result<Arc<Snap>, ReadErr>
+crate::drive::local: impl<T: Layer + ?Sized> Layer for Arc<T>
+crate::drive::posix::own: impl Errno
+crate::drive::posix::own: impl Errno :: pub const EACCES: Errno
+crate::drive::posix::own: impl Errno :: pub const EBADF: Errno
+crate::drive::posix::own: impl Errno :: pub const EEXIST: Errno
+crate::drive::posix::own: impl Errno :: pub const EINVAL: Errno
+crate::drive::posix::own: impl Errno :: pub const EIO: Errno
+crate::drive::posix::own: impl Errno :: pub const EISDIR: Errno
+crate::drive::posix::own: impl Errno :: pub const ENOENT: Errno
+crate::drive::posix::own: impl Errno :: pub const ENOSPC: Errno
+crate::drive::posix::own: impl Errno :: pub const ENOTDIR: Errno
+crate::drive::posix::own: impl Errno :: pub const ENOTEMPTY: Errno
+crate::drive::posix::own: impl Errno :: pub const EPERM: Errno
+crate::drive::posix::own: impl Errno :: pub const EROFS: Errno
+crate::drive::posix::own: impl Errno :: pub const NO_XATTR: Errno
+crate::drive::posix::own: impl Errno :: pub fn code(self) -> i32
+crate::drive::provider: impl Docs
+crate::drive::provider: impl Docs :: pub fn gone_under(&mut self, at: &Spot) -> Vec<String>
+crate::drive::provider: impl Docs :: pub fn id(&mut self, k: &Key) -> String
+crate::drive::provider: impl Docs :: pub fn key(&self, id: &str) -> Option<Key>
+crate::drive::provider: impl Docs :: pub fn load(bytes: Option<&[u8]>) -> Docs
+crate::drive::provider: impl Docs :: pub fn moved(&mut self, from: &Spot, to: &Spot) -> Vec<String>
+crate::drive::provider: impl Docs :: pub fn prune(&mut self, there: &dyn Fn(&Key) -> bool) -> Vec<String>
+crate::drive::provider: impl Docs :: pub fn save(&self) -> Vec<u8>
+crate::drive::provider: impl Refusal
+crate::drive::provider: impl Refusal :: pub fn kind(&self) -> &'static str
+crate::drive::provider: impl Refusal :: pub fn why(&self) -> String
 crate::drive::read: impl Chunked for FilePlan
 crate::drive::read: impl Chunked for commonty_accounts_keys::content::SharedFile
 crate::drive::read: impl Kept
@@ -182,9 +239,12 @@ crate::drive::read: impl Kept :: pub fn clear_unknown(&self)
 crate::drive::read: impl Kept :: pub fn drop_file(&self, file: &Id)
 crate::drive::read: impl Kept :: pub fn found(&self, file: &Id, plan: &dyn Chunked)
 crate::drive::read: impl Kept :: pub fn new(dir: &Path) -> Kept
+crate::drive::read: impl Kept :: pub fn whole(&self, src: &Source) -> bool
 crate::drive::read: impl ReadErr
 crate::drive::read: impl ReadErr :: pub fn io(e: std::io::Error) -> ReadErr
 crate::drive::read: impl Source
+crate::drive::read: impl Source :: pub fn chunk_end(&self, i: usize) -> u64
+crate::drive::read: impl Source :: pub fn chunk_start(&self, i: usize) -> u64
 crate::drive::read: impl Source :: pub fn covering(&self, offset: u64, len: u64) -> std::ops::Range<usize>
 crate::drive::read: impl Source :: pub fn len(&self) -> u64
 crate::drive::read: impl Source :: pub fn new(plan: Arc<dyn Chunked>, file: Id) -> Source
@@ -209,6 +269,53 @@ crate::drive::scratch: impl std::io::Read for ScratchReader
 crate::drive::walk_load: impl Backend for Quiet
 crate::drive::walk_load: impl PieceStore for Slow
 crate::drive::walk_load: impl Slow
+crate::drive::walk_load: impl super::local::Host for Quiet
+crate::drive::win: impl Aligner
+crate::drive::win: impl Aligner :: pub fn new(at: u64, total: u64) -> Aligner
+crate::drive::win: impl Aligner :: pub fn push(&mut self, bytes: &[u8]) -> Option<(u64, Vec<u8>)>
+crate::drive::win: impl From<ReadErr> for FetchErr
+crate::drive::win: impl Identity
+crate::drive::win: impl Identity :: pub fn decode(b: &[u8]) -> Option<Identity>
+crate::drive::win: impl Identity :: pub fn encode(&self) -> Vec<u8>
+crate::drive::win: impl Identity :: pub fn of(n: &Node) -> Identity
+crate::drive::windows: impl Callbacks for Cb
+crate::drive::windows: impl Layer for WinDrive
+crate::drive::windows: impl Layer for WinSurface
+crate::drive::windows: impl Surface for WinSurface
+crate::drive::windows: impl WinDrive
+crate::drive::windows: impl WinDrive :: pub fn after_commit(&self, r: &Report)
+crate::drive::windows: impl WinDrive :: pub fn apply(&self)
+crate::drive::windows: impl WinDrive :: pub fn connect(self: &Arc<Self>) -> Result<(), String>
+crate::drive::windows: impl WinDrive :: pub fn connected(&self) -> bool
+crate::drive::windows: impl WinDrive :: pub fn disconnect(&self)
+crate::drive::windows: impl WinDrive :: pub fn events(&self)
+crate::drive::windows: impl WinDrive :: pub fn evict(&self, ids: &[Id])
+crate::drive::windows: impl WinDrive :: pub fn hydrate_now(&self)
+crate::drive::windows: impl WinDrive :: pub fn keep(&self, id: &Id, on: bool) -> Result<(), String>
+crate::drive::windows: impl WinDrive :: pub fn lock(&self, seal: &dyn Fn(&Local)) -> Vec<String>
+crate::drive::windows: impl WinDrive :: pub fn new(root: &Path, dir: &Path, host: Arc<dyn WinHost>) -> Arc<WinDrive>
+crate::drive::windows: impl WinDrive :: pub fn put_back(&self, spots: &[Spot])
+crate::drive::windows: impl WinDrive :: pub fn restore_pins(&self)
+crate::drive::windows: impl WinDrive :: pub fn retry_open(&self) -> Vec<String>
+crate::drive::windows: impl WinDrive :: pub fn revoked(&self)
+crate::drive::windows: impl WinDrive :: pub fn settle(&self)
+crate::drive::windows: impl WinDrive :: pub fn settling(&self, rel: &str) -> bool
+crate::drive::windows: impl WinDrive :: pub fn switch_off(&self, seal: &dyn Fn(&Local)) -> Vec<String>
+crate::drive::windows: impl WinSurface
+crate::drive::windows: impl WinSurface :: pub fn new(drive: Arc<WinDrive>) -> WinSurface
+crate::drive::worker: #[cfg(any(target_os = "linux", target_os = "android"))] impl super::fs::Backend for AppBackend
+crate::drive::worker: #[cfg(windows)] impl super::windows::WinHost for AppBackend
+crate::drive::worker: impl AppBackend
+crate::drive::worker: impl Drop for Uploading
+crate::drive::worker: impl HeldSpaces
+crate::drive::worker: impl HeldSpaces :: pub fn due(&self, every: Duration) -> bool
+crate::drive::worker: impl HeldSpaces :: pub fn forget(&self)
+crate::drive::worker: impl HeldSpaces :: pub fn get(&self) -> Arc<Spaces>
+crate::drive::worker: impl HeldSpaces :: pub fn keep(&self, s: Spaces, still: impl FnOnce() -> bool) -> bool
+crate::drive::worker: impl Host for AppBackend
+crate::drive::worker: impl Worker
+crate::drive::worker: impl Worker :: pub fn kick(&self)
+crate::drive::worker: impl std::io::Read for Uploading
 crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup
 crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: AllowInSettings
 crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: NeedsFuse

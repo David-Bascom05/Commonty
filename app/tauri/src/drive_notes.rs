@@ -209,11 +209,10 @@ pub fn open_at_lock(app: &AppHandle, names: Vec<String>) {
 /// it. Shows the window
 pub fn open_locked(app: &AppHandle, name: Option<&str>) {
     change(app, |n| n.locked_open = name.map(String::from));
-    // a phone's system brings the app forward itself
-    #[cfg(desktop)]
     if name.is_some() {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
+            #[cfg(desktop)]
             let _ = w.unminimize();
             let _ = w.set_focus();
         }

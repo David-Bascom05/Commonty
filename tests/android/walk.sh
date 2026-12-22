@@ -17,13 +17,33 @@ pkg=org.commonty.app
 
 say() { echo "android: $*" >&2; }
 
+# What the phone was doing when a step did not come: what answers slowly
+# (ANRs and their main threads), the busiest processes, the memory left
+why() {
+  { $adb shell dumpsys activity processes 2>/dev/null | grep -iE "notResponding|crashing" | head -10
+    $adb shell 'dumpsys activity lastanr 2>/dev/null | head -150'
+    # the image is userdebug: the traces of what stopped answering
+    $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
+    $adb shell top -b -n 1 -m 12 2>/dev/null
+    $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
+  } | sed 's/^/  why: /' >&2 || true
+}
+
+# The phone's memory at a point of the walk: what is left, swap in use,
+# and what the app's process holds
+mem() {
+  local m
+  m=$($adb shell cat /proc/meminfo 2>/dev/null | awk '/MemAvailable|SwapTotal|SwapFree/ { printf "%s %d MB  ", $1, $2 / 1024 }')
+  say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
+}
+
 # Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
 most=60
 until_ok() {
   local what=$1; shift
   local end=$(( $(date +%s) + most ))
   until "$@" > /dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; return 1; fi
+    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
     sleep 0.5
   done
 }
@@ -85,6 +105,7 @@ most=120 until_ok "the sign-in screen" screen_says "Join with an invite" || {
   exit 1
 }
 say "the sign-in screen shows"
+mem "at the sign-in screen"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
@@ -104,6 +125,60 @@ if ! seen "screens, no errors"; then
 fi
 log | grep -F "screens, no errors"
 seen "walk: on the phone"
+
+# The Files drive (docs/design/files-drive.md, Android): the provider over a
+# drive on the real storage client with boxes in memory
+# (app/tauri/src/drive/android_check.rs), walked as any app reaches it,
+# through the system's ContentResolver and proxy file descriptors
+# (DriveCheck.kt): the root, a listing that reads no chunk, a range read,
+# rw saves on their base and a conflict, create/rename/move/delete, a
+# view-only space, locked, offline, and a mass deletion held and put back
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/drive-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+drive_done() { seen "drive test: passed" || seen "drive test: FAILED"; }
+most=300 until_ok "the drive test" drive_done || true
+log | grep -F "drive test:" >&2 || true
+if ! seen "drive test: passed"; then
+  say "the drive test did not pass"
+  $adb logcat -d -v brief | grep -iE "drive|DocumentsProvider|AndroidRuntime|FATAL" | tail -60 >&2
+  exit 1
+fi
+mem "after the drive test"
+# The root in the system's Files app, listed by the system calling the provider
+docsui=$($adb shell pm list packages | sed -n 's/^package:\(.*documentsui\)\r*$/\1/p' | head -1)
+browse() {
+  $adb shell am force-stop "$docsui"
+  $adb shell am start -W -a android.intent.action.VIEW -t vnd.android.document/root \
+    -d content://org.commonty.app.drive/root/root >&2
+}
+browse
+most=60 until_ok "Commonty's Files and Photos in the Files app" screen_says "Photos" || {
+  $adb exec-out uiautomator dump /dev/tty >&2 || true
+  exit 1
+}
+screen_says "Files"
+# Threat, another app calls the provider: the shell is refused by the system
+# (MANAGE_DOCUMENTS), and nothing of the drive comes back
+asked=$($adb shell content query --uri content://org.commonty.app.drive/root 2>&1 || true)
+if printf '%s' "$asked" | grep -qF "Commonty"; then say "another app read the provider: $asked"; exit 1; fi
+printf '%s' "$asked" | grep -qiE "Permission Denial|SecurityException|MANAGE_DOCUMENTS"
+asked=$($adb shell content read --uri content://org.commonty.app.drive/document/f%3Adocs%2Freport.txt 2>&1 || true)
+if printf '%s' "$asked" | grep -qF "the report"; then say "another app read a file: $asked"; exit 1; fi
+# After the app's process ended: the system starts it for the provider
+# alone, which holds nothing; the root lists nothing and asks to unlock
+$adb shell am force-stop $pkg
+browse
+unlock_asked() { screen_says "Commonty" && ! screen_says "Photos"; }
+most=60 until_ok "nothing listed after the process ended" unlock_asked || {
+  $adb exec-out uiautomator dump /dev/tty >&2 || true
+  exit 1
+}
+$adb exec-out uiautomator dump /dev/tty | grep -oE 'text="[^"]+"' | sort -u | head -20 >&2 || true
+$adb shell am force-stop "$docsui"
+say "the drive: provider walked, the root in the Files app, the shell refused, nothing listed after the process ended"
+mem "after the drive section"
 
 # Off the screen while unlocked (app/tauri/src/android.rs, background_test):
 # the unlocked service runs and the window is kept out of recents; away from
@@ -156,6 +231,7 @@ notifykey=$(log | sed -n 's/^.*notify test: key //p' | tail -1)
 note=$(log | sed -n 's/^.*notify test: note //p' | tail -1)
 stranger=$(log | sed -n 's/^.*notify test: stranger //p' | tail -1)
 say "the notify store kept"
+mem "before the mail"
 
 # "You have mail" with the phone locked and the app not running: the app
 # gets an address from the phone's push distributor (a test one, as a real

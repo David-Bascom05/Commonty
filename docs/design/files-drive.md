@@ -1,9 +1,8 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; steps 1 to 3 built (Built and not
-yet). What is still open
-for David (macOS signing) is listed near the end.
+to the open questions from the same day; steps 1 to 5 built (Built and not
+yet). What is still open for David (macOS signing) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
 (Explorer, Finder, Nautilus and Dolphin, Android's Files), with files that
@@ -371,15 +370,18 @@ drive exposes them without reading the original:
 - On every system: the file's modified and created times are the date
   taken, so "sort by date" in any file manager is by date taken. The size
   is the original's.
-- Windows: Explorer's own columns (Date taken, Dimensions, Camera model,
-  and the GPS fields) set in the placeholder's property store, so
-  Explorer's sort and group by Date taken works on files never downloaded.
-  Thumbnails from the app's own thumbnail handler (registered with the
-  sync root), served from the grid's tiles. That Explorer reads these
-  properties from a placeholder without hydrating it is proved first in the
-  Windows PR; if it does not, the fallback is the sync root's own columns
-  (`StorageProviderItemProperty`), sortable but beside Explorer's, and
-  David decides.
+- Windows: the file's times only (David, 2026-12-21): the date taken is
+  each placeholder's created and modified time, so sorting by date works
+  on photos never downloaded; no columns of the drive's own
+  (`StorageProviderItemProperty`). Explorer's Date taken, Dimensions,
+  Camera model and GPS show once a photo is downloaded, read by Explorer
+  from its bytes. Tried 2026-12-21 on GitHub's windows-latest (run
+  50813194600): the shell never hydrates a placeholder to read its
+  properties, but shows none of them for one never downloaded, a property
+  store opened for writing on one fails (E_FAIL), and nothing read while
+  hydrated is kept once dehydrated. Thumbnails from the app's own
+  thumbnail handler (registered with the sync root), served from the
+  grid's tiles.
 - macOS: the item's times as above; thumbnails through the extension's
   thumbnail call, from the grid's tiles; the rest as Spotlight attributes
   in the item's extended attributes (`com.apple.metadata:kMDItemPixelWidth`,
@@ -569,7 +571,7 @@ Each a test, against the slow fake network the walk uses.
 | A hostile name in a shared space (`..`, reserved names, case clashes) | Refused or mapped when the tree is built (Names across systems) |
 | A hostile file in a shared space or dropped into Photos | Served as bytes only; the import's readers are the bounded ones Photos already has |
 | A program pretends to be the macOS extension, or the app | The XPC connection is checked by code signature at both ends; the extension holds no key |
-| Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system |
+| Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system; a document's id is its own, never a path, never used again, and grants on it are revoked when the file goes |
 | Ransomware deletes or encrypts through the folder | History keeps every version and deletions are restorable; nothing from the folder deletes for good; mass deletions stop and ask (Changes both ways) |
 | An indexer or scanner downloads everything | Hydration only on read; metadata and thumbnails without downloads; Windows' own notice lets the person block a program; head reads fetch one chunk |
 | A view-only member changes a file anyway | The edge refuses the write; the change stays local and marked |
@@ -585,11 +587,16 @@ each new one goes to David before it is added. Each row lands in
   gains features: `Win32_Storage_CloudFilters`,
   `Win32_System_CorrelationVector` (the callbacks' types),
   `Win32_Storage_FileSystem`, `Win32_Security` (the sync root's ACL),
-  `Win32_UI_Shell_PropertiesSystem` and `Win32_System_Com` (placeholder
-  properties, the thumbnail handler as a COM server in the app),
+  `Win32_UI_Shell_PropertiesSystem` and `Win32_System_Com` (the thumbnail
+  handler as a COM server in the app),
   `Storage_Provider` (registering the sync root with Explorer) and
   `implement` (COM objects; `windows-implement` and `windows-interface`
-  are already in `Cargo.lock`).
+  are already in `Cargo.lock`). Approved with step 4 (David, 2026-12-21):
+  `Win32_System_IO` (every Cloud Files call that dehydrates, hydrates,
+  pins, updates or converts, and the folder's watch),
+  `Win32_System_Threading` (a caller's user for the mass-change guard, the
+  watch's event), `Storage_Search` (the folder as a `StorageFolder`, which
+  registering takes) and `Storage_Streams` (the sync root's context).
 - macOS, approved (David, 2026-12-20):
   - `objc2-file-provider`, the File Provider bindings from the same objc2
     family the app uses already (block2, objc2-foundation), for the
@@ -989,15 +996,182 @@ Built:
     FilesQuietStatus and FilesErrorPane (an unsent file listed, then gone
     once sent) and FilesEmpty (a new account, unlocked: "No files yet").
 
+- Step 4, Windows (Cloud Files; `app/tauri/src/drive/windows.rs` the layer
+  and its `Surface`, `cf.rs` the Cloud Files calls, `win.rs` what needs no
+  system call; what every layer holds the same way is `local.rs`, and the
+  worker is the one Linux and Android use, `worker.rs`):
+  - %USERPROFILE%\Commonty registered with Explorer
+    (`StorageProviderSyncRootManager`: the navigation pane, the app's icon,
+    partial hydration, every placeholder made by the app, pins allowed) at
+    the first turn with the switch on, and taken off when it is turned off;
+    the folder's ACL one entry, the user's, inherited by everything in it
+    and nothing inherited from above.
+  - Placeholders from the core's tree, a thousand a call, only what changed
+    since they were last made (`win::placeholder_ops`); each carries its
+    node and version as its identity, the base a save from it goes on. A
+    place with a change of this device's not committed is left alone until
+    its commit marks it.
+  - Fetches answered from the tree and plans in memory, never the client:
+    from the requested block to the end of the chunk it ends in, rounded to
+    whole 4 KiB blocks, each chunk checked before any byte of it is handed
+    out and handed to the filter as it arrives; the next chunks read ahead
+    while a program reads in order; a 20 s deadline; a placeholder behind
+    the tree serves no byte of another version. Offline fails at once with
+    the network-unavailable status, every box bad with the unsuccessful
+    status, locked waits 60 s for the unlock window and then fails with
+    authentication-required.
+  - Pins: Explorer's "Always keep on this device" is "Keep on this device"
+    (the watch sees the attribute), its "Free up space" unpins and
+    dehydrates; "Keep on this device" from the app sets the attribute and
+    reads it back. Pinned files are fetched whole into the placeholder and
+    kept whole as sealed chunks too; other files keep no sealed chunks (the
+    system holds them). Eviction by the budget dehydrates
+    (`CfDehydratePlaceholder`), a file open now later.
+  - The lock: plans and keys go at once; on the worker every hydrated
+    placeholder is dehydrated, pinned ones too (the pin set aside for it and
+    put back), a change not committed sealed into the staging first and its
+    placeholder dehydrated back to the version it carries (a new file made a
+    dehydrated placeholder of no version), files open named on the locked
+    screen (`StillOpen`) and tried again every 10 s and when one closes. The
+    unlock puts every pinned file back from its sealed chunks before
+    anything else, with no box asked.
+  - Changes from the folder: `ReadDirectoryChangesW` on the folder, the
+    delete and rename callbacks (which refuse the top folders, a space's
+    folder and a read-only space, and note the caller), a full rescan when
+    the watch overflows. A changed file is copied into a sealed scratch
+    once no program writes it and recorded on the version its placeholder
+    carries (or the one the drive last put there, when a program replaced
+    the file whole); a file made and moved before the watch was read (an
+    editor's temporary file put in place) is recorded where it was made,
+    then the move. The worker commits through the shared commit and marks
+    each committed copy in sync with its new version, or, when the save met
+    a newer version and became a conflict beside it, makes it that newer
+    version. Litter stays local; links and other reparse points are refused
+    and told; a forced change in a read-only space stays on this device,
+    told as view only.
+  - The mass-change guard is the core's, with callers known by the image
+    the kernel started them from and their user's SID (never a name the
+    process sets); callers the filter shows no process for are counted
+    together. "Put them back" makes the placeholders again.
+  - Changes from other devices: a changed file's placeholder updated with
+    its new identity, its bytes dehydrated if hydrated, downloaded again at
+    once when pinned; removed ones deleted when in sync.
+  - A revoked device: the sealed chunks and the placeholders in sync go.
+  - Found on the way: the filter tells the provider of no delete or rename
+    the provider's own process makes (the app never deletes in the folder
+    but its own placeholders), and a write to a read-only placeholder is not
+    refused by its attribute, so a read-only space's guarantee is the delete
+    and rename callbacks plus every change kept local. Names: two names are
+    one on Windows when each character's one simple capital matches
+    (`names::upcase`, Unicode's simple mappings); checked against NTFS on
+    the runner for every character with a case, NTFS keeps some apart that
+    this rule joins (µ, ı, ſ, ς, ǅ, newer Georgian and Cherokee small
+    letters and others), which then show with a "(2)" — never two names NTFS
+    would take for one.
+  - Tests: app/tauri/src/drive/win_tests.rs on a real sync root on GitHub's
+    windows-latest (listing and Explorer's columns read no chunk; a partial
+    read fetches the covering chunks only; a bad box falls back and all bad
+    fail with no byte on the disk; offline; locked waits then fails and goes
+    on after the unlock; the lock dehydrates everything, pins included, and
+    the unlock restores pins with the boxes offline and no read; a change
+    elsewhere updates the placeholder; a new file committed and marked in
+    sync; a conflict on a moved version; Word's save by rename; litter; a
+    read-only space refuses delete and rename and keeps any change local,
+    told as view only; a mass delete held and put back; hostile names
+    mapped;
+    no call waits on a held client; the ACL; links refused; Explorer's pin
+    and Free up space; a revoked device; 2,500 placeholders in batches;
+    a photo never downloaded carries its date taken as its times, sorting
+    by date reads no chunk and Explorer shows no Date taken for it, and a
+    downloaded JPEG's Date taken and Camera model come from its bytes) and
+    win.rs's own (identities, fetch ranges, whole blocks, batches, places
+    both ways, read-only refusals, programs), which run everywhere.
+  - The worker's notices go through the drive's notes (`drive_notes.rs`)
+    as Linux's and Android's do: files still open at the lock (the locked
+    screen's "Still open"), the unlock putting pinned files back ("Putting
+    kept files back: 3 of 12"), syncing, waiting, sync errors and view only
+    on the Files rows, the mass-change question.
+
+- Step 5, Android (`app/tauri/src/drive/android.rs` and `provider.rs`,
+  `app/android`'s `DriveProvider.kt` and `Drive.kt`; platform API only,
+  through `jni`):
+  - The worker shared with Linux and Windows (`worker.rs`: commits, staged
+    saves, spaces, pins and eviction, the questions); each system shows the
+    folder its own way (a `Surface`: the FUSE mount on Linux, the Cloud
+    Files sync root on Windows, the provider on Android). The drive's
+    answers (`fs.rs`) are the same on Linux and Android.
+  - A `DocumentsProvider` in the app's own process, declared with
+    `MANAGE_DOCUMENTS`, so only the system calls it. Documents have ids of
+    their own (`d:` and 128 random bits; only the top, Files, Photos, a
+    space's folder and a Photos entry are fixed), never a path or an inode:
+    an id follows its file through renames and moves made through the
+    provider, a folder's with everything in it; it goes with the file (a
+    deletion through the provider, a file gone after a sync, a revoked
+    device) and every app's grant on it is revoked
+    (`revokeDocumentPermission`); it is never used again, so a grant never
+    passes to a new file that takes a deleted one's name. The ids are kept
+    sealed under the drive's key (`drive/docs`) and read in at the first
+    unlocked turn; until then the provider lists nothing, so none is made
+    twice. A rename made elsewhere (another device, the Files screen) is a
+    deletion and a new file here. Rows from what
+    the device holds; no write, delete, rename, move or create flag below
+    Write, and each refused there anyway.
+  - Opening answers a proxy file descriptor
+    (`StorageManager.openProxyFileDescriptor`) on the drive's own handler
+    thread; each `onRead` reads only the chunks covering it. `rw` and `w`
+    write to the sealed scratch on the version the handle opened at, and
+    the save commits on close once quiet (a conflict beside it when the
+    version moved on). `createDocument` (a free name, "report (1).pdf"),
+    `renameDocument`, `moveDocument` and `deleteDocument` (a folder with
+    all in it, each file counted by the guard) go through the stage.
+  - Locked: listing from memory; any open throws
+    `AuthenticationRequiredException` with the unlock screen's intent at
+    once. Android starting the process for the provider alone: the root
+    says "Unlock Commonty", and its listing asks to unlock. Offline: a file
+    not wholly kept fails at once with `FileNotFoundException` and the
+    reason. After each sync and at the lock, `notifyChange` on the roots
+    and each folder whose listing changed.
+  - The guard knows a caller by its uid (`Binder.getCallingUid`), named by
+    the packages the system gives for it; a uid with none counts with every
+    other such caller.
+  - Hooks for the Photos folder: `getDocumentMetadata` answers EXIF date,
+    camera, size and place from the Photos records, the summary line shows
+    date, camera and size; `openDocumentThumbnail` waits for the tiles.
+  - Tests: app/tauri/src/drive/provider_tests.rs (ids of their own, a
+    grant never passing to a new file at a deleted one's name nor
+    surviving its folder's deletion
+    (threat_another_app_a_grant_never_passes_to_a_new_file_at_the_same_name),
+    ids kept through a rename or move and across a restart, listing reads no
+    chunk, range reads, rw saves and conflicts, create, rename, move and
+    delete, view-only spaces, locked and after the process ended, offline,
+    the guard by uid and the shared unknown count, the manifest's
+    `MANAGE_DOCUMENTS`), and the emulator walk (tests/android/walk.sh,
+    DriveCheck.kt): the same steps through the system's ContentResolver
+    and real proxy file descriptors, the root in the Files app, the shell
+    refused by the system, nothing listed after the process ended, ids
+    following a renamed folder's files and a deleted file's id refused on
+    the new file at its name.
+
 Not yet:
 
 - A copy within one store reads and saves the bytes again.
+- Windows: the Photos folder's files and the thumbnail handler from the
+  grid's tiles come with step 6 (the Photos folder is listed empty and read
+  only). Explorer's error mark on a change kept local (a refused write, a
+  link) would need the sync root's own item states
+  (`StorageProviderItemProperty`), which David decided against for now
+  (2026-12-21): the refusal shows in Files as a sync error or view only.
+  Files left on the disk in plain because they were open when the drive
+  was turned off are logged, with no note of their own on the page yet.
+- Android: the switch's state is not known in a process started for the
+  provider alone (the root shows "Unlock Commonty" even with the drive
+  off, until the app runs); thumbnails wait for the Photos folder (step 6).
 - The Photos folder's files on Linux (step 6): it is listed empty and read
   only; the xattrs for photo metadata are written but have no files yet.
-- `drive_notes::not_photo`, `open_at_lock` and `restoring` have no caller
-  on Linux: they are the Photos folder's (step 6) and Windows' and macOS's.
+- `drive_notes::not_photo` has no caller yet: it is the Photos folder's
+  (step 6).
 - A folder made from the Files screen in a space shows for the sitting
   only until a file is in it: a space keeps no empty folders.
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
-- Steps 4 to 7.
+- Steps 6 and 7.

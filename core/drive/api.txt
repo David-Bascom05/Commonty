@@ -116,6 +116,7 @@ crate::names: pub fn settle(shown: &[String], fixed: &[String], sys: System) -> 
 crate::names: pub fn short_hash(bytes: &[u8], hex_len: usize) -> String
 crate::names: pub fn shown(part: &[u8], sys: System) -> (String, bool)
 crate::names: pub fn stored_from_new(local: &str) -> Result<String, String>
+crate::names: pub fn upcase(c: char) -> char
 crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
 crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Delete { entry: [u8; 32] }
 crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: DropFolder { files: Vec<(String, StageId)> }
@@ -175,6 +176,7 @@ crate::space: pub trait Spaces :: fn own_put(&self, path: &str, bytes: &[u8]) ->
 crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub committed: Vec<Op>
 crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub later: Option<String>
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub made: Vec<Option<VersionId>>
 crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub questions: Vec<Question>
 crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub refused: Vec<(Spot, String)>
 crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event
