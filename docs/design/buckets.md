@@ -187,7 +187,8 @@ Built (`core/buckets`):
 Not yet: the store over Files, so the crash and two-writer promises above are
 of the trait only; the device making the list and the users Worker giving the
 order; a box running any of it; the report path; automatic checks; the app's
-loopback address; the screens; s3fs; the speed budgets; buckets in the
+loopback address; the screens (a clickable mockup is
+`mockups/buckets.html`); s3fs; the link-speed budget, on real boxes; buckets in the
 simulator. The public list is one list, not pages yet. The monthly cap is
 counted in memory, so a restart starts it again. Behind a tunnel every reader
 has the tunnel's address until the box's wiring passes the real one in memory.

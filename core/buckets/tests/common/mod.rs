@@ -39,6 +39,7 @@ pub struct Key {
 
 pub struct Test {
     pub server: Arc<Server>,
+    pub store: Arc<Memory>,
     /// What the Worker would say the head is; None: it cannot be reached.
     pub head: Arc<Mutex<Option<Head>>>,
 }
@@ -48,8 +49,9 @@ impl Test {
         let head: Arc<Mutex<Option<Head>>> = Arc::default();
         let asked = head.clone();
         let buckets = BTreeMap::from([("docs".to_string(), DOCS), ("other".to_string(), OTHER)]);
-        let server = Server::new(Arc::new(Memory::default()), buckets, Place::Device, move || *asked.lock().unwrap());
-        Test { server: Arc::new(server), head }
+        let store = Arc::new(Memory::default());
+        let server = Server::new(store.clone(), buckets, Place::Device, move || *asked.lock().unwrap());
+        Test { server: Arc::new(server), store, head }
     }
 
     pub fn change(&self, change: &Change, now: u64) {

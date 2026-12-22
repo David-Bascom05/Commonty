@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buckets in Files (mockup)</title>
+<style>
+:root{--navy:#16304F;--ground:#EEF1F5;--paper:#fff;--panel:#F4F6F9;--picked:#E3ECF5;--ink:#1A1F1C;--ink-2:#3B433E;--ink-5:#6B736E;--line:#D5D9D3;--edge:#C4CAD2;--danger:#B3401F;--warn-bg:#F7E1D9;--warn-ink:#8F3215;--ok-bg:#DDEEE5;--ok-ink:#164A35;--mono:"IBM Plex Mono",ui-monospace,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.45 "Public Sans",system-ui,sans-serif}
+header{display:flex;gap:8px;padding:12px 16px;background:var(--navy);color:#fff;align-items:center}header b{margin-right:auto}
+header button{background:none;border:0;color:#C9D7E6;font:600 14px inherit;cursor:pointer;padding:6px 10px;border-radius:8px}header button.on{background:#1D4470;color:#fff}
+main{max-width:920px;margin:0 auto;padding:24px 16px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap}.row:first-child{border-top:0}
+.row .name{font-weight:600;margin-right:auto;overflow-wrap:anywhere}.row small{color:var(--ink-5)}
+.mark{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--picked)}.mark.public{background:#F6E2AE}
+button.b{font:600 14px inherit;padding:8px 14px;border-radius:10px;border:1px solid var(--edge);background:var(--paper);cursor:pointer}
+button.b.go{background:var(--navy);border-color:var(--navy);color:#fff}button.b.stop{color:var(--danger)}
+code,.addr{font:13px var(--mono);background:var(--panel);padding:4px 8px;border-radius:8px;overflow-wrap:anywhere}
+.pad{padding:16px;display:flex;flex-direction:column;gap:12px}
+.over{position:fixed;inset:0;background:rgba(20,24,28,.42);display:flex;align-items:center;justify-content:center;padding:16px}
+.over>div{width:480px;max-width:100%;max-height:100%;overflow:auto;background:var(--paper);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:12px}
+main>button.b{align-self:flex-start}
+.buttons{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.warn{background:var(--warn-bg);color:var(--warn-ink);padding:10px 12px;border-radius:10px}
+.ok{background:var(--ok-bg);color:var(--ok-ink);padding:10px 12px;border-radius:10px}
+label{display:flex;gap:8px;align-items:center;font-size:14px}select,input[type=text]{font:inherit;padding:6px 8px;border:1px solid var(--edge);border-radius:8px;background:var(--panel)}
+</style>
+<header><b>Commonty</b><button id="nav-files">Files</button><button id="nav-settings">Settings</button></header>
+<main id="view"></main>
+<div id="over"></div>
+<script>
+"use strict";
+const state = {
+  screen: "files", open: null, bucket: null, box: false,
+  keys: [
+    { name: "Backup script", where: "A limited key", what: "photos-backup, everything but delete", used: "used 2 hours ago", ends: "ends in 25 days" },
+    { name: "Coding helper", where: "A limited key", what: "repository garden: comment, open pull requests", used: "used yesterday", ends: "ends in 3 days" },
+    { name: "claude", where: "A program on this computer", what: "Files and Git, asks before risky steps", used: "used 10 minutes ago", ends: "" },
+  ],
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const $ = (id) => document.getElementById(id);
+const ask = (html) => { $("over").innerHTML = `<div class="over"><div>${html}</div></div>`; };
+const shut = () => { $("over").innerHTML = ""; };
+const b = (act, text, kind = "") => `<button class="b ${kind}" data-act="${act}">${text}</button>`;
+
+function keyRows(keys) {
+  return keys.length ? keys.map((k) => `<div class="row"><div class="name">${esc(k.name)}<br><small>${esc(k.where)} · ${esc(k.what)}</small><br><small>${esc(k.used)}${k.ends ? " · " + esc(k.ends) : ""}</small></div>${k.ends ? b("replace:" + state.keys.indexOf(k), "Replace") : ""}${b("stop:" + state.keys.indexOf(k), "Stop", "stop")}</div>`).join("") : `<div class="row"><small>None</small></div>`;
+}
+
+function files() {
+  const mark = state.bucket ? `<span class="mark ${state.bucket.public ? "public" : ""}">${state.bucket.public ? "Public bucket" : "Bucket"}</span>` : "";
+  if (!state.open) {
+    return `<h1>Files</h1><div class="card">
+      <div class="row"><div class="name">website</div>${mark}${b("open", "Open")}${state.bucket ? "" : b("make", "Make a bucket")}</div>
+      <div class="row"><div class="name">taxes</div>${b("none", "Open")}</div>
+      <div class="row"><div class="name">notes.txt</div><small>2 KB</small></div></div>`;
+  }
+  const k = state.bucket;
+  const mine = state.keys.filter((x) => x.what.startsWith("website"));
+  const panel = !k ? "" : `<div class="card pad">
+    <h2>${k.public ? "Public: anyone with the address can read every file" : "Private: only you"}</h2>
+    ${k.public ? `<div class="row" style="padding:0"><span class="addr">https://website--ada.sites.example/</span>${b("none", "Copy")}</div>
+      <label><input type="checkbox" data-act="listing" ${k.listing ? "checked" : ""}> Anyone may list the names</label>
+      <small>A reader's browser trusts the box it gets a file from. Programs that check the signed list can tell if a file was changed.</small>` : ""}
+    <div class="row" style="padding:0"><span class="name">For programs on this computer</span><span class="addr">http://127.0.0.1:4650/website</span></div>
+    <div class="row" style="padding:0"><span class="name">On your own box<br><small>${state.box ? "On: studio-box can read and change this bucket" : "Off"}</small></span>${state.box ? b("boxoff", "Switch off") : b("boxon", "Switch on")}</div>
+    <small>128 files · 412 MB</small>
+    <div class="buttons">${k.public ? b("private", "Make private") : b("public", "Make public")}</div></div>
+    <div class="row" style="padding:0"><h2 class="name">Keys for this bucket</h2>${b("newkey", "New key")}</div>
+    <div class="card">${keyRows(mine)}</div>`;
+  return `${b("back", "‹ Files")}<h1>website ${mark}</h1><div class="card"><div class="row"><div class="name">index.html</div><small>4 KB</small></div><div class="row"><div class="name">pictures</div><small>folder</small></div></div>${panel || b("make", "Make a bucket")}`;
+}
+
+function settings() {
+  return `<h1>Programs</h1><p>Every program that may act for you: the ones on this computer, and the keys you made. Nothing may do anything you have not given it.</p>
+    <label><input type="checkbox" checked> Let programs on this computer ask</label><div class="card">${keyRows(state.keys)}</div>`;
+}
+
+function draw() {
+  $("view").innerHTML = state.screen === "files" ? files() : settings();
+  $("nav-files").className = state.screen === "files" ? "on" : "";
+  $("nav-settings").className = state.screen === "settings" ? "on" : "";
+}
+
+const acts = {
+  open: () => { state.open = "website"; },
+  back: () => { state.open = null; },
+  make: () => ask(`<h2>Make “website” a bucket?</h2><p>Programs that speak S3 can then use it with keys you make. It starts private: only you can read it.</p><p><small>Its files are encrypted again with a key of their own, which takes a moment.</small></p><div class="buttons">${b("shut", "Cancel")}${b("made", "Make bucket", "go")}</div>`),
+  made: () => { state.bucket = { public: false, listing: false }; state.open = "website"; shut(); },
+  public: () => ask(`<h2>Make “website” public?</h2><div class="warn">Anyone with the address can read every file in it, now and ones you add later. Boxes that serve it can read those files too.</div><p>What is public may be copied. Making it private again cannot take copies back.</p><div class="buttons">${b("shut", "Cancel")}${b("published", "Make public", "go")}</div>`),
+  published: () => { state.bucket.public = true; shut(); },
+  private: () => ask(`<h2>Make “website” private?</h2><p>Boxes stop serving it within seconds. Anyone who already fetched a file still has it.</p><div class="buttons">${b("shut", "Cancel")}${b("hidden", "Make private", "go")}</div>`),
+  hidden: () => { state.bucket.public = false; shut(); },
+  listing: () => { state.bucket.listing = !state.bucket.listing; },
+  boxon: () => ask(`<h2>Let studio-box serve this bucket?</h2><div class="warn">This box will be able to read and change this bucket. Only your own boxes can be switched on.</div><div class="buttons">${b("shut", "Cancel")}${b("boxyes", "Switch on", "go")}</div>`),
+  boxyes: () => { state.box = true; shut(); },
+  boxoff: () => { state.box = false; },
+  newkey: () => ask(`<h2>New key for “website”</h2><label>Name <input type="text" id="kname" value="Upload script"></label><label>May <select id="kwhat"><option>list and read</option><option selected>list, read and add</option><option>everything but delete</option><option>everything</option></select></label><label>Ends in <select id="kends"><option>7 days</option><option selected>30 days</option><option>1 year</option></select></label><label>May store at most <select><option>1 GB</option><option>10 GB</option><option>no limit of its own</option></select></label><div class="buttons">${b("shut", "Cancel")}${b("create", "Make key", "go")}</div>`),
+  create: () => { const name = $("kname").value || "Key"; state.keys.unshift({ name, where: "A limited key", what: "website, " + $("kwhat").value, used: "never used", ends: "ends in " + $("kends").value }); secret("Your new key"); },
+  shut,
+};
+function secret(title) {
+  ask(`<h2>${title}</h2><p>Copy the secret now. It is shown this once and kept nowhere it can be read again.</p><label>Key id <code>CMTYEXAMPLE0000000000</code></label><label>Secret <code>cmty_sk_example-not-a-real-secret</code></label><div class="buttons">${b("shut", "I have copied it", "go")}</div>`);
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act],header button");
+  if (!t) return;
+  if (t.id === "nav-files") state.screen = "files";
+  else if (t.id === "nav-settings") state.screen = "settings";
+  else {
+    const [act, i] = t.dataset.act.split(":");
+    if (act === "stop") ask(`<h2>Stop “${esc(state.keys[i].name)}”?</h2><p>It stops working within seconds. What it already read, it may keep.</p><div class="buttons">${b("shut", "Cancel")}${b("stopped:" + i, "Stop", "stop")}</div>`);
+    else if (act === "stopped") { state.keys.splice(Number(i), 1); shut(); }
+    else if (act === "replace") secret("A new secret, in place of the old one");
+    else acts[act]?.();
+  }
+  draw();
+});
+draw();
+</script>
