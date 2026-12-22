@@ -10,7 +10,8 @@ import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
 import { networkTab } from "./network.js";
 import { montyTab } from "./monty.js";
-import { mineOn } from "../../apps.js";
+import { mineOn, catalog } from "../../apps.js";
+import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -64,7 +65,7 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
@@ -373,7 +374,7 @@ function hardware() {
   draw();
   drawJoined();
   return el("div", { className: "tab" }, section("Your boxes", boxes,
-    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })),
+    el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
 
@@ -468,7 +469,9 @@ function device() {
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
-      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+      el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
+      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
+      el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
 }
 
 // Crash reports (docs/design/app.md, Crash reports): off to start with;
@@ -601,6 +604,9 @@ function developer() {
 let devRedraw = null;
 window.addEventListener("commonty-agent", () => { if (here() === "settings" && document.querySelector(".tab.developer")) devRedraw?.(); });
 
+let unshare = null;
+const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Settings";
+
 export const settings = {
   frame: "app",
   service: "Settings",
@@ -620,6 +626,9 @@ export const settings = {
     if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
+    // what Monty may know of this page: which one, and the apps that are off
+    unshare?.();
+    unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
     const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
     bar.addEventListener("change", (e) => {
@@ -632,6 +641,7 @@ export const settings = {
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
   },
   sub: (p) => p.tab !== undefined,
+  leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
     go("settings");

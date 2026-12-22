@@ -709,6 +709,12 @@ in
   # the screens' side of what an app publishes to Monty: control marks, the state hook
   monty-ui =
     pkgs.runCommand "monty-ui-test"
+
+  # what Settings, Devices and the other W9 apps publish to Monty
+  monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
+  # the window's side of W9: where its places are, and the state Settings and Home share
+  monty-w9-ui =
+    pkgs.runCommand "monty-w9-ui-test"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
       }
@@ -733,6 +739,16 @@ in
   pages-monty = pkgs.callPackage ../core/pages/monty/package.nix { runTests = true; };
 
   monty-w8 = pkgs.callPackage ../core/monty/w8/package.nix { runTests = true; };
+
+        mkdir -p kit screens
+        cp ${../app/web/kit/monty.js} kit/monty.js
+        cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
+        cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
+        cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
+        cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs
+        touch $out
+      '';
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds

@@ -22,6 +22,7 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
+import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
@@ -31,6 +32,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import * as monty from "./monty/monty.js";
 
@@ -58,6 +60,7 @@ const screens = {
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,
@@ -114,6 +117,9 @@ export function here() { return current?.name; }
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
+
+// Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
+installMontyW9(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)

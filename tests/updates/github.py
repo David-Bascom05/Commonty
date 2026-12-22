@@ -1,7 +1,9 @@
 """GitHub's REST API as the release gate asks it: main is protected and
 requires the check `required`; any commit asked about is on main, and every
-workflow and its `required` job passed on its push to main. /tmp/github-checks
-changes that: failure, pending, missing, branch (the runs were on another
+workflow of the release gate's floor (core/cli/src/releases/checks.rs) passed on
+its push to main, with its gate job, storage's tests and `required`. /tmp/github-checks
+changes that: failure, pending, missing, skipped (storage's `tests` skipped
+while its gate passed), branch (the runs were on another
 branch), foreign (another repository's runs), off-main, unprotected or
 tag-main (a tag named main exists). Each commit whose runs are asked about
 goes in /tmp/github-asked."""
@@ -12,7 +14,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 REPO = "David-Bascom05/Commonty"
-WORKFLOWS = ["app", "os", "proofs", "storage"]
+# the floor's workflows and the jobs the gate asks of each
+WORKFLOWS = {"app": ["app-required"], "os": ["os-required"], "proofs": ["proofs-required"],
+             "deps": ["cargo-deny"], "storage": ["storage-required", "tests"]}
 MAIN = "f" * 40
 
 
@@ -71,8 +75,10 @@ class GitHub(BaseHTTPRequestHandler):
         found = re.fullmatch(r"/commits/([0-9a-f]+)/check-runs", path)
         if found:
             sha = found.group(1)
-            listed = [{"name": "required", "head_sha": sha, "check_suite": {"id": r["check_suite_id"]},
-                       "status": r["status"], "conclusion": r["conclusion"]} for r in runs(sha, state)]
+            listed = [{"name": job, "head_sha": sha, "check_suite": {"id": r["check_suite_id"]}, "status": r["status"],
+                       "conclusion": "skipped" if state == "skipped" and job == "tests" else r["conclusion"]}
+                      for r in runs(sha, state)
+                      for job in ["required", *WORKFLOWS[r["path"].split("/")[-1].removesuffix(".yml")]]]
             return self.answer({"total_count": len(listed), "check_runs": listed})
         self.send_error(404)
 

@@ -29,8 +29,10 @@ members = [
     "core/pages/monty",
 
     "core/monty/w8",
+
     "core/network",
     "core/network/testing",
+    "core/monty/w9",
     "core/accounts/core",
     "core/accounts/guests",
     "core/accounts/worker",

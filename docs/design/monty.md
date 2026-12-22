@@ -1539,3 +1539,20 @@ Not yet:
 - no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
 - the apps' manifests (W5 to W9), so the app's registry is empty until they land
 - the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
+
+Nothing is built. This page is the design.
+
+### W9 (Settings, Backups, Network, Devices, Computers, Games, Home)
+
+Built: `core/monty/w9`, the seven manifests with their places, controls, the
+app-switch action, the connect-a-box, add-a-device, Apps-tour and status
+routines, five phrasings per id and the 145 evaluation cases written from them
+(`eval/w9.jsonl`), the What's new screen (the bundled `whatsnew.txt`, which a
+test holds to the app's version) and the Report a bug screen (text the person
+copies; nothing is sent). Settings and Home share two fields (the page and the apps
+that are off); the others share no state. In the window,
+`app/web/screens/monty-w9.js` holds where each place is, takes the panel's
+`monty-go` to those places, and registers the state hook. Not yet: the
+`settings.setApp` request (agent.md does not list it and a program-facing
+request is David's to add), the routines
+run against the live panel, and the case registry W3 reads.
