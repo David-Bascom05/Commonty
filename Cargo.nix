@@ -333,6 +333,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-git-monty" = rec {
+      packageId = "commonty-git-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-git-monty";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-git-testing" = rec {
       packageId = "commonty-git-testing";
       build = internal.buildRustCrateWithFeatures {
@@ -6511,6 +6521,20 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-git-monty" = rec {
+        crateName = "commonty-git-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/git/monty; };
+        libName = "commonty_git_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
           }
         ];
 
