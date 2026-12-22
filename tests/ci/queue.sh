@@ -18,6 +18,9 @@ done_() {
 }
 trap done_ EXIT
 
+# the same on a laptop and in GitHub Actions: there queue.py asks the real
+# GitHub about QUEUE_TOKEN, which refuses this test's
+unset GITHUB_ACTIONS GITHUB_API_URL GITHUB_SERVER_URL QUEUE_TOKEN
 export FAKE_ORIGIN=$tmp/origin.git FAKE_STATE=$tmp/state.json
 export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 GH_TOKEN=test QUEUE_POLL_DISPATCH=0 PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
