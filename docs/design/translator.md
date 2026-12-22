@@ -196,6 +196,21 @@ not hear the same words. Errors on 100 sentences each way, whole segments:
 None loses nothing in Mandarin, and none made a step clearly quicker than the
 exact one, so 8 stays.
 
+**Hearing in chunks that look only backwards** would let finished chunks be
+kept in the decoder as well as the encoder, the one way found to reach a
+quarter. It was measured before building it, with a mask on attention so that
+each row sees its own chunk and those before it, and rejected on errors (100
+sentences each way, whole segments):
+
+| Chunk | English words | Mandarin characters |
+| --- | --- | --- |
+| none, the model as it is | 7.35% | 9.48% |
+| 4 s | 7.20% | 9.78% |
+| 2 s | 7.78% | 10.22% |
+| 1 s | 8.97% | 10.47% |
+
+It would take a model trained that way.
+
 ## Measured
 
 Linux, 4 virtual cores of a 2.1 GHz Xeon; development figures, not the
