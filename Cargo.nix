@@ -403,6 +403,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty-w5" = rec {
+      packageId = "commonty-monty-w5";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-w5";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-movies-convert" = rec {
       packageId = "commonty-movies-convert";
       build = internal.buildRustCrateWithFeatures {
@@ -6817,6 +6827,32 @@ rec {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-monty-w5" = rec {
+        crateName = "commonty-monty-w5";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/w5; };
+        libName = "commonty_monty_w5";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
+            name = "commonty-movies-core";
+            packageId = "commonty-movies-core";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
           }
           {
             name = "serde_json";

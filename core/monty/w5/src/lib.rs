@@ -29,6 +29,7 @@ pub(crate) fn item(name: &str, kind: &str) -> Param {
     Param::new(name, ParamType::Item { kind: kind.into() })
 }
 
+#[allow(clippy::too_many_arguments)] // a manifest row, written flat
 pub(crate) fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: commonty_monty_api::Effect, request: &str, undo: Option<&str>, needs: &str) -> Action {
     Action {
         id: id.into(),
