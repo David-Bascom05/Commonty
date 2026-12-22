@@ -11,6 +11,7 @@ use commonty_drive::guard::Question;
 use commonty_drive::stage::Stage;
 use commonty_drive::store::{Spot, StageId};
 use commonty_drive::tree::{Id, Tree};
+use commonty_drive::VersionId;
 use commonty_storage::client::Plans;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,10 @@ pub(crate) struct Snap {
     pub unlocked: bool,
     /// each space file's reader, while unlocked (its keys go at the lock)
     pub shared: HashMap<Spot, Arc<dyn Chunked>>,
+    /// each own version's parent and whether it is a deletion: which file
+    /// a version is (Android's document ids, provider.rs `same_file`)
+    #[cfg_attr(windows, allow(dead_code))]
+    pub lineage: Arc<std::collections::BTreeMap<VersionId, (Option<VersionId>, bool)>>,
 }
 
 /// What the app is told (the page shows it when it is ready to)

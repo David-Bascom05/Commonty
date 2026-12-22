@@ -12,9 +12,10 @@ use super::fs::{Entry, Fs, Key, Notice};
 use super::posix::Errno;
 use commonty_drive::store::{Root, Spot};
 use commonty_drive::tree::{Id, Kind};
+use commonty_drive::VersionId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 
 /// Its one root's document
@@ -128,15 +129,29 @@ fn fixed(k: &Key) -> bool {
 /// Document ids that follow a file (files-drive.md, Threats: another app
 /// calls the provider): random and never used again, carried by renames
 /// and moves made through the provider, gone with the file. A grant an app
-/// holds on a file never passes to another file that later takes its name.
+/// holds on a file never passes to another file that later takes its name:
+/// each id is bound to the file's version, and an id whose path holds
+/// another file now (deleted and made again, or another moved onto it,
+/// here or on another device) is refused and revoked (`same_file`).
 /// Kept sealed in the drive's folder (android.rs); none is handed out until
 /// they are read in (`ready`)
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Docs {
     // each document id and what it stands for, written out (`name_of`)
     ids: HashMap<String, String>,
+    // each id's file, by the version it was last seen at; an id without one
+    // (a file made here, not saved yet) is bound when first seen saved
+    #[serde(default)]
+    bound: HashMap<String, (u64, u64)>,
     #[serde(skip)]
     by: HashMap<String, String>,
+    // a space file this device saved: the version its save went on, which
+    // the listing still shows until the space is read again
+    #[serde(skip)]
+    before: HashMap<String, VersionId>,
+    // ids refused since last told, for their grants to be revoked
+    #[serde(skip)]
+    pub revoked: Vec<String>,
     #[serde(skip)]
     pub ready: bool,
     // changed since last kept
@@ -158,8 +173,9 @@ impl Docs {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// A node's document id: made the first time it is asked for
-    pub fn id(&mut self, k: &Key) -> String {
+    /// A node's document id: made the first time it is asked for, bound to
+    /// the file's version now (`version`)
+    pub fn id(&mut self, k: &Key, version: Option<VersionId>) -> String {
         if fixed(k) {
             return name_of(k);
         }
@@ -170,17 +186,64 @@ impl Docs {
         let id = format!("d:{}", hex::encode(commonty_storage::crypto::random_bytes::<16>().unwrap_or([0; 16])));
         self.by.insert(n.clone(), id.clone());
         self.ids.insert(id.clone(), n);
+        if let Some(v) = version {
+            self.bound.insert(id.clone(), pair(v));
+        }
         self.dirty = true;
         id
     }
 
-    /// What a document id stands for now; None for one never handed out or
-    /// gone with its file
-    pub fn key(&self, id: &str) -> Option<Key> {
-        if id.starts_with("d:") {
-            return key_named(self.ids.get(id)?);
+    /// What a document id stands for now; None for one never handed out,
+    /// gone with its file, or whose path holds another file now (refused
+    /// and revoked). `same` says whether the file at a key is still the one
+    /// bound, and its version now (`same_file`)
+    pub fn key(&mut self, id: &str, same: Same<'_>) -> Option<Key> {
+        if !id.starts_with("d:") {
+            return key_named(id).filter(fixed);
         }
-        key_named(id).filter(fixed)
+        let k = key_named(self.ids.get(id)?)?;
+        if self.still(id, &k, same) {
+            Some(k)
+        } else {
+            self.forget(&[id.to_string()]);
+            self.revoked.push(id.to_string());
+            None
+        }
+    }
+
+    // whether the id's file is still at its key, its binding moved on to the
+    // version there now
+    fn still(&mut self, id: &str, k: &Key, same: Same<'_>) -> bool {
+        match same(k, self.bound.get(id).copied().map(unpair)) {
+            None => {
+                // this device's own save, not listed yet: the version it went on
+                let b = self.before.get(id).copied();
+                b.is_some() && same(k, b) == Some(b)
+            }
+            Some(now) => {
+                self.before.remove(id);
+                if let Some(v) = now {
+                    if self.bound.insert(id.to_string(), pair(v)) != Some(pair(v)) {
+                        self.dirty = true;
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    /// A save this device committed in a space: the ids of the version it
+    /// went on (`from`; none for a new file) follow it to the version made
+    pub fn rebind(&mut self, at: &Spot, from: Option<VersionId>, to: VersionId) {
+        let n = name_of(&Key::Store(at.clone()));
+        let Some(id) = self.by.get(&n).cloned() else { return };
+        if self.bound.get(&id).copied() == from.map(pair) {
+            if let Some(f) = from {
+                self.before.insert(id.clone(), f);
+            }
+            self.bound.insert(id, pair(to));
+            self.dirty = true;
+        }
     }
 
     // each id standing for `at` or something in it
@@ -215,6 +278,8 @@ impl Docs {
 
     fn forget(&mut self, ids: &[String]) {
         for id in ids {
+            self.bound.remove(id);
+            self.before.remove(id);
             if let Some(n) = self.ids.remove(id) {
                 self.by.remove(&n);
                 self.dirty = true;
@@ -222,22 +287,75 @@ impl Docs {
         }
     }
 
-    /// After a sync: every id whose file is no longer there, gone
-    pub fn prune(&mut self, there: &dyn Fn(&Key) -> bool) -> Vec<String> {
-        let gone: Vec<String> = self.ids.iter().filter(|(_, n)| !key_named(n).is_some_and(|k| there(&k))).map(|(id, _)| id.clone()).collect();
+    /// After a sync: every id whose file is no longer there, or whose path
+    /// holds another file now, gone
+    pub fn prune(&mut self, same: Same<'_>) -> Vec<String> {
+        let all: Vec<(String, String)> = self.ids.iter().map(|(id, n)| (id.clone(), n.clone())).collect();
+        let gone: Vec<String> = all.into_iter().filter(|(id, n)| !key_named(n).is_some_and(|k| self.still(id, &k, same))).map(|(id, _)| id).collect();
         self.forget(&gone);
         gone
     }
 }
 
+/// Whether the file at `k` is still the one bound at `bound`, and its
+/// version now; None when it is gone or another file is there. Own files go
+/// by their line of saves: a save or a rename goes on from the version
+/// before it, while a file made where another was deleted begins anew (its
+/// parent is the deletion, or none), and a file moved onto the path brings
+/// its own line. A space's files go by their version, which is their
+/// content: shared content keeps no line, so a member's save elsewhere is
+/// another file to a grant, and this device's own saves carry their ids
+/// (`Docs::rebind`)
+pub(crate) fn same_file(fs: &Fs, k: &Key, bound: Option<VersionId>) -> Option<Option<VersionId>> {
+    let now = fs.entry(k)?.version;
+    match (bound, now) {
+        (None, now) => Some(now),
+        (Some(_), None) => None,
+        (Some(b), Some(n)) if b == n => Some(now),
+        (Some(b), Some(n)) => match k {
+            Key::Store(Spot { root: Root::Own, .. }) => descends(&fs.snap().lineage, n, b).then_some(now),
+            _ => None,
+        },
+    }
+}
+
+// whether `from` was saved on top of `to` through saves and renames alone,
+// never through a deletion
+fn descends(lineage: &BTreeMap<VersionId, (Option<VersionId>, bool)>, from: VersionId, to: VersionId) -> bool {
+    let mut at = from;
+    for _ in 0..=lineage.len() {
+        let Some(Some(p)) = lineage.get(&at).map(|l| l.0) else { return false };
+        match lineage.get(&p) {
+            Some((_, false)) if p == to => return true,
+            Some((_, false)) => at = p,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the file at a key is still the one bound, and its version now
+/// (`same_file`)
+pub(crate) type Same<'a> = &'a dyn Fn(&Key, Option<VersionId>) -> Option<Option<VersionId>>;
+
+// a version as the kept ids write it
+fn pair(v: VersionId) -> (u64, u64) {
+    (v.device, v.seq)
+}
+
+fn unpair((device, seq): (u64, u64)) -> VersionId {
+    VersionId { device, seq }
+}
+
 /// A node's document id
 pub(crate) fn doc_id(fs: &Fs, k: &Key) -> String {
-    fs.docs().id(k)
+    let version = fs.entry(k).and_then(|e| e.version);
+    fs.docs().id(k, version)
 }
 
 /// What a document id stands for now
 pub(crate) fn key_of(fs: &Fs, id: &str) -> Option<Key> {
-    fs.docs().key(id)
+    fs.docs().key(id, &|k, b| same_file(fs, k, b))
 }
 
 /// The folder a document is in: the person's Files hold their folders and

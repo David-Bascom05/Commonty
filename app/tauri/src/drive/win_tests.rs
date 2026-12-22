@@ -1058,7 +1058,7 @@ fn threat_indexer_photos_sort_by_date_taken_from_their_times_and_explorer_reads_
     let base = snapshot_with(&w.c, true, &Spaces::default());
     let files = w.c.list().into_iter().map(commonty_drive::client::file).collect();
     let t = tree::build(&Sources { files, photos: Some(&lib), ..Default::default() }, System::Windows);
-    w.drive.take(super::local::Snap { tree: Arc::new(t), plans: base.plans, unlocked: true, shared: Default::default() });
+    w.drive.take(super::local::Snap { tree: Arc::new(t), plans: base.plans, unlocked: true, shared: Default::default(), lineage: base.lineage });
     let before = w.reads();
     for (name, taken) in [("a.jpg", newer), ("b.jpg", older)] {
         let p = w.p(&format!("Photos\\{name}"));

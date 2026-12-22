@@ -571,7 +571,7 @@ Each a test, against the slow fake network the walk uses.
 | A hostile name in a shared space (`..`, reserved names, case clashes) | Refused or mapped when the tree is built (Names across systems) |
 | A hostile file in a shared space or dropped into Photos | Served as bytes only; the import's readers are the bounded ones Photos already has |
 | A program pretends to be the macOS extension, or the app | The XPC connection is checked by code signature at both ends; the extension holds no key |
-| Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system; a document's id is its own, never a path, never used again, and grants on it are revoked when the file goes |
+| Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system; a document's id is its own, never a path, never used again, bound to its file's line of saves (a space's: its version), and grants on it are revoked when the file goes or another file takes its name |
 | Ransomware deletes or encrypts through the folder | History keeps every version and deletions are restorable; nothing from the folder deletes for good; mass deletions stop and ask (Changes both ways) |
 | An indexer or scanner downloads everything | Hydration only on read; metadata and thumbnails without downloads; Windows' own notice lets the person block a program; head reads fetch one chunk |
 | A view-only member changes a file anyway | The edge refuses the write; the change stays local and marked |
@@ -1080,7 +1080,16 @@ Built:
     deletion through the provider, a file gone after a sync, a revoked
     device) and every app's grant on it is revoked
     (`revokeDocumentPermission`); it is never used again, so a grant never
-    passes to a new file that takes a deleted one's name. The ids are kept
+    passes to a new file that takes a deleted one's name. Each id is bound
+    to its file, not its path: an own file by its line of saves (a save or
+    a rename goes on from the version before it; a file made where another
+    was deleted begins anew, and a file moved onto the name brings its own
+    line), a space's file by its version (shared content keeps no line, so
+    another member's save there is another file to a grant; this device's
+    own saves carry their ids). Every lookup and every prune checks it: an
+    id whose name holds another file now, deleted and made again or moved
+    onto from anywhere, is refused at once and its grants revoked, even
+    between syncs. The ids are kept
     sealed under the drive's key (`drive/docs`) and read in at the first
     unlocked turn; until then the provider lists nothing, so none is made
     twice. A rename made elsewhere (another device, the Files screen) is a
@@ -1112,7 +1121,14 @@ Built:
     grant never passing to a new file at a deleted one's name nor
     surviving its folder's deletion
     (threat_another_app_a_grant_never_passes_to_a_new_file_at_the_same_name),
-    ids kept through a rename or move and across a restart, listing reads no
+    nor reaching a file deleted and made again, or moved onto its name,
+    elsewhere (threat_another_app_a_grant_never_reaches_a_file_deleted_and_made_again_elsewhere,
+    threat_another_app_a_grant_never_reaches_a_file_moved_onto_its_name),
+    a space's file by its version
+    (threat_another_app_a_space_files_grant_follows_its_version), a grant
+    kept through a rename and new versions saved here or elsewhere
+    (a_renamed_or_saved_again_file_keeps_its_grant), ids kept through a
+    rename or move and across a restart, listing reads no
     chunk, range reads, rw saves and conflicts, create, rename, move and
     delete, view-only spaces, locked and after the process ended, offline,
     the guard by uid and the shared unknown count, the manifest's
