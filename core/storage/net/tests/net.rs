@@ -2551,13 +2551,15 @@ fn a_box_off_the_list_reads_and_writes_nothing_more() {
     let mut c = w.device("laptop");
     c.put("photo.jpg", &data(3_000_000, 41)).unwrap();
     c.flush().unwrap();
-    let me = 0;
-    let piece = w.boxes[me].disk.list(&format!("{}pieces/", owner_prefix(&w.keys.owner()))).unwrap().remove(0);
+    // a box that holds a piece: three of the five do, by their keys
+    let pieces = format!("{}pieces/", owner_prefix(&w.keys.owner()));
+    let me = (0..5).find(|i| !w.boxes[*i].disk.list(&pieces).unwrap().is_empty()).expect("no box holds a piece");
+    let piece = w.boxes[me].disk.list(&pieces).unwrap().remove(0);
     let bytes = w.boxes[me].disk.get(&piece).unwrap();
     let record = w.boxes[me].disk.list(&format!("{}stripes/", owner_prefix(&w.keys.owner()))).unwrap().remove(0);
-    let gone = w.boxes.iter().position(|b| b.key.verifying_key().to_bytes() != w.boxes[me].key.verifying_key().to_bytes()).unwrap();
+    let gone = (0..5).find(|i| *i != me).unwrap();
     let ask = |op: Op, name: &str, body: Vec<u8>| w.remote(me, &w.boxes[gone].key).call(op, name, 0, 0, body).unwrap().status;
-    let space = format!("{}pieces/", owner_prefix(&w.keys.owner()));
+    let space = pieces.clone();
     assert_eq!(ask(Op::Get, &piece, vec![]), Status::Ok);
     assert_eq!(ask(Op::Get, &record, vec![]), Status::Ok);
     assert_eq!(ask(Op::List, &space, vec![]), Status::Ok);
@@ -2571,7 +2573,7 @@ fn a_box_off_the_list_reads_and_writes_nothing_more() {
         assert_eq!(ask(op, name, body), Status::Refused, "{op:?} {name}");
     }
     // another box still on it is served, and the piece is where it was
-    let other = (1..5).find(|i| *i != gone).unwrap();
+    let other = (0..5).find(|i| *i != gone && *i != me).unwrap();
     assert_eq!(w.remote(me, &w.boxes[other].key).call(Op::Get, &piece, 0, 0, vec![]).unwrap().status, Status::Ok);
     assert!(w.boxes[me].disk.exists(&piece).unwrap());
     // it counts for no home and no copy: the book leaves it out
