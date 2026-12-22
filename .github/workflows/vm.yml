@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # a draft runs nothing; marking it ready starts the full run
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -18,9 +20,11 @@ concurrency:
 
 jobs:
   list:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       checks: ${{ steps.list.outputs.checks }}
+      windows: ${{ steps.list.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,17 +42,86 @@ jobs:
             'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
           echo "$checks" | jq -r '.[]'
           [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
+          # the Windows guest tests run in vm-windows, outside vm-required,
+          # until their guest no longer hangs in its firmware on GitHub's
+          # Xeon 6975P-C runners (docs/design/repository-ci.md, VM tests)
+          windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
+          checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
+          [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
 
   vm:
     needs: list
     runs-on: ubuntu-24.04
-    # the Windows tests first build their image: Setup in a VM
-    timeout-minutes: ${{ startsWith(matrix.check, 'ci-vm-windows') && 330 || 150 }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
+    steps:
+      - name: The machine
+        run: |
+          grep -m1 '^model name' /proc/cpuinfo
+          nproc; free -g; df -h / /mnt
+          ls -l /dev/kvm
+          cat /sys/module/kvm_*/parameters/nested || true
+      - name: KVM for the build users
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+      # a test whose box is a container (tests/lib/box-container.nix) runs
+      # its driver as root here, so the box's VMs are two levels deep; the
+      # driver keeps the machines' state (a container's root) under
+      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
+      - id: kind
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
+      - name: The host of a box container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          sudo modprobe zfs
+          cat /sys/module/zfs/version
+          sudo mkdir -p /var/lib/commonty-test-zfs
+          sudo apt-get install -y -qq systemd-container
+      - name: The test's machines
+        env:
+          CHECK: ${{ matrix.check }}
+        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
+      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
+        if: steps.kind.outputs.container != 'true'
+        env:
+          CHECK: ${{ matrix.check }}
+        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - name: ${{ matrix.check }}, the box a container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
+            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
+      - if: always()
+        run: df -h /
+
+  vm-windows:
+    needs: list
+    runs-on: ubuntu-24.04
+    # the Windows tests first build their image: Setup in a VM
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.list.outputs.windows) }}
     steps:
       - name: The machine
         run: |
@@ -108,6 +181,16 @@ jobs:
     needs: [list, vm]
     runs-on: ubuntu-24.04
     steps:
+      # a draft is never checked, so its gate never passes: drafts run
+      # nothing, and marking one ready starts the full run
+      - name: Not a draft
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+        run: |
+          if [ "$DRAFT" = true ]; then
+            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
+            exit 1
+          fi
       - env:
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}

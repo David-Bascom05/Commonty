@@ -299,7 +299,17 @@ all at once (`fail-fast: false`, each job at most 150 minutes); its
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
 retried or skipped. [check.yml](../../.github/workflows/check.yml)
-(`ghbuild`) runs one check, a VM test the same way.
+(`ghbuild`) runs one check, a VM test the same way. A draft pull request
+runs no VM test, and its `vm-required` fails until it is marked ready.
+
+One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
+`ci-vm-windows-disks`) run in vm.yml's `vm-windows` job, which
+`vm-required` does not wait for. On GitHub's Xeon 6975P-C runners their
+Windows guest often hangs in its UEFI firmware before Windows starts (one
+vCPU busy, the guest's memory never touched), in the image build as well as
+in the job; on AMD EPYC and other Intel runners they pass. A failure there
+is still shown on the pull request, and it moves back under `vm-required`
+once the hang is found and fixed.
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
