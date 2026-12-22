@@ -743,6 +743,62 @@ mod tests {
         c.save().unwrap();
     }
 
+    // A Worker that refuses, drops or is away when a new account is first
+    // sent is asked again until it takes it, and not after; the first file
+    // is on the box for a second device all along
+    #[test]
+    fn a_refused_new_account_is_sent_again_until_taken() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // what meets each send in turn: a refusal, nothing at all, then
+        // away (as long as the app's waits span about a minute), then taken
+        let answers = [Some("403 Forbidden"), None, Some("503 Service Unavailable"), None, None, None, Some("200 OK")];
+        let asked = Arc::new(AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let worker = format!("http://{}", listener.local_addr().unwrap());
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut buf = vec![0u8; 1 << 16];
+                let n = c.read(&mut buf).unwrap_or(0);
+                if !String::from_utf8_lossy(&buf[..n]).starts_with("POST /storage/account") {
+                    continue;
+                }
+                let i = seen.fetch_add(1, Ordering::SeqCst);
+                if let Some(status) = answers.get(i).copied().unwrap_or(Some("200 OK")) {
+                    let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\nno");
+                }
+            }
+        });
+        let (mut laptop, recovery) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let direct = serve(&rt, &tmp.path().join("box"), laptop.owner());
+        let (key, mut routes) = parse_spec(&direct).unwrap();
+        routes.push(Route::Relay(worker));
+        add(&mut laptop, &spec(&key, &routes));
+        let net = Net::default();
+        net.tell_first_ms.store(5, Ordering::SeqCst);
+        assert_eq!(net.connect(&mut laptop), 1);
+        laptop.put("first.txt", b"the first file").unwrap();
+        laptop.sync().unwrap();
+        let began = std::time::Instant::now();
+        while !net.tell(&laptop) {
+            assert!(began.elapsed() < Duration::from_secs(20), "given up after {asked:?} sends");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), answers.len());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!net.tell(&laptop));
+        assert_eq!(asked.load(Ordering::SeqCst), answers.len(), "sent again after it was taken");
+        let mut phone = Client::create(&tmp.path().join("phone"), "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        add(&mut phone, &direct);
+        assert_eq!(Net::default().connect(&mut phone), 1);
+        phone.sync().unwrap();
+        assert_eq!(phone.get("first.txt").unwrap(), b"the first file");
+    }
+
     #[test]
     fn the_app_lists_and_opens_another_devices_files_from_a_real_box() {
         let rt = tokio::runtime::Builder::new_multi_thread()
