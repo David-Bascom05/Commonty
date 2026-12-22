@@ -946,6 +946,38 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A job GitHub never gave a machine is no result (#363, 2026-12-22: its
+  `platforms (macos-latest)` job was cancelled after 15 minutes with no
+  runner and no step run, "not acquired by Runner ... capacity
+  constraints", and the queue took it out with every test that ran green).
+  When the only failed jobs of a run's latest attempt are such jobs (no
+  runner name, no step started, cancelled or failed) and the gate job that
+  reports them, the queue asks GitHub to run that run's failed jobs again
+  (`rerun-failed-jobs`): the same run, the other workflows' runs and
+  results kept. Each try is logged; the n-th comes 5n minutes after the
+  last attempt ended, and after four attempts in all the pull request goes
+  out with a comment that GitHub had no machine, not that it failed. A job
+  that got a machine and failed, was cancelled or timed out is a result and
+  is never run again. The run still counts only as `genuine` says: an
+  attempt someone else asked for has their name as its triggering actor
+  and counts for nothing, and the gate check read is the newest one in the
+  run's check suite, the latest attempt's. In #363's window main's run and
+  the queue's asked for four Macs between them, under the account's five:
+  both `macos-latest` jobs went without a machine while both
+  `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
+  not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- The Apple-silicon jobs run on `macos-26`, not `macos-latest` (still
+  `macos-15`): probed 2026-12-22 on a scratch branch, `macos-15` went 15
+  minutes without a machine while `macos-26` was served (`macos-14` is
+  refused: "not supported"). The Intel jobs stay on `macos-15-intel`. A
+  Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`), so a build
+  against one Xcode's SDK is never restored into another. The oldest macOS
+  the app runs on is said, not left to the SDK: Tauri's
+  `minimumSystemVersion` 10.13 in Info.plist, `MACOSX_DEPLOYMENT_TARGET`
+  11.0 for the arm64 build (arm64's own floor), as the released 0.12 has;
+  the bundle job checks the built app (`.github/macos/minimum.py`): Info.plist
+  10.13 and no binary asking for a newer macOS than 11.0 (arm64) or 10.13
+  (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
@@ -967,6 +999,17 @@ How it works:
   name from any other workflow, branch, dispatcher, failed run or tree
   proves nothing. A pull request's own runs prove nothing either: they test
   a merge GitHub made, not a commit, and can change `app.yml`.
+- The VM tests the same way (`proven-vm-<tree>-vm`, from `vm.yml`'s own
+  successful run on main or the queue's dispatch of that very tree, written
+  by `vm-required` when every VM test passed). Main's push run of a tree the
+  queue proved runs the list and the Windows tests but not the VM matrix,
+  and its `vm-required` passes on the proof, which is what the release gate
+  reads. Only main passes on a proof (`.github/tests/test_vm_proof.py`); a
+  merge the queue did not test has none, and main runs every VM test. A
+  queue run whose change no VM test reads (`changes.py`, `vm`) proves its
+  tree only when the main it was built on was proven: its VM tests are
+  those of that main. Storage is not proven this way yet: its one job takes
+  about 20 minutes and keeps main's Rust cache current.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests

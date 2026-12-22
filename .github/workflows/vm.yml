@@ -30,8 +30,15 @@ jobs:
   # proofs and the other workflows do not; main runs everything
   changes:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # the artifacts and runs behind a proof (.github/proven.py)
+      actions: read
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
+      tree: ${{ steps.proven.outputs.tree }}
+      proven: ${{ steps.proven.outputs.proven }}
+      base_proven: ${{ steps.proven.outputs.base_proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,11 +58,41 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
+      # Main does not run again what the merge queue just passed: a tree
+      # proven for the VM tests (a proven-vm-<tree>-vm artifact from vm.yml's
+      # own successful run on main or the queue's dispatch of that very
+      # tree, .github/proven.py) is not tested again on main. A merge the queue
+      # did not test has no proof, and main runs everything. A queue run
+      # whose change no VM test reads proves its tree only when the main it
+      # is built on was proven
+      - id: proven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # a push to main, or the queue's dispatch on main after merging (a
+          # base); a dispatch by hand on main runs everything
+          MAIN: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.base != '') }}
+          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
+          NEEDED: ${{ steps.changes.outputs.vm }}
+          BASE: ${{ inputs.base }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          proven=false base_proven=false
+          if [ "$MAIN" = true ]; then
+            proven=$(python3 .github/proven.py "$tree" vm vm)
+          elif [ "$QUEUE" = true ] && [ "$NEEDED" != true ]; then
+            base_proven=$(python3 .github/proven.py "$(git rev-parse "$BASE^{tree}")" vm vm)
+          fi
+          echo "tree $tree: proven $proven, its base proven $base_proven"
+          { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
 
   list:
     needs: changes
     if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # the last runs' times, for the order (.github/vm-order.py)
+      actions: read
     outputs:
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
@@ -66,6 +103,8 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - id: list
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # a NixOS test has a driver; nothing else of a check is evaluated
@@ -80,18 +119,25 @@ jobs:
           windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
           checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
           [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
+          # the longest first, so the slowest never starts last
+          checks=$(GH_TOKEN="$GH_TOKEN" python3 .github/vm-order.py "$checks")
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
 
   vm:
-    needs: list
+    needs: [changes, list]
+    # main does not test again what the merge queue proved on this very tree
+    if: needs.changes.outputs.proven != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # three at a time: the whole matrix at once took every runner the
-      # account has, and the other workflows' runs waited behind it
-      max-parallel: 3
+      # ten at a time of the account's twenty jobs (the most seen at once in
+      # the run history, 2026-12-21/22): one queue run's app, os, proofs and
+      # storage jobs and main's beside it keep the other ten. Three was the
+      # cap when dozens of pull request runs competed; the whole matrix at
+      # once took every runner and the other workflows waited behind it
+      max-parallel: 10
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     steps:
@@ -225,17 +271,36 @@ jobs:
       - env:
           CHANGES: ${{ needs.changes.result }}
           NEEDED: ${{ needs.changes.outputs.vm }}
+          PROVEN: ${{ needs.changes.outputs.proven }}
+          BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
+          TREE: ${{ needs.changes.outputs.tree }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED), list: $LIST, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, vm: $VM"
           test "$CHANGES" = success
+          # what this run passed, for later runs of the same tree
+          proof() { echo "$TREE" > "$RUNNER_TEMP/tree"; echo "prove=true" >> "$GITHUB_OUTPUT"; }
           # a change no VM test reads passes the queue's gate; main runs
           # every VM test
           if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
             echo "no VM test reads this change"
+            if [ "$BASE_PROVEN" = true ]; then proof; fi
             exit 0
           fi
           test "$LIST" = success
+          # main, on a tree the merge queue's own run passed: nothing again
+          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then
+            echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
+            exit 0
+          fi
           test "$VM" = success
+          proof
+        id: gate
+      - if: steps.gate.outputs.prove == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: proven-vm-${{ needs.changes.outputs.tree }}-vm
+          path: ${{ runner.temp }}/tree
+          retention-days: 90
