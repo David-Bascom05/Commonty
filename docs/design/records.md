@@ -1,0 +1,243 @@
+# Records
+
+One shared store for small typed records over Commonty storage, used by every
+app instead of each making its own. Approved by David, 2026-12-22.
+
+## In five minutes
+
+**Why.** Four apps each made their own signed change log. Two synced files in
+released versions lose changes when two devices write. Each small write costs
+storage about 444 bytes for ever, with a ceiling near 75,000 writes an account.
+
+**What an app sees.** Tables of records. A record has a random id and named
+fields. Two devices changing different fields both win. The same field changed
+on two devices apart: one value wins everywhere (or both are kept, for
+passwords). Sets, counters and ordered lists work as you would expect.
+Deleting can be undone until the deletion is cleaned up.
+
+**How it syncs.** Each device appends signed, sealed batches to a log of its
+own, outside the file catalog. A box sees how many batches there are, their
+padded size and when they arrived, under scrambled names. Sync sends only
+batches the other side lacks.
+
+**How it stays small.** Now and then a device folds batches into a checkpoint
+of sealed pages. Every other writing device checks the checkpoint against its
+own copy. Only when all agree are the batches behind it deleted, and boxes keep
+them 90 days more. A device gone for half a year is set aside so it cannot
+block this; when it returns, its unsent changes are offered again, never lost.
+
+**Who may write.** A signed, ordered list of writers. Removing a device or
+member says how far its log counts: what the remover had seen stays, anything
+after does not. The removed writer cannot move that line.
+
+**The numbers we hold** (on a mid-range phone; tests on a laptop or CI hold a
+quarter of the time):
+
+| What | Budget |
+| --- | --- |
+| Open a store of 100,000 records and show the first list | 50 ms |
+| A write: on screen at once, safe on disk | 5 ms |
+| A query over 100,000 records, through an index | 5 ms |
+| The same without an index | 50 ms |
+| Merge 10,000 changes from another device, screen not held up | 100 ms |
+| One small change, bytes sent | under 512 |
+| Memory | grows with what is looked at, not with what is kept |
+| Storage over years | levels off with live data, not with history |
+
+**Not for:** large files, page text and trees (Loro), Git objects, backup chunk
+lists, model files, the Files tree, account logs.
+
+## Threats
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| A removed writer's later work has effect | cut-off per log in the access list | `sim`: `removed_writer` ; `proofs/model/Records` |
+| A removed writer backdates or inflates to win | order is derived from the batches, not stated | `sim`: `inflated_order` |
+| A box alters, replays, reorders or withholds | signatures, per-log hash chain, sealed names | `codec` and `sim` fault tests |
+| Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
+| A lying checkpoint | every writer recomputes it before agreeing | `sim`: `lying_checkpoint` |
+| Clean-up loses data | only batches under a settled checkpoint go | `proofs/model/Records`, `sim` |
+| Hostile bytes crash or exhaust a reader | bounded decoders | `tests/hostile.rs` |
+| A crash loses a confirmed write | the local log is written and synced first | `sim` crash faults |
+| A device with a wrong clock | no rule of merging or rights reads a clock | `sim` clock faults |
+
+The tests named here are what each threat must have; Status, below, says which
+exist.
+
+## The model
+
+### Records and fields
+
+A record is `(table, id)`; an id is 128 random bits. A **cell** is
+`(table, id, field, member)`: `member` is empty except for sets and counters.
+Every write is to one cell and carries its own merge kind, so a device that
+does not know a field still merges it and passes it on byte for byte.
+
+| Kind | Rule | Used for |
+| --- | --- | --- |
+| latest | the highest stamp wins | almost everything; ordered lists (a position string as the value) |
+| both | a write replaces the values its writer saw; the rest are all kept | passwords |
+| newest | as *both*, shown by the writer's time, then stamp | watch position, "last used" |
+| member | a set member is its own cell; adding beats a removal that had not seen it | labels, collections |
+| counter | each writer keeps its own running total; the value is their sum | plays |
+
+*newest* reads the writer's clock only to choose what to show among values
+written apart. A write that saw a value replaces it, so a clock years ahead
+pins nothing.
+
+Deleting a record writes a *latest* field `deleted`. Edits made apart from the
+deletion are kept on the record and shown with it among the deleted.
+
+### Batches and logs
+
+A log belongs to one writer (a device in one store). Batch `n` holds: the log,
+`n`, the hash of batch `n-1`, what else its writer had seen (the highest batch
+of each other log), an optional agreement to a checkpoint, and the writes. It
+is sealed, padded and signed. A device applies a batch only when everything it
+had seen is applied.
+
+### Order
+
+Git's rule (`docs/design/git.md`): each write is numbered one past what its
+writer saw, with a fixed tie-break. The number is not stated in the batch. It
+is derived: one more than the highest number among what the batch saw, itself
+included in the chain. A stamp is `(number, log, n, index)`. Nobody can choose
+a number higher than the history behind it, and no clock is read.
+
+### Rights
+
+The **access list** is a signed, ordered chain: the account chain for a
+personal store, a space's chain for a shared one. It admits logs and removes
+them. A removal names the log, the last batch that counts and its hash.
+
+- What counts is what the remover had seen. Work done apart from the removal
+  does not count; it is listed to the person as not counted and kept 90 days.
+- Others' work that followed a batch that no longer counts stays. Causality and
+  effect are separate: a batch beyond the cut-off has no writes, and for the
+  order it is treated as the cut-off.
+- A writer who comes back gets a new log. A log has one cut-off, ever.
+- Removing a member rotates the store's key (storage.md, Keys).
+- Two admins removing each other apart: the chain is linear, so the second to
+  reach it is refused, and by then its author may be removed. Access changes
+  need the store's boxes; data writes never do.
+- A device that does not understand an access link stops writing that store
+  until it is updated: an unknown kind of removal must never be ignored.
+
+### Checkpoints and clean-up
+
+A checkpoint is the folded state at a **frontier** (the last batch of each log
+it covers, with hash), in pages of sorted records, with page boundaries chosen
+from record ids so that equal states give equal pages.
+
+1. A device writes a checkpoint.
+2. Each other open writer folds the same batches, compares, and puts its
+   agreement in its next batch.
+3. **Settled**: every open writer agreed. The batches it covers may go; boxes
+   keep them 90 days.
+4. A later checkpoint that covers those agreeing batches may also forget:
+   deleted records, replaced values and removed set members stamped under the
+   settled frontier. Every batch still to come saw that frontier, so nothing
+   can arrive that needed them.
+
+A lying checkpoint never settles. A new device takes the last settled
+checkpoint and the batches after it.
+
+**A writer that stays away** blocks settling. After 180 days in which a device
+has itself seen no new batch from it, that device removes its log at what is
+held. Nothing is lost by a wrong clock doing this early: when the writer
+returns it joins with a new log, takes the current state, and writes again each
+unsent change whose cell nobody has changed since it saw it; the others are
+listed for the person to choose.
+
+### Versions
+
+A batch and a checkpoint say their format. Unknown tables and fields are kept
+and passed on. A table may name the lowest app version that may write it; an
+older app shows it read-only. A device that cannot read a format does not agree
+to checkpoints, so nothing it might need is cleaned up under it, and it is set
+aside only by the 180-day rule.
+
+### Boxes
+
+A new object kind, the **log object**: `(store name, log name, n)` to bytes,
+where both names are keyed hashes. Operations: put (write once; a different
+second put is refused), list a store's log heads, get from `n`, drop up to `n`
+(kept 90 days, as the retention protocol asks). Batches and pages are copied
+whole to as many boxes as the store's ratio survives losing, plus one: coding
+a few hundred bytes into pieces costs more than it saves.
+
+Order of release: boxes that hold log objects ship first, unused; apps write
+them only to a box that says it can; the first app moves only when the oldest
+supported box release can.
+
+### Reading on the device
+
+Reads never ask a box. The device keeps its own sealed copy:
+
+- an append-only local log, sealed entry by entry, synced before a write is
+  confirmed;
+- tables in pages of about 4,096 records, held in columns (ids, stamps, value
+  offsets, value bytes), each column of each page sealed by itself and mapped,
+  so a scan of one field unseals one column;
+- declared indexes as sorted pages of `(value, id)`;
+- one word index: words for spaced scripts, pairs of characters for Chinese,
+  Japanese and Korean, so it needs no dictionary;
+- filters written in plain Rust. No SQL, no SQLite, no JSON, no allocation per
+  field.
+
+The word index and the indexes are built on each device and never synced.
+
+## What we took from others
+
+Ideas only; no code copied.
+
+### Loro for the merge
+
+Loro (MIT) is approved for page text. The audit feared it picks a winner before
+rights are judged. Tried with loro 1.21.2 (two devices setting one map key):
+
+1. After importing both, the map shows the unauthorised value and offers no
+   other.
+2. A writer with the lower peer id wins by padding its own history first: the
+   order is its to push.
+3. Refusing the unauthorised update instead leaves a later, allowed write by
+   someone who had seen it pending for ever: causality and effect are one.
+
+So records merge by their own rules. Those rules are small (the table above),
+judged before anything takes effect, and provable. Loro stays where it is
+needed: text and trees.
+
+### Removal
+
+Read in code where it says so in the study (2026-12-22); Beelay's repository
+could not be read.
+
+| From | Concurrent removal, compaction, partial sync, old clients | Take | Leave |
+| --- | --- | --- | --- |
+| Anytype any-sync (MIT) | one linear access chain, a consensus node orders it; a change is judged at the access position its writer cites, so a removed member can cite an old one; snapshots trim memory, not storage; unknown access content already stored does nothing | a linear access chain apart from data | trusting a sequencer's signature; a position the writer chooses |
+| p2panda (MIT or Apache-2.0) | strong removal: concurrent acts of the removed are filtered, mutual removals remove both; current access filters data; newer formats rejected | strong removal | the latest key chosen by timestamp |
+| Keyhive (Apache-2.0) | both mutual revocations stand; a revocation records the content it had seen (its documents say nothing enforces that yet); chunked compaction is design only | the content cut-off in the removal | capability graphs and group key agreement, more than households need |
+| Jazz (MIT) | classic: permission judged at the writer's own time, so writes can be backdated; keys rotate on removal; nothing forgotten | rotate with the removal, chain key versions | authors' clocks; removal by deleting a row |
+
+### Storage and sync
+
+| From | Take | Leave |
+| --- | --- | --- |
+| Evolu (MIT) | unknown columns held aside; bounded frames | range fingerprints that are XORs (a writer can collide them); history per column for ever |
+| Automerge (MIT) | boundaries from hashes, so devices cut alike | whole-document snapshots; no forgetting |
+| Loro (MIT) | a state at a point plus a tail; saying "too old" plainly | the caller choosing where to trim |
+| LevelDB, RocksDB (BSD-3; Apache-2.0 or GPLv2) | rewrite only dirty pages; drop a deletion marker only when nothing older can exist | many levels: one checkpoint and a tail are enough |
+
+None of the three libraries forgets history based on what every device has
+seen; agreement on checkpoints is ours.
+
+## Fuzzing
+
+The simulator and the hostile-byte tests make their own inputs from a seed,
+with no new library. A coverage-guided fuzzer (cargo-fuzz, a development-only
+tool) would reach decoder paths that random bytes rarely do. It is worth asking
+David for it for the nightly run.
+
+## Status
+
+Nothing is built yet beyond this design.

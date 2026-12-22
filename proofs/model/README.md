@@ -972,3 +972,18 @@ can see the library; others' boxes only when not opted out and the viewer has ro
 ranking, so whatever box is chosen is one of those given and its owner can see the library
 (`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
 (`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
+
+# Records proofs (`Records/`)
+
+The shared record store (docs/design/records.md). Writes are ordered by Git's key
+(`Git.Collab.key`). These are models over sets of writes; that the Rust keeps to them is
+tested, not yet proved on the code.
+
+- `Records.removed_no_effect`, `accepted_stays`: writes past a removed writer's cut-off change
+  nothing, whatever they carry; those under it stay.
+- `Records.merge_any_order`, `latest_one`: what shows depends only on the writes held.
+- `Records.checkpoint_eq_live`, `checkpoint_eq_latest`: a checkpoint and the batches after it
+  show what all the batches show.
+- `Records.deletes_only_covered`, `covered_and_rest`: clean-up deletes only covered batches.
+- `Records.uncovered_saw_settled`, `number_past_seen`, `forgotten_stays_forgotten`: once a
+  later checkpoint covers every agreement, forgetting deleted and replaced things is safe.
