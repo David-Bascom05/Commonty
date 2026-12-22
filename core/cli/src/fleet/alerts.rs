@@ -58,6 +58,16 @@ pub struct Deploy {
     repo: PathBuf,
 }
 
+/// The alerts Worker's modules, under workers/
+const MODULES: [&str; 6] = [
+    "alerts/worker.js",
+    "alerts/serving.js",
+    "unlock/worker.js",
+    "status/admin.js",
+    "status/beat.js",
+    "status/types.js",
+];
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fleet {
@@ -72,6 +82,10 @@ struct Fleet {
     release_provenance: Option<Value>,
     #[serde(default)]
     alerts_url: Option<String>,
+    /// the users Worker's names key: it signs the admins table an admin's
+    /// device is checked against before it reads box health
+    #[serde(default)]
+    users_names_key: Option<String>,
 }
 
 impl Fleet {
@@ -272,6 +286,17 @@ fn control_kv(namespaces: Option<&[Value]>, had: &[Value]) -> Option<String> {
     listed.or(bound).map(String::from)
 }
 
+/// The users Worker, asked who is an admin (workers/status/admin.js)
+fn with_users(metadata: &mut Value, names_key: Option<&str>) {
+    let (Some(key), Some(bindings)) = (names_key, metadata["bindings"].as_array_mut()) else {
+        return;
+    };
+    bindings.push(json!({ "type": "plain_text", "name": "USERS_KEY", "text": key }));
+    bindings.push(
+        json!({ "type": "service", "name": "USERS", "service": super::storage::USERS_SERVICE }),
+    );
+}
+
 /// What the service is told: every binding it uses, but the secrets set by
 /// hand, which stay
 fn metadata(
@@ -370,7 +395,7 @@ fn deploy(args: &Deploy) -> Result<()> {
     .filter(|a| a["success"] == json!(true))
     .and_then(|a| a["result"].as_array().cloned());
     let control = control_kv(namespaces.as_deref(), &had);
-    let metadata = metadata(
+    let mut metadata = metadata(
         &args.to,
         &args.from,
         &keys,
@@ -379,6 +404,10 @@ fn deploy(args: &Deploy) -> Result<()> {
         control.as_deref(),
         made,
     );
+    if let Some(key) = &fleet.users_names_key {
+        unlock::check_hex(key, "usersNamesKey")?;
+    }
+    with_users(&mut metadata, fleet.users_names_key.as_deref());
     if control.is_none() {
         println!(
             "no {CONTROL_KV} namespace (the controller's): the usage check cannot slow the controller"
@@ -403,7 +432,7 @@ fn deploy(args: &Deploy) -> Result<()> {
         "--form".to_string(),
         format!("metadata=<{}", file.display()),
     ];
-    for module in ["alerts/worker.js", "unlock/worker.js"] {
+    for module in MODULES {
         let path = args.repo.join("workers").join(module);
         if !path.is_file() {
             bail!("there is no {}", path.display());

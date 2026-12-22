@@ -564,6 +564,7 @@ in
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
+        cp ${../workers/alerts/serving.js} alerts/serving.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
         HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs status/worker.test.mjs
@@ -595,6 +596,7 @@ in
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
         mkdir -p repo/workers/status
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
+        cp ${../workers/alerts/serving.js} repo/workers/alerts/serving.js
         cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
         cp ${../fleet/workers.json} repo/fleet/workers.json
         cp ${../docs/internal/cloudflare-budget.md} repo/docs/internal/cloudflare-budget.md

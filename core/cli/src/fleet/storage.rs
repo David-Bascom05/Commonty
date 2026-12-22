@@ -332,7 +332,12 @@ fn deploy(args: &Deploy) -> Result<()> {
         .open(&file)?
         .write_all(metadata.to_string().as_bytes())?;
     let mut forms = vec![format!("metadata=<{}", file.display())];
-    for module in ["storage/worker.js", "unlock/worker.js"] {
+    for module in [
+        "storage/worker.js",
+        "unlock/worker.js",
+        "status/beat.js",
+        "status/types.js",
+    ] {
         let path = args.repo.join("workers").join(module);
         if !path.is_file() {
             bail!("there is no {}", path.display());

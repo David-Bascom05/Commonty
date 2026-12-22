@@ -1,3 +1,5 @@
+import { accept } from '../status/beat.js';
+import { ADMINS_CONTEXT, askMessage } from '../status/admin.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
@@ -1167,4 +1169,116 @@ test("a day burning Cloudflare's free limits holds rollouts back until the next 
   assert.equal((await ask(w(6, true))).go, true);
   later(86400);
   assert.equal((await ask(w(5))).go, true);
+});
+
+// the services that run on boxes, as one (docs/design/uptime.md)
+const says = (services, reached = []) => [{
+  name: 'serving', ok: true, detail: '',
+  serving: services.map(([service, errors = []]) => ({ service, errors })),
+  reached,
+}];
+
+async function statusOf(s) {
+  later(61);
+  const answer = await worker.fetch(new Request('https://alerts/status'), s.env);
+  assert.equal(answer.status, 200);
+  const text = await answer.text();
+  const beats = {};
+  for (const b of JSON.parse(text).beats) {
+    assert.equal(accept(b.service, b), b);
+    beats[b.service] = b.errors.map((h) => h.error.of ?? h.error.kind).sort();
+  }
+  return [beats, text];
+}
+
+async function fleetOf(names) {
+  const s = service();
+  const keys = Object.fromEntries(names.map((n) => [n, boxKey()]));
+  assert.equal((await s.publish(Object.fromEntries(names.map((n) => [n, { key: keys[n].public, owner: 'admin' }]))))[0], 200);
+  return [s, keys];
+}
+
+test('no box serving a service is too few, and no answer names a box', async () => {
+  const [s, keys] = await fleetOf(['kitchen']);
+  assert.deepEqual((await statusOf(s))[0].files, ['too-few-boxes']);
+  await s.report('kitchen', keys.kitchen, says([['files'], ['photos']]));
+  const [beats, text] = await statusOf(s);
+  assert.deepEqual(beats, { files: [], photos: [], movies: ['too-few-boxes'], network: ['too-few-boxes'], computers: ['too-few-boxes'] });
+  assert.ok(!text.includes('kitchen'));
+});
+
+test('one liar can neither turn a service red nor keep it green', async () => {
+  const [s, keys] = await fleetOf(['a', 'b', 'c']);
+  const files = [['files']];
+  // c says b cannot be reached; a reaches it
+  await s.report('a', keys.a, says(files, [['b', true], ['c', false]]));
+  await s.report('b', keys.b, says(files, [['a', true], ['c', false]]));
+  await s.report('c', keys.c, says(files, [['a', false], ['b', false]]));
+  assert.deepEqual((await statusOf(s))[0].files, []);
+  // a and b find nobody reaching them but the box they cannot reach itself
+  await s.report('a', keys.a, says([['files', [{ kind: 'own', of: 'storage-full' }]]], [['c', false]]));
+  await s.report('b', keys.b, says([['files', [{ kind: 'own', of: 'storage-full' }]]], [['c', false]]));
+  // c still says it works: two cannot reach it, none can
+  assert.deepEqual((await statusOf(s))[0].files, ['storage-full', 'too-few-boxes']);
+});
+
+test('one box that cannot be reached by the only other is disputed', async () => {
+  const [s, keys] = await fleetOf(['a', 'b']);
+  await s.report('a', keys.a, says([['files']], [['b', false]]));
+  await s.report('b', keys.b, says([['movies']], [['a', false]]));
+  assert.deepEqual((await statusOf(s))[0].files, ['boxes-disputed']);
+});
+
+test('a silent box, and words the types do not name, do not count as working', async () => {
+  const [s, keys] = await fleetOf(['a', 'b']);
+  await s.report('a', keys.a, says([['files']]));
+  assert.deepEqual((await statusOf(s))[0].files, []);
+  later(16 * 60);
+  await s.ring('a');
+  assert.deepEqual((await statusOf(s))[0].files, ['too-few-boxes']);
+  await s.report('a', keys.a, says([['files']]));
+  assert.deepEqual((await statusOf(s))[0].files, []);
+  for (const bad of [
+    says([['files', [{ kind: 'own', of: 'on-fire' }]]]),
+    says([['mail']]),
+    [{ name: 'serving', ok: true, detail: '', serving: 'yes', reached: [] }],
+    [],
+  ]) {
+    assert.equal((await s.report('a', keys.a, bad))[0], 200);
+    assert.deepEqual((await statusOf(s))[0].files, ['too-few-boxes'], JSON.stringify(bad));
+  }
+  // and a box taken off the list is forgotten
+  await s.report('b', keys.b, says([['files']]));
+  assert.equal((await s.publish({ a: { key: keys.a.public, owner: 'admin' } }))[0], 200);
+  assert.deepEqual((await statusOf(s))[0].files, ['too-few-boxes']);
+});
+
+test('box health is read by an admin’s device alone', async () => {
+  const names = generateKeyPairSync('ed25519');
+  const raw = (k) => k.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+  const device = () => {
+    const pair = generateKeyPairSync('ed25519');
+    const id = raw(pair.publicKey);
+    return { id, ask: (at = now()) => ({ device: id, at, sig: sign(null, Buffer.from(askMessage('health', id, at)), pair.privateKey).toString('hex') }) };
+  };
+  const mine = device();
+  const other = device();
+  const table = JSON.stringify({ devices: [mine.id] });
+  const signature = sign(null, Buffer.from(ADMINS_CONTEXT + table), names.privateKey).toString('hex');
+  const s = service(false, { USERS_KEY: raw(names.publicKey), USERS: { fetch: async () => new Response(JSON.stringify({ table, signature })) } });
+  const key = boxKey();
+  await s.publish({ kitchen: { key: key.public, owner: 'admin' } });
+  await s.report('kitchen', key, says([['files', [{ kind: 'own', of: 'storage-full' }]]]));
+  later(1);
+  assert.equal((await s.post('/api/health', other.ask()))[0], 403);
+  assert.equal((await s.post('/api/health', { ...mine.ask(), device: other.id }))[0], 403);
+  assert.equal((await s.post('/api/health', mine.ask(now() - 3600)))[0], 403);
+  const good = mine.ask();
+  const [status, text] = await s.post('/api/health', good);
+  assert.equal(status, 200);
+  const [box] = JSON.parse(text).boxes;
+  assert.equal(box.box, 'kitchen');
+  assert.deepEqual(box.errors.map((e) => [e.service, e.error.of]), [['files', 'storage-full']]);
+  // once only
+  assert.equal((await s.post('/api/health', good))[0], 403);
 });

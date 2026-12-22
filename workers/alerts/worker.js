@@ -25,6 +25,9 @@
 // OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND, WAVE and ASK, in
 // seconds, for tests.
 import { signedByAdmin, signedByBox } from '../unlock/worker.js';
+import { adminDevice } from '../status/admin.js';
+import { answerStatus, broadcaster, Book, meaning } from '../status/beat.js';
+import { BOX_SERVICES, boxServing, judge } from './serving.js';
 
 const PURPOSE = 'commonty-alerts';
 const SKEW = 600;
@@ -283,7 +286,10 @@ function checksOf(report) {
   if (!Array.isArray(list) || list.length > MOST_CHECKS) throw new Error('not a report');
   let release = null;
   const checks = [];
-  for (const { name, ok, detail, kept, trial, booted, failed, bootId, authorized, rollback } of list) {
+  // what a serving box says of the services it serves, or null when it says
+  // nothing the types name, which counts as not working
+  let serving = null;
+  for (const { name, ok, detail, kept, trial, booted, failed, bootId, authorized, rollback, ...more } of list) {
     if (typeof name !== 'string' || !NAME.test(name) || typeof ok !== 'boolean') throw new Error('not a check');
     if (name === 'release') {
       if (![kept, trial, failed].every(counter) || typeof booted !== 'boolean') throw new Error('not a release');
@@ -294,10 +300,11 @@ function checksOf(report) {
       release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null, bootId: bootId ?? null,
         authorized: authorized ?? null, rollback: rollback ?? null };
     } else {
+      if (name === 'serving') serving = boxServing(more);
       checks.push({ name, ok, detail: plain(detail ?? '') });
     }
   }
-  return { checks, release };
+  return { checks, release, serving };
 }
 
 export class Box {
@@ -382,8 +389,9 @@ export class Box {
     if (!fresh(at) || at <= seen.at) return text(403, 'stale');
     let checks;
     let release;
+    let serving;
     try {
-      ({ checks, release } = checksOf(report));
+      ({ checks, release, serving } = checksOf(report));
     } catch {
       return text(400, 'not a report');
     }
@@ -442,12 +450,30 @@ export class Box {
     if (said) silent = false;
     if (JSON.stringify(open) !== JSON.stringify(stored)) await this.storage.put('open', open);
     const notifications = release ? await this.kept(release, checks, open, before, seen) : [];
+    notifications.push(...await this.serves(box, serving, Boolean(seen.silent)));
     await this.storage.put('seen', { at, when: now(), silent });
     // the alarm stands from before (it looks at `seen` when it rings and
     // sets itself again from there); a new one only when there is none, or
     // the one set was the silent box's daily reminder
     if (seen.silent || (await this.storage.getAlarm()) === null) await this.watch(now());
     return { response: text(200), notifications };
+  }
+
+  // What it says of its services, kept with since when for the admins; the
+  // fleet is told when that changes, and when it was silent
+  async serves(box, serving, wasSilent) {
+    const kept = (await this.storage.get('serving')) ?? null;
+    if (!serving && !kept) return [];
+    const t = now();
+    const errors = serving && Object.fromEntries(Object.entries(serving.errors).map(([service, list]) => [service, list.map((error) => ({
+      error, since: kept?.errors?.[service]?.find((h) => h.error.kind === error.kind && h.error.of === error.of)?.since ?? t,
+    }))]));
+    const next = serving ? { errors, reached: serving.reached } : { errors: kept.errors, reached: kept.reached, gone: true };
+    const changed = JSON.stringify(next) !== JSON.stringify(kept);
+    if (changed) await this.storage.put('serving', next);
+    if (!changed && !wasSilent) return [];
+    const said = serving ?? { errors: null, reached: [] };
+    return [['/serving', { box: box.name, errors: said.errors, reached: said.reached, serves: Object.keys(next.errors), silent: false }]];
   }
 
   // Which release the box keeps, and since when it has been healthy on it:
@@ -581,6 +607,9 @@ export class Box {
       await this.storage.setAlarm((seen.reminded + remind) * 1000);
       return;
     }
+    const serves = Object.keys((await this.storage.get('serving'))?.errors ?? {});
+    const notifications = !seen.silent && serves.length
+      ? [['/serving', { box: box.name, errors: null, reached: [], serves, silent: true }]] : [];
     const hours = Math.round((now() - seen.when) / 3600);
     if (!seen.silent) await remember(this.storage, 'down', `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes`);
     try {
@@ -599,6 +628,7 @@ export class Box {
       console.error(`not mailed: ${error.message}`);
       await this.storage.setAlarm((now() + RETRY) * 1000);
     }
+    return { response: undefined, notifications };
   }
 
   async status() {
@@ -611,6 +641,8 @@ export class Box {
       open: Object.fromEntries(Object.entries((await this.storage.get('open')) ?? {}).map(([k, v]) => [k, openOf(v).detail])),
       release: (await this.storage.get('release')) ?? null,
       history: (await this.storage.get('history')) ?? [],
+      errors: Object.entries((await this.storage.get('serving'))?.errors ?? {})
+        .flatMap(([service, list]) => list.map((h) => ({ service, ...h }))),
     };
   }
 
@@ -649,6 +681,9 @@ export class Fleet {
     this.storage = ctx.storage;
     this.env = env;
     this.pending = Promise.resolve();
+    // the services that run on boxes, judged as a whole (docs/design/uptime.md)
+    const books = Object.fromEntries(BOX_SERVICES.map((s) => [s, new Book(s)]));
+    this.publish = broadcaster(books, async () => judge((await this.storage.get('serving')) ?? {}));
   }
 
   // Network calls to boxes/mail yield to other requests. Keep each fleet
@@ -657,6 +692,7 @@ export class Fleet {
     // read alone, outside the queue: a box asks it while the fleet may be
     // waiting on that box
     if (new URL(request.url).pathname === '/prefs') return this.storage.get('prefs').then((p) => text(200, JSON.stringify(p ?? {})));
+    if (new URL(request.url).pathname === '/status') return this.publish(now()).then((b) => text(200, JSON.stringify(b)));
     const run = this.pending.then(() => this.handle(request));
     this.pending = run.catch(() => {});
     return run;
@@ -671,6 +707,8 @@ export class Fleet {
     if (path === '/observed') return this.observed(body);
     if (path === '/release') return this.released(body);
     if (path === '/outcome') return this.outcome(body);
+    if (path === '/serving') return this.serving(body);
+    if (path === '/health') return this.health(body);
     return this.admin(body);
   }
 
@@ -681,6 +719,26 @@ export class Fleet {
     const parsed = JSON.parse(message);
     if (!fresh(parsed.at)) return [null, text(403, 'stale: check the clock, and sign again')];
     return [parsed, null];
+  }
+
+  // one box's word on its services, as its own object took it from a signed
+  // report
+  async serving({ box, errors, reached, serves, silent }) {
+    const list = await this.storage.get('list');
+    if (!list || !Object.hasOwn(list.boxes, box)) return text(200);
+    const table = (await this.storage.get('serving')) ?? {};
+    table[box] = { errors, reached, serves, silent };
+    await this.storage.put('serving', table);
+    return text(200);
+  }
+
+  // each box, what is wrong with it and its history: an admin's device only
+  async health(ask) {
+    if (!this.env.USERS || !(await adminDevice(this.env, this.storage, 'health', ask).catch((error) => {
+      console.error(`admins not read: ${error.message}`);
+      return false;
+    }))) return text(403, 'only an admin\u2019s device');
+    return text(200, JSON.stringify({ boxes: await this.statuses() }));
   }
 
   // the whole list of boxes, each with its key and who owns it
@@ -705,6 +763,10 @@ export class Fleet {
     }
     for (const [name, b] of Object.entries(boxes)) await tell(this.env.BOX, name, '/expect', { ...b, name, epoch });
     await this.storage.put('list', { at, boxes });
+    // a box off the list, or with a new key, has said nothing of its services
+    const table = (await this.storage.get('serving')) ?? {};
+    const stays = Object.entries(table).filter(([name]) => boxes[name] && boxes[name].key === old?.boxes[name]?.key);
+    if (stays.length !== Object.keys(table).length) await this.storage.put('serving', Object.fromEntries(stays));
     if ((await this.storage.getAlarm()) === null) await this.next(seconds(this.env.WEEK, WEEK));
     return text(200, `${Object.keys(boxes).length} boxes`);
   }
@@ -1248,6 +1310,9 @@ export default {
 
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path === '/status' && request.method === 'GET') {
+      return answerStatus(async () => (await object(env.FLEET, 'fleet').fetch('https://object/status')).json());
+    }
     if (request.method !== 'POST') return text(404, 'not here');
     if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
     let body;
@@ -1257,6 +1322,7 @@ export default {
       return text(400, 'not json');
     }
     try {
+      if (path === '/api/health') return await tell(env.FLEET, 'fleet', '/health', body);
       if (path === '/api/boxes') return await tell(env.FLEET, 'fleet', '/boxes', body);
       if (path === '/api/admin') return await tell(env.FLEET, 'fleet', '/admin', body);
       if (path === '/v1/release') return await tell(env.FLEET, 'fleet', '/release', body);

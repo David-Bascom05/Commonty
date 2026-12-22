@@ -51,7 +51,11 @@
       "script": "commonty-os-alerts",
       "modules": [
         { "name": "alerts/worker.js", "path": "workers/alerts/worker.js" },
-        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" }
+        { "name": "alerts/serving.js", "path": "workers/alerts/serving.js" },
+        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" },
+        { "name": "status/admin.js", "path": "workers/status/admin.js" },
+        { "name": "status/beat.js", "path": "workers/status/beat.js" },
+        { "name": "status/types.js", "path": "workers/status/types.js" }
       ],
       "main_module": "alerts/worker.js",
       "compatibility_date": "2026-11-01",
@@ -64,7 +68,9 @@
         { "type": "plain_text", "name": "FROM", "text": "alerts@commonty.org" },
         { "type": "send_email", "name": "MAIL", "keep": ["destination_address"] },
         { "type": "plain_text", "name": "CI_RELEASE_RULE", "fleet": "releaseProvenance" },
-        { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" }
+        { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" },
+        { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },
+        { "type": "plain_text", "name": "USERS_KEY", "fleet": "usersNamesKey" }
       ],
       "secrets": ["ACCOUNT_ID", "OWNERS", "USAGE_TOKEN"],
       "crons": ["7,22,37,52 * * * *"],

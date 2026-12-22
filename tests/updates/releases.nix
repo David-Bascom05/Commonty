@@ -4,7 +4,11 @@ let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
   alerts = pkgs.runCommand "alerts-service" { } ''
-    mkdir -p $out/alerts $out/unlock
+    mkdir -p $out/alerts $out/unlock $out/status
+    cp ${../../workers/alerts/serving.js} $out/alerts/serving.js
+    cp ${../../workers/status/admin.js} $out/status/admin.js
+    cp ${../../workers/status/beat.js} $out/status/beat.js
+    cp ${../../workers/status/types.js} $out/status/types.js
     cp ${../../workers/alerts/worker.js} $out/alerts/worker.js
     cp ${../../workers/alerts/local.mjs} $out/alerts/local.mjs
     cp ${../../workers/alerts/serve.mjs} $out/alerts/serve.mjs
