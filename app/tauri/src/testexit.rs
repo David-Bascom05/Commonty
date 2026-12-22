@@ -3,12 +3,12 @@
 //! are told to stop before the process goes. A worker thread calling
 //! process::exit while the GTK loop and the app's background threads still
 //! run can crash at teardown, and the test then fails after its verdict.
-use std::sync::atomic::{AtomicBool, Ordering};
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
-static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// The app to end, once it runs
 pub fn set(app: &tauri::AppHandle) {
@@ -17,7 +17,7 @@ pub fn set(app: &tauri::AppHandle) {
 
 /// Whether the app is ending: background loops stop taking new work
 pub fn stopping() -> bool {
-    STOPPING.load(Ordering::SeqCst)
+    commonty_app_device::hooks::stopping()
 }
 
 /// Ends the app with `code` from any thread, and never returns. If the
@@ -25,7 +25,7 @@ pub fn stopping() -> bool {
 /// directly, so a stuck loop still gives the verdict's code.
 pub fn end(code: i32) -> ! {
     use std::io::Write;
-    STOPPING.store(true, Ordering::SeqCst);
+    commonty_app_device::hooks::stop();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     if let Some(app) = APP.get() {

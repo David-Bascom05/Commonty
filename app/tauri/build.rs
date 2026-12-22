@@ -15,6 +15,13 @@ fn scripts(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
+// this crate's directory as cargo runs this script, not as it was built: a
+// target directory shared by several checkouts of the repository runs one
+// checkout's build script for another
+fn here() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+}
+
 fn main() {
     // the window's commands go through the capability files like a plugin's:
     // only those a capability allows can be called
@@ -23,7 +30,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("tauri build");
 
-    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web");
+    let web = here().join("../web");
     println!("cargo:rerun-if-changed={}", web.display());
     let mut found = Vec::new();
     scripts(&web, &web, &mut found);
@@ -44,7 +51,7 @@ fn commit() {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(here())
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -55,7 +62,7 @@ fn commit() {
     let commit = given.or_else(|| {
         // built again when HEAD moves
         for path in [git(&["rev-parse", "--git-path", "HEAD"]), git(&["symbolic-ref", "-q", "HEAD"]).and_then(|r| git(&["rev-parse", "--git-path", &r]))].into_iter().flatten() {
-            let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+            let p = here().join(path);
             if p.exists() {
                 println!("cargo:rerun-if-changed={}", p.display());
             }
