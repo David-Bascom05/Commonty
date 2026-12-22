@@ -59,6 +59,7 @@ function send(edit) {
   });
 }
 
+const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
 
 let tree = [];
@@ -108,10 +109,39 @@ function sidebar(page, spaces) {
             ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: "No pages yet" })]))));
       }
     }
-    nav.replaceChildren(...parts);
+    nav.replaceChildren(...parts, importer(PRIVATE_SECTION));
   };
   draw();
   return nav;
+}
+
+// a page saved as a file: Markdown, the person's to keep
+async function exportPage(page) {
+  try {
+    const r = await ask({ do: "export", page, format: "markdown" });
+    const url = URL.createObjectURL(new Blob([r.text], { type: "text/markdown" }));
+    const a = el("a", { href: url, download: r.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (e) { fail(e); }
+}
+
+// a Markdown file made into a new page
+function importer(section) {
+  const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
+    onchange: async () => {
+      const f = pick.files[0];
+      if (!f) return;
+      try {
+        if (f.size > 5_000_000) throw new Error("That file is too large for a page");
+        const r = await ask({ do: "import", section, markdown: await f.text() });
+        go("pages", { page: r.id });
+      } catch (e) { fail(e); }
+    } });
+  return el("div", { className: "pimport" }, pick,
+    el("button", { type: "button", className: "plain-btn", onclick: () => pick.click() }, icon("upload", 14), "Import Markdown"));
 }
 
 // ---- the page's blocks ----
@@ -304,7 +334,9 @@ function pageView(page, data, spaces) {
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   return el("article", { className: "pbody" },
-    el("div", { className: "crumbs", text: where }), title, body, tail);
+    el("div", { className: "crumbs" }, el("span", { text: where }),
+      el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export")),
+    title, body, tail);
 }
 
 export const pages = {

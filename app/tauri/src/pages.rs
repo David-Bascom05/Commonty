@@ -50,7 +50,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
 
 // what the window may change in Pages and so must be written behind
 fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "add_page" | "delete_page" | "prefs"))
+    matches!(action["do"].as_str(), Some("edit" | "add_page" | "delete_page" | "prefs" | "import"))
 }
 
 /// Locked: the documents leave memory

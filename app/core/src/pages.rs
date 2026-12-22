@@ -330,6 +330,8 @@ impl Pages {
             Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
+            Some("export") => self.export(action),
+            Some("import") => self.import(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
@@ -386,6 +388,49 @@ impl Pages {
         // a new page opens with one empty block to type in
         let d = self.page_doc(&page)?;
         d.add_block(None, 0, "text").map_err(err)?;
+        self.touched.push(id);
+        Ok(json!({ "id": page }))
+    }
+
+    fn export(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let read = self.read(page)?;
+        let title = read["title"].as_str().unwrap_or_default().to_string();
+        let blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        let (ext, text) = match a["format"].as_str() {
+            Some("html") => ("html", crate::pages_md::export_html(&title, &blocks)),
+            Some("markdown") | None => ("md", crate::pages_md::export_markdown(&title, &blocks)),
+            Some(_) => return Err("export as markdown or html".into()),
+        };
+        // a file name made of letters, digits, dashes and spaces only
+        let stem: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(60).collect();
+        let stem = if stem.trim().is_empty() { "Untitled".to_string() } else { stem.trim().to_string() };
+        Ok(json!({ "name": format!("{stem}.{ext}"), "text": text }))
+    }
+
+    /// A Markdown text made into a new page
+    fn import(&mut self, a: &Value) -> Result<Value, String> {
+        let (title, blocks) = crate::pages_md::import_markdown(a["markdown"].as_str().ok_or("no text")?)?;
+        let made = self.add_page(&json!({ "section": a["section"], "parent": a["parent"] }))?;
+        let page = made["id"].as_str().ok_or("no page")?.to_string();
+        let id = unhex(&page).ok_or("not a page")?;
+        let (section, node) = self.find(&page).ok_or("no such page")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&node.id, "title", &title).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        let d = self.page_doc(&page)?;
+        let first = d.blocks().first().map(|b| b.id.clone());
+        for (i, b) in blocks.iter().enumerate() {
+            let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
+            let text = b["text"].as_str().unwrap_or_default();
+            let bid = match (i, &first) {
+                (0, Some(f)) => { d.set_block_type(f, kind).map_err(err)?; f.clone() }
+                _ => d.add_block(None, usize::MAX, kind).map_err(err)?,
+            };
+            d.splice(&bid, 0, 0, text).map_err(err)?;
+            if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
+        }
         self.touched.push(id);
         Ok(json!({ "id": page }))
     }
@@ -748,6 +793,23 @@ mod tests {
         }
         let (d, v) = ([3u8; 16], [4u8; 32]);
         assert_eq!(parse_path(&object_path(&d, &v, 12)), Some((d, v, 12)));
+    }
+
+    #[test]
+    fn a_page_exports_and_an_import_makes_one() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_title", "title": "Reno: plan/1" }, { "do": "set_text", "block": b, "text": "hello" }]));
+        let e = p.handle(&json!({ "do": "export", "page": page, "format": "markdown" })).unwrap();
+        assert_eq!(e["name"], "Reno_ plan_1.md");
+        assert!(e["text"].as_str().unwrap().starts_with("# Reno: plan/1\n\nhello"));
+        assert!(p.handle(&json!({ "do": "export", "page": page, "format": "pdf" })).is_err());
+        let made = p.handle(&json!({ "do": "import", "section": "private", "markdown": e["text"] })).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": made["id"] })).unwrap();
+        assert_eq!(r["title"], "Reno: plan/1");
+        assert_eq!(r["blocks"][0]["text"], "hello");
+        assert_eq!(r["blocks"].as_array().unwrap().len(), 1);
+        assert!(p.handle(&json!({ "do": "import", "section": "private", "markdown": "x".repeat(30_000) })).is_err());
     }
 
     #[test]
