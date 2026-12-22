@@ -1,0 +1,121 @@
+# commonty-git-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub admin_keys: Vec<String>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub control_key: Option<String>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub data: PathBuf
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub every: u64
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub listen: String
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub names_file: Option<PathBuf>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub public_url: String
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub site: Option<PathBuf>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub state: PathBuf
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub users_names_key: Option<String>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub users_owner: Option<String>
+crate: #[derive(Deserialize, Clone, Debug)] pub struct Config :: pub users_url: Option<String>
+crate: impl Config
+crate: impl Config :: pub fn names(&self) -> Result<Box<dyn names::Names>, String>
+crate: pub mod access
+crate: pub mod bundle
+crate: pub mod http
+crate: pub mod names
+crate: pub mod registry
+crate: pub mod scan
+crate: pub mod talk
+crate::access: #[derive(Debug)] pub enum Record
+crate::access: #[derive(Debug)] pub enum Record :: Checked { access: Box<Access>, taken: Vec<Stored>, aside: Vec<Stored> }
+crate::access: #[derive(Debug)] pub enum Record :: Fork(u64)
+crate::access: #[derive(Debug)] pub enum Record :: None
+crate::access: #[derive(Debug)] pub enum Record :: Stopped(u64)
+crate::access: pub fn extend_record(log: &crate::names::Checked, kept: &[Stored], live: &[Stored], space_owner: &Key, now: u64) -> Record
+crate::access: pub fn keep_counted(l: &mut commonty_git::repo::Loaded, a: &Access, si: &SignIn, owner: &Key, repo: &str)
+crate::access: pub fn may_push(a: &Access, owner: &Key, repo: &str, account: &Key, refname: &str, rules: &Rules, paths: &[Vec<u8>]) -> bool
+crate::access: pub fn owns(names: &log::Names, si: &SignIn, whose: &Key, space_owner: &Key) -> bool
+crate::access: pub fn push_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, refname: &str, rules: &Rules) -> Vec<Key>
+crate::access: pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung) -> Signers
+crate::access: pub fn repo_thing(owner: &Key, repo: &str) -> Thing
+crate::access: pub fn tip_counts(a: &Access, si: &SignIn, owner: &Key, repo: &str, refname: &str, rules: &Rules, signer: &Key) -> bool
+crate::bundle: pub fn bundle(data: &Path, owner: &Key, repo: &str, commit: &str, work: &Path, out: &Path) -> Result<(), String>
+crate::http: impl Drop for Sending
+crate::http: impl Sending
+crate::http: pub const MOST_SENDING: usize
+crate::http: pub const MOST_SENDING_CLIENT: usize
+crate::http: pub const MOST_SENDING_REPO: usize
+crate::http: pub fn client_key(ip: &str) -> String
+crate::http: pub fn keeps_up(secs: u64, sent: u64) -> bool
+crate::http: pub fn router(app: App) -> Router
+crate::http: pub fn send_deadline(size: u64) -> std::time::Duration
+crate::names: impl File
+crate::names: impl File :: pub fn new(path: PathBuf) -> File
+crate::names: impl Log
+crate::names: impl Log :: pub fn new(url: &str, owner: Key, admins: Vec<String>, names_key: Option<Key>) -> Log
+crate::names: impl Names for File
+crate::names: impl Names for Log
+crate::names: pub struct Checked
+crate::names: pub struct Checked :: pub admins: Vec<String>
+crate::names: pub struct Checked :: pub fleet: Key
+crate::names: pub struct Checked :: pub names_key: Option<Key>
+crate::names: pub struct Checked :: pub records: Vec<commonty_accounts::worker::wire::Record>
+crate::names: pub struct Checked :: pub state: commonty_accounts::worker::service::State
+crate::names: pub struct File
+crate::names: pub struct File :: pub path: PathBuf
+crate::names: pub struct Log
+crate::names: pub trait Names
+crate::names: pub trait Names :: fn log(&self) -> Option<&Checked>
+crate::names: pub trait Names :: fn refresh(&mut self)
+crate::names: pub trait Names :: fn root_of(&self, username: &str) -> Option<Key>
+crate::registry: pub fn routes(r: Router<App>) -> Router<App>
+crate::scan: #[derive(Clone)] pub struct Space(pub Arc<dyn PieceStore>)
+crate::scan: #[derive(Clone, Debug)] pub struct Entry
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub card: Card
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub conflicts: BTreeMap<String, String>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub dir: PathBuf
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub kept: Space
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub lfs: Arc<BTreeMap<String, LfsObject>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub meta: Arc<Vec<u8>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub owner: Key
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub packages: Arc<Vec<commonty_git::packages::Package>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub releases: Arc<Vec<commonty_git::releases::Release>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub rid: Option<[u8; 16]>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub runs: Arc<Vec<RunRecord>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub space: Space
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub talk: crate::talk::Talk
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub tips: Arc<Vec<Vec<u8>>>
+crate::scan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct LfsObject
+crate::scan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct LfsObject :: pub parts: Vec<(String, String)>
+crate::scan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct LfsObject :: pub size: u64
+crate::scan: #[derive(Default)] pub struct Served
+crate::scan: #[derive(Default)] pub struct Served :: pub repos: BTreeMap<(String, String), Entry>
+crate::scan: impl Scanner
+crate::scan: impl Scanner :: pub fn new(data: &Path, shared: Arc<Shared>, names: Box<dyn Names>) -> std::io::Result<Scanner>
+crate::scan: impl Scanner :: pub fn scan(&mut self)
+crate::scan: impl Shared
+crate::scan: impl Shared :: pub fn entry(&self, owner: &str, repo: &str) -> Option<Entry>
+crate::scan: impl Shared :: pub fn new(state: &Path, public_url: &str) -> Shared
+crate::scan: impl Shared :: pub fn with_site(mut self, site: Option<PathBuf>) -> Shared
+crate::scan: impl std::fmt::Debug for Space
+crate::scan: pub const MOST_CHECK_BYTES: u64
+crate::scan: pub const MOST_PASS_BYTES: u64
+crate::scan: pub struct Scanner
+crate::scan: pub struct Scanner :: pub check_bytes: u64
+crate::scan: pub struct Scanner :: pub data: PathBuf
+crate::scan: pub struct Scanner :: pub names: Box<dyn Names>
+crate::scan: pub struct Scanner :: pub shared: Arc<Shared>
+crate::scan: pub struct Shared
+crate::scan: pub struct Shared :: pub index: RwLock<Index>
+crate::scan: pub struct Shared :: pub public_url: String
+crate::scan: pub struct Shared :: pub scanned: AtomicBool
+crate::scan: pub struct Shared :: pub served: RwLock<Served>
+crate::scan: pub struct Shared :: pub site: Option<PathBuf>
+crate::scan: pub struct Shared :: pub state: PathBuf
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub accounts: Arc<BTreeMap<String, Vec<u8>>>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub batches: Arc<Vec<String>>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub recs: Arc<Vec<collab::Rec>>
+crate::talk: pub const ACCOUNT: &str
+crate::talk: pub const MOST_KEPT: usize
+crate::talk: pub const MOST_MARKS: usize
+crate::talk: pub const MOST_NAMES: usize
+crate::talk: pub const MOST_PER_PASS: usize
+crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>>
+crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>) -> Talk
+crate::talk: pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str>
