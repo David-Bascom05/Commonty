@@ -120,6 +120,8 @@ fn serves_one_address_to_one_client() {
     let text = String::from_utf8_lossy(&ok);
     assert!(text.starts_with("HTTP/1.1 206") && text.contains("Content-Range: bytes 100-199/10000"));
     assert_eq!(&ok[ok.len() - 100..], &data[100..200]);
+    // a connection it will close, it says it will (ffmpeg 8 reuses it otherwise)
+    assert!(text.contains("\r\nConnection: close\r\n"), "{text}");
     assert!(String::from_utf8_lossy(&get("/wrong/v", "bytes=0-1")).starts_with("HTTP/1.1 404"));
     s.stop();
 }
