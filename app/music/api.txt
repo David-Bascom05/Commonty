@@ -24,6 +24,12 @@ crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), Strin
 crate::music_cast: pub const MOST_RENDERERS: usize
 crate::music_cast: pub fn discover(also: Option<SocketAddr>, wait: Duration, loopback_ok: bool) -> Vec<Renderer>
 crate::music_cast: pub fn send(control: &str, call: &Call, limit: Duration, loopback_ok: bool) -> Result<String, String>
+crate::music_cast_serve: impl Serve
+crate::music_cast_serve: impl Serve :: pub fn end(&self)
+crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>, mime: &str, renderer: IpAddr, bind: IpAddr, token: [u8; 16]) -> std::io::Result<Serve>
+crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
+crate::music_cast_serve: pub struct Serve
+crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
 crate::music_lookup: impl Fetch for Http
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1

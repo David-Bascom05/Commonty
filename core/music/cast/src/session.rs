@@ -53,3 +53,29 @@ impl Session {
     pub fn end(&mut self) { self.over = true; }
     pub fn is_over(&self, now: Instant) -> bool { self.over || now.saturating_duration_since(self.last) >= IDLE }
 }
+
+/// What a request's `Range` header asks of a file of `size` bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// no Range header: the whole file, a 200
+    All,
+    /// bytes `start..=end`, a 206
+    Part(u64, u64),
+    /// outside the file, or not a range we answer: a 416
+    Unsatisfiable,
+}
+
+/// Read a `Range` header value ("bytes=a-b", "bytes=a-", "bytes=-n") for a file of `size` bytes.
+/// One range only; several are refused rather than guessed at.
+pub fn read_range(header: Option<&str>, size: u64) -> Asked {
+    let Some(h) = header else { return Asked::All };
+    let Some(spec) = h.trim().strip_prefix("bytes=") else { return Asked::Unsatisfiable };
+    if spec.contains(',') || size == 0 { return Asked::Unsatisfiable }
+    let Some((a, b)) = spec.split_once('-') else { return Asked::Unsatisfiable };
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => match n.parse::<u64>() { Ok(n) if n > 0 => (size.saturating_sub(n), size - 1), _ => return Asked::Unsatisfiable },
+        (a, "") => match a.parse::<u64>() { Ok(a) => (a, size - 1), _ => return Asked::Unsatisfiable },
+        (a, b) => match (a.parse::<u64>(), b.parse::<u64>()) { (Ok(a), Ok(b)) => (a, b.min(size - 1)), _ => return Asked::Unsatisfiable },
+    };
+    if start > end || start >= size { Asked::Unsatisfiable } else { Asked::Part(start, end) }
+}

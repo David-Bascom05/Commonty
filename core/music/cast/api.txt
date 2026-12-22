@@ -33,6 +33,10 @@ crate::found: pub fn read_reply(text: &str, from: IpAddr) -> Option<Reply>
 crate::found: pub fn read_reply_from(text: &str, from: IpAddr, loopback_ok: bool) -> Option<Reply>
 crate::found: pub fn search_request() -> String
 crate::found: pub fn split_http(url: &str) -> Option<(String, u16, String)>
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: All
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Part(u64, u64)
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Unsatisfiable
 crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Over
 crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Peer
@@ -44,6 +48,7 @@ crate::session: impl Session :: pub fn is_over(&self, now: Instant) -> bool
 crate::session: impl Session :: pub fn new(token: String, renderer: IpAddr, now: Instant) -> Session
 crate::session: impl Session :: pub fn path(&self) -> String
 crate::session: pub const IDLE: Duration
+crate::session: pub fn read_range(header: Option<&str>, size: u64) -> Asked
 crate::session: pub fn token(bytes: [u8; 16]) -> String
 crate::session: pub struct Session
 crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Call

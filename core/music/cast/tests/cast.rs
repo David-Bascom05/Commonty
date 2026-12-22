@@ -112,3 +112,18 @@ fn the_audio_address_is_for_one_renderer_one_token_and_ten_quiet_minutes() {
     e.end();
     assert_eq!(e.admit(ip("192.168.1.40"), &e.path(), t0), Err(Refused::Over));
 }
+
+#[test]
+fn a_range_header_is_read_as_one_range_inside_the_file_or_refused() {
+    use commonty_music_cast::session::{read_range, Asked};
+    assert_eq!(read_range(None, 1000), Asked::All);
+    assert_eq!(read_range(Some("bytes=0-99"), 1000), Asked::Part(0, 99));
+    assert_eq!(read_range(Some("bytes=900-"), 1000), Asked::Part(900, 999));
+    assert_eq!(read_range(Some("bytes=-100"), 1000), Asked::Part(900, 999));
+    assert_eq!(read_range(Some("bytes=-5000"), 1000), Asked::Part(0, 999), "a suffix longer than the file is the file");
+    assert_eq!(read_range(Some("bytes=990-5000"), 1000), Asked::Part(990, 999), "an end past the file is cut to it");
+    for bad in ["bytes=1000-", "bytes=5-2", "bytes=0-1,5-6", "items=0-1", "bytes=a-b", "bytes=-0", "bytes=", "bytes=-"] {
+        assert_eq!(read_range(Some(bad), 1000), Asked::Unsatisfiable, "{bad}");
+    }
+    assert_eq!(read_range(Some("bytes=0-1"), 0), Asked::Unsatisfiable);
+}
