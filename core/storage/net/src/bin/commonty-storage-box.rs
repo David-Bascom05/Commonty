@@ -464,7 +464,24 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                 });
             }
+            // a box the signed list drops is cut off at once: no new connection,
+            // and every open one closed, whichever side opened it
+            let incoming = Arc::new(commonty_storage_net::link::Incoming::default());
+            {
+                let (boxes, incoming, link) = (boxes.clone(), incoming.clone(), link.clone());
+                listed.on_gone(Arc::new(move |keys| {
+                    for k in keys {
+                        boxes.remove(&commonty_transport::NodeKey(*k));
+                    }
+                    incoming.dropped(keys);
+                    if let Some(l) = &link {
+                        l.dropped(keys);
+                    }
+                    eprintln!("transport: {} box(es) no longer listed, cut off", keys.len());
+                }));
+            }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
+                let incoming = incoming.clone();
                 let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
                 let (observer, signing) = (observer.clone(), key.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
@@ -473,14 +490,22 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // one Worker request a round (an hour) for the list of keys;
                 // where boxes answer and their relays come from the boxes
                 // themselves, in the reach book (reach.rs)
+                // (sooner while this box is missing from it: listed.rs, Reads)
+                let mut reads = commonty_storage_net::listed::Reads::new(every.as_secs());
                 std::thread::spawn(move || loop {
+                    if let Some((word, at)) = listed.word() {
+                        reads.heard(at, &word, listed.mark().as_deref());
+                    }
+                    if !reads.due(commonty_storage_net::wire::now()) {
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
                     let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
                         commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
                     });
-                    match heard {
-                        Ok((text, list)) => {
-                            listed.heard(&text, list.clone());
+                    match heard.and_then(|(text, _)| listed.take(&text, &wk)) {
+                        Ok(()) => {
                             // what this box saw of the others, signed, then the
                             // book from two others (statements and records)
                             let signing = signing.clone();
@@ -493,6 +518,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));
+                            incoming.listed(&all.iter().map(|b| b.1).collect::<Vec<_>>());
                             if let Some(g) = relay_gate.get() {
                                 g.recheck();
                             }
@@ -521,7 +547,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                         Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
                     }
-                    std::thread::sleep(every);
+                    reads.made(commonty_storage_net::wire::now(), !listed.has(&me.0), listed.mark().as_deref());
                 });
             }
             // every relay server this box runs, for the gate's kicks
@@ -781,7 +807,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         });
                     }
                 }
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra));
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra, incoming.clone()));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

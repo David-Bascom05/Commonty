@@ -173,6 +173,40 @@ to members, the fleet's boxes and guests.
   own pin), so its router need not let it back in at the public address;
   the relay takes only the URLs it was started with (iroh-relay's V3
   signed URLs) and is started again when its address moves.
+- The boxes list, read again (`core/storage/net/src/listed.rs`, `Reads`).
+  A box goes by the storage Worker's signed list and nothing else: it takes
+  a list from the Worker alone, never from another box, and never one the
+  Worker dated before the one it has. It reads the list hourly, and sooner
+  - when the Worker's answer to its repair report (every five minutes, at
+    the end of a round) says in one word that the list is not the one it has;
+  - after 15 minutes without that word (a long round, or quiet mode, which
+    stretches rounds to half an hour);
+  - 30 seconds after a read that did not name the box itself, as for one that
+    has just joined.
+  A read that settles nothing is made again after 30 seconds, doubling to the
+  hour. So a box that joins is served by the others, and one that is removed
+  is refused by them, about five minutes after the Worker has the new list
+  and within 15 while the Worker answers. With a storage Worker of 0.46, and
+  on a box of 0.46, it is the hourly read, as before.
+- A box that is removed, or whose key is replaced, is on the other boxes'
+  lists until that read. Until then it can:
+  - read every sealed piece, stripe record, receipt, keep record and account
+    record of the owners a box serves, and list them. It has no key to any of
+    it. It can read the reach book: the boxes' addresses and relays;
+  - write what checks out only: a piece matching the owner's signed record, a
+    signed record or receipt no older than the one there; and fill the space
+    kept for pieces whose record has not come (`staged_limit`);
+  - be counted when copies are placed and homes worked out.
+  It cannot delete anything (an owner's device alone can), and gets no lease:
+  the Worker asks its own list at every claim and commit, so it rebuilds
+  nothing. When a box reads the new list, it closes every connection with it,
+  whichever side opened it, refuses it from then on, and leaves it out of the
+  reach book, copies and homes; its pieces are rebuilt elsewhere once it has
+  been silent long enough (storage.md, Repair).
+  A box that cannot reach the storage Worker goes by the last list for 24
+  hours (`FRESH_FOR`), so that boxes work through an outage of Cloudflare: a
+  removed box that keeps the Worker from a box's reach stays on its list that
+  long.
 - Zero new per-message Cloudflare traffic: one signed boxes list a box an
   hour (as before), a binding when the relay moves or once a day (for its
   voucher, nothing kept); the checks, the reach book and the relaying are

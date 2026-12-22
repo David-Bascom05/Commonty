@@ -1141,6 +1141,37 @@ test('a lease is granted by its id alone, with nothing asked of a box', async ()
   assert.equal(new DataView(bytes.buffer, bytes.byteOffset + 28 + 32 + 32 + 8, 8).getBigUint64(0, true), 1n);
 });
 
+// A box hears in its report's answer, every few minutes, what the list is
+// now, and reads it again when its own differs (listed.rs, Reads); the list
+// is dated and signed whole, so an older one is not taken
+test('a report is answered with the word of the boxes list, which is dated and signed', async () => {
+  const { listMark, listMessage } = await import('./worker.js');
+  // the box makes the same word of the same list (listed.rs, read_tests)
+  assert.equal(listMark([{ name: 'home2', key: '02'.repeat(32), at: 20 }, { name: 'home1', key: '01'.repeat(32), at: 10 }]), '938fedcacc3ad44f');
+  const { env, call } = await service();
+  const quiet = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
+  const list = async () => (await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env)).json();
+  const before = await list();
+  assert.equal(before.mark, listMark(before.boxes));
+  assert.equal(before.at, now());
+  const key = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(workerKey.pub, 'hex')]), format: 'der', type: 'spki' });
+  assert.ok(edVerify(null, Buffer.from(listMessage(before.at, before.mark)), key, Buffer.from(before.sig, 'hex')));
+  assert.deepEqual(await call(boxA, 'report', { report: quiet }), [200, { ok: true, boxes: before.mark }]);
+  // b is taken off the fleet: the next answer says another word, b is told
+  // nothing, and the list is without it
+  const boxes = JSON.parse(env.BOXES);
+  const b = before.boxes.find((x) => x.key === boxB.pub).name;
+  delete boxes[b];
+  env.BOXES = JSON.stringify(boxes);
+  later(1);
+  const [, after] = await call(boxA, 'report', { report: quiet });
+  assert.notEqual(after.boxes, before.mark);
+  const now2 = await list();
+  assert.equal(now2.mark, after.boxes);
+  assert.ok(now2.at > before.at && now2.boxes.every((x) => x.key !== boxB.pub));
+  assert.equal((await call(boxB, 'report', { report: quiet }))[0], 403);
+});
+
 // Mixed releases: a box of 0.46 names a piece by its stripe, commits without
 // its root, and reads a v2 receipt; one of this release names the id. Each is
 // served as it asks, for as long as any box of the old kind is about

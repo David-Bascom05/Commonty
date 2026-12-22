@@ -1250,6 +1250,13 @@ export class Mailbox {
   }
 }
 
+// The boxes list in one short word: who is on it and by which binding, in
+// one order. It says only that a list differs (storage/net/src/listed.rs)
+export const listMark = (boxes) => hex(blake3(encoder.encode(
+  boxes.map((b) => `${b.name} ${b.key} ${b.at}\n`).sort().join(''),
+))).slice(0, 16);
+export const listMessage = (at, mark) => `commonty storage boxes list v1\n${at}\n${mark}`;
+
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
 // Storage: lease:<owner>:<name> {holder, until, gen, target, claimed, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
@@ -1916,7 +1923,7 @@ export class Storage {
     const out = {};
     const names = tpmKeys(this.env);
     for (const [k, b] of await this.storage.list({ prefix: 'bind:' })) {
-      if (Object.hasOwn(names, k.slice(5))) out[b.key] = { name: k.slice(5), place: b.place };
+      if (Object.hasOwn(names, k.slice(5))) out[b.key] = { name: k.slice(5), place: b.place, at: b.at };
     }
     return out;
   }
@@ -1937,7 +1944,11 @@ export class Storage {
       const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
       boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig) });
     }
-    return { boxes };
+    // the list as a whole, dated and signed, so a box that has a newer one
+    // never goes back to it (a box of 0.46 reads the entries alone)
+    const at = now();
+    const mark = listMark(boxes);
+    return { boxes, at, mark, sig: hex(await sign(encoder.encode(listMessage(at, mark)))) };
   }
 
   // A box says which network key is its own: signed by that key (it holds
@@ -2101,7 +2112,8 @@ export class Storage {
       return text(400, 'not a report');
     }
     const t = now();
-    const name = (await this.boxes())[key].name;
+    const known = await this.boxes();
+    const name = known[key].name;
     const s = await this.boxState(key);
     const before = JSON.stringify(s);
     const behindFor = Number(this.env.BEHIND ?? BEHIND);
@@ -2136,7 +2148,9 @@ export class Storage {
       s.at = t;
       await this.storage.put(`box:${key}`, s);
     }
-    return json({ ok: true });
+    // what the boxes list is now: a box whose own differs reads it again,
+    // and goes by the signed list alone (listed.rs, Reads)
+    return json({ ok: true, boxes: listMark(Object.entries(known).map(([k, b]) => ({ ...b, key: k }))) });
   }
 
   // a request to a box through its relay object, signed by this service
