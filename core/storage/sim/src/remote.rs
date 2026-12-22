@@ -17,6 +17,8 @@ pub struct Replica {
     pub device: u64,
     seq: u64,
     pub now: u64,
+    // raised whenever `index` changes
+    gen: u64,
     // the listing of `index`, until it next changes
     listed: std::cell::OnceCell<Vec<commonty_storage_core::index::Entry>>,
 }
@@ -54,8 +56,13 @@ impl Replica {
         }
         let at = self.index.versions.partition_point(|x| compare_version(x, &v) == std::cmp::Ordering::Less);
         self.index.versions.insert(at, v);
-        self.listed.take();
+        self.changed();
         id
+    }
+
+    fn changed(&mut self) {
+        self.gen += 1;
+        self.listed.take();
     }
 
     /// Another copy's versions taken in: the real merge
@@ -64,14 +71,14 @@ impl Replica {
         if merged.versions.len() != self.index.versions.len() || merged.forgotten.len() != self.index.forgotten.len() {
             self.parents.extend(merged.versions.iter().filter_map(|v| v.parent));
             self.index = merged;
-            self.listed.take();
+            self.changed();
         }
     }
 
     /// Versions let go by history thinning: the core's forget
     pub fn forget(&mut self, ids: &[VersionId]) {
         self.index = forget(&self.index, ids);
-        self.listed.take();
+        self.changed();
     }
 
     /// Every live file and folder entry: its shown name, its version, and
@@ -178,6 +185,9 @@ pub trait Files {
     fn files(&self) -> Vec<(String, Content, bool)>;
     fn read(&self, path: &str) -> Option<Content>;
     fn set_time(&mut self, now: u64);
+    /// Raised whenever what is stored may have changed: what was read at
+    /// the same number still holds
+    fn generation(&self) -> u64;
     /// The index, where devices can sync through the boxes
     fn replica(&mut self) -> Option<&mut Replica>;
 }
@@ -200,6 +210,9 @@ impl Files for Replica {
     }
     fn set_time(&mut self, now: u64) {
         self.now = now;
+    }
+    fn generation(&self) -> u64 {
+        self.gen
     }
     fn replica(&mut self) -> Option<&mut Replica> {
         Some(self)

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub struct Real {
     client: Client,
+    gen: u64,
     // each version's content, read back once
     seen: RefCell<std::collections::BTreeMap<VersionId, Content>>,
     _dir: tempfile::TempDir,
@@ -28,7 +29,7 @@ impl Real {
         for i in 0..3 {
             client.attach(100 + i, "r", &format!("h{i}"), &format!("b{i}"), Arc::new(MemStore::retaining(1 << 32)));
         }
-        Real { client, seen: RefCell::default(), _dir: dir }
+        Real { client, gen: 0, seen: RefCell::default(), _dir: dir }
     }
 }
 
@@ -50,8 +51,12 @@ impl Files for Real {
             Ok(Box::new(std::io::Cursor::new(c.bytes())))
         };
         f(&mut Own { client: &mut self.client, staged: &reader });
+        self.gen += 1;
         // everything just saved sealed, erasure coded and put on the boxes
         self.client.flush().expect("three boxes in memory take every upload");
+    }
+    fn generation(&self) -> u64 {
+        self.gen
     }
     fn listing(&self) -> Listing {
         Listing { files: self.client.list().into_iter().map(file).collect(), folders: self.client.folders().into_iter().map(String::into_bytes).collect() }

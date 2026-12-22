@@ -120,11 +120,32 @@ struct Device {
     mixed: bool,
     space_mixed: bool,
     open: Vec<Spot>,
+    // the store (its generation and the space's) the tree was built from,
+    // and the one the view was read from, if the folder is untouched since
+    tree_of: Option<(u64, u64)>,
+    looked: Option<(u64, u64)>,
+    // per box: what was last sent to it and taken from it
+    sent: [Option<(u64, u64)>; BOXES],
+    taken: [Option<(u64, u64)>; BOXES],
 }
 
+#[derive(Default)]
 struct Boxed {
     index: Index,
     deaf: u32,
+    // raised when `index` grows, and when it is wiped
+    gen: u64,
+    wipes: u64,
+}
+
+impl Boxed {
+    fn merge(&mut self, other: &Index) {
+        let merged = commonty_storage_core::index::merge(&self.index, other);
+        if merged.versions.len() != self.index.versions.len() || merged.forgotten.len() != self.index.forgotten.len() {
+            self.gen += 1;
+        }
+        self.index = merged;
+    }
 }
 
 struct World<'r> {
@@ -181,13 +202,13 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new() })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
         let mut w = World {
             now: T0,
             devices,
             space: SpaceFiles::default(),
-            boxes: (0..BOXES).map(|_| Boxed { index: Index::default(), deaf: 0 }).collect(),
+            boxes: (0..BOXES).map(|_| Boxed::default()).collect(),
             delayed: Vec::new(),
             staged: HashMap::new(),
             stage_seq: 0,
@@ -203,9 +224,15 @@ impl<'r> World<'r> {
         w
     }
 
-    // the tree rebuilt from what the device holds
+    // the tree rebuilt from what the device holds, when it is next needed
+    // and the store has changed since
     fn retree(&mut self, d: usize) {
         let dev = &mut self.devices[d];
+        let key = (dev.own.generation(), dev.space_seen);
+        if dev.tree_of == Some(key) {
+            return;
+        }
+        dev.tree_of = Some(key);
         let own = dev.own.listing();
         let files = dev.space.iter().map(|(p, c)| File { path: p.clone().into_bytes(), version: Some(version_id(c.hash())), size: c.len, time: T0, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
@@ -215,6 +242,14 @@ impl<'r> World<'r> {
     // the folder as the store now holds it, becoming what the person sees
     fn look(&mut self, d: usize) {
         let dev = &mut self.devices[d];
+        dev.mixed = false;
+        dev.space_mixed = false;
+        // the folder untouched and the store unchanged: it is as it was
+        let key = (dev.own.generation(), dev.space_seen);
+        if dev.looked == Some(key) {
+            return;
+        }
+        dev.looked = Some(key);
         let mut view = View::default();
         let own = dev.own.listing();
         let versions: HashMap<&[u8], Option<VersionId>> = own.files.iter().map(|f| (f.path.as_slice(), f.version)).collect();
@@ -229,24 +264,25 @@ impl<'r> World<'r> {
         view.dirs.extend(parents);
         dev.known.extend(view.files.values().map(|f| f.0));
         dev.view = view;
-        dev.mixed = false;
-        dev.space_mixed = false;
     }
 
     fn read_space(&mut self, d: usize) {
         let dev = &mut self.devices[d];
-        dev.space = self.space.files.clone();
-        dev.space_seen = self.space.changes;
+        if dev.space_seen != self.space.changes {
+            dev.space.clone_from(&self.space.files);
+            dev.space_seen = self.space.changes;
+        }
     }
 
     fn read(&mut self, d: usize) {
         self.read_space(d);
-        self.retree(d);
         self.look(d);
     }
 
     fn publish(&mut self, d: usize, fault: u64) {
-        let Some(replica) = self.devices[d].own.replica() else { return };
+        let dev = &mut self.devices[d];
+        let gen = dev.own.generation();
+        let Some(replica) = dev.own.replica() else { return };
         for (i, b) in self.boxes.iter_mut().enumerate() {
             if b.deaf > 0 {
                 b.deaf -= 1;
@@ -256,7 +292,11 @@ impl<'r> World<'r> {
                 }
                 continue;
             }
-            b.index = commonty_storage_core::index::merge(&b.index, &replica.index);
+            // a box only grows until it is wiped: what was sent is there
+            if dev.sent[i] != Some((gen, b.wipes)) {
+                dev.sent[i] = Some((gen, b.wipes));
+                b.merge(&replica.index);
+            }
         }
     }
 
@@ -264,11 +304,15 @@ impl<'r> World<'r> {
         self.run.count("syncs");
         let midway = !self.devices[d].stage.is_empty();
         let from = (self.run.at() + d) % BOXES;
-        if let Some(replica) = self.devices[d].own.replica() {
-            replica.take_in(&self.boxes[from].index);
+        let dev = &mut self.devices[d];
+        let held = (self.boxes[from].gen, self.boxes[from].wipes);
+        if dev.taken[from] != Some(held) {
+            dev.taken[from] = Some(held);
+            if let Some(replica) = dev.own.replica() {
+                replica.take_in(&self.boxes[from].index);
+            }
         }
         self.read_space(d);
-        self.retree(d);
         if midway {
             self.run.count("midway_syncs");
             self.devices[d].mixed = true;
@@ -309,9 +353,13 @@ impl<'r> World<'r> {
 
     fn record(&mut self, d: usize, ev: Event) -> Result<bool, Fail<Kind>> {
         let now = self.now;
+        self.retree(d);
         let dev = &mut self.devices[d];
         match dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now) {
-            Ok(_) => Ok(true),
+            Ok(_) => {
+                dev.looked = None;
+                Ok(true)
+            }
             // another's change arriving mid-session may have taken it away
             Err(_) if dev.mixed || dev.space_mixed => Ok(false),
             Err(e) => Err(self.failure(Kind::Refused, format!("the folder shows it, the drive says {e:?}: {}", describe_event(&ev)))),
@@ -337,11 +385,13 @@ impl<'r> World<'r> {
         } else {
             // the file was opened at what the person saw: the version goes with it
             let now = self.now;
+            self.retree(d);
             let dev = &mut self.devices[d];
             dev.stage.wrote_on(&dev.tree, s.clone(), stage, seen.and_then(|f| f.1), PROGRAM, now).is_ok()
         };
         if ok {
             let dev = &mut self.devices[d];
+            dev.looked = None;
             if let Some((old, _)) = dev.view.files.insert(s.clone(), (c, seen.and_then(|f| f.1))) {
                 self.live.remove(&old);
             }
@@ -455,6 +505,7 @@ impl<'r> World<'r> {
             }
             Step::RenameDir { dev, dir, to } => {
                 let d = dev as usize % n;
+                self.retree(d);
                 let Some(from) = self.dir(d, dir) else { return Ok(()) };
                 let to = spot(matches!(from.root, Root::Space(_)), &dir_name(to % self.dirs));
                 if from == to || self.mixed(d) || self.devices[d].view.dirs.contains(&to) {
@@ -487,6 +538,7 @@ impl<'r> World<'r> {
             }
             Step::DeleteDir { dev, dir } => {
                 let d = dev as usize % n;
+                self.retree(d);
                 let Some(s) = self.dir(d, dir) else { return Ok(()) };
                 if self.mixed(d) {
                     return Ok(());
@@ -544,12 +596,13 @@ impl<'r> World<'r> {
                 let b = &mut self.boxes[which as usize % BOXES];
                 if what == 0 {
                     b.index = Index::default();
+                    b.wipes += 1;
                     self.run.count("box_wipes");
                 } else {
                     b.deaf = what as u32 * 2;
                 }
                 for (i, index) in std::mem::take(&mut self.delayed).into_iter().rev() {
-                    self.boxes[i].index = commonty_storage_core::index::merge(&self.boxes[i].index, &index);
+                    self.boxes[i].merge(&index);
                 }
                 self.run.say(|| format!("box {which} {}", if what == 0 { "is wiped" } else { "stops listening for a while" }));
             }
@@ -632,6 +685,7 @@ impl<'r> World<'r> {
 
     fn commit(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         let now = self.now;
+        self.retree(d);
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
         if !batch.is_empty() {
@@ -651,10 +705,13 @@ impl<'r> World<'r> {
             self.run.say(|| format!("device {d}: put off ({why})"));
         }
         self.read_space(d);
-        self.retree(d);
+        if !self.devices[d].view.dirs.is_empty() {
+            self.retree(d);
+        }
         // a space keeps no empty folder: it goes from the folder too
         let gone: Vec<Spot> = self.devices[d].view.dirs.iter().filter(|s| !self.has_dir(d, s)).cloned().collect();
         for s in gone {
+            self.devices[d].looked = None;
             self.devices[d].view.dirs.remove(&s);
         }
         // the boxes are told now and then, as a device's flushes go
@@ -675,6 +732,12 @@ impl<'r> World<'r> {
             return Ok(());
         }
         let dev = &self.devices[d];
+        // nothing done and nothing stored since the folder was last read
+        if dev.looked == Some((dev.own.generation(), dev.space_seen)) {
+            self.run.add("exact_checks", (!self.mixed(d)) as u64);
+            self.look(d);
+            return Ok(());
+        }
         let mut rows: BTreeMap<Spot, Vec<(Content, bool)>> = BTreeMap::new();
         if !dev.mixed {
             for (path, c, conflict) in dev.own.files() {
@@ -721,6 +784,7 @@ impl<'r> World<'r> {
     fn crash(&mut self, d: usize, calls: u32) -> Result<(), Fail<Kind>> {
         let keep: Vec<(Spot, StageId, Option<VersionId>)> = self.devices[d].stage.staged_files().into_iter().filter(|(s, _, _)| !litter(s.name(), false)).collect();
         let now = self.now;
+        self.retree(d);
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
         self.run.add("crashes_mid_commit", (!batch.is_empty()) as u64);
