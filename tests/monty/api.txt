@@ -5,7 +5,9 @@ crate: pub mod codes
 crate: pub mod decision
 crate: pub mod floor
 crate: pub mod gate
+crate: pub mod gen
 crate: pub mod grammar
+crate: pub mod margin
 crate: pub mod prompt
 crate: pub mod registry
 crate: pub mod run
@@ -33,6 +35,7 @@ crate::backend: pub struct Request<'a> :: pub seed: u64
 crate::backend: pub struct Scripted
 crate::backend: pub struct Scripted :: pub label: String
 crate::backend: pub struct Scripted :: pub outputs: BTreeMap<String, String>
+crate::backend: pub struct Scripted :: pub tops: BTreeMap<String, Vec<Choice>>
 crate::backend: pub trait Decider
 crate::backend: pub trait Decider :: fn decide(&self, r: &Request) -> Result<Reply, String>
 crate::backend: pub trait Decider :: fn name(&self) -> String
@@ -143,6 +146,19 @@ crate::gate: impl Line :: pub fn of(model: &str, r: &Report) -> Line
 crate::gate: pub fn check_dataset(cases: &[Case], regs: &BTreeMap<String, Registry>, l: &Limits) -> Vec<String>
 crate::gate: pub fn compare(line: &Line, r: &Report, l: &Limits) -> Vec<String>
 crate::gate: pub fn may_record(old: &Line, new: &Line) -> Result<(), String>
+crate::gate: pub fn no_worse(base: &Report, tuned: &Report) -> Result<(), String>
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub grammar: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub id: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub kind: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub message: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub prompt: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub target: String
+crate::gen: pub fn decontaminate(examples: Vec<Example>, eval_messages: &[String]) -> (Vec<Example>, usize)
+crate::gen: pub fn example(reg: &Registry, case: &Case, seed: u64) -> Option<Example>
+crate::gen: pub fn generate(reg: &Registry, n: usize, seed: u64, prefix: &str) -> Vec<Example>
+crate::gen: pub fn levenshtein(a: &str, b: &str) -> usize
+crate::gen: pub fn too_close(a: &str, b: &str) -> bool
 crate::grammar: impl Grammar
 crate::grammar: impl Grammar :: pub fn parse(text: &str) -> Result<Grammar, String>
 crate::grammar: impl Grammar :: pub fn recognize(&self, text: &str) -> bool
@@ -150,6 +166,36 @@ crate::grammar: impl Grammar :: pub fn rule_count(&self) -> usize
 crate::grammar: impl P<'_>
 crate::grammar: pub fn build(reg: &Registry, table: &CodeTable) -> String
 crate::grammar: pub struct Grammar
+crate::margin: #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)] pub struct Thresholds
+crate::margin: #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)] pub struct Thresholds :: pub p_hi: f64
+crate::margin: #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)] pub struct Thresholds :: pub p_lo: f64
+crate::margin: #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)] pub struct Thresholds :: pub p_two: f64
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Conf
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Conf :: pub best: f64
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Conf :: pub second: f64
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Ask
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Decide
+crate::margin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Two
+crate::margin: #[derive(Clone, Debug)] pub struct Record
+crate::margin: #[derive(Clone, Debug)] pub struct Record :: pub conf: Option<Conf>
+crate::margin: #[derive(Clone, Debug)] pub struct Record :: pub exact: bool
+crate::margin: #[derive(Clone, Debug)] pub struct Record :: pub expects_two: bool
+crate::margin: #[derive(Clone, Debug)] pub struct Record :: pub kind: Option<Kind>
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub asked: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub cases: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub decided: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub decided_right: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub decided_wrong_action: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub decided_wrong_go: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub two: usize
+crate::margin: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Result :: pub two_on_expected_two: usize
+crate::margin: impl Thresholds
+crate::margin: impl Thresholds :: pub fn verdict(&self, c: Option<Conf>) -> Verdict
+crate::margin: pub fn confidence(text: &str, top: &[Choice]) -> Option<Conf>
+crate::margin: pub fn evaluate(th: &Thresholds, rs: &[Record]) -> Result
+crate::margin: pub fn tune(rs: &[Record], cap_percent: f64) -> Option<(Thresholds, Result)>
 crate::prompt: impl Prompt
 crate::prompt: impl Prompt :: pub fn full(&self) -> String
 crate::prompt: pub const FORMAT: &str
@@ -261,6 +307,7 @@ crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub prefix_tokens: u
 crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub recall: Option<bool>
 crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub tags: Vec<String>
 crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub text: String
+crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub top: Vec<crate::backend::Choice>
 crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub wants_two: bool
 crate::score: #[derive(Clone, Debug)] pub struct Outcome :: pub wrong_action: bool
 crate::score: #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)] pub struct Report
