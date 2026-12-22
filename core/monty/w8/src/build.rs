@@ -50,10 +50,10 @@ pub fn say(text: &str) -> Step {
 }
 
 /// Points at a control, with its caption.
-pub fn point(control: &str) -> Step {
+pub fn point(control: &str, text: &str) -> Step {
     Step::Point {
         control: control.into(),
-        text: "Here".into(),
+        text: text.into(),
     }
 }
 

@@ -31,9 +31,9 @@ pub fn manifest() -> Manifest {
             routine("passwords.connect-bitwarden-app", "Connect a Bitwarden app", "Walk through pointing a Bitwarden browser extension or phone app at Commonty", vec![
                     go("passwords.bitwarden-apps"),
                     say("In the Bitwarden app, choose self-hosted and paste this address."),
-                    point("passwords.server-address"),
+                    point("passwords.server-address", "Paste this address into the Bitwarden app"),
                     say("If a browser warns about the certificate, trust it here."),
-                    point("passwords.trust-certificate"),
+                    point("passwords.trust-certificate", "Press this to trust the certificate"),
                 ]),
             routine("passwords.tour", "Tour of Passwords", "A short look at where things are in Passwords", vec![
                     go("passwords.browse"),

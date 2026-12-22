@@ -84,7 +84,7 @@ pub fn manifest() -> Manifest {
                 "Show where to choose the key that starts dictating anywhere",
                 vec![
                     go("dictation.settings"),
-                    point("dictation.hotkey-field"),
+                    point("dictation.hotkey-field", "Click here, then press your keys"),
                     say("Click here and press the keys you want."),
                 ],
             ),
@@ -92,7 +92,10 @@ pub fn manifest() -> Manifest {
                 "dictation.get-model",
                 "Download a speech model",
                 "Show where to download a speech model for this device",
-                vec![go("dictation.models"), point("dictation.models-download")],
+                vec![
+                    go("dictation.models"),
+                    point("dictation.models-download", "Download a model here"),
+                ],
             ),
             routine(
                 "dictation.use-helper",
@@ -100,7 +103,10 @@ pub fn manifest() -> Manifest {
                 "Show how a strong device can help a weak phone dictate",
                 vec![
                     go("dictation.helper"),
-                    point("dictation.helper-switch"),
+                    point(
+                        "dictation.helper-switch",
+                        "Switch this on the stronger device",
+                    ),
                     say("Switch this on the stronger device."),
                 ],
             ),

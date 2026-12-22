@@ -30,17 +30,17 @@ pub fn manifest() -> Manifest {
         routines: vec![
             routine("ai.add-provider-tour", "Use your own AI provider key", "Show where to add an outside AI provider with your own key", vec![
                     go("ai.providers"),
-                    point("ai.add-provider"),
+                    point("ai.add-provider", "Add your provider here"),
                     say("Your key stays on your devices."),
                 ]),
             routine("ai.keep-private", "Keep AI on my own devices", "Show how to limit AI to your devices and helpers", vec![
                     go("ai.routes"),
-                    point("ai.route-picker"),
+                    point("ai.route-picker", "Choose where AI may run"),
                     say("Choose My devices only."),
                 ]),
             routine("ai.memory-tour", "See or turn off Monty's memory", "Show where Monty's notes are listed and the switch to turn memory off", vec![
                     go("ai.monty-memory"),
-                    point("ai.memory-switch"),
+                    point("ai.memory-switch", "Memory is switched here"),
                 ]),
         ],
         // Chat, rules and connectors take no action from Monty in this pull

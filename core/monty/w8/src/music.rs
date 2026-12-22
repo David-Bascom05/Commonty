@@ -31,18 +31,18 @@ pub fn manifest() -> Manifest {
         routines: vec![
             routine("music.import-tour", "Bring in your music", "Show where to import music files and playlists", vec![
                     go("music.home"),
-                    point("music.import-button"),
+                    point("music.import-button", "Import is here"),
                     go("music.import"),
                     say("Choose a folder of music files, or a playlist to bring over."),
                 ]),
             routine("music.cast-tour", "Play on a speaker", "Show where to pick the speaker or cast target for what is playing", vec![
                     go("music.now-playing"),
-                    point("music.outputs-button"),
+                    point("music.outputs-button", "Choose the speaker here"),
                     say("Pick the speaker or room here."),
                 ]),
             routine("music.subsonic-setup", "Use a Subsonic app with Commonty", "Show how to switch on the in-app Subsonic server for other music apps", vec![
                     go("music.settings"),
-                    point("music.subsonic-switch"),
+                    point("music.subsonic-switch", "Switch this on"),
                     say("Switch it on, then paste the address into the other app."),
                 ]),
         ],
