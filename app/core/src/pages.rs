@@ -348,7 +348,7 @@ impl Pages {
 
     fn open(&mut self) -> Value {
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last,
@@ -367,7 +367,7 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
-        Ok(json!({ "title": node.title, "blocks": blocks }))
+        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks }))
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
@@ -544,6 +544,16 @@ impl Pages {
                 let (section, node) = self.find(page).ok_or("no such page")?;
                 let sb = self.sidebar(&section)?;
                 sb.set_page(&node.id, "title", t).map_err(err)?;
+                let sid = sb.id();
+                self.touched.push(sid);
+            }
+            Some("set_icon") => {
+                // one emoji or a few characters, never markup-sized
+                let i = s("icon")?;
+                if i.chars().count() > 8 || i.chars().any(|c| c.is_control() || c == '<' || c == '>') { return Err("not an icon".into()); }
+                let (section, node) = self.find(page).ok_or("no such page")?;
+                let sb = self.sidebar(&section)?;
+                sb.set_page(&node.id, "icon", i).map_err(err)?;
                 let sid = sb.id();
                 self.touched.push(sid);
             }
@@ -968,6 +978,20 @@ mod tests {
         assert!(tree.iter().filter(|n| n["parent"] == c.as_str()).count() == 0);
         assert!(tree.iter().any(|n| n["id"] == child.as_str()));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["title"], "Trip");
+    }
+
+    #[test]
+    fn a_page_has_an_icon() {
+        let mut p = pages();
+        let (a, _) = first(&mut p);
+        edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "🏠" }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "🏠");
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["tree"][0]["icon"], "🏠");
+        for bad in ["<img>", "123456789", "a\nb"] {
+            assert!(p.handle(&json!({ "do": "edit", "page": a, "edits": [{ "do": "set_icon", "icon": bad }] })).is_err(), "{bad}");
+        }
+        edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
     }
 
     #[test]

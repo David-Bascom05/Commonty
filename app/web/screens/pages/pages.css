@@ -57,3 +57,6 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
 .phit:hover { background: var(--panel); }
 .phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emoji { display: inline-grid; place-items: center; width: 16px; font-size: 14px; line-height: 1; }
+.picon { width: 64px; height: 64px; margin-bottom: 4px; border: 0; border-radius: var(--r); background: transparent; font-size: 40px; text-align: center; outline: 0; }
+.picon:hover, .picon:focus { background: var(--panel); }

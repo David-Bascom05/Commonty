@@ -79,7 +79,7 @@ function sideRow(n, depth, page, redraw) {
   el("button", { type: "button", className: "twist", ariaLabel: isOpen ? "Collapse" : "Expand", hidden: !kids.length,
     onclick: () => { isOpen ? open.delete(n.id) : open.add(n.id); redraw(); } }, icon("back", 14)),
   el("button", { type: "button", className: "ptname", style: `--depth:${depth}`, onclick: () => go("pages", { page: n.id }) },
-    icon("file", 16), el("span", { className: "label", text: n.title || "Untitled", title: n.title || "Untitled" })),
+    n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon("file", 16), el("span", { className: "label", text: n.title || "Untitled", title: n.title || "Untitled" })),
   el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${n.title || "Untitled"}`,
     onclick: () => newPage(n.id, n.section) }, icon("plus", 14)));
   return [row, ...(isOpen ? kids.flatMap((k) => sideRow(k, depth + 1, page, redraw)) : [])];
@@ -131,6 +131,20 @@ async function exportPage(page) {
 
 async function copyPage(page) {
   try { go("pages", { page: (await ask({ do: "duplicate", page })).id }); } catch (e) { fail(e); }
+}
+
+// the page's icon: an emoji the person types, kept with the page
+function iconPicker(page, current) {
+  const field = el("input", { className: "picon", value: current, maxLength: 8, placeholder: "☺", ariaLabel: "Page icon", autocomplete: "off",
+    onchange: () => {
+      const v = field.value.trim();
+      const n = tree.find((x) => x.id === page);
+      if (n) n.icon = v;
+      send({ do: "set_icon", icon: v });
+      const row = document.querySelector(".pt.on .ptname");
+      if (row) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon("file", 16));
+    } });
+  return field;
 }
 
 // a page and what is under it, after asking
@@ -354,7 +368,7 @@ function pageView(page, data, spaces) {
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
-    title, body, tail);
+    iconPicker(page, data.icon ?? ""), title, body, tail);
 }
 
 export const pages = {
