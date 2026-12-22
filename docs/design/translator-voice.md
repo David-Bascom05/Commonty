@@ -102,6 +102,24 @@ voice needs more than the whole of it again. The first sound still comes about
 voice has to run beside the other two, on another chip or with much faster
 kernels, before this is usable for speech of any length.
 
+**The predictor in Q4_K.** `shrink_predictor.py` puts only the code predictor's
+layers in llama.cpp's Q4_K (4 and 6 bits). Later runs, on the same kind of VM
+when it was slower, so compare within this table only. 36 sentences each way
+with the recogniser loaded beside the voice, then 12 with the voice alone:
+
+| | 8-bit, English | Q4_K, English | 8-bit, Mandarin | Q4_K, Mandarin |
+| --- | --- | --- | --- | --- |
+| Errors, 36 sentences | 5.2% | 5.4% | 6.8% | 7.0% |
+| Real-time factor, recogniser beside | 1.41 | 1.04 | 1.30 | 1.05 |
+| Real-time factor, voice alone | 1.27 | 1.15 | 1.20 | 1.09 |
+| First sound, voice alone | 0.43 s | 0.39 s | 0.41 s | 0.37 s |
+
+It is understood as well and is faster, by about 10% alone and by 20 to 25%
+with another model in memory, so it is the file to speak with. It is still not
+reliably faster than real time. Q4_0 was tried and is not used: Mandarin errors
+went from 5.4% to 15.2% (12 sentences). Your own voice with it: 2.9% and 1.9%
+errors on 6 sentences each, none cut off.
+
 **Your own voice**, with the Base model, enrolled from a 7 s CC BY 4.0 FLEURS
 recording, 6 sentences each way, the recogniser loaded beside it (which slows
 the voice):
@@ -203,7 +221,8 @@ random words. Spoken consent cannot be proved by sound alone.
 python3 tests/translate/fetch.py <folder> --models tts,tts-own,asr,mt
 cmake -S core/translate/native -B <out> -DLLAMA=<llama.cpp> -DCMAKE_BUILD_TYPE=Release
 cmake --build <out> --target tts decoder_check
-tests/translate/convert_tts.sh <out>/llama-src <folder>
+# llama-quantize is that source's own tool, built from it as usual
+LLAMA_QUANTIZE=<llama-quantize> tests/translate/convert_tts.sh <out>/llama-src <folder>
 M=<folder>/models N=Qwen3-TTS-12Hz-0.6B-CustomVoice
 <out>/decoder_check $M/$N-Q8_0.gguf $M/mmproj-$N-f16.gguf
 B=Qwen3-TTS-12Hz-0.6B-Base
