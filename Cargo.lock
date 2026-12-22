@@ -1952,6 +1952,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pages-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
