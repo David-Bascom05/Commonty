@@ -719,4 +719,32 @@ q
 [ "$(state 96)" = merged ] || fail "#96 not merged: $(state 96) $(labels 96)"
 ok "no machine in a run still going: no failure, nothing stopped"
 
+# 25. A job with continue-on-error (vm.yml's vm-windows, a matrix) fails
+# while the rest runs on: it fails no run, so it takes no pull request out
+pr 97 ninetyseven u97.txt
+fake label 97 queue
+q
+fake set midway '{"vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}]}'
+fake ci
+q
+[ "$(labels 97)" = queue ] || fail "#97 taken out for an advisory job: $(labels 97) $(comments 97)"
+fake set midway '{}'
+fake ci
+q
+[ "$(state 97)" = merged ] || fail "#97 not merged: $(state 97) $(labels 97)"
+pr 98 ninetyeight u98.txt
+fake label 98 queue
+q
+fake set midway "$(jq -n --argjson r "$running" '{"app.yml": [{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}],
+  "vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}],
+  "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r}')"
+fake ci
+q
+[ "$(labels 98)" = queue-failed ] || fail "#98 not taken out for its real failure: $(labels 98)"
+comments 98 | grep -q 'vm-windows (desktop) in' && fail "#98's comment lists an advisory job as failed"
+fake set midway '{}'
+fake ci
+q
+ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
+
 echo "$pass passed"

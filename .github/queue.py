@@ -53,6 +53,11 @@ QUEUE_ACTORS = {"github-actions[bot]"}
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
          "storage.yml": "storage-required", "vm.yml": "vm-required"}
+# jobs with continue-on-error: their failure does not fail their run, and
+# GitHub's job data does not say so, so it is said here (by job id; a matrix
+# job's name is "<id> (<values>)"). .github/tests/test_workflows.py holds
+# this to every job-level continue-on-error in .github/workflows
+ADVISORY = {"vm.yml": ["vm-windows"]}
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 
@@ -219,6 +224,12 @@ def parse_time(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
+def advisory(wf, job):
+    """A job whose failure does not fail its run (ADVISORY)"""
+    name = job.get("name") or ""
+    return any(name == a or name.startswith(f"{a} (") for a in ADVISORY.get(wf, []))
+
+
 def run_url(run):
     return run.get("html_url") or f"{SERVER}/{REPO}/actions/runs/{run['id']}"
 
@@ -355,17 +366,18 @@ class Queue:
                 and (r.get("display_title") or "").endswith(f"queue/base {base}")
                 and (r.get("repository") or {}).get("id") == (r.get("head_repository") or {}).get("id"))
 
-    # The jobs of a run's latest attempt that GitHub never gave a machine,
-    # when they are its only failures (with the gate job, which only reports
-    # them); None when any job that got a runner failed, was cancelled or
-    # timed out: that is a result, never asked for again
     # the jobs of a run's latest attempt: one call a run a pass
     def jobs(self, r):
         attempt = r.get("run_attempt") or 1
         return api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
 
+    # The jobs of a run's latest attempt that GitHub never gave a machine,
+    # when they are its only failures (with the gate job, which only reports
+    # them); None when any job that got a runner failed, was cancelled or
+    # timed out: that is a result, never asked for again
     def no_machine(self, r, wf, jobs=None):
         jobs = self.jobs(r) if jobs is None else jobs
+        jobs = [j for j in jobs if not advisory(wf, j)]
         # the rule the release gates use too (.github/release/gate.py)
         said, lost = classify(jobs, GATES[wf])
         return lost if said == "no machine" else None
@@ -412,7 +424,8 @@ class Queue:
         jobs = {wf: self.jobs(r) for wf, r in latest.items()
                 if r["status"] != "completed" or r["conclusion"] not in ("success", "cancelled")}
         broke = [(wf, latest[wf], j) for wf in latest for j in jobs.get(wf, [])
-                 if j.get("conclusion") in ("failure", "timed_out") and not unstarted(j) and j.get("name") != GATES[wf]]
+                 if j.get("conclusion") in ("failure", "timed_out") and not unstarted(j) and j.get("name") != GATES[wf]
+                 and not advisory(wf, j)]
         if broke:
             self.final[sha] = ("fail", self.why_failed(broke, latest, jobs))
             return self.final[sha]
