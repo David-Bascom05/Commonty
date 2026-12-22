@@ -1,0 +1,165 @@
+# commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] pub mod daemon
+crate: pub mod order
+crate: pub mod plan
+crate: pub mod sandbox
+crate: pub mod segments
+crate: pub mod serve
+crate: pub mod still
+crate::daemon: pub const RANGE_WAIT: Duration
+crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Bytes = 3
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: End = 6
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Fail = 7
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Piece = 5
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Range = 2
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: RangeFailed = 4
+crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Start = 1
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub at: u64
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub burn: u8
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub container: String
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub copy: u8
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub device: [u8; 32]
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub file: Vec<u8>
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub from_ms: u64
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub height: u32
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub kbps: u32
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub nonce: [u8; 16]
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub owner: [u8; 32]
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub skip: u64
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub to: [u8; 32]
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub total: u64
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub burn: u8
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub container: String
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub copy: u8
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub from_ms: u64
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub height: u32
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub kbps: u32
+crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub total: u64
+crate::order: impl Kind
+crate::order: impl Order
+crate::order: impl Order :: pub fn decode(b: &[u8]) -> Result<(Order, [u8; 64]), String>
+crate::order: impl Order :: pub fn encode(&self, signature: &[u8; 64]) -> Vec<u8>
+crate::order: impl Order :: pub fn signed_bytes(&self) -> Vec<u8>
+crate::order: impl Order :: pub fn target(&self) -> crate::plan::Target
+crate::order: impl Start
+crate::order: impl Start :: pub fn decode(b: &[u8]) -> Result<Start, String>
+crate::order: impl Start :: pub fn encode(&self) -> Vec<u8>
+crate::order: impl<'a> Cursor<'a>
+crate::order: pub const ALPN: &[u8]
+crate::order: pub const FRESH: u64
+crate::order: pub const HEAD: usize
+crate::order: pub const MOST_FRAME: usize
+crate::order: pub const MOST_ORDER: usize
+crate::order: pub const MOST_RANGE: u64
+crate::order: pub const NO_BURN: u8
+crate::order: pub fn burn_of(b: u8) -> Option<u32>
+crate::order: pub fn head(b: &[u8]) -> Result<Head, String>
+crate::order: pub fn parse_head(head: &[u8; 5]) -> std::io::Result<(Kind, usize)>
+crate::order: pub fn parse_range(b: &[u8]) -> Result<(u32, u64, u64), String>
+crate::order: pub fn range_body(id: u32, at: u64, len: u64) -> Vec<u8>
+crate::order: pub fn read_frame(r: &mut impl Read) -> std::io::Result<Option<(Kind, Vec<u8>)>>
+crate::order: pub fn split_id(b: &[u8]) -> Result<(u32, &[u8]), String>
+crate::order: pub fn with_id(id: u32, rest: &[u8]) -> Vec<u8>
+crate::order: pub fn write_frame(w: &mut impl Write, kind: Kind, body: &[u8]) -> std::io::Result<()>
+crate::order: pub type Head = ([u8; 32], [u8; 32], [u8; 32])
+crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy
+crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub audio: bool
+crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub hevc: bool
+crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub video: bool
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Encoder
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Encoder :: Nvenc
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Encoder :: Qsv
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Encoder :: Software
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Encoder :: Vaapi
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Target
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Target :: pub height: u32
+crate::plan: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Target :: pub kbps: u32
+crate::plan: impl Copy
+crate::plan: impl Copy :: pub fn byte(self) -> u8
+crate::plan: impl Copy :: pub fn from_byte(b: u8) -> Copy
+crate::plan: impl Target
+crate::plan: impl Target :: pub const COPY: Target
+crate::plan: impl Target :: pub fn for_link(kbps: u32) -> Target
+crate::plan: pub const MIME: &str
+crate::plan: pub const MOVFLAGS: &str
+crate::plan: pub const SEGMENT_SECONDS: u32
+crate::plan: pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String>
+crate::plan: pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String>
+crate::plan: pub fn demuxer(container: &str) -> Option<&'static str>
+crate::plan: pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool
+crate::sandbox: #[cfg(all(unix, not(target_os = "linux")))] pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command
+crate::sandbox: #[cfg(not(target_os = "linux"))] pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool
+crate::sandbox: #[cfg(target_os = "linux")] pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command
+crate::sandbox: #[cfg(target_os = "linux")] pub fn handed(peer: std::net::SocketAddr, session_port: u16) -> bool
+crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment
+crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment :: Bubblewrap
+crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment :: Landlock
+crate::sandbox: impl Drop for UidGuard
+crate::sandbox: impl Uids
+crate::sandbox: impl Uids :: pub fn new(first: u32, count: u32) -> Uids
+crate::sandbox: impl Uids :: pub fn parse(range: &str) -> Option<Uids>
+crate::sandbox: impl Uids :: pub fn take(self: &std::sync::Arc<Self>) -> Option<UidGuard>
+crate::sandbox: pub const FILES: u64
+crate::sandbox: pub const MEMORY: u64
+crate::sandbox: pub const UNSAFE: &str
+crate::sandbox: pub fn command(ffmpeg: &str, args: &[String]) -> Result<Command, String>
+crate::sandbox: pub fn command_with(ffmpeg: &str, args: &[String], how: Option<Containment>) -> Result<Command, String>
+crate::sandbox: pub fn containment() -> Option<Containment>
+crate::sandbox: pub fn limited(ffmpeg: &str, args: &[String]) -> Command
+crate::sandbox: pub fn spawn(cmd: Command) -> std::io::Result<std::process::Child>
+crate::sandbox: pub struct UidGuard
+crate::sandbox: pub struct UidGuard :: pub id: u32
+crate::sandbox: pub struct Uids
+crate::sandbox::landlock: impl Bpf
+crate::sandbox::landlock: pub fn command(_: &str, _: &[String]) -> Result<std::process::Command, String>
+crate::sandbox::landlock: pub fn command(ffmpeg: &str, args: &[String]) -> Result<Command, String>
+crate::sandbox::landlock: pub fn usable() -> bool
+crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece
+crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Init(Vec<u8>)
+crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Media(Vec<u8>)
+crate::segments: impl<R: Read> Segments<R>
+crate::segments: impl<R: Read> Segments<R> :: pub fn new(r: R) -> Self
+crate::segments: impl<R: Read> Segments<R> :: pub fn next_piece(&mut self) -> std::io::Result<Option<Piece>>
+crate::segments: impl<R: Read> Segments<R> :: pub fn retimed(r: R) -> Self
+crate::segments: pub const MOST_BOX: u64
+crate::segments: pub struct Segments<R>
+crate::serve: #[cfg(not(target_os = "linux"))] pub fn owned_by(_pid: u32, _peer_port: u16, _our_port: u16) -> bool
+crate::serve: #[cfg(not(target_os = "linux"))] pub fn peer_inode(_peer_port: u16, _our_port: u16) -> Option<u64>
+crate::serve: #[cfg(not(target_os = "linux"))] pub fn socket_uid(_peer_port: u16, _our_port: u16) -> Option<u32>
+crate::serve: #[cfg(target_os = "linux")] pub fn owned_by(pid: u32, peer_port: u16, our_port: u16) -> bool
+crate::serve: #[cfg(target_os = "linux")] pub fn peer_inode(peer_port: u16, our_port: u16) -> Option<u64>
+crate::serve: #[cfg(target_os = "linux")] pub fn socket_uid(peer_port: u16, our_port: u16) -> Option<u32>
+crate::serve: #[derive(Clone)] pub enum Peer
+crate::serve: #[derive(Clone)] pub enum Peer :: FirstAddress
+crate::serve: #[derive(Clone)] pub enum Peer :: Process(Arc<OnceLock<u32>>)
+crate::serve: #[derive(Clone)] pub enum Peer :: Uid(u32)
+crate::serve: impl Drop for Session
+crate::serve: impl Session
+crate::serve: impl Session :: pub fn stop(&self)
+crate::serve: pub const AHEAD: usize
+crate::serve: pub const DEADLINE: Duration
+crate::serve: pub const FIRST_PART: u64
+crate::serve: pub const IDLE: Duration
+crate::serve: pub const MAX_CONN: usize
+crate::serve: pub const MAX_HEADERS: usize
+crate::serve: pub const MAX_LINE: u64
+crate::serve: pub const PART: u64
+crate::serve: pub fn line(r: &mut impl BufRead) -> std::io::Result<Option<String>>
+crate::serve: pub fn range(header: Option<&str>, total: u64) -> Option<(u64, u64)>
+crate::serve: pub fn request(r: &mut impl BufRead, deadline: Instant) -> std::io::Result<Option<Asked>>
+crate::serve: pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session>
+crate::serve: pub struct Session
+crate::serve: pub struct Session :: pub url: String
+crate::serve: pub type Asked = (String, String, Option<String>, bool)
+crate::serve: pub type Ranges = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
+crate::still: impl Drop for Reaped
+crate::still: pub const STILL_MOST: usize
+crate::still: pub const STILL_WAIT: Duration
+crate::still: pub fn available() -> bool
+crate::still: pub fn frame_of(bytes: Vec<u8>, total: u64) -> Option<Vec<u8>>
+crate::still: pub fn have_ffmpeg() -> bool
+crate::still: pub fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>>

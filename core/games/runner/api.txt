@@ -1,0 +1,154 @@
+# commonty-games-runner: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod confined
+crate: pub mod console
+crate: pub mod control
+crate: pub mod files
+crate: pub mod game
+crate: pub mod mods
+crate: pub mod players
+crate: pub mod rcon
+crate: pub mod serve
+crate: pub mod world
+crate::confined: impl Folder
+crate::confined: impl Folder :: pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File>
+crate::confined: impl Folder :: pub fn exists(&self, rel: &str) -> bool
+crate::confined: impl Folder :: pub fn files_under(&self, rel: &str) -> std::io::Result<Vec<(String, u64)>>
+crate::confined: impl Folder :: pub fn is_dir(&self, rel: &str) -> bool
+crate::confined: impl Folder :: pub fn mkdirs(&self, rel: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn open(path: &Path) -> std::io::Result<Folder>
+crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool) -> std::io::Result<cap_std::fs::File>
+crate::confined: impl Folder :: pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>>
+crate::confined: impl Folder :: pub fn remove(&self, rel: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()>
+crate::confined: impl Folder :: pub fn top(&self) -> std::io::Result<Vec<String>>
+crate::confined: impl Folder :: pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()>
+crate::confined: pub struct Folder
+crate::console: #[derive(Clone, Default)] pub struct Console
+crate::console: impl Console
+crate::console: impl Console :: pub fn next(&self) -> u64
+crate::console: impl Console :: pub fn push(&self, line: &str)
+crate::console: impl Console :: pub fn since(&self, after: u64) -> (Vec<(u64, String)>, u64)
+crate::console: impl Console :: pub fn wait_for(&self, after: u64, needle: &str, timeout: Duration) -> bool
+crate::console: impl Console :: pub fn with_log(path: PathBuf) -> std::io::Result<Console>
+crate::console: pub const LOG_MAX: u64
+crate::control: #[derive(Debug, Deserialize)] pub enum Request
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: AutoStop { enabled: bool, after_secs: u64 }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupRead { save: u64, offset: u64 }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: BackupWrite { offset: u64, bytes_b64: String, end: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Backups
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Ban { name: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Command { line: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Console { after: u64 }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Kick { name: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModInstall { name: String, bytes_b64: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { name: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Restore { save: u64 }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Rollback { save: u64 }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Save
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Saves
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Say { text: String }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Spec { spec: Box<crate::game::Spec> }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Start
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Status
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Stop
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Whitelist { names: Vec<String> }
+crate::control: impl Control
+crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result<String, String>
+crate::control: impl Control :: pub fn handle(&self, req: Request) -> Result<Value, String>
+crate::control: impl Control :: pub fn idle_look(&self) -> bool
+crate::control: impl Control :: pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control>
+crate::control: impl Control :: pub fn players(&self) -> Option<Vec<String>>
+crate::control: impl Control :: pub fn run(self: &Arc<Self>, save_every: Duration)
+crate::control: impl Control :: pub fn save(&self) -> Result<Value, String>
+crate::control: pub const PIECE: u64
+crate::control: pub struct Control
+crate::control: pub struct Control :: pub asleep: AtomicBool
+crate::control: pub struct Control :: pub auto: Mutex<AutoStop>
+crate::control: pub struct Control :: pub saves: Folder
+crate::control: pub struct Control :: pub server: Arc<Server>
+crate::control: pub struct Control :: pub want: Mutex<bool>
+crate::files: pub fn ini(text: &str, find: &[(String, String)]) -> String
+crate::files: pub fn inside(name: &str) -> Option<String>
+crate::files: pub fn json(text: &str, find: &[(String, String)]) -> std::io::Result<String>
+crate::files: pub fn plain(text: &str, find: &[(String, String)]) -> String
+crate::files: pub fn properties(text: &str, find: &[(String, String)]) -> String
+crate::files: pub fn rewrite(server: &Folder, path: &str, parser: &str, find: &[(String, String)]) -> std::io::Result<()>
+crate::files: pub fn rewrite_all(server: &Folder, files: &Value, env: &Env) -> Vec<String>
+crate::files: pub fn xml(text: &str, find: &[(String, String)]) -> String
+crate::files: pub fn yaml(text: &str, find: &[(String, String)]) -> String
+crate::game: #[derive(Clone, Debug)] pub struct Layout
+crate::game: #[derive(Clone, Debug)] pub struct Layout :: pub server: PathBuf
+crate::game: #[derive(Clone, Debug)] pub struct Layout :: pub state: PathBuf
+crate::game: #[derive(Clone, Debug)] pub struct Layout :: pub wrap: Vec<String>
+crate::game: #[derive(Clone, Debug)] pub struct Layout :: pub xvfb: Option<String>
+crate::game: impl Server
+crate::game: impl Server :: pub fn configure(&self)
+crate::game: impl Server :: pub fn environment(&self) -> Env
+crate::game: impl Server :: pub fn exited(&self) -> Option<String>
+crate::game: impl Server :: pub fn failed_try(&self, why: &str) -> bool
+crate::game: impl Server :: pub fn install(&self) -> Result<(), String>
+crate::game: impl Server :: pub fn mark(&self, s: Status)
+crate::game: impl Server :: pub fn new(spec: Spec, layout: Layout) -> std::io::Result<Server>
+crate::game: impl Server :: pub fn send(&self, line: &str) -> Result<(), String>
+crate::game: impl Server :: pub fn server_dir(&self) -> &Path
+crate::game: impl Server :: pub fn start(&self, timeout: Duration) -> Result<(), String>
+crate::game: impl Server :: pub fn status(&self) -> Status
+crate::game: impl Server :: pub fn stop(&self)
+crate::game: impl Server :: pub fn stopping(&self) -> bool
+crate::game: impl Server :: pub fn up(&self) -> bool
+crate::game: pub const TRIES_MAX: u32
+crate::game: pub struct Running
+crate::game: pub struct Server
+crate::game: pub struct Server :: pub console: Console
+crate::game: pub struct Server :: pub folder: Folder
+crate::game: pub struct Server :: pub layout: Layout
+crate::game: pub struct Server :: pub spec: Spec
+crate::game: pub use commonty_games_core::spec::Spec
+crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed
+crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub name: String
+crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub on: bool
+crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Installed>
+crate::mods: pub fn is_mod_name(s: &str) -> bool
+crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
+crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
+crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
+crate::players: pub fn fill(template: &str, name: Option<&str>, text: Option<&str>) -> Option<String>
+crate::players: pub fn is_name(s: &str) -> bool
+crate::players: pub fn listening(port: u16) -> bool
+crate::players: pub fn parse(game: &Game, answer: &str) -> Option<Vec<String>>
+crate::rcon: #[derive(Debug)] pub enum Error
+crate::rcon: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
+crate::rcon: #[derive(Debug)] pub enum Error :: Protocol(&'static str)
+crate::rcon: #[derive(Debug)] pub enum Error :: WrongPassword
+crate::rcon: impl From<std::io::Error> for Error
+crate::rcon: impl Rcon
+crate::rcon: impl Rcon :: pub fn command(&mut self, cmd: &str) -> Result<String, Error>
+crate::rcon: impl Rcon :: pub fn connect(addr: SocketAddr, password: &str, timeout: Duration) -> Result<Rcon, Error>
+crate::rcon: impl std::fmt::Display for Error
+crate::rcon: pub struct Rcon
+crate::serve: impl Runner
+crate::serve: impl Runner :: pub fn answer(self: &Arc<Self>, line: &str) -> Value
+crate::serve: impl Runner :: pub fn begin(self: &Arc<Self>) -> Result<(), String>
+crate::serve: impl Runner :: pub fn control(&self) -> Option<&Arc<Control>>
+crate::serve: impl Runner :: pub fn new(layout: Layout, spec_file: Option<PathBuf>) -> Arc<Runner>
+crate::serve: impl Runner :: pub fn serve_channel(self: &Arc<Self>, port: PathBuf)
+crate::serve: impl Runner :: pub fn serve_lines(self: &Arc<Self>, from: impl Read, mut to: impl Write)
+crate::serve: pub const REQUEST_MAX: u64
+crate::serve: pub struct Runner
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub files: usize
+crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub save: u64
+crate::world: pub const ARCHIVE_MAX: u64
+crate::world: pub const KEEP_LOCAL: usize
+crate::world: pub fn archive<W: Write + Seek>(saves: &Folder, n: u64, out: W) -> std::io::Result<u64>
+crate::world: pub fn backups(saves: &Folder) -> std::io::Result<Vec<Backup>>
+crate::world: pub fn prune(saves: &Folder, keep: usize) -> std::io::Result<()>
+crate::world: pub fn put<R: Read + Seek>(saves: &Folder, n: u64, archive: R) -> std::io::Result<usize>
+crate::world: pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<usize>
+crate::world: pub fn save(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io::Result<(u64, usize)>
+crate::world: pub fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64)>>
