@@ -27,6 +27,12 @@ let
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
         imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
+        # a test's VMs have no hardware for firmware or microcode, and no one
+        # reads their manuals
+        defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.amd.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
@@ -235,7 +241,8 @@ in
         ];
       }
       ''
-        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        # queue.py beside the rule it shares with the release gates (release/gate.py)
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
         cat log
         mv log $out
       '';
@@ -561,7 +568,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -578,9 +585,9 @@ in
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
-        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
-        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
-        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
+        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
@@ -638,6 +645,10 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Pages' rules without the merge engine: levels and permission boundaries,
+  # the signed update header, gaps and snapshot checks, formulas and views
+  # (docs/design/pages.md)
+  pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };

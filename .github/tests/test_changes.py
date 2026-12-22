@@ -194,16 +194,24 @@ class Main(unittest.TestCase):
         # an empty range: nothing changed between HEAD and HEAD
         r = subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/changes.py"), head, head],
                            capture_output=True, text=True, check=True, env=env, cwd=changes.ROOT)
-        return dict(line.split("=") for line in r.stdout.split())
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    # the lists (units.py's): every unit and the whole walk, or none
+    LISTS = ("units", "app_units", "sections")
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
-        self.assertEqual(set(out.values()), {"true"}, out)
+        # every job
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
+        self.assertIn("commonty-app", out["units"].split())
+        self.assertIn("commonty-storage-core", out["units"].split())
+        self.assertEqual(out["sections"], "", "the whole walk")
 
     def test_a_queue_run_with_nothing_changed_runs_nothing(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/queue/1",
                                 "CHANGES_TREE": "true"})
-        self.assertEqual(set(out.values()), {"false"}, out)
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"false"}, out)
+        self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
 
@@ -219,7 +227,9 @@ class AppPlan(unittest.TestCase):
         script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
         env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
                "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
-               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false"}
+               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
+               # a unit to test and a section to walk (units.py)
+               "UNITS": "commonty-app", "WALK": "true"}
         body = "\n".join(l[10:] for l in script.splitlines()[1:])
         r = subprocess.run(["bash", "-c", body], env=dict(env, **over), capture_output=True, text=True, check=True)
         return dict(l.split("=", 1) for l in r.stdout.split())

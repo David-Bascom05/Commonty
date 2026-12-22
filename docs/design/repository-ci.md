@@ -30,6 +30,18 @@ commit (`.github/release/gate.py`):
   it alone required, the gate jobs are the whole list (until 2026-12-22 it
   was asked of main's commits and nothing passed).
 
+- every attempt of those runs, from GitHub's own job data: the newest
+  complete and green; an earlier one only green or given no machine (its
+  only failures jobs with no runner and no step started, plus the gate job
+  reporting them: the merge queue's rule, kept in `gate.py` so it runs alone, the same
+  cases tested in both gates from `core/cli/src/releases/no_machine_cases.json`).
+  Only such an attempt's failed checks are set aside; a job that got a
+  machine and failed, was cancelled or timed out in any attempt refuses the
+  commit, however green the newest attempt is (a flaky test re-run to green
+  is never released). Job data not read refuses. Both gates read every
+  attempt's check runs (`filter=all`): until 2026-12-22 the CLI read only
+  the latest of each name, and gate.py refused every re-run.
+
 Pending, failed, cancelled or missing all refuse.
 
 ## The train
