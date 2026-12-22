@@ -1,0 +1,163 @@
+# commonty-loopback: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Serialize, PartialEq, Eq)] pub struct StoreView
+crate: #[derive(Debug, Clone, Serialize, PartialEq, Eq)] pub struct StoreView :: pub kind: trust::Kind
+crate: #[derive(Debug, Clone, Serialize, PartialEq, Eq)] pub struct StoreView :: pub name: String
+crate: #[derive(Debug, Clone, Serialize, PartialEq, Eq)] pub struct StoreView :: pub trust: trust::Trust
+crate: impl Certificate
+crate: impl Certificate :: pub fn ensure(&self) -> Result<tls::Made, String>
+crate: impl Certificate :: pub fn forget_if_unused(&self) -> Result<(), String>
+crate: impl Certificate :: pub fn get(&self) -> Option<tls::Made>
+crate: impl Certificate :: pub fn new(dir: &Path, home: Option<PathBuf>) -> Certificate
+crate: impl Certificate :: pub fn status(&self) -> Vec<StoreView>
+crate: impl Certificate :: pub fn trust(&self) -> Result<(), String>
+crate: pub const SUPPORTED: bool
+crate: pub mod http
+crate: pub mod kept
+crate: pub mod owner
+crate: pub mod server
+crate: pub mod tls
+crate: pub mod trust
+crate: pub struct Certificate
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub body: Vec<u8>
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub close: bool
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub headers: Vec<(String, String)>
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub method: String
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub path: String
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Request :: pub query: String
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Response
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Response :: pub body: Vec<u8>
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Response :: pub headers: Vec<(String, String)>
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Response :: pub status: u16
+crate::http: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Response :: pub upgrade: Upgrade
+crate::http: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate::http: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Bad(&'static str)
+crate::http: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Closed
+crate::http: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Io(String)
+crate::http: #[derive(Debug, PartialEq, Eq)] pub enum Error :: TooLarge
+crate::http: #[derive(Default)] pub struct Upgrade(pub Option<Takeover>)
+crate::http: impl Clone for Upgrade
+crate::http: impl Eq for Upgrade
+crate::http: impl PartialEq for Upgrade
+crate::http: impl Request
+crate::http: impl Request :: pub fn header(&self, name: &str) -> Option<&str>
+crate::http: impl Request :: pub fn param(&self, name: &str) -> Option<String>
+crate::http: impl Response
+crate::http: impl Response :: pub fn bare(status: u16) -> Response
+crate::http: impl Response :: pub fn body(mut self, body: Vec<u8>) -> Response
+crate::http: impl Response :: pub fn header(&self, name: &str) -> Option<&str>
+crate::http: impl Response :: pub fn json(status: u16, v: &serde_json::Value) -> Response
+crate::http: impl Response :: pub fn new(status: u16) -> Response
+crate::http: impl Response :: pub fn text(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Response
+crate::http: impl Response :: pub fn upgrade(mut self, then: Takeover) -> Response
+crate::http: impl Response :: pub fn with(mut self, name: &str, value: &str) -> Response
+crate::http: impl std::fmt::Debug for Upgrade
+crate::http: pub const MOST_HEAD: usize
+crate::http: pub const MOST_HEADERS: usize
+crate::http: pub fn decode(s: &str) -> Option<String>
+crate::http: pub fn read<R: Read>(r: &mut BufReader<R>, most_body: usize) -> Result<Request, Error>
+crate::http: pub fn write<W: Write>(w: &mut W, resp: &Response, close: bool) -> std::io::Result<()>
+crate::http: pub type Takeover = Box<dyn FnOnce(Box<dyn crate::server::Duplex>) + Send>
+crate::kept: pub fn cert_path(dir: &Path) -> PathBuf
+crate::kept: pub fn forget_cert(dir: &Path) -> Result<(), String>
+crate::kept: pub fn forget_service(dir: &Path, name: &str) -> Result<(), String>
+crate::kept: pub fn read_cert(dir: &Path) -> Option<(Made, Vec<PathBuf>)>
+crate::kept: pub fn read_service(dir: &Path, name: &str) -> Option<Service>
+crate::kept: pub fn services(dir: &Path) -> Vec<String>
+crate::kept: pub fn write_cert(dir: &Path, made: &Made, stores: &[PathBuf]) -> Result<(), String>
+crate::kept: pub fn write_service(dir: &Path, name: &str, s: &Service) -> Result<(), String>
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Me
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Other
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Unknown
+crate::owner: pub fn checked_here() -> bool
+crate::owner: pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner
+crate::owner::imp: pub fn owner(_peer: SocketAddr, _local: SocketAddr) -> Owner
+crate::owner::imp: pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner
+crate::server: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Service
+crate::server: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Service :: pub port: u16
+crate::server: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Service :: pub secret: String
+crate::server: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State
+crate::server: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State :: Closed
+crate::server: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State :: Locked
+crate::server: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State :: Open(Instant)
+crate::server: #[derive(Debug, PartialEq, Eq)] pub enum Admit
+crate::server: #[derive(Debug, PartialEq, Eq)] pub enum Admit :: No { guess: bool }
+crate::server: #[derive(Debug, PartialEq, Eq)] pub enum Admit :: Preflight(Vec<(String, String)>)
+crate::server: #[derive(Debug, PartialEq, Eq)] pub enum Admit :: Yes { path: String, cors: Vec<(String, String)> }
+crate::server: #[derive(Default)] pub struct Guesses(Mutex<VecDeque<Instant>>)
+crate::server: impl Drop for Server
+crate::server: impl Duplex for Upgraded
+crate::server: impl Guesses
+crate::server: impl Guesses :: pub fn wrong(&self, at: Instant) -> Duration
+crate::server: impl Handler for Alive
+crate::server: impl Server
+crate::server: impl Server :: pub fn address(&self) -> String
+crate::server: impl Server :: pub fn port(&self) -> u16
+crate::server: impl Server :: pub fn set_state(&self, state: State)
+crate::server: impl Server :: pub fn start(service: Service, made: &Made, origins: &'static[&'static str], handler: Box<dyn Handler>) -> Result<Server, String>
+crate::server: impl Server :: pub fn state(&self) -> State
+crate::server: impl Service
+crate::server: impl Service :: pub fn address(&self) -> String
+crate::server: impl Service :: pub fn new() -> Result<Service, String>
+crate::server: impl Service :: pub fn valid(&self) -> bool
+crate::server: impl State
+crate::server: impl State :: pub fn now(self, at: Instant) -> State
+crate::server: impl std::io::Read for Upgraded
+crate::server: impl std::io::Write for Upgraded
+crate::server: pub const EXTENSION_ORIGINS: &[&str]
+crate::server: pub const GUESSES: usize
+crate::server: pub const MOST_BODY: usize
+crate::server: pub const MOST_CONNECTIONS: usize
+crate::server: pub const SECRET_LEN: usize
+crate::server: pub const SLOWED: Duration
+crate::server: pub fn admit(req: &Request, secret: &str, port: u16, origins: &[&str]) -> Admit
+crate::server: pub fn new_secret() -> String
+crate::server: pub struct Alive
+crate::server: pub struct Ctx
+crate::server: pub struct Ctx :: pub base: String
+crate::server: pub struct Ctx :: pub path: String
+crate::server: pub struct Ctx :: pub state: State
+crate::server: pub struct Server
+crate::server: pub trait Duplex: std::io::Read + std::io::Write + Send
+crate::server: pub trait Duplex: std::io::Read + std::io::Write + Send :: fn set_timeout(&self, d: Option<Duration>)
+crate::server: pub trait Handler: Send + Sync + 'static
+crate::server: pub trait Handler: Send + Sync + 'static :: fn handle(&self, req: &Request, ctx: &Ctx) -> Response
+crate::server: pub trait Handler: Send + Sync + 'static :: fn most_body(&self) -> usize
+crate::tls: #[derive(Clone)] pub struct Made
+crate::tls: #[derive(Clone)] pub struct Made :: pub ca: Vec<u8>
+crate::tls: #[derive(Clone)] pub struct Made :: pub cert: Vec<u8>
+crate::tls: #[derive(Clone)] pub struct Made :: pub key: Vec<u8>
+crate::tls: pub const YEARS: i32
+crate::tls: pub fn make() -> Result<Made, String>
+crate::tls: pub fn names(der: &[u8]) -> Option<Names>
+crate::tls: pub fn server_config(made: &Made) -> Result<Arc<rustls::ServerConfig>, String>
+crate::tls: pub struct Names
+crate::tls: pub struct Names :: pub issuer: Vec<u8>
+crate::tls: pub struct Names :: pub serial: Vec<u8>
+crate::tls: pub struct Names :: pub subject: Vec<u8>
+crate::trust: #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)] pub enum Kind
+crate::trust: #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)] pub enum Kind :: Firefox
+crate::trust: #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)] pub enum Kind :: Nss
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub enum Trust
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub enum Trust :: Busy(String)
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub enum Trust :: NotTrusted
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub enum Trust :: Trusted
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub enum Trust :: Unavailable(String)
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub struct Store
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub struct Store :: pub dir: PathBuf
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub struct Store :: pub kind: Kind
+crate::trust: #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)] pub struct Store :: pub name: String
+crate::trust: pub const LABEL: &str
+crate::trust: pub fn install(store: &Store, ca: &[u8]) -> Result<(), String>
+crate::trust: pub fn remove(store: &Store, ca: &[u8]) -> Result<(), String>
+crate::trust: pub fn status(store: &Store, ca: &[u8]) -> Trust
+crate::trust: pub fn stores(home: &Path) -> Vec<Store>
+crate::trust::nss: impl Drop for Lib
+crate::trust::nss: impl Session<'_>
+crate::trust::nss: pub fn add(_dir: &Path, _ca: &[u8]) -> Result<(), String>
+crate::trust::nss: pub fn add(dir: &Path, ca: &[u8]) -> Result<(), String>
+crate::trust::nss: pub fn has(_dir: &Path, _ca: &[u8]) -> Result<bool, String>
+crate::trust::nss: pub fn has(dir: &Path, ca: &[u8]) -> Result<bool, String>
+crate::trust::nss: pub fn remove(_dir: &Path, _ca: &[u8]) -> Result<(), String>
+crate::trust::nss: pub fn remove(dir: &Path, ca: &[u8]) -> Result<(), String>

@@ -1,0 +1,315 @@
+# commonty-passwords: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub address: Option<String>
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub connected: usize
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub open: bool
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub owner_checked: bool
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub problem: Option<String>
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub running: bool
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub set_up: bool
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub signed_in: Vec<(String, String, String)>
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub stores: Vec<StoreView>
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub supported: bool
+crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub waiting: Vec<(String, String)>
+crate: impl Handler for Shared
+crate: impl Passwords
+crate: impl Passwords :: pub fn api(&self) -> Option<&Arc<Api>>
+crate: impl Passwords :: pub fn approve(&self, id: &str, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<(), String>
+crate: impl Passwords :: pub fn attach(&self, host: Arc<dyn Host>)
+crate: impl Passwords :: pub fn authority_pem(&self) -> Option<String>
+crate: impl Passwords :: pub fn close(&self)
+crate: impl Passwords :: pub fn locked(&self)
+crate: impl Passwords :: pub fn new(dir: &Path, cert: Arc<Certificate>) -> Passwords
+crate: impl Passwords :: pub fn open(&self, kept_keys: Option<&[u8]>, minutes: u32) -> Result<Option<Vec<u8>>, String>
+crate: impl Passwords :: pub fn remove(&self) -> Result<(), String>
+crate: impl Passwords :: pub fn set_up(&self) -> Result<Status, String>
+crate: impl Passwords :: pub fn start_if_set_up(&self)
+crate: impl Passwords :: pub fn status(&self) -> Status
+crate: impl Passwords :: pub fn stop(&self)
+crate: impl Passwords :: pub fn synced(&self)
+crate: impl Passwords :: pub fn trust(&self) -> Result<Status, String>
+crate: impl Passwords :: pub fn unlock(&self, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<(), String>
+crate: impl Passwords :: pub fn unlocked(&self)
+crate: pub const DEFAULT_STAY_OPEN: u32
+crate: pub const KEY_NAME: &str
+crate: pub const SERVICE: &str
+crate: pub const STAY_OPEN: &[u32]
+crate: pub mod api
+crate: pub mod cipher
+crate: pub mod crypto
+crate: pub mod hub
+crate: pub mod icons
+crate: pub mod keys
+crate: pub mod sso
+crate: pub mod tokens
+crate: pub mod vault
+crate: pub struct Passwords
+crate: pub use commonty_loopback::SUPPORTED
+crate::api: impl Api
+crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
+crate::api: impl Api :: pub fn close(&self)
+crate::api: impl Api :: pub fn is_open(&self) -> bool
+crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
+crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
+crate::api: impl Api :: pub fn open_now(&self) -> bool
+crate::api: impl Api :: pub fn refuse(&self, id: &str)
+crate::api: impl Api :: pub fn screen(&self, action: &Value) -> Result<Value, String>
+crate::api: impl Api :: pub fn set_minutes(&self, m: u32)
+crate::api: impl Api :: pub fn sign_out(&self, id: &str)
+crate::api: impl Api :: pub fn signed_in(&self) -> Vec<(String, &'static str, String)>
+crate::api: impl Api :: pub fn synced(&self)
+crate::api: impl Api :: pub fn waiting(&self) -> Vec<(String, &'static str)>
+crate::api: impl Handler for Api
+crate::api: pub const VERSION: &str
+crate::api: pub fn home_org_id(user: &str) -> String
+crate::api: pub fn multipart_data<'a>(content_type: &str, body: &'a[u8]) -> Option<&'a[u8]>
+crate::api: pub struct Api
+crate::api: pub struct Api :: pub hub: Hub
+crate::api: pub trait Host: Send + Sync
+crate::api: pub trait Host: Send + Sync :: fn asked(&self, id: &str, app: App)
+crate::api: pub trait Host: Send + Sync :: fn closed(&self)
+crate::api: pub trait Host: Send + Sync :: fn code(&self, code: &str)
+crate::api: pub trait Host: Send + Sync :: fn data_dir(&self) -> Option<std::path::PathBuf>
+crate::api: pub trait Host: Send + Sync :: fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>>
+crate::api: pub trait Host: Send + Sync :: fn icons_on(&self) -> bool
+crate::api: pub trait Host: Send + Sync :: fn member(&self) -> Option<(String, String)>
+crate::api: pub trait Host: Send + Sync :: fn store(&self) -> Option<Arc<dyn Store>>
+crate::cipher: pub const ATTACHMENTS: &str
+crate::cipher: pub fn attachment_key(user: &SymKey, item: &str, attachment: &str) -> SymKey
+crate::cipher: pub fn item_key(user: &SymKey, id: &str) -> SymKey
+crate::cipher: pub fn open(sent: &Value, user: &SymKey) -> Result<Value, Error>
+crate::cipher: pub fn seal(record: &Value, user: &SymKey) -> Result<Value, Error>
+crate::cipher: pub fn size_name(n: u64) -> String
+crate::cipher: pub fn type_ok(t: i64) -> bool
+crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey
+crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub enc: [u8; 32]
+crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub mac: [u8; 32]
+crate::crypto: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kdf
+crate::crypto: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kdf :: Argon2id { iterations: u32, memory_mib: u32, parallelism: u32 }
+crate::crypto: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kdf :: Pbkdf2 { iterations: u32 }
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum EncString
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum EncString :: AesCbcHmac { iv: [u8; 16], ct: Vec<u8>, mac: [u8; 32] }
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum EncString :: Rsa { ct: Vec<u8> }
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Decrypt
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Format(&'static str)
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Key(&'static str)
+crate::crypto: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Mac
+crate::crypto: impl Default for SymKey
+crate::crypto: impl Drop for SymKey
+crate::crypto: impl EncString
+crate::crypto: impl EncString :: pub fn from_buffer(b: &[u8]) -> Result<EncString, Error>
+crate::crypto: impl EncString :: pub fn to_buffer(&self) -> Result<Vec<u8>, Error>
+crate::crypto: impl Kdf
+crate::crypto: impl Kdf :: pub fn check(&self) -> Result<(), Error>
+crate::crypto: impl Kdf :: pub fn derive(&self, secret: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error>
+crate::crypto: impl RsaKey
+crate::crypto: impl RsaKey :: pub fn decrypt(&self, e: &EncString) -> Result<Zeroizing<Vec<u8>>, Error>
+crate::crypto: impl RsaKey :: pub fn from_pkcs8(der: &[u8]) -> Result<RsaKey, Error>
+crate::crypto: impl RsaKey :: pub fn new() -> Result<RsaKey, Error>
+crate::crypto: impl RsaKey :: pub fn public_spki(&self) -> Vec<u8>
+crate::crypto: impl RsaKey :: pub fn to_pkcs8(&self) -> Zeroizing<Vec<u8>>
+crate::crypto: impl SymKey
+crate::crypto: impl SymKey :: pub fn decrypt(&self, e: &EncString) -> Result<Zeroizing<Vec<u8>>, Error>
+crate::crypto: impl SymKey :: pub fn decrypt_key(&self, s: &str) -> Result<SymKey, Error>
+crate::crypto: impl SymKey :: pub fn decrypt_str(&self, s: &str) -> Result<Zeroizing<Vec<u8>>, Error>
+crate::crypto: impl SymKey :: pub fn decrypt_text(&self, s: &str) -> Result<Zeroizing<String>, Error>
+crate::crypto: impl SymKey :: pub fn derive(&self, what: &[u8]) -> SymKey
+crate::crypto: impl SymKey :: pub fn encrypt(&self, plain: &[u8]) -> EncString
+crate::crypto: impl SymKey :: pub fn encrypt_key(&self, k: &SymKey) -> String
+crate::crypto: impl SymKey :: pub fn encrypt_text(&self, s: &str) -> String
+crate::crypto: impl SymKey :: pub fn from_bytes(b: &[u8]) -> Result<SymKey, Error>
+crate::crypto: impl SymKey :: pub fn new() -> SymKey
+crate::crypto: impl SymKey :: pub fn send(secret: &[u8; 16]) -> SymKey
+crate::crypto: impl SymKey :: pub fn shareable(secret: &[u8; 16], name: &str, info: Option<&str>) -> SymKey
+crate::crypto: impl SymKey :: pub fn stretch(key: &[u8; 32]) -> SymKey
+crate::crypto: impl SymKey :: pub fn to_bytes(&self) -> Zeroizing<Vec<u8>>
+crate::crypto: impl std::fmt::Debug for SymKey
+crate::crypto: impl std::fmt::Display for EncString
+crate::crypto: impl std::fmt::Display for Error
+crate::crypto: impl std::str::FromStr for EncString
+crate::crypto: pub fn pbkdf2_sha256(secret: &[u8], salt: &[u8], iterations: u32, out: &mut[u8; 32])
+crate::crypto: pub fn random<const N: usize>() -> [u8; N]
+crate::crypto: pub fn rsa_encrypt(spki: &[u8], plain: &[u8]) -> Result<EncString, Error>
+crate::crypto: pub fn same(a: &[u8], b: &[u8]) -> bool
+crate::crypto: pub struct RsaKey(rsa::PrivateKey)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Int(i64)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Map(Vec<(String, Pack)>)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Nil
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Str(String)
+crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Time(i64, u32)
+crate::hub: #[derive(Default)] pub struct Hub
+crate::hub: impl Hub
+crate::hub: impl Hub :: pub fn changed(&self, kind: i64, id: &str, user: &str, context: Option<&str>)
+crate::hub: impl Hub :: pub fn connected(&self) -> usize
+crate::hub: impl Hub :: pub fn log_out(&self, session: &str)
+crate::hub: impl Hub :: pub fn log_out_all(&self)
+crate::hub: impl Hub :: pub fn sync_vault(&self, user: &str)
+crate::hub: impl Hub :: pub fn upgrade(&self, req: &Request, session: &str, _user: &str) -> Response
+crate::hub: impl Pack
+crate::hub: impl Pack :: pub fn encode(&self, out: &mut Vec<u8>)
+crate::hub: pub fn frame(msg: &Pack) -> Vec<u8>
+crate::hub: pub fn notification(kind: i64, payload: Vec<(String, Pack)>, context: Option<&str>) -> Vec<u8>
+crate::hub: pub mod kind
+crate::hub::kind: pub const CIPHER_CREATE: i64
+crate::hub::kind: pub const CIPHER_DELETE: i64
+crate::hub::kind: pub const CIPHER_UPDATE: i64
+crate::hub::kind: pub const FOLDER_CREATE: i64
+crate::hub::kind: pub const FOLDER_DELETE: i64
+crate::hub::kind: pub const FOLDER_UPDATE: i64
+crate::hub::kind: pub const LOG_OUT: i64
+crate::hub::kind: pub const VAULT: i64
+crate::icons: impl Cache
+crate::icons: impl Cache :: pub fn clear(&self)
+crate::icons: impl Cache :: pub fn new(app_data: &Path) -> Cache
+crate::icons: impl Cache :: pub fn read(&self, domain: &str, now: i64) -> Cached
+crate::icons: impl Cache :: pub fn write(&self, domain: &str, icon: Option<&[u8]>, now: i64)
+crate::icons: pub const MOST_ICON: usize
+crate::icons: pub const MOST_PAGE: usize
+crate::icons: pub enum Cached
+crate::icons: pub enum Cached :: Failed
+crate::icons: pub enum Cached :: Icon(Vec<u8>, &'static str)
+crate::icons: pub enum Cached :: Nothing
+crate::icons: pub fn domain_ok(d: &str) -> bool
+crate::icons: pub fn fetch(f: &dyn Fetch, domain: &str) -> Option<(Vec<u8>, &'static str)>
+crate::icons: pub fn host_of(url: &str) -> Option<String>
+crate::icons: pub fn icon_links(html: &str) -> Vec<String>
+crate::icons: pub fn public_ip(ip: IpAddr) -> bool
+crate::icons: pub fn resolve(base: &str, href: &str) -> Option<String>
+crate::icons: pub fn sniff(b: &[u8]) -> Option<&'static str>
+crate::icons: pub struct Cache
+crate::icons: pub struct Fetched
+crate::icons: pub struct Fetched :: pub body: Vec<u8>
+crate::icons: pub struct Fetched :: pub location: Option<String>
+crate::icons: pub struct Fetched :: pub status: u16
+crate::icons: pub trait Fetch: Send + Sync
+crate::icons: pub trait Fetch: Send + Sync :: fn get(&self, url: &str, max: usize) -> Result<Fetched, String>
+crate::keys: impl DeviceKeys
+crate::keys: impl DeviceKeys :: pub fn from_bytes(b: &[u8]) -> Result<DeviceKeys, Error>
+crate::keys: impl DeviceKeys :: pub fn master_b64(&self) -> String
+crate::keys: impl DeviceKeys :: pub fn new() -> Result<DeviceKeys, Error>
+crate::keys: impl DeviceKeys :: pub fn public_key(&self) -> String
+crate::keys: impl DeviceKeys :: pub fn sealed_private_key(&self) -> String
+crate::keys: impl DeviceKeys :: pub fn sealed_user_key(&self) -> String
+crate::keys: impl DeviceKeys :: pub fn to_bytes(&self) -> Zeroizing<Vec<u8>>
+crate::keys: pub fn uuid() -> String
+crate::keys: pub struct DeviceKeys
+crate::keys: pub struct DeviceKeys :: pub master: Zeroizing<[u8; 32]>
+crate::keys: pub struct DeviceKeys :: pub rsa: RsaKey
+crate::keys: pub struct DeviceKeys :: pub stamp: String
+crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
+crate::keys: pub struct DeviceKeys :: pub user: String
+crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
+crate::sso: #[derive(Debug, Clone)] pub struct Ask
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub app: App
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub challenge: String
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub code: Option<String>
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub made: Instant
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub redirect: String
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub refused: bool
+crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub state: String
+crate::sso: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum App
+crate::sso: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum App :: Browser
+crate::sso: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum App :: Cli
+crate::sso: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum App :: Desktop
+crate::sso: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum App :: Mobile
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError :: Client
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError :: Late
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError :: Redirect
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError :: Unknown
+crate::sso: #[derive(Debug, PartialEq, Eq)] pub enum CodeError :: Verifier
+crate::sso: #[derive(Default)] pub struct Signins
+crate::sso: impl App
+crate::sso: impl App :: pub fn from_id(id: &str) -> Option<App>
+crate::sso: impl App :: pub fn id(self) -> &'static str
+crate::sso: impl App :: pub fn words(self) -> &'static str
+crate::sso: impl Signins
+crate::sso: impl Signins :: pub fn approve(&mut self, id: &str, now: Instant) -> Option<String>
+crate::sso: impl Signins :: pub fn ask(&mut self, app: App, redirect: &str, challenge: &str, state: &str, now: Instant) -> String
+crate::sso: impl Signins :: pub fn clear(&mut self)
+crate::sso: impl Signins :: pub fn get(&self, id: &str) -> Option<&Ask>
+crate::sso: impl Signins :: pub fn pending(&self, now: Instant) -> Vec<(String, App)>
+crate::sso: impl Signins :: pub fn refuse(&mut self, id: &str)
+crate::sso: impl Signins :: pub fn spend(&mut self, code: &str, client: &str, verifier: &str, redirect: &str, now: Instant) -> Result<App, CodeError>
+crate::sso: pub const ASK_LIFE: Duration
+crate::sso: pub const CODE_LIFE: Duration
+crate::sso: pub fn pkce_ok(verifier: &str, challenge: &str) -> bool
+crate::sso: pub fn redirect_ok(app: App, redirect: &str, base: &str) -> bool
+crate::tokens: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Session
+crate::tokens: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Session :: pub app: App
+crate::tokens: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Session :: pub device: String
+crate::tokens: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Session :: pub device_name: String
+crate::tokens: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Session :: pub id: String
+crate::tokens: #[derive(Default)] pub struct Sessions
+crate::tokens: impl Sessions
+crate::tokens: impl Sessions :: pub fn clear(&mut self)
+crate::tokens: impl Sessions :: pub fn end(&mut self, id: &str)
+crate::tokens: impl Sessions :: pub fn get(&self, id: &str) -> Option<&Session>
+crate::tokens: impl Sessions :: pub fn list(&self) -> Vec<Session>
+crate::tokens: impl Sessions :: pub fn open(&mut self, app: App, device: &str, device_name: &str) -> (Session, String)
+crate::tokens: impl Sessions :: pub fn refresh(&mut self, token: &str) -> Option<(Session, String)>
+crate::tokens: pub const ACCESS_LIFE: Duration
+crate::tokens: pub fn access_token(key: &[u8; 32], c: &Claims, life: Duration) -> String
+crate::tokens: pub fn check(key: &[u8; 32], token: &str) -> Option<String>
+crate::tokens: pub struct Claims<'a>
+crate::tokens: pub struct Claims<'a> :: pub client: &'a str
+crate::tokens: pub struct Claims<'a> :: pub device: &'a str
+crate::tokens: pub struct Claims<'a> :: pub email: &'a str
+crate::tokens: pub struct Claims<'a> :: pub name: &'a str
+crate::tokens: pub struct Claims<'a> :: pub session: &'a str
+crate::tokens: pub struct Claims<'a> :: pub stamp: &'a str
+crate::tokens: pub struct Claims<'a> :: pub user: &'a str
+crate::vault: #[derive(Debug, Clone)] pub struct Copy
+crate::vault: #[derive(Debug, Clone)] pub struct Copy :: pub device: String
+crate::vault: #[derive(Debug, Clone)] pub struct Copy :: pub of: String
+crate::vault: #[derive(Debug, Clone)] pub struct Copy :: pub record: Value
+crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored
+crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub bytes: Vec<u8>
+crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub conflict: Option<String>
+crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub name: String
+crate::vault: #[derive(Debug, Default)] pub struct Vault
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub copies: BTreeMap<String, Copy>
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub folders: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub items: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub revision: i64
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub skipped: Vec<String>
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Bad(String)
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Conflict
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: NotFound
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Stale
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Storage(String)
+crate::vault: #[derive(Default)] pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>)
+crate::vault: impl Store for MemoryStore
+crate::vault: impl Vault
+crate::vault: impl Vault :: pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn all_items(&self) -> Vec<(Value, bool)>
+crate::vault: impl Vault :: pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError>
+crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
+crate::vault: impl Vault :: pub fn key_fields(v: &Map<String, Value>) -> bool
+crate::vault: impl Vault :: pub fn load(store: &dyn Store) -> Result<Vault, String>
+crate::vault: impl Vault :: pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn purge_old(&mut self, store: &dyn Store) -> usize
+crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError>
+crate::vault: impl std::fmt::Display for VaultError
+crate::vault: pub const MOST_ATTACHMENT: u64
+crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
+crate::vault: pub fn iso(ms: i64) -> String
+crate::vault: pub fn now_ms() -> i64
+crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
+crate::vault: pub fn valid_attachment_id(s: &str) -> bool
+crate::vault: pub trait Store: Send + Sync
+crate::vault: pub trait Store: Send + Sync :: fn delete(&self, name: &str) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
+crate::vault: pub trait Store: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
