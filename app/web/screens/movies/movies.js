@@ -124,6 +124,8 @@ function holdPlayer(id) {
 }
 
 let tab = "all";
+// a title a place asked to open (`title` route parameter), opened once the library is
+let wantTitle = null;
 
 function draw(page, l) {
   const t0 = page.__t0;
@@ -190,6 +192,7 @@ export const movies = {
   render(p) {
     // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
     if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
+    if (typeof p?.title === "string" && p.title) wantTitle = p.title;
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
     const here = spaceId();
@@ -243,6 +246,7 @@ function load(page, here) {
     page.__note = "";
     page.__retry = null;
     show(page, l);
+    if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
     ask({ do: "refresh" }).then((n) => {

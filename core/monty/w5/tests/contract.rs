@@ -183,4 +183,42 @@ fn controls_are_marked_in_the_screens() {
 fn the_kit_and_movies_take_the_marks_and_the_tab() {
     assert!(include_str!("../../../../app/web/kit/sidenav.js").contains("t.monty"));
     assert!(include_str!("../../../../app/web/screens/movies/movies.js").contains("p?.tab"));
+    assert!(include_str!("../../../../app/web/screens/movies/movies.js").contains("p?.title"), "movies/title opens a title");
+}
+
+// ---- where a place opens
+
+use commonty_monty_w5::routes::open_place;
+
+#[test]
+fn every_place_has_a_route_and_only_the_items_that_fit() {
+    for m in commonty_monty_w5::manifests() {
+        for p in &m.places {
+            let it = match p.id.as_str() {
+                "files.folder" => Some("files:folder:Taxes/2026"),
+                "files.file" => Some("files:file:Taxes/a.pdf"),
+                "photos.album" => Some("photos:album:alb1"),
+                "movies.title" => Some("movies:title:f1"),
+                _ => None,
+            };
+            assert!(open_place(&p.id, it).is_ok(), "{}", p.id);
+            if !p.params.is_empty() {
+                assert!(open_place(&p.id, None).is_err(), "{} opens with no item", p.id);
+                assert!(open_place(&p.id, Some("movies:title:f1")).is_err() || p.id == "movies.title", "{} takes another app's item", p.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn routes_refuse_what_is_not_a_path_or_a_key() {
+    assert!(open_place("files.folder", Some("files:folder:../etc")).is_err());
+    assert!(open_place("files.file", Some("files:file:/abs")).is_err());
+    assert!(open_place("photos.album", Some("photos:album:a/b")).is_err());
+    assert!(open_place("movies.title", Some("movies:title:")).is_err());
+    assert!(open_place("files.nope", None).is_err());
+    let o = open_place("movies.films", None).unwrap();
+    assert_eq!((o.screen, o.params), ("movies", vec![("tab", "films".to_string())]));
+    let o = open_place("photos.backup", None).unwrap();
+    assert_eq!(o.screen, "photoSettings");
 }
