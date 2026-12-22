@@ -64,6 +64,8 @@ export const USE = {
   ciChanges: 5,
   // public site visits a day, all members' sites together, per member
   siteVisitsPerMember: 50,
+  // times a day a member looks at the status page
+  statusViews: 5,
   // share of unlocked device time spent away from the boxes' network, and
   // relay frames a device sync costs there
   away: 0.25,
@@ -131,6 +133,10 @@ export function rates() {
     accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
     // the alerts Worker's usage checks a day (its cron, fleet/workers.json)
     usageChecks: usageChecks(),
+    // the status page's collector (its cron, deploy.sh) and the outside
+    // check's (status.yml), in seconds
+    statusTick: 60 * constant('workers/status/deploy.sh', /\[\{"cron":"\*\/(\d+) \* \* \* \*"\}\]/, 'the status collector\'s cron'),
+    statusProbe: 60 * constant('.github/workflows/status.yml', /cron: "\d+-59\/(\d+) \* \* \* \*"/, 'the outside check\'s schedule'),
   };
 }
 
@@ -189,6 +195,13 @@ export function relayWorstDay(m, b, c = relayCaps(), use = USE) {
 // given `unit` (the measured per-operation costs, measure.mjs) and `r`
 // (rates). Each: workers, objects (requests), reads, writes, kvReads, kvWrites.
 
+// one round of the status page's asking (docs/design/uptime.md): six sources
+// over service bindings; behind them eight object requests, each check a row
+// written and removed; the status object its four rows read and two written
+export const STATUS_ROUND = { asks: 6, objects: 8, reads: 12, writes: 12 };
+// an outside check: eight public answers, the page's own and its report
+export const PROBE_RUN = { publicAsks: 8, ownAsks: 2 };
+
 const zero = { workers: 0, objects: 0, reads: 0, writes: 0, kvReads: 0, kvWrites: 0 };
 const times = (c, n) => Object.fromEntries(Object.entries({ ...zero, ...c }).map(([k, v]) => [k, v * n]));
 
@@ -245,6 +258,16 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
     ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
+    ['status: the collector asks every service', `${r.statusTick} s`, (() => {
+      const n = DAY / r.statusTick;
+      return { ...zero, workers: n * (1 + STATUS_ROUND.asks), objects: n * (1 + STATUS_ROUND.objects), reads: n * STATUS_ROUND.reads, writes: n * STATUS_ROUND.writes };
+    })()],
+    ['status: the outside check', `${r.statusProbe} s`, (() => {
+      const n = DAY / r.statusProbe;
+      return { ...zero, workers: n * (PROBE_RUN.publicAsks + PROBE_RUN.ownAsks), objects: n * (PROBE_RUN.ownAsks + STATUS_ROUND.objects), reads: n * STATUS_ROUND.reads, writes: n * STATUS_ROUND.writes };
+    })()],
+    // the answer is kept a minute, so the object is asked once a minute at most
+    ['status: the page and the app read it', `${use.statusViews} a member`, { ...zero, workers: m * use.statusViews, objects: Math.min(m * use.statusViews, DAY / 60) }],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -275,6 +298,9 @@ export const CAPS = {
   "app: the fleet's boxes, from the storage Worker": 'LEARN_EVERY (net.rs); budget test',
   'app: relay, away from the boxes': 'the relay budget: a device DEVICE, a box BOX (relay_budget.rs), each box mailbox RELAY_BOX, each sender RELAY_FROM, urgent only at the quiet caps past 60%; relay_budget.rs tests, storage worker.test, net.rs mixed-version rollout, budget test',
   'CI: public jobs': 'the calls of a job, each a client request; control tests',
+  'status: the collector asks every service': 'its cron (deploy.sh), one round a tick; each service keeps its answer a minute; status worker.test',
+  'status: the outside check': 'its schedule (status.yml); one report a place a run, older ones refused; status worker.test',
+  'status: the page and the app read it': 'status.json kept a minute per isolate (KEPT, beat.js); status worker.test',
   'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
 };
 

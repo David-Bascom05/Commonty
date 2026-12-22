@@ -18,6 +18,6 @@ pub use js::js;
 pub use services::*;
 
 /// a service says how it is at least this often
-pub const BEAT_SECS: u64 = 120;
+pub const BEAT_SECS: u64 = 300;
 /// and this much later it is down: a missing broadcast is downtime
 pub const GRACE_SECS: u64 = 90;

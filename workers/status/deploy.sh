@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy the status page: build its static files, upload them with the Worker,
-# its object and its bindings, run it every two minutes, and answer on
+# its object and its bindings, run it every five minutes, and answer on
 # status.commonty.org
 #   workers/status/deploy.sh <account id> <zone id> <token file>
 # PROBES_FILE: a JSON file, place to the public key its outside check signs with
@@ -28,7 +28,7 @@ fi
 FIRST=$first node "$here/settings.mjs" > "$work/settings.json"
 node "$here/../site/upload.mjs" "$work/out" "$account" "$name" "$token" "$work/settings.json"
 
-cf --request PUT "$api/accounts/$account/workers/scripts/$name/schedules" --header 'Content-Type: application/json' --data '[{"cron":"*/2 * * * *"}]' | ok
+cf --request PUT "$api/accounts/$account/workers/scripts/$name/schedules" --header 'Content-Type: application/json' --data '[{"cron":"*/5 * * * *"}]' | ok
 # the host, as the Worker's own domain: Cloudflare makes its record
 cf --request PUT "$api/accounts/$account/workers/domains" --header 'Content-Type: application/json' \
   --data "{\"environment\":\"production\",\"hostname\":\"$host\",\"service\":\"$name\",\"zone_id\":\"$zone\"}" | ok

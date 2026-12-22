@@ -1,4 +1,4 @@
-// status.commonty.org (docs/design/uptime.md). Every 2 minutes it takes each
+// status.commonty.org (docs/design/uptime.md). Every 5 minutes it takes each
 // service's beat over its service binding (nobody else can answer there),
 // keeps what each stretch of time counted as, and answers the public
 // `/status.json`. The page itself is static files. It reads nothing of who asks.

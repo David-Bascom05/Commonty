@@ -1,5 +1,5 @@
 // Generated from core/status (cargo test -p commonty-status); not edited by hand
-export const BEAT_SECS = 120;
+export const BEAT_SECS = 300;
 export const GRACE_SECS = 90;
 export const WINDOW_MINUTES = 5;
 export const ENOUGH = 20;

@@ -93,12 +93,12 @@ would show how much a service is used.
 
 ## Silence is downtime
 
-The status Worker takes every service's beat every **2 minutes** over a service
+The status Worker takes every service's beat every **5 minutes** over a service
 binding, where nobody else can answer. That asking is the steady beat: a service
 needs no key and no way to write the page. Boxes speak as they already do, in
 their signed reports.
 
-A service whose last good beat is older than the 2 minutes and **90 seconds**
+A service whose last good beat is older than the 5 minutes and **90 seconds**
 of grace is **down**, and the time counts as downtime from that last good beat.
 Nothing is waited for to confirm it, and nothing overrules it. A replayed or
 older beat (a sequence not past the last) is not a beat.

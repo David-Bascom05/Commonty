@@ -10,7 +10,7 @@ import { accept, Book, broadcaster } from './beat.js';
 import { current, DAY, empty, publicView, SOURCES, tick } from './core.js';
 import { local } from './local.mjs';
 import { COMMONTY, PARTS, ROWS } from './rows.js';
-import { ORDER, SERVICES } from './types.js';
+import { BEAT_SECS, GRACE_SECS, ORDER, SERVICES } from './types.js';
 import * as page from '../../app/web/status/words.js';
 import { sentences } from '../../app/web/status/words.js';
 import worker, { ASK, forget } from './worker.js';
@@ -40,7 +40,7 @@ function world() {
   const kept = { incidents: [], errors: [], notices: [] };
   const run = (answers = allWell()) => tick(state, answers, kept, now());
   const beats = (seconds, answers = () => allWell()) => {
-    for (let t = 0; t < seconds; t += 120) { later(120); run(answers()); }
+    for (let t = 0; t < seconds; t += BEAT_SECS) { later(BEAT_SECS); run(answers()); }
   };
   const stateOf = (name) => current(state, name, now(), kept.incidents.filter((i) => i.manual));
   const day = (name) => state.days[name]?.[Math.floor(now() / DAY)] ?? [0, 0, 0, 0];
@@ -67,11 +67,11 @@ test('a stopped beat turns the row down once the grace passes, dated from the la
   w.beats(600);
   const last = now();
   const working = w.day('mail')[0];
-  later(120);
+  later(BEAT_SECS);
   w.run(without('mail'));
   assert.equal(w.stateOf('mail').state, 'working', 'one interval: within the grace');
-  later(90);
-  assert.equal(w.stateOf('mail').state, 'working', '210 s: the last moment of the grace');
+  later(GRACE_SECS);
+  assert.equal(w.stateOf('mail').state, 'working', 'interval and grace: the last moment of the grace');
   later(1);
   assert.equal(w.stateOf('mail').state, 'down');
   assert.equal(w.stateOf('mail').since, last);
@@ -81,7 +81,7 @@ test('a stopped beat turns the row down once the grace passes, dated from the la
   assert.equal(w.kept.incidents[0].service, 'mail');
   assert.equal(w.stateOf('sign-in').state, 'working', 'only the silent one');
   // it speaks again: the silence stays counted, the incident ends
-  later(120);
+  later(BEAT_SECS);
   w.run();
   assert.equal(w.stateOf('mail').state, 'working');
   assert.equal(w.day('mail')[2], now() - last);
@@ -90,7 +90,7 @@ test('a stopped beat turns the row down once the grace passes, dated from the la
 
 test('silence of one of two broadcasters is silence', () => {
   const w = world();
-  for (let i = 0; i < 3; i += 1) { later(120); w.run(without('boxes')); }
+  for (let i = 0; i < 3; i += 1) { later(BEAT_SECS); w.run(without('boxes')); }
   assert.equal(w.stateOf('files').state, 'down');
   assert.equal(w.stateOf('mail').state, 'working');
 });
@@ -100,9 +100,9 @@ test('a replayed or old beat does not keep a service up', () => {
   w.beats(240);
   const replay = allWell();
   const before = now();
-  later(120);
+  later(BEAT_SECS);
   w.run(replay);
-  later(120);
+  later(BEAT_SECS);
   w.run(replay);
   assert.equal(w.state.services.mail.from.mail.heard, before, 'said again is not heard again');
   assert.equal(w.stateOf('mail').state, 'down');
@@ -126,7 +126,7 @@ test('an unknown value, another field or free text is refused and counts as sile
   ]) assert.equal(accept('files', bad), null, JSON.stringify(bad));
   const w = world();
   for (let i = 0; i < 3; i += 1) {
-    later(120);
+    later(BEAT_SECS);
     w.run(allWell((a) => { a.mail.beats = [{ ...beat('mail'), errors: [{ error: { kind: 'own', of: 'new-thing' }, since: 1 }] }]; return a; }));
   }
   assert.equal(w.stateOf('mail').state, 'down', 'never shown as working');
@@ -136,26 +136,26 @@ test('an error shows at once, counts, and opens an incident; its history is kept
   const w = world();
   w.beats(240);
   const errors = () => allWell((a) => { a.mail.beats = [beat('mail', [fail('send')])]; return a; });
-  later(120);
+  later(BEAT_SECS);
   w.run(errors());
   assert.deepEqual([w.stateOf('mail').state, w.stateOf('mail').affected], ['down', ['send']]);
   w.beats(600, errors);
   assert.equal(w.day('mail')[2], 600);
   assert.equal(w.kept.incidents.length, 1);
   assert.deepEqual(w.kept.errors.map((e) => [e.service, e.error.kind, e.to]), [['mail', 'failing', null]]);
-  later(120);
+  later(BEAT_SECS);
   w.run();
   assert.equal(w.kept.errors[0].to, now());
   assert.equal(w.kept.incidents[0].end, now());
   // trouble again within half an hour is the same incident; later is another
   w.beats(600);
-  later(120);
+  later(BEAT_SECS);
   w.run(errors());
   assert.equal(w.kept.incidents.length, 1);
   assert.equal(w.kept.incidents[0].end, null);
-  later(120); w.run();
+  later(BEAT_SECS); w.run();
   w.beats(3600);
-  later(120);
+  later(BEAT_SECS);
   w.run(errors());
   assert.equal(w.kept.incidents.length, 2);
 });
@@ -163,10 +163,10 @@ test('an error shows at once, counts, and opens an incident; its history is kept
 test('an unknown error is slow and is reported as new once', () => {
   const w = world();
   const odd = () => allWell((a) => { a.mail.beats = [beat('mail', [{ error: { kind: 'unknown' }, since: now() }])]; return a; });
-  later(120);
+  later(BEAT_SECS);
   assert.equal(w.run(odd()).length, 1);
   assert.equal(w.stateOf('mail').state, 'slow');
-  later(120);
+  later(BEAT_SECS);
   assert.equal(w.run(odd()).length, 0);
 });
 
@@ -191,11 +191,11 @@ test('when the collector is down, only its own row is down; the others are not h
 
 test('days before a service was listened for are blank', () => {
   const w = world();
-  w.beats(240);
+  w.beats(2 * BEAT_SECS);
   const days = publicView(w.state, w.kept, now()).services[0].days;
   assert.equal(days.length, 90);
   assert.ok(days.slice(0, 89).every((d) => d === null));
-  assert.equal(days[89][0], 240);
+  assert.equal(days[89][0], 2 * BEAT_SECS);
 });
 
 // ---- the one row for everything shared
@@ -211,33 +211,33 @@ test('the rows are the apps, and Commonty first with everything shared', () => {
 
 test('Commonty takes the worst of its parts, names them, and counts a moment once', () => {
   const w = world();
-  w.beats(240);
+  w.beats(2 * BEAT_SECS);
   const both = () => allWell((a) => {
     a.users.beats = [beat('sign-in', [fail('sign-in')])];
     a.site.beats = [beat('website', [{ error: { kind: 'slow', of: 'download' }, since: now() }])];
     return a;
   });
-  later(120);
+  later(BEAT_SECS);
   w.run(both());
-  w.beats(600, both);
+  w.beats(5 * BEAT_SECS, both);
   const row = rowOf(w, COMMONTY);
   assert.equal(row.state, 'down');
   assert.deepEqual(row.parts.flatMap((p) => sentences(p.service, p.state, p.affected)), ['Signing in is failing', 'Downloads and updates are slow']);
-  assert.deepEqual(today(w, COMMONTY), [360, 0, 600, 0], 'two parts in trouble, the time counted once');
-  assert.deepEqual(today(w, 'sign-in'), [360, 0, 600, 0]);
-  assert.deepEqual(today(w, 'website'), [360, 600, 0, 0]);
+  assert.deepEqual(today(w, COMMONTY), [3 * BEAT_SECS, 0, 5 * BEAT_SECS, 0], 'two parts in trouble, the time counted once');
+  assert.deepEqual(today(w, 'sign-in'), [3 * BEAT_SECS, 0, 5 * BEAT_SECS, 0]);
+  assert.deepEqual(today(w, 'website'), [3 * BEAT_SECS, 5 * BEAT_SECS, 0, 0]);
   assert.deepEqual(w.kept.incidents.map((i) => i.service).sort(), ['sign-in', 'website'], 'an incident names the part');
   // nothing is copied to an app whose own state does not say so
-  assert.deepEqual([rowOf(w, 'files').state, today(w, 'files')], ['working', [960, 0, 0, 0]]);
+  assert.deepEqual([rowOf(w, 'files').state, today(w, 'files')], ['working', [8 * BEAT_SECS, 0, 0, 0]]);
 });
 
 test('parts in trouble at different moments both count, and a silent part counts from its last beat', () => {
   const w = world();
-  w.beats(240);
-  for (let i = 0; i < 4; i += 1) { later(120); w.run(without('site')); }
-  w.beats(240);
+  w.beats(2 * BEAT_SECS);
+  for (let i = 0; i < 4; i += 1) { later(BEAT_SECS); w.run(without('site')); }
+  w.beats(2 * BEAT_SECS);
   assert.deepEqual(today(w, COMMONTY), today(w, 'website'));
-  assert.equal(today(w, COMMONTY)[2], 600);
+  assert.equal(today(w, COMMONTY)[2], 5 * BEAT_SECS);
 });
 
 test('the collector being down counts against Commonty; the apps are not heard', () => {
@@ -263,7 +263,7 @@ test('a service says failing only from enough requests, and its own check twice'
   let runs = 0;
   const publish = broadcaster({ mail: new Book('mail') }, async () => (runs += 1, { mail: found.shift() ?? true ? [stuck] : [] }));
   assert.deepEqual((await publish(now())).beats[0].errors, [], 'a blip is not said');
-  later(120);
+  later(BEAT_SECS);
   assert.equal((await publish(now())).beats[0].errors.length, 1, 'found twice is');
   const asked = runs;
   await publish(now());
@@ -385,7 +385,7 @@ test('a forged, foreign, replayed or skewed outside report is refused; a good on
   assert.equal((await t.of('website')).state, 'slow');
   // and a good outside check never overrules silence
   t.silent.add('mail');
-  for (let i = 0; i < 3; i += 1) { later(120); await t.tick(); }
+  for (let i = 0; i < 3; i += 1) { later(BEAT_SECS); await t.tick(); }
   await t.check([{ service: 'mail', ok: true }]);
   assert.equal((await t.of('mail')).state, 'down');
 });
@@ -429,7 +429,7 @@ test('no public response says anything of boxes', async () => {
   const t = service();
   await t.tick();
   t.silent.add('boxes');
-  for (let i = 0; i < 4; i += 1) { later(120); await t.tick(); }
+  for (let i = 0; i < 4; i += 1) { later(BEAT_SECS); await t.tick(); }
   await t.order({ action: 'planned', from: now(), to: now() + 3600, words: 'Planned work tonight.' });
   const allowed = new Set(['at', 'heard', 'services', 'service', 'state', 'affected', 'since', 'days', 'parts', 'incidents', 'id', 'start', 'end', 'words', 'notices', 'from', 'to']);
   const walk = (v) => {
@@ -447,7 +447,7 @@ test('a day of the collector stays small', async () => {
   const t = service();
   await t.tick();
   const before = { ...t.s.meter };
-  for (let i = 0; i < 30; i += 1) { later(120); await t.tick(); }
+  for (let i = 0; i < 30; i += 1) { later(BEAT_SECS); await t.tick(); }
   assert.ok(t.s.meter.writes - before.writes <= 31, `${t.s.meter.writes - before.writes} rows for 30 quiet ticks`);
   assert.ok(JSON.stringify([...t.s.rows]).length < 100_000);
 });

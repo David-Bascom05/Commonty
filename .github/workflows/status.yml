@@ -7,7 +7,7 @@ name: status
 
 on:
   schedule:
-    - cron: "6-59/10 * * * *"
+    - cron: "11-59/30 * * * *"
   workflow_dispatch:
 
 permissions:
