@@ -501,7 +501,9 @@ them yet. Where each is checked:
 | --- | --- |
 | `fetch` | by whoever holds the repository's read key; a box never holds a private one |
 | `create-branch`, `push`, `force-push`, `delete-branch` | by every reader, on the signed tip |
-| `comment`, `open-pull` | by every reader, on the batch |
+| `comment` (reviews that do not approve), `open-pull`, `edit` | by every reader, on the batch |
+| `approve` | by every reader, on the batch; whose approval counts is still the ruleset's to say |
+| `set-check` | by every reader, on the check record, which names its commit (the key limits only the branch) |
 | `merge` (queueing included) | by every reader, on the tip and the queue record |
 
 A box or the Worker is not trusted to hold a key to its limits. It may refuse
@@ -509,9 +511,6 @@ early what it can see is outside them, and every reader checks again from the
 signed records, so a box that does not check gains nothing. A key never widens
 its maker's rung, and never passes a ruleset its maker would not. Settings and
 rulesets are no key's action.
-
-Still wanted there: an action for setting a check on a commit, so that a
-script's status can be a required check.
 
 ### Notifications
 
