@@ -8,6 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
+import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, fail } from "../../app.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -25,6 +26,7 @@ export const KINDS = [
   { type: "code", label: "Code", hint: "```" },
   { type: "divider", label: "Divider", hint: "---" },
   { type: "file", label: "File from Files", hint: "" },
+  { type: "photo", label: "Photo from Photos", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left
@@ -490,6 +492,18 @@ function importer(section) {
 // ---- the page's blocks ----
 
 function blockEl(b, mirror, index, focusAt) {
+  if (b.type === "photo") {
+    const img = el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy" });
+    if (b.photo) photosReady().then(() => { img.src = screenUrl(b.photo); }).catch(() => { img.replaceWith(el("span", { className: "empty", text: "This photo is not available" })); });
+    return el("div", { className: "blk photocard", dataset: { id: b.id } },
+      b.photo ? img : el("span", { className: "empty", text: "No photo chosen" }),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
@@ -681,6 +695,20 @@ async function pickFile(b, mirror) {
   draw();
 }
 
+// the person's photos, newest first, to choose one to embed
+async function pickPhoto(b, mirror) {
+  let open;
+  try { await photosReady(); open = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }); } catch (e) { fail(e); return; }
+  const entries = (open.first?.entries ?? []).filter((e) => e.id).slice(0, 120);
+  const grid = el("div", { className: "ppick" }, ...(entries.length ? entries.map((e) => el("button", { type: "button", className: "ppicktile", ariaLabel: "Use this photo", onclick: () => {
+    b.photo = e.id;
+    send({ do: "set_prop", block: b.id, key: "photo", value: e.id });
+    p.close();
+    redrawBlocks(mirror, null, 0);
+  } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
+  const p = popup({ title: "Choose a photo", className: "wide", body: grid });
+}
+
 // ---- the slash menu ----
 
 let menu = null;
@@ -724,6 +752,7 @@ function pick(k) {
   b.type = k.type;
   send({ do: "set_type", block: b.id, type: k.type });
   if (k.type === "file") pickFile(b, mirror);
+  if (k.type === "photo") pickPhoto(b, mirror);
   redrawBlocks(mirror, b.id, 0);
 }
 

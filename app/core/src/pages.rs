@@ -437,7 +437,7 @@ impl Pages {
             let bid = d.add_block(None, usize::MAX, kind).map_err(err)?;
             d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
-            for k in ["name", "namespace"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
+            for k in ["name", "namespace", "photo"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
         }
         self.touched.push(unhex(&page).ok_or("not a page")?);
         // the window's block ids no longer mean anything here
@@ -591,9 +591,9 @@ impl Pages {
             Some("set_prop") => {
                 let b = self.real(id, s("block")?);
                 let key = s("key")?;
-                if !["checked", "language", "name", "namespace"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
                 // a file's name and where it is: short text, nothing else
-                if matches!(key, "name" | "namespace") && !e["value"].as_str().is_some_and(|v| v.len() <= 1_000) && !e["value"].is_null() {
+                if matches!(key, "name" | "namespace" | "photo") && !e["value"].as_str().is_some_and(|v| v.len() <= 1_000) && !e["value"].is_null() {
                     return Err("a name is text".into());
                 }
                 self.page_doc(page)?.set_block_prop(&b, key, &e["value"]).map_err(err)?;
@@ -685,7 +685,7 @@ pub use sync_::{Chain, Objects};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -703,7 +703,7 @@ fn block_json(b: &Block) -> Value {
     })).collect();
     if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
-    for k in ["name", "namespace"] {
+    for k in ["name", "namespace", "photo"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     v
@@ -1227,6 +1227,23 @@ pub(crate) mod tests {
             json!({ "do": "mark", "block": "nope", "start": 0, "end": 1, "key": "bold" })] {
             assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad.clone()] })).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_photo_is_embedded_by_its_id() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "photo" }, { "do": "set_prop", "block": b, "key": "photo", "value": "abc123" }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["type"].as_str(), r["blocks"][0]["photo"].as_str()), (Some("photo"), Some("abc123")));
+        for bad in [json!({ "do": "set_prop", "block": b, "key": "photo", "value": 7 }), json!({ "do": "set_prop", "block": b, "key": "photo", "value": "x".repeat(1_001) })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad.clone()] })).is_err());
+        }
+        // it survives being seen as it was and put back, and a copy
+        let h = p.handle(&json!({ "do": "history", "page": page })).unwrap();
+        let v = &h["versions"][0];
+        p.handle(&json!({ "do": "history_restore", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["photo"], "abc123");
     }
 
     #[test]

@@ -15,6 +15,7 @@ srv.listen(0, async () => {
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
       if (cmd === 'status') return { setUp:true, unlocked:true, username:'david', account:{}, apps:['pages'], settings:{apps:{}}, organisations:false };
       if (cmd === 'list_things') return [{ name: 'Trip/plan.pdf', namespace: null, size: 10, time: 1 }];
+      if (cmd === 'photos') return { token: 't', first: { entries: [{ id: 'p1' }, { id: 'p2' }] } };
       if (cmd === 'pages') { const a = args.action; window.__sent.push(a);
         if (a.do==='open') return { tree: pagesData.tree, spaces: pagesData.spaces };
         if (a.do==='edit') { for (const e of a.edits) if (e.do==='mark') { const bl = blocks[a.page].find(q=>q.id===e.block); bl.spans = e.on ? [{text:bl.text.slice(0,e.start),marks:[]},{text:bl.text.slice(e.start,e.end),marks:[e.key]},{text:bl.text.slice(e.end),marks:[]}].filter(s=>s.text) : undefined; } return {}; }
