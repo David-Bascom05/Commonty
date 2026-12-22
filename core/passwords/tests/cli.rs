@@ -167,7 +167,18 @@ fn command_line_client() {
     assert_eq!(w["state"], "approved", "{w}");
     let back = format!("{redirect}/?code={}&state={}", w["code"].as_str().unwrap(), w["returnState"].as_str().unwrap().replace(':', "%3A").replace('=', "%3D"));
     let hostport = redirect.trim_start_matches("http://").trim_end_matches('/');
-    let mut s = TcpStream::connect(hostport.replace("localhost", "127.0.0.1")).unwrap();
+    // bw listens on whatever "localhost" is first (::1 on some systems): try each address it gives
+    // and wait, bounded, for its listener to be there: it is started by bw, not by us
+    let t = std::time::Instant::now();
+    let mut s = loop {
+        match TcpStream::connect(hostport) {
+            Ok(s) => break s,
+            Err(e) => {
+                assert!(t.elapsed() < Duration::from_secs(10), "bw's callback listener at {hostport} never came: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
     let path = &back[back.find("/?").unwrap()..];
     write!(s, "GET {path} HTTP/1.1\r\nHost: {hostport}\r\nConnection: close\r\n\r\n").unwrap();
     let mut answer = String::new();
