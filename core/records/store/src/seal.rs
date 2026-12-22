@@ -49,6 +49,11 @@ impl Keys {
         format!("{}{n:020}", self.log_dir(log))
     }
 
+    /// A writer's copy of the settled checkpoint over `total` batches
+    pub fn settled_name(&self, total: u64, log: &LogId) -> String {
+        format!("{}settled/{total:020}-{}", self.dir(), self.hidden("settled", log))
+    }
+
     /// Sealed and signed, to be kept as `name`
     pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>> {
         let (generation, keys) = self.ring.current();

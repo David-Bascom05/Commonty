@@ -43,8 +43,17 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// Whether a device may have signed a change of who may write
-pub type Accepts = Box<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
+/// Where a device stands in the owner's account (the space's members)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// listed now
+    Now,
+    /// listed once, removed since
+    Before,
+    Never,
+}
+
+pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 
 pub struct Store {
     pub replica: Replica<Journal, Keys>,
@@ -53,8 +62,7 @@ pub struct Store {
     /// the links held, so the chain survives a restart and a box that forgot
     links: Vec<Vec<u8>>,
     links_file: PathBuf,
-    /// whether a device may have signed a link: the devices the account lists
-    /// or has listed
+    /// where the signer of a change of who may write stands
     accepts: Accepts,
 }
 
@@ -148,16 +156,33 @@ impl Store {
         Ok(())
     }
 
-    /// The links a box has past those held
+    /// The links a box has past those held. A link is taken once a device
+    /// listed now signed it or one after it (each names the one before), so a
+    /// removed device can add nothing of its own. A device that holds no link
+    /// yet also takes those of devices since removed, or an owner who lost
+    /// every old device could not read the store.
     fn read_chain(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
-        while let Some(bytes) = get(b, &self.keys.link_name(self.chain.length))? {
-            let name = self.keys.link_name(self.chain.length);
+        let first = self.chain.length == 0;
+        let mut ahead = self.chain.clone();
+        let mut pending = Vec::new();
+        loop {
+            let name = self.keys.link_name(ahead.length);
+            let Some(bytes) = get(b, &name)? else { break };
             // one that does not check out is a box's doing, not the chain's
-            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { return Ok(()) };
-            if !(self.accepts)(&signer) {
-                return Ok(());
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { break };
+            let standing = (self.accepts)(&signer);
+            if standing == Standing::Never {
+                break;
             }
-            self.take_link(plain)?;
+            if !ahead.take(&plain) {
+                return Err(Error::Chain);
+            }
+            pending.push(plain);
+            if standing == Standing::Now || first {
+                for plain in pending.drain(..) {
+                    self.take_link(plain)?;
+                }
+            }
         }
         Ok(())
     }
@@ -246,16 +271,17 @@ impl Store {
     }
 
     fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
-        let dir = self.keys.dir();
-        // the settled checkpoint first: the batches under it may be gone
-        if let Some(name) = names(b, &format!("{dir}settled/"))?.pop() {
-            let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
-            if name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|total| total > have) {
-                if let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
-                    if self.chain.signers.values().any(|s| *s == signer) {
-                        self.replica.start_from(&plain);
-                    }
-                }
+        // the settled checkpoint first: the batches under it may be gone. Only
+        // a writer not removed is believed about it
+        let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
+        let mut settled = self.settled(b)?;
+        while let Some((total, log, name)) = settled.pop() {
+            if total <= have {
+                break;
+            }
+            let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&log) == Some(&signer) && self.replica.start_from(&plain) {
+                break;
             }
         }
         let held: BTreeSet<(LogId, u64)> = self.replica.batches().map(|(l, n, _)| (l, n)).collect();
@@ -306,21 +332,41 @@ impl Store {
         self.publish(b)
     }
 
+    /// The settled checkpoints on a box that writers still open put there, by
+    /// how many batches each covers
+    fn settled(&self, b: &dyn PieceStore) -> io::Result<Vec<(u64, LogId, String)>> {
+        let writers: Vec<(String, LogId)> = self.chain.access.open().map(|l| (self.keys.settled_name(0, l), *l)).collect();
+        let mut out = Vec::new();
+        for name in names(b, &format!("{}settled/", self.keys.dir()))? {
+            let Some((total, who)) = name.rsplit('/').next().and_then(|n| n.split_once('-')) else { continue };
+            let Ok(total) = total.parse() else { continue };
+            if let Some((_, log)) = writers.iter().find(|(w, _)| w.ends_with(who)) {
+                out.push((total, *log, name));
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
     /// The settled checkpoint, and the batches under it dropped
     fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         let (Some(cp), Some(bytes)) = (self.replica.settled(), self.replica.settled_bytes()) else { return Ok(()) };
         let total: u64 = cp.frontier.values().map(|h| h.count).sum();
         let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
-        let dir = self.keys.dir();
-        let name = format!("{dir}settled/{total:020}");
-        let settled = names(b, &format!("{dir}settled/"))?;
-        if settled.last().is_none_or(|last| *last < name) {
+        let settled = self.settled(b)?;
+        // one copy signed by a writer still open is enough
+        if settled.iter().all(|x| x.0 < total) && self.admitted() {
+            let name = self.keys.settled_name(total, &self.replica.log);
             let sealed = self.keys.seal_as(&name, &bytes).ok_or(Error::Keys)?;
             b.put(&name, &sealed)?;
             // older ones are kept by the box for its 90 days
-            for old in settled {
+            for (_, _, old) in settled {
                 b.delete(&old)?;
             }
+        }
+        // the batches go only once such a copy is there
+        if !self.settled(b)?.iter().any(|x| x.0 >= total) {
+            return Ok(());
         }
         for (log, count) in under {
             for name in names(b, &self.keys.log_dir(&log))? {

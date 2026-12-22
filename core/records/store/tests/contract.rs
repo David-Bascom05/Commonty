@@ -4,7 +4,7 @@
 use commonty_records::replica::set;
 use commonty_records::Kind;
 use commonty_records_store::seal::Keys;
-use commonty_records_store::{envelope, Store};
+use commonty_records_store::{envelope, Standing, Store};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use ed25519_dalek::SigningKey;
@@ -19,7 +19,7 @@ fn open(dir: &Path, n: u8) -> Store {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(key(n)), "personal");
-    Store::open(dir, keys, Box::new(|s| [11, 12].iter().any(|n| KeySigner::public(&key(*n)) == *s))).unwrap()
+    Store::open(dir, keys, Box::new(|s| if [11, 12].iter().any(|n| KeySigner::public(&key(*n)) == *s) { Standing::Now } else { Standing::Never })).unwrap()
 }
 
 #[test]

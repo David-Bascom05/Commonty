@@ -57,6 +57,7 @@ lists, model files, the Files tree, account logs.
 | Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
 | A lying checkpoint | every writer recomputes it before agreeing | `sim`: `lying_checkpoint` |
 | Clean-up loses data | only batches under a settled checkpoint go | `proofs/model/Records`, `sim` |
+| A removed device, helped by a box, forges a change of who may write, or a checkpoint | a link counts only if a device still listed signed it or a later one; a checkpoint only from a writer not removed | `net/tests/records.rs` |
 | Hostile bytes crash or exhaust a reader | bounded decoders | `tests/hostile.rs` |
 | A crash loses a confirmed write | the local log is written and synced first | `sim` crash faults |
 | A device with a wrong clock | no rule of merging or rights reads a clock | `sim` clock faults |
@@ -286,6 +287,10 @@ quarter of the phone's budget, with no cipher:
 | Query through an index (25,000 found) | 0.4 ms | 1.25 ms |
 | Query without an index | 1.4 ms | 12.5 ms |
 | A small change | under 512 bytes | under 512 bytes |
+
+Known gap, to close before shared spaces: a new device believes a settled
+checkpoint signed by any one writer still open, so a member could mislead a
+newcomer. It will carry the other writers' signed agreements.
 
 Not yet held: memory (an opened page is kept until the copy is rebuilt). A
 write safe on disk in 5 ms is not measured on a phone or a laptop.

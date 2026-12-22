@@ -10,7 +10,7 @@ pub mod journal;
 pub mod seal;
 pub mod store;
 
-pub use store::{Accepts, Error, Store};
+pub use store::{Accepts, Error, Standing, Store};
 
 /// The top of every name a records store keeps in an owner's space
 pub const DIR: &str = "records";

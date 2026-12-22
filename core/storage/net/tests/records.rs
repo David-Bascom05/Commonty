@@ -4,7 +4,8 @@
 use commonty_records::replica::set;
 use commonty_records::{Kind, Op};
 use commonty_records_store::seal::Keys;
-use commonty_records_store::{envelope, Store};
+use commonty_records_store::chain::{Change, Chain};
+use commonty_records_store::{envelope, Standing, Store};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use commonty_storage_net::remote::{RemoteStore, Route};
@@ -57,11 +58,25 @@ impl Drop for World {
 const DEVICES: [u8; 3] = [11, 12, 13];
 
 impl World {
-    fn device(&self, name: &str, n: u8) -> Store {
+    fn keys(n: u8) -> Keys {
         let mut ring = Ring::default();
         ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
-        let keys = Keys::new(Arc::new(ring), Arc::new(key(n)), "personal");
-        let accepts = |signer: &[u8; 32]| DEVICES.iter().any(|n| KeySigner::public(&key(*n)) == *signer);
+        Keys::new(Arc::new(ring), Arc::new(key(n)), "personal")
+    }
+
+    fn device(&self, name: &str, n: u8) -> Store {
+        self.open(name, World::keys(n), &[])
+    }
+
+    fn open(&self, name: &str, keys: Keys, gone: &'static [u8]) -> Store {
+        let accepts = move |signer: &[u8; 32]| {
+            let is = |n: &u8| KeySigner::public(&key(*n)) == *signer;
+            match () {
+                _ if gone.iter().any(is) => Standing::Before,
+                _ if DEVICES.iter().any(is) => Standing::Now,
+                _ => Standing::Never,
+            }
+        };
         Store::open(&self.dir.path().join(name), keys, Box::new(accepts)).unwrap()
     }
 
@@ -221,4 +236,51 @@ fn a_box_that_lost_everything_is_filled_again() {
     let mut b = w.device("b", 12);
     b.sync(&w.all()).unwrap();
     assert_eq!(read(&b).as_deref(), Some("kept"));
+}
+
+#[test]
+fn a_removed_device_and_a_box_cannot_change_who_may_write_or_what_was_agreed() {
+    let w = world(1);
+    let space = &w.boxes[0].0;
+    let mut a = w.device("a", 11);
+    let mut b = w.device("b", 12);
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.write(title("true"), 1).unwrap();
+    a.sync(&w.all()).unwrap();
+    let gone = b.log();
+    a.remove(&w.all(), gone).unwrap();
+
+    // device b is now out of the account; with the box's help it adds a link
+    // removing a, under its old signature
+    let forger = World::keys(12);
+    let chain: &Chain = a.chain();
+    let link = chain.next(Change::Remove { log: a.log(), count: 0, last: [0; 32] });
+    let name = forger.link_name(link.number);
+    space.put(&name, &forger.seal_as(&name, &link.encode()).unwrap()).unwrap();
+    let mut a = w.open("a", World::keys(11), &[12]);
+    let length = a.chain().length;
+    a.sync(&w.all()).unwrap();
+    assert_eq!(a.chain().length, length);
+    assert!(a.admitted());
+
+    // and a checkpoint saying what it likes
+    let name = forger.settled_name(1 << 40, &gone);
+    space.put(&name, &forger.seal_as(&name, b"forged").unwrap()).unwrap();
+    a.sync(&w.all()).unwrap();
+    assert_eq!(read(&a).as_deref(), Some("true"));
+    assert!(a.replica.settled().is_none());
+}
+
+#[test]
+fn an_owner_who_lost_every_old_device_still_reads_the_store() {
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    a.sync(&w.all()).unwrap();
+    a.write(title("mine"), 1).unwrap();
+    a.sync(&w.all()).unwrap();
+    let mut new = w.open("new", World::keys(12), &[11]);
+    new.sync(&w.all()).unwrap();
+    assert_eq!(read(&new).as_deref(), Some("mine"));
+    assert!(new.admitted());
 }
