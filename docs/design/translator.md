@@ -46,10 +46,10 @@ a word back, and a voice.
 | Your own voice | Qwen3-TTS-0.6B, which clones from a recording | Stock voice only |
 
 **The target is not met yet.** On this development CPU the first translated
-words come 4.2 to 4.5 s after speech starts, mostly because of recognition;
-with perfect recognition, 1.7 to 1.8 s. Stock software is not expected to do
-better on the phone (Predicted on the phone). What closes the gap is in
-Custom work, in order of expected gain.
+words come 2.4 to 2.5 s after speech starts, and 1.5 to 1.6 s with perfect
+recognition. Recognising and translating together only just keep up with the
+speaker. Stock software is not expected to do better on the phone (Predicted
+on the phone). What closes the gap is in Custom work.
 
 ## The two ways to build it
 
@@ -142,31 +142,46 @@ came (LAAL).
 
 | Recognition | Policy | Direction | BLEU | chrF | First text | First sound | Text lag | Real-time factor | Slowest step |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| perfect | `agree` | EN to ZH | 38.1 | 32.0 | 1.7 s | 2.7 s | 2.0 s | 0.52 | 0.8 s |
-| perfect | `agree` | ZH to EN | 17.4 | 52.7 | 1.8 s | 2.2 s | 2.0 s | 0.59 | 2.5 s |
-| perfect | `wait:3` | EN to ZH | 32.5 | 28.7 | 2.1 s | 3.2 s | 3.6 s | 0.63 | 1.0 s |
-| perfect | `wait:3` | ZH to EN | 13.4 | 48.7 | 1.6 s | 1.9 s | 1.4 s | 0.51 | 1.0 s |
-| perfect | `hold:2` | EN to ZH | 24.5 | 22.6 | 1.6 s | 2.2 s | 1.9 s | 0.49 | 0.9 s |
-| perfect | `hold:2` | ZH to EN | 17.0 | 52.9 | 1.7 s | 2.2 s | 2.0 s | 0.56 | 0.9 s |
-| perfect | whole segments | EN to ZH | 43.5 | 37.6 | 9.9 s | 10.0 s | 6.6 s | 0.23 | 2.7 s |
-| perfect | whole segments | ZH to EN | 23.3 | 58.8 | 9.5 s | 9.7 s | 7.1 s | 0.26 | 3.2 s |
-| Qwen3-ASR | `agree` | EN to ZH | 42.9 | 37.0 | 4.5 s | 4.8 s | 6.3 s | 1.21 | 3.3 s |
-| Qwen3-ASR | `agree` | ZH to EN | 21.7 | 57.9 | 4.2 s | 5.3 s | 5.7 s | 1.08 | 3.6 s |
+| perfect | `agree` | EN to ZH | 37.8 | 31.8 | 1.6 s | 2.7 s | 2.0 s | 0.49 | 0.7 s |
+| perfect | `agree` | ZH to EN | 19.5 | 54.5 | 1.5 s | 2.2 s | 1.8 s | 0.51 | 0.8 s |
+| perfect | `wait:3` | EN to ZH | 32.4 | 28.6 | 2.0 s | 3.2 s | 3.3 s | 0.57 | 1.0 s |
+| perfect | `wait:3` | ZH to EN | 13.8 | 49.2 | 1.3 s | 2.0 s | 1.4 s | 0.48 | 0.9 s |
+| perfect | `hold:2` | EN to ZH | 24.1 | 22.4 | 1.4 s | 2.2 s | 1.8 s | 0.48 | 0.8 s |
+| perfect | `hold:2` | ZH to EN | 17.3 | 53.1 | 1.5 s | 2.2 s | 2.0 s | 0.52 | 0.7 s |
+| perfect | whole segments | EN to ZH | 43.6 | 37.6 | 9.4 s | 9.6 s | 6.1 s | 0.17 | 2.1 s |
+| perfect | whole segments | ZH to EN | 25.1 | 59.3 | 9.0 s | 9.2 s | 6.2 s | 0.20 | 2.5 s |
+| starting over each step | `agree` | EN to ZH | 39.2 | 33.1 | 2.7 s | 3.6 s | 5.2 s | 1.15 | 3.2 s |
+| starting over each step | `agree` | ZH to EN | 18.2 | 55.3 | 2.3 s | 3.8 s | 4.9 s | 1.05 | 4.1 s |
+| incremental, exact | `agree` | EN to ZH | 39.6 | 34.4 | 2.5 s | 3.1 s | 3.9 s | 1.02 | 2.0 s |
+| incremental, exact | `agree` | ZH to EN | 18.4 | 56.0 | 2.4 s | 2.9 s | 3.8 s | 0.94 | 1.9 s |
+| the same, a step every 250 ms | `agree` | EN to ZH | 44.4 | 37.8 | 2.1 s | 3.5 s | 4.4 s | 1.04 | 1.8 s |
+| the same, a step every 250 ms | `agree` | ZH to EN | 18.4 | 54.6 | 1.7 s | 3.0 s | 3.7 s | 0.97 | 2.3 s |
 
+Recognition is Qwen3-ASR-0.6B through `asr`: "starting over" is `--plain` in
+df5eaf85, "exact" the version of pull request 414.
+
+- **An earlier version of this table gave 4.2 to 4.5 s to the first text.**
+  That was mostly a fault in the benchmark: the time to load the translator
+  was counted in the first step, and recognition ran through llama-server.
+  Engines now say when they are loaded.
 - BLEU and chrF are ours and were checked against sacrebleu in both
   directions. Twelve sentences rank policies; they do not give a model's score,
   and a difference of a point or two means nothing.
-- **Recognition is the bottleneck.** A recognition step takes 1.05 to 1.19 s
-  and a translation step about 0.45 s. Together they run behind real time
-  (1.08 to 1.21), so words come 4.2 to 4.5 s after speech starts, against 1.7
-  to 1.8 s with perfect, free recognition.
+- **Not starting over helps the lag, hardly the first words.** Text lag falls
+  by about 1.2 s and the slowest step by 1 to 2 s. The first words come early
+  in a segment, where there is little yet to repeat.
+- A step takes about 0.43 s to recognise and 0.37 s to translate here, and the
+  policy needs two that agree. At a real-time factor near 1 the engine has no
+  time to spare: stepping every 250 ms brings the first text 0.4 to 0.7 s
+  sooner, but the words after it no sooner.
 - `agree` is the default. Into Chinese it scores well above `wait:3` and
   `hold:2`; into English it is level with `hold:2`. `wait:3` lags least into
   English and scores lowest there.
-- Talking over the speaker costs quality: about 5 to 6 BLEU below waiting for
-  the pause, whose first words come after 9.5 s. The full pipeline's scores
-  are nearer to that, probably because its slow steps hear more before each
-  translation.
+- Talking over the speaker costs quality: about 6 BLEU below waiting for the
+  pause, whose first words come after 9 s.
+- The clock counts the time a real voice takes to make its sound, and the
+  silences while it does. The assumed voice costs nothing, as if it ran on
+  another chip, so lags with a real voice will be longer.
 
 ## Predicted on the phone
 

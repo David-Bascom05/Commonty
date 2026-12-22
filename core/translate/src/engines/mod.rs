@@ -31,6 +31,10 @@ pub struct Spoken {
     /// from asking to the first sound
     pub first_ms: f64,
     pub audio_ms: f64,
+    /// from asking until the last of the sound is made: the computer is busy
+    pub total_ms: f64,
+    /// silences while playback waits for more sound
+    pub stall_ms: f64,
 }
 
 pub trait Speaker {

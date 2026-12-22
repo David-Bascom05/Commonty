@@ -8,7 +8,8 @@
 //! - translate: `{"from": "zh", "to": "en", "source": "...", "committed": "...",
 //!   "last": false}` gives `{"text": "..."}`, starting with `committed`; unless
 //!   `last` it may stop short of the end
-//! - speak: `{"lang": "en", "text": "..."}` gives `{"first_ms": 80.0, "audio_ms": 900.0}`
+//! - speak: `{"lang": "en", "text": "..."}` gives `{"first_ms": 80.0, "audio_ms": 900.0,
+//!   "total_ms": 700.0, "stall_ms": 0.0}` (`Spoken`)
 
 use super::{Heard, Recogniser, Speaker, Spoken, Translator};
 use crate::Lang;
@@ -98,10 +99,8 @@ impl Translator for Process {
 impl Speaker for Process {
     fn speak(&mut self, lang: Lang, text: &str) -> Result<Spoken, String> {
         let v = self.ask(json!({"lang": lang, "text": text}))?;
-        match (v["first_ms"].as_f64(), v["audio_ms"].as_f64()) {
-            (Some(first_ms), Some(audio_ms)) if first_ms >= 0.0 && audio_ms >= 0.0 => Ok(Spoken { first_ms, audio_ms }),
-            _ => Err("no timings".into()),
-        }
+        let ms = |name: &str| v[name].as_f64().filter(|ms| *ms >= 0.0).ok_or_else(|| format!("no {name}"));
+        Ok(Spoken { first_ms: ms("first_ms")?, audio_ms: ms("audio_ms")?, total_ms: ms("total_ms")?, stall_ms: ms("stall_ms")? })
     }
 }
 
@@ -109,6 +108,21 @@ impl Speaker for Process {
 #[cfg(unix)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_must_give_all_its_times() {
+        let voice = |answer: &str| {
+            let path = std::env::temp_dir().join(format!("voice-{}-{}", std::process::id(), answer.len()));
+            std::fs::write(&path, format!("{{\"ready\":true}}\n{answer}\n")).unwrap();
+            let spoken = Process::start(&format!("tail -n +1 -f {}", path.display())).unwrap().speak(Lang::En, "hi");
+            std::fs::remove_file(path).unwrap();
+            spoken
+        };
+        let all = r#"{"first_ms":80,"audio_ms":900,"total_ms":700,"stall_ms":0}"#;
+        assert_eq!(voice(all), Ok(Spoken { first_ms: 80.0, audio_ms: 900.0, total_ms: 700.0, stall_ms: 0.0 }));
+        assert!(voice(r#"{"first_ms":80,"audio_ms":900}"#).is_err());
+        assert!(voice(r#"{"first_ms":80,"audio_ms":900,"total_ms":-1,"stall_ms":0}"#).is_err());
+    }
 
     #[test]
     fn a_program_that_stops_is_an_error() {

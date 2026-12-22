@@ -24,7 +24,7 @@ pub struct Run {
     pub voice_at: Vec<f64>,
     /// from the last sound to the end of the translated speech
     pub voice_tail_ms: Option<f64>,
-    /// time spent in steps
+    /// time spent in steps and in making the voice
     pub compute_ms: f64,
     pub worst_step_ms: f64,
     pub source: String,
@@ -32,7 +32,7 @@ pub struct Run {
 }
 
 /// How a voice is timed where none is run: a fixed delay to the first sound
-/// and a speaking rate
+/// and a speaking rate, made at no cost to the rest
 pub struct Assumed {
     pub first_ms: f64,
 }
@@ -43,7 +43,7 @@ impl Speaker for Assumed {
             Lang::En => 350.0,
             Lang::Zh => 220.0,
         };
-        Ok(crate::engines::Spoken { first_ms: self.first_ms, audio_ms: per * text::units(text).len() as f64 })
+        Ok(crate::engines::Spoken { first_ms: self.first_ms, audio_ms: per * text::units(text).len() as f64, total_ms: 0.0, stall_ms: 0.0 })
     }
 }
 
@@ -86,10 +86,13 @@ pub fn run<R: Recogniser, T: Translator>(
                 Event::Say { lang, text, .. } => {
                     let spoken = voice.speak(lang, &text)?;
                     let begins = (now + spoken.first_ms).max(voice_free);
-                    voice_free = begins + spoken.audio_ms;
+                    let lasts = spoken.audio_ms + spoken.stall_ms;
+                    voice_free = begins + lasts;
+                    now += spoken.total_ms;
+                    run.compute_ms += spoken.total_ms;
                     let units = text::units(&text).len();
                     run.first_audio_ms.get_or_insert(begins - start);
-                    run.voice_at.extend((0..units).map(|i| begins - start + spoken.audio_ms * i as f64 / units as f64));
+                    run.voice_at.extend((0..units).map(|i| begins - start + lasts * i as f64 / units as f64));
                     run.voice_tail_ms = Some(voice_free - end);
                 }
                 Event::Done { source, translation, .. } => {
@@ -126,12 +129,16 @@ mod tests {
     }
 
     fn timed(asr_ms: f64) -> Run {
+        spoken(asr_ms, &mut Assumed { first_ms: 100.0 })
+    }
+
+    fn spoken(asr_ms: f64, voice: &mut dyn Speaker) -> Run {
         let now = Rc::new(Cell::new(0.0));
         let asr = Costs(Script("我们明天早上九点见面好吗"), now.clone(), asr_ms);
         let mut session = Session::new(Settings::default(), asr, Echo);
         let mut pcm = vec![0; RATE / 2];
         pcm.extend(tone(2400));
-        run(&mut session, &mut Assumed { first_ms: 100.0 }, &pcm, 500, &|| now.get()).unwrap()
+        run(&mut session, voice, &pcm, 500, &|| now.get()).unwrap()
     }
 
     #[test]
@@ -141,6 +148,23 @@ mod tests {
         assert!(r.first_audio_ms.unwrap() < r.speech_ms, "{r:?}");
         assert!(r.first_text_ms.unwrap() < r.first_audio_ms.unwrap());
         assert_eq!(text::units(&r.translation).len(), r.text_at.len());
+    }
+
+    #[test]
+    fn a_slow_voice_holds_up_everything() {
+        struct Slow(f64, f64);
+        impl Speaker for Slow {
+            fn speak(&mut self, lang: Lang, text: &str) -> Result<crate::engines::Spoken, String> {
+                let assumed = Assumed { first_ms: 100.0 }.speak(lang, text)?;
+                Ok(crate::engines::Spoken { total_ms: self.0, stall_ms: self.1, ..assumed })
+            }
+        }
+        let (free, busy, stalls) = (timed(0.0), spoken(0.0, &mut Slow(900.0, 0.0)), spoken(0.0, &mut Slow(0.0, 500.0)));
+        assert_eq!(busy.first_text_ms, free.first_text_ms);
+        assert!(busy.text_at.last() > free.text_at.last(), "making the voice takes time from the next step");
+        assert!(busy.compute_ms >= 900.0);
+        assert!(stalls.voice_tail_ms.unwrap() >= free.voice_tail_ms.unwrap() + 500.0);
+        assert_eq!(stalls.text_at, free.text_at);
     }
 
     #[test]
