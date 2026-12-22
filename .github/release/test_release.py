@@ -96,6 +96,23 @@ class Gate(unittest.TestCase):
         with self.assertRaises(gate.Refused):
             gate.judge(f, REV)
 
+    def test_with_only_the_queues_check_required_the_floors_gate_jobs_decide(self):
+        # main's protection since 2026-12-21 names queue-tested alone, which
+        # is set on pull requests' heads and never on main's commits
+        f = facts()
+        f["branch"]["protection"]["required_status_checks"] = {
+            "contexts": ["queue-tested"], "checks": [{"context": "queue-tested", "app_id": 15368}]}
+        self.assertIsNone(gate.judge(f, REV))
+        for gone in ["app-required", "os-required", "proofs-required", "cargo-deny"]:
+            f = facts()
+            f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
+            f["check_runs"] = [c for c in f["check_runs"] if c["name"] != gone]
+            self.assertIn(f"{gone}: no run", gate.judge(f, REV))
+        f = facts()
+        f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
+        f["check_runs"][0] = check_run("app-required", 10, "completed", "failure")
+        self.assertIsNotNone(gate.judge(f, REV))
+
     def test_a_commit_id_is_whole(self):
         with self.assertRaises(gate.Refused):
             gate.check(None, "abc; rm -rf /")

@@ -20,9 +20,15 @@ commit (`.github/release/gate.py`):
 - each of `app`, `os`, `proofs` and `deps` has a run for the push of that
   commit to main in this repository (never a pull request's, a fork's,
   another branch's or a dispatch's), and its newest run succeeded;
-- every check main's protection requires ran in those runs and passed. The
-  list is read from `GET /repos/…/branches/main` (`protection`), which any
-  token may read, so the workflow's own token can.
+- every check main's protection requires ran in those runs and passed, and
+  so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
+  `cargo-deny`) whatever protection names. The list is read from
+  `GET /repos/…/branches/main` (`protection`), which any token may read, so
+  the workflow's own token can. The merge queue's `queue-tested`, which
+  protection requires (docs/design/ci.md, How a merge is allowed), is set on
+  pull requests' heads and never on main's commits, so it is left out; with
+  it alone required, the gate jobs are the whole list (until 2026-12-22 it
+  was asked of main's commits and nothing passed).
 
 Pending, failed, cancelled or missing all refuse.
 
