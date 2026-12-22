@@ -457,6 +457,7 @@ crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device
 crate::send: impl Device :: pub fn send_before_close(&self, most: Duration) -> bool
+crate::send: impl Device :: pub fn send_now(&self, most: Duration) -> Result<(), String>
 crate::send: impl Device :: pub fn upload_loop(&self)
 crate::send: impl Device :: pub fn uploading(&self) -> bool
 crate::send: impl Drop for Off<'_>

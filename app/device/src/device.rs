@@ -2237,6 +2237,49 @@ mod tests {
         assert_eq!(b.get("note.txt").unwrap(), b"last words");
     }
 
+    // `send_now` returns once it is stored, with other writes going on all
+    // the while; with the box away it says so, and a call once it is back
+    // does not wait out the pause
+    #[test]
+    fn send_now_returns_once_what_was_saved_is_stored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let most = std::time::Duration::from_secs(20);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (other, stopped) = (d.clone(), stop.clone());
+        let busy = std::thread::spawn(move || {
+            while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                other.save_file("busy.txt", b"again").unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        d.save_file("backup/one", b"one").unwrap();
+        d.send_now(most).unwrap();
+        b.sync().unwrap();
+        assert_eq!(b.get("backup/one").unwrap(), b"one");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        busy.join().unwrap();
+        d.send_now(most).unwrap();
+
+        // the pause after a failure far longer than the test
+        d.sender.retry_ms.store(600_000, std::sync::atomic::Ordering::SeqCst);
+        let kept = tmp.path().join("box-away");
+        fs::rename(&box_dir, &kept).unwrap();
+        fs::write(&box_dir, b"away").unwrap();
+        d.save_file("backup/two", b"two").unwrap();
+        assert!(d.send_now(most).is_err(), "not stored with the box away");
+        fs::remove_file(&box_dir).unwrap();
+        fs::rename(&kept, &box_dir).unwrap();
+        d.send_now(most).unwrap();
+        b.sync().unwrap();
+        assert_eq!(b.get("backup/two").unwrap(), b"two");
+        d.lock(Why::Asked);
+        assert!(d.send_now(most).is_err(), "locked");
+    }
+
     #[test]
     fn a_save_with_the_box_away_is_sent_when_it_is_back() {
         let tmp = tempfile::tempdir().unwrap();
