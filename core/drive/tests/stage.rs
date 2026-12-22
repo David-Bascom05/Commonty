@@ -594,3 +594,44 @@ fn calls_for_two_stores_keep_their_order() {
     assert!(made < copied, "in the batch's order: {:?}", store.calls);
     assert_eq!(store.bytes(&Spot::space(ACME, "x.txt")), Some(&b"x"[..]));
 }
+
+// A folder renamed onto the name another folder left, in one commit: the
+// one leaving goes first, and every file is where it was put
+#[test]
+fn threat_a_folder_onto_a_name_just_left_loses_nothing() {
+    let mut store = MemStore::default();
+    for p in ["A/x.txt", "A/only a.txt", "B/x.txt", "B/only b.txt"] {
+        store.seed(&Spot::own(p), p.as_bytes());
+    }
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("A", "Z"), "files", T0).unwrap();
+    s.record(&t, renamed("B", "A"), "files", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    let now: Vec<(&str, &[u8])> = store.files.iter().map(|(k, f)| (k.path.as_str(), f.bytes.as_slice())).collect();
+    assert_eq!(now, [("A/only b.txt", &b"B/only b.txt"[..]), ("A/x.txt", b"B/x.txt"), ("Z/only a.txt", b"A/only a.txt"), ("Z/x.txt", b"A/x.txt")]);
+    assert!(s.is_empty());
+}
+
+// A new file made where another was renamed away from, still open while the
+// rename commits, is saved under its own name once closed: not dropped with
+// the rename, and no conflict beside
+#[test]
+fn threat_a_new_file_where_one_was_renamed_away_is_kept() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::own("a.txt"), b"old");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("a.txt", "b.txt"), "files", T0).unwrap();
+    let w = wrote(&mut store, own("a.txt"), 1, "new");
+    s.record(&t, w, "files", T0).unwrap();
+    s.hold(&Spot::own("a.txt"));
+    s.commit(&t, &mut store, T0 + SETTLE);
+    let t = tree_of(&store, None, None);
+    s.unhold(&Spot::own("a.txt"), T0 + 10);
+    s.commit(&t, &mut store, T0 + 10 + SETTLE);
+    assert_eq!(store.files.len(), 2);
+    assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"new"[..]));
+    assert_eq!(store.bytes(&Spot::own("b.txt")), Some(&b"old"[..]));
+    assert!(s.is_empty());
+}
