@@ -453,7 +453,7 @@ impl Pages {
             total += text.len();
             if total > MAX_IMPORT_BYTES { return Err("that folder is too large".into()); }
             let lower = path.to_lowercase();
-            if !(lower.ends_with(".md") || lower.ends_with(".markdown")) { continue; }
+            if !(lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".html") || lower.ends_with(".htm")) { continue; }
             let parts: Vec<String> = path.split(['/', '\\']).filter(|p| !p.is_empty() && *p != "." && *p != "..").map(str::to_string).collect();
             if parts.is_empty() || parts.iter().any(|p| p.starts_with('.')) { continue; }
             docs.push((parts, text.to_string()));
@@ -484,7 +484,8 @@ impl Pages {
             }
             let name = parts.last().unwrap();
             let stem = clean_name(name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s));
-            let (title, blocks) = crate::pages_md::import_markdown(text)?;
+            let is_html = { let l = name.to_lowercase(); l.ends_with(".html") || l.ends_with(".htm") };
+            let (title, blocks) = if is_html { crate::pages_md::import_html(text) } else { crate::pages_md::import_markdown(text)? };
             let id = self.add_page(&json!({ "section": section, "parent": parent }))?["id"].as_str().ok_or("no page")?.to_string();
             self.set_title_of(&id, if title.is_empty() { &stem } else { &title })?;
             self.fill(&id, &blocks)?;
@@ -1246,11 +1247,12 @@ mod tests {
             { "path": "Vault/Home.md", "text": "# Home\n\nwelcome" },
             { "path": format!("Vault/Projects {id}/Reno {id}.md"), "text": "- [ ] tiles\n- [x] paint" },
             { "path": "Vault/Projects/notes.markdown", "text": "# Notes\n\nnotes" },
+            { "path": "Vault/Apple/Trip.html", "text": "<body><div>from Notes</div></body>" },
             { "path": "Vault/.obsidian/app.json", "text": "{}" },
             { "path": "Vault/Pictures/cat.png", "text": "binary" },
             { "path": "Vault/.hidden/secret.md", "text": "no" },
         ] })).unwrap();
-        assert_eq!(r["pages"], 3);
+        assert_eq!(r["pages"], 4);
         let o = p.handle(&json!({ "do": "open" })).unwrap();
         let tree = o["tree"].as_array().unwrap();
         let titled = |t: &str| tree.iter().find(|n| n["title"] == t).unwrap_or_else(|| panic!("no page {t}: {tree:?}"));
@@ -1259,7 +1261,8 @@ mod tests {
         assert!(projects["parent"].is_null());
         assert_eq!(titled("Reno")["parent"], projects["id"], "the id Notion adds is gone");
         assert_eq!(titled("Notes")["parent"], projects["id"]);
-        assert_eq!(tree.len(), 4, "the folder's own name, hidden folders and other files make no pages");
+        assert!(tree.iter().any(|n| n["title"] == "Trip"), "an HTML note is a page named by its file");
+        assert_eq!(tree.len(), 6, "the folder's own name, hidden folders and other files make no pages");
         let reno = p.handle(&json!({ "do": "read", "page": titled("Reno")["id"] })).unwrap();
         assert_eq!((reno["blocks"][0]["type"].as_str(), reno["blocks"][1]["checked"].as_bool()), (Some("todo"), Some(true)));
         // what it refuses

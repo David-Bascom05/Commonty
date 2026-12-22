@@ -241,6 +241,28 @@ pub fn enml_blocks(enml: &str) -> Vec<Value> {
     blocks
 }
 
+/// An HTML page (a note exported from Apple Notes or OneNote) as a title and
+/// blocks: the text of its body, tags read and dropped, scripts and styles
+/// left out whole
+pub fn import_html(html: &str) -> (String, Vec<Value>) {
+    let lower = html.to_lowercase();
+    // what is not content: whole elements removed before anything is read
+    let mut clean = String::with_capacity(html.len());
+    let mut at = 0;
+    while at < html.len() {
+        let hit = ["<script", "<style", "<!--"].iter().filter_map(|t| lower[at..].find(t).map(|i| (i + at, *t))).min();
+        let Some((i, tag)) = hit else { clean.push_str(&html[at..]); break };
+        clean.push_str(&html[at..i]);
+        let end = match tag { "<script" => "</script>", "<style" => "</style>", _ => "-->" };
+        at = lower[i..].find(end).map_or(html.len(), |e| i + e + end.len());
+    }
+    let title = between(&clean, "title").map(unescape).unwrap_or_default().trim().to_string();
+    let body = between(&clean, "body").unwrap_or(&clean);
+    let mut blocks = enml_blocks(body);
+    let title = if title.is_empty() && blocks.first().is_some_and(|b| b["type"] == "h1") { blocks.remove(0)["text"].as_str().unwrap_or_default().to_string() } else { title };
+    (title, blocks)
+}
+
 /// An Evernote export (.enex) read into (title, blocks) for each note
 pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
     let mut out = vec![];
@@ -325,6 +347,17 @@ mod tests {
         assert_eq!(n[0].1[0]["text"], "<script>alert(1)</script>bad()");
         assert!(import_enex("not an export").is_err());
         assert!(import_enex(&"<note><title>a</title><content>x</content></note>".repeat(MAX_NOTES + 1)).is_err());
+    }
+
+    #[test]
+    fn exported_notes_html_is_read_as_text() {
+        let (t, b) = import_html("<html><head><title>Trip</title><style>p{color:red}</style><script>alert(1)</script></head><body><!-- hidden --><h1>Heading</h1><div>pack &amp; go</div><ul><li>tent</li></ul></body></html>");
+        assert_eq!(t, "Trip");
+        let flat: Vec<(&str, &str)> = b.iter().map(|x| (x["type"].as_str().unwrap(), x["text"].as_str().unwrap())).collect();
+        assert_eq!(flat, [("h1", "Heading"), ("text", "pack & go"), ("bullet", "tent")]);
+        let (t2, b2) = import_html("<body><h1>Only a heading first</h1><div>x</div></body>");
+        assert_eq!((t2.as_str(), b2.len()), ("Only a heading first", 1));
+        assert!(!format!("{b:?}").contains("alert") && !format!("{b:?}").contains("hidden") && !format!("{b:?}").contains("color"));
     }
 
     #[test]
