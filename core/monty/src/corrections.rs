@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Correction {
+    /// random, so two devices' corrections never clash
+    #[serde(default = "crate::memory::random_id")]
+    pub id: u64,
     pub message: String,
     pub state_digest: String,
     pub shown: Decision,
@@ -30,6 +33,16 @@ fn words(s: &str) -> std::collections::HashSet<String> {
 }
 
 impl Corrections {
+    /// Two devices' corrections as one set: every correction from either.
+    pub fn merge(&self, other: &Corrections) -> Corrections {
+        let mut items = self.items.clone();
+        for c in &other.items {
+            if !items.iter().any(|x| x.id == c.id) {
+                items.push(c.clone());
+            }
+        }
+        Corrections { items, session: self.session }
+    }
     pub fn add(&mut self, c: Correction) {
         self.items.push(c);
         self.session += 1;

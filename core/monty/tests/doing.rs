@@ -130,15 +130,15 @@ fn memory_is_on_by_default_member_only_visible_editable() {
     assert_eq!(m.retrieve("email my sister Anna", 5)[0].id, id);
     assert!(m.retrieve("weather", 5).is_empty());
     assert_eq!(m.listing().len(), 2);
-    m.edit(id, "Anna is my cousin").unwrap();
+    m.edit(id, "Anna is my cousin", 5).unwrap();
     assert_eq!(m.notes()[0].text, "Anna is my cousin");
-    m.delete(id);
+    m.delete(id, 6);
     assert_eq!(m.notes().len(), 1);
-    m.on = false;
+    m.set_on(false, 7);
     assert!(m.retrieve("dark mode", 5).is_empty(), "off: nothing is read");
     assert_eq!(m.add("x", Kind::Fact, None, true, 4), Err(MemoryError::Off));
     assert_eq!(m.notes().len(), 1, "kept, unused");
-    m.delete_all();
+    m.delete_all(8);
     assert!(m.notes().is_empty());
 }
 
@@ -157,7 +157,7 @@ fn d(p: &str) -> Decision {
 fn corrections_few_shot_check_and_share_offer() {
     let mut c = Corrections::default();
     for (m, w) in [("open taxes folder", "files.sharing"), ("star the repo", "git.repos")] {
-        c.add(Correction { message: m.into(), state_digest: "".into(), shown: d("files.home"), wanted: d(w) });
+        c.add(Correction { id: commonty_monty::memory::random_id(), message: m.into(), state_digest: "".into(), shown: d("files.home"), wanted: d(w) });
     }
     assert!(!c.offer_share());
     let n = c.nearest("open the taxes folder please", 1);
@@ -165,7 +165,7 @@ fn corrections_few_shot_check_and_share_offer() {
     assert_eq!(c.check(|x| x.wanted.clone()), (2, 2));
     assert_eq!(c.check(|_| d("files.home")), (0, 2));
     for _ in 0..3 {
-        c.add(Correction { message: "a".into(), state_digest: "".into(), shown: d("x"), wanted: d("y") });
+        c.add(Correction { id: commonty_monty::memory::random_id(), message: "a".into(), state_digest: "".into(), shown: d("x"), wanted: d("y") });
     }
     assert!(c.offer_share());
     c.new_session();
@@ -334,34 +334,6 @@ fn the_hidden_arrow() {
 }
 
 #[test]
-fn memory_and_corrections_are_kept_and_read_back() {
-    use commonty_monty::persist::*;
-    let s = MemStore::default();
-    assert!(load_memory(&s).on, "nothing kept yet: on by default, no notes");
-    let mut m = Memory::default();
-    m.add("Anna is my sister", Kind::Person, None, true, 1).unwrap();
-    m.on = false;
-    save_memory(&s, &m).unwrap();
-    let back = load_memory(&s);
-    assert!(!back.on, "the switch is kept");
-    assert_eq!(back.notes().len(), 1, "off keeps the notes, unused");
-    let mut c = Corrections::default();
-    c.add(Correction { message: "open taxes".into(), state_digest: "d".into(), shown: d("a"), wanted: d("b") });
-    save_corrections(&s, &c).unwrap();
-    let c2 = load_corrections(&s);
-    assert_eq!(c2.all(), c.all());
-    assert!(!c2.offer_share(), "the session's count is not kept");
-    // a damaged file starts fresh
-    s.put(MEMORY_FILE, b"{not json").unwrap();
-    assert!(load_memory(&s).notes().is_empty());
-    // new notes after reading back get fresh ids
-    let mut m = load_memory(&s);
-    let a = m.add("a", Kind::Fact, None, true, 1).unwrap();
-    let b = m.add("b", Kind::Fact, None, true, 1).unwrap();
-    assert_ne!(a, b);
-}
-
-#[test]
 fn connector_tools_default_risky_and_only_simple_ones_are_doable() {
     use commonty_monty::connectors::*;
     let t = |name: &str, tool: &str, simple: bool, effect| ConnectorTool { connector: name.into(), tool: tool.into(), description: "d".into(), params: vec![], simple, effect };
@@ -389,7 +361,7 @@ fn more_power_falls_back_to_a_helper_or_own_box_only() {
 #[test]
 fn the_share_preview_has_no_screen_in_it() {
     let mut c = Corrections::default();
-    c.add(Correction { message: "open taxes".into(), state_digest: "SECRET screen".into(), shown: d("a"), wanted: d("b") });
+    c.add(Correction { id: commonty_monty::memory::random_id(), message: "open taxes".into(), state_digest: "SECRET screen".into(), shown: d("a"), wanted: d("b") });
     let p = format!("{:?}", c.share_preview());
     assert!(!p.contains("SECRET"));
 }

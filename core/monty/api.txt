@@ -144,6 +144,7 @@ crate::connectors: impl ConnectorTool :: pub fn action(&self) -> Action
 crate::connectors: impl ConnectorTool :: pub fn id(&self) -> String
 crate::connectors: pub fn split(tools: &[ConnectorTool]) -> (Vec<Action>, Vec<String>)
 crate::corrections: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Correction
+crate::corrections: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Correction :: pub id: u64
 crate::corrections: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Correction :: pub message: String
 crate::corrections: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Correction :: pub shown: Decision
 crate::corrections: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Correction :: pub state_digest: String
@@ -153,6 +154,7 @@ crate::corrections: impl Corrections
 crate::corrections: impl Corrections :: pub fn add(&mut self, c: Correction)
 crate::corrections: impl Corrections :: pub fn all(&self) -> &[Correction]
 crate::corrections: impl Corrections :: pub fn check(&self, mut decide: impl FnMut(&Correction) -> Decision) -> (usize, usize)
+crate::corrections: impl Corrections :: pub fn merge(&self, other: &Corrections) -> Corrections
 crate::corrections: impl Corrections :: pub fn nearest(&self, message: &str, k: usize) -> Vec<&Correction>
 crate::corrections: impl Corrections :: pub fn new_session(&mut self)
 crate::corrections: impl Corrections :: pub fn offer_share(&self) -> bool
@@ -365,6 +367,7 @@ crate::memory: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::memory: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub kind: Kind
 crate::memory: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub new: bool
 crate::memory: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub text: String
+crate::memory: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Note :: pub updated: u64
 crate::memory: #[derive(Debug, PartialEq, Eq)] pub enum MemoryError
 crate::memory: #[derive(Debug, PartialEq, Eq)] pub enum MemoryError :: Empty
 crate::memory: #[derive(Debug, PartialEq, Eq)] pub enum MemoryError :: NotFromMember
@@ -372,20 +375,24 @@ crate::memory: #[derive(Debug, PartialEq, Eq)] pub enum MemoryError :: Off
 crate::memory: #[derive(Debug, PartialEq, Eq)] pub enum MemoryError :: TooLong
 crate::memory: #[derive(Serialize, Deserialize)] pub struct Memory
 crate::memory: #[derive(Serialize, Deserialize)] pub struct Memory :: pub on: bool
+crate::memory: #[derive(Serialize, Deserialize)] pub struct Memory :: pub on_at: u64
 crate::memory: impl Default for Memory
 crate::memory: impl Default for MemoryTicks
 crate::memory: impl Memory
 crate::memory: impl Memory :: pub fn add(&mut self, text: &str, kind: Kind, from: Option<(String, u64)>, from_member: bool, now: u64) -> Result<u64, MemoryError>
-crate::memory: impl Memory :: pub fn delete(&mut self, id: u64)
-crate::memory: impl Memory :: pub fn delete_all(&mut self)
-crate::memory: impl Memory :: pub fn edit(&mut self, id: u64, text: &str) -> Result<(), MemoryError>
+crate::memory: impl Memory :: pub fn delete(&mut self, id: u64, now: u64)
+crate::memory: impl Memory :: pub fn delete_all(&mut self, now: u64)
+crate::memory: impl Memory :: pub fn edit(&mut self, id: u64, text: &str, now: u64) -> Result<(), MemoryError>
 crate::memory: impl Memory :: pub fn listing(&self) -> Vec<String>
 crate::memory: impl Memory :: pub fn mark_seen(&mut self)
+crate::memory: impl Memory :: pub fn merge(&self, other: &Memory) -> Memory
 crate::memory: impl Memory :: pub fn notes(&self) -> &[Note]
 crate::memory: impl Memory :: pub fn retrieve(&self, query: &str, k: usize) -> Vec<&Note>
+crate::memory: impl Memory :: pub fn set_on(&mut self, on: bool, now: u64)
 crate::memory: impl MemoryTicks
 crate::memory: impl MemoryTicks :: pub fn allows(&self, r: crate::route::Route) -> bool
 crate::memory: pub const NOTE_MAX_CHARS: usize
+crate::memory: pub fn random_id() -> u64
 crate::memory_pass: impl MemberMessages
 crate::memory_pass: impl MemberMessages :: pub fn new(messages: impl IntoIterator<Item = String>) -> MemberMessages
 crate::memory_pass: pub fn run(backend: &dyn Generate, memory: &mut Memory, messages: &MemberMessages, chat: &str, now: u64) -> usize
@@ -397,16 +404,22 @@ crate::org: #[derive(Clone, Debug, Default)] pub struct OrgPolicy :: pub restric
 crate::org: impl OrgPolicy
 crate::org: impl OrgPolicy :: pub fn apply(&self, reg: &Registry) -> Option<Registry>
 crate::org: impl OrgPolicy :: pub fn hand_off_allowed(&self) -> bool
-crate::persist: #[derive(Default)] pub struct MemStore(Mutex<HashMap<String, Vec<u8>>>)
+crate::persist: #[derive(Debug, PartialEq, Eq)] pub enum LoadError
+crate::persist: #[derive(Debug, PartialEq, Eq)] pub enum LoadError :: Corrupt(String)
+crate::persist: #[derive(Debug, PartialEq, Eq)] pub enum LoadError :: Unreadable(String)
+crate::persist: #[derive(Default)] pub struct MemStore
+crate::persist: impl MemStore
+crate::persist: impl MemStore :: pub fn add_conflict(&self, name: &str, bytes: &[u8])
 crate::persist: impl Store for MemStore
 crate::persist: pub const CORRECTIONS_FILE: &str
 crate::persist: pub const MEMORY_FILE: &str
-crate::persist: pub fn load_corrections(s: &dyn Store) -> Corrections
-crate::persist: pub fn load_memory(s: &dyn Store) -> Memory
-crate::persist: pub fn save_corrections(s: &dyn Store, c: &Corrections) -> Result<(), String>
-crate::persist: pub fn save_memory(s: &dyn Store, m: &Memory) -> Result<(), String>
+crate::persist: pub fn load_corrections(s: &dyn Store) -> Result<Corrections, LoadError>
+crate::persist: pub fn load_memory(s: &dyn Store) -> Result<Memory, LoadError>
+crate::persist: pub fn save_corrections(s: &dyn Store, c: &Corrections) -> Result<Corrections, String>
+crate::persist: pub fn save_memory(s: &dyn Store, m: &Memory) -> Result<Memory, String>
 crate::persist: pub trait Store
-crate::persist: pub trait Store :: fn get(&self, name: &str) -> Option<Vec<u8>>
+crate::persist: pub trait Store :: fn conflict_copies(&self, _name: &str) -> Result<Vec<Vec<u8>>, String>
+crate::persist: pub trait Store :: fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::persist: pub trait Store :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::persona: pub const FORMAT: &str
 crate::persona: pub const PERSONA: &str
@@ -580,9 +593,11 @@ crate::session: pub struct Session
 crate::session: pub struct Session :: pub asks: AskBook
 crate::session: pub struct Session :: pub chat: Chat
 crate::session: pub struct Session :: pub corrections: Corrections
+crate::session: pub struct Session :: pub corrections_loaded_at: u64
 crate::session: pub struct Session :: pub engine: Engine
 crate::session: pub struct Session :: pub extras: Extras
 crate::session: pub struct Session :: pub memory: Memory
+crate::session: pub struct Session :: pub memory_loaded_at: u64
 crate::session: pub struct Session :: pub scripts: HashMap<String, Script>
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub fields: usize

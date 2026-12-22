@@ -45,6 +45,9 @@ pub struct Session {
     pub asks: AskBook,
     pub memory: Memory,
     pub corrections: Corrections,
+    /// when what is kept was last read in (0: not yet)
+    pub memory_loaded_at: u64,
+    pub corrections_loaded_at: u64,
     pub extras: Extras,
     pub scripts: HashMap<String, Script>,
     next_button: u64,
@@ -80,6 +83,8 @@ impl Session {
             asks: AskBook::default(),
             memory: Memory::default(),
             corrections: Corrections::default(),
+            memory_loaded_at: 0,
+            corrections_loaded_at: 0,
             extras: Extras::new(),
             scripts: HashMap::new(),
             next_button: 0,
@@ -255,7 +260,7 @@ impl Session {
         let to = AnswerTo::button(self.chat.button_pressed(e.now));
         if let Some(shown) = &self.shown {
             if !matches!(d, Decision::Ctl(_)) && *shown != d {
-                self.corrections.add(Correction { message: self.last_message.clone(), state_digest: e.state.summary.clone(), shown: shown.clone(), wanted: d.clone() });
+                self.corrections.add(Correction { id: crate::memory::random_id(), message: self.last_message.clone(), state_digest: e.state.summary.clone(), shown: shown.clone(), wanted: d.clone() });
             }
         }
         self.buttons.clear();
