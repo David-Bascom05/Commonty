@@ -10,6 +10,7 @@ crate: pub mod message
 crate: pub mod org
 crate: pub mod pages
 crate: pub mod pages_md
+crate: pub mod pages_pdf
 crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
@@ -554,6 +555,8 @@ crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
 crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
 crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
+crate::pages_pdf: pub const MAX_PAGES: usize
+crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool

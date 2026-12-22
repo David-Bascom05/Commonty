@@ -423,15 +423,20 @@ impl Pages {
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        // a PDF is bytes: it goes as base64, the name saying so
+        if a["format"].as_str() == Some("pdf") {
+            use base64::Engine;
+            let pdf = crate::pages_pdf::export_pdf(&title, &blocks);
+            let stem = file_stem(&title);
+            return Ok(json!({ "name": format!("{stem}.pdf"), "base64": base64::engine::general_purpose::STANDARD.encode(pdf) }));
+        }
         let (ext, text) = match a["format"].as_str() {
             Some("html") => ("html", crate::pages_md::export_html(&title, &blocks)),
             Some("markdown") | None => ("md", crate::pages_md::export_markdown(&title, &blocks)),
             Some(_) => return Err("export as markdown or html".into()),
         };
         // a file name made of letters, digits, dashes and spaces only
-        let stem: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(60).collect();
-        let stem = if stem.trim().is_empty() { "Untitled".to_string() } else { stem.trim().to_string() };
-        Ok(json!({ "name": format!("{stem}.{ext}"), "text": text }))
+        Ok(json!({ "name": format!("{}.{ext}", file_stem(&title)), "text": text }))
     }
 
     /// A folder of Markdown files (Obsidian, Logseq, an unzipped Notion
@@ -803,6 +808,12 @@ impl Pages {
     }
 }
 
+// a file name made of letters, digits, dashes and spaces only
+fn file_stem(title: &str) -> String {
+    let stem: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).take(60).collect();
+    if stem.trim().is_empty() { "Untitled".to_string() } else { stem.trim().to_string() }
+}
+
 pub const MAX_IMPORT_FILES: usize = 2_000;
 pub const MAX_IMPORT_BYTES: usize = 20_000_000;
 
@@ -1114,7 +1125,14 @@ mod tests {
         let e = p.handle(&json!({ "do": "export", "page": page, "format": "markdown" })).unwrap();
         assert_eq!(e["name"], "Reno_ plan_1.md");
         assert!(e["text"].as_str().unwrap().starts_with("# Reno: plan/1\n\nhello"));
-        assert!(p.handle(&json!({ "do": "export", "page": page, "format": "pdf" })).is_err());
+        assert!(p.handle(&json!({ "do": "export", "page": page, "format": "docx" })).is_err());
+        let pdf = p.handle(&json!({ "do": "export", "page": page, "format": "pdf" })).unwrap();
+        assert_eq!(pdf["name"], "Reno_ plan_1.pdf");
+        {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(pdf["base64"].as_str().unwrap()).unwrap();
+            assert!(bytes.starts_with(b"%PDF-1.4"));
+        }
         let made = p.handle(&json!({ "do": "import", "section": "private", "markdown": e["text"] })).unwrap();
         let r = p.handle(&json!({ "do": "read", "page": made["id"] })).unwrap();
         assert_eq!(r["title"], "Reno: plan/1");

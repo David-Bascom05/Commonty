@@ -342,10 +342,13 @@ function sidebar(page, spaces) {
 }
 
 // a page saved as a file: Markdown, the person's to keep
-async function exportPage(page) {
+async function exportPage(page, format = "markdown") {
   try {
-    const r = await ask({ do: "export", page, format: "markdown" });
-    const url = URL.createObjectURL(new Blob([r.text], { type: "text/markdown" }));
+    const r = await ask({ do: "export", page, format });
+    const blob = r.base64 !== undefined
+      ? new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "application/pdf" })
+      : new Blob([r.text], { type: format === "html" ? "text/html" : "text/markdown" });
+    const url = URL.createObjectURL(blob);
     const a = el("a", { href: url, download: r.name });
     document.body.append(a);
     a.click();
@@ -781,6 +784,8 @@ function pageView(page, data, spaces) {
     el("div", { className: "crumbs" }, el("span", { text: where }),
       el("span", { className: "crumb-acts" },
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "pdf") }, "PDF"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "html") }, "HTML"),
         el("button", { type: "button", className: "plain-btn", onclick: () => historyPopup(page) }, icon("clock", 14), "History"),
         el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
