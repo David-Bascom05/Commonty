@@ -1,0 +1,589 @@
+# commonty-accounts-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod access
+crate: pub mod admission
+crate: pub mod content
+crate: pub mod guess
+crate: pub mod hold
+crate: pub mod log
+crate: pub mod org
+crate: pub mod policy
+crate: pub mod signin
+crate: pub mod usage
+crate: pub mod username
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Grant
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Grant :: pub at: Where
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Grant :: pub rung: Rung
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Grant :: pub who: Who
+crate::access: #[derive(Clone, Copy, Debug)] pub struct KeySet
+crate::access: #[derive(Clone, Copy, Debug)] pub struct KeySet :: pub at: Where
+crate::access: #[derive(Clone, Copy, Debug)] pub struct KeySet :: pub epoch: u64
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Made
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Made :: pub by: Key
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Made :: pub sets: u64
+crate::access: #[derive(Clone, Copy, Debug)] pub struct Made :: pub since: u64
+crate::access: #[derive(Clone, Copy, Debug)] pub struct ThingReach
+crate::access: #[derive(Clone, Copy, Debug)] pub struct ThingReach :: pub id: Thing
+crate::access: #[derive(Clone, Copy, Debug)] pub struct ThingReach :: pub level: u8
+crate::access: #[derive(Clone, Copy, Debug)] pub struct ThingReach :: pub svc: u8
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Family
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Personal
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Work
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyMember
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadName
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Closed
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Exhausted
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Full
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Itself
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: LastOwner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoSuccessor
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoSuchGrant
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoSuchTeam
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAllowed
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotPerson
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Opened
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Org(org::Refused)
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Comment
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Manage
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Read
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Write
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Files
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Git
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Movies
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Photos
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where :: Everything
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where :: Service(Service)
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where :: Thing(Service, Thing)
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who :: Person(Key)
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who :: Team(u64)
+crate::access: #[derive(Clone, Debug)] pub enum Op
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Add(Key, Role)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: AddTeam(Vec<u8>)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Close
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Configure(Settings)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: DropTeam(u64)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Grant(Grant)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Hide(u8)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Join(u64, Key)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Leave
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Open(Service)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Part(u64, Key)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Remove(Key)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: SetRole(Key, Role)
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Succeed
+crate::access: #[derive(Clone, Debug)] pub enum Op :: Ungrant(Who, Where)
+crate::access: #[derive(Clone, Debug)] pub struct Access
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub closed: bool
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub grants: Vec<Grant>
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub keys: Vec<KeySet>
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub kind: Kind
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub made: Vec<Made>
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub made_all: Made
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub next_epoch: u64
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub next_team: u64
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub org: Org
+crate::access: #[derive(Clone, Debug)] pub struct Access :: pub teams: Vec<Team>
+crate::access: #[derive(Clone, Debug)] pub struct Reach
+crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub ever: u8
+crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub svc: [u8; 4]
+crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub things: Vec<ThingReach>
+crate::access: #[derive(Clone, Debug)] pub struct Team
+crate::access: #[derive(Clone, Debug)] pub struct Team :: pub id: u64
+crate::access: #[derive(Clone, Debug)] pub struct Team :: pub name: Vec<u8>
+crate::access: #[derive(Clone, Debug)] pub struct Team :: pub people: Vec<Key>
+crate::access: pub const FOUNDED: usize
+crate::access: pub const MADE_WINDOW: u64
+crate::access: pub const MAX_GRANTS: usize
+crate::access: pub const MAX_MADE: u64
+crate::access: pub const MAX_MADE_ALL: u64
+crate::access: pub const MAX_ROLES: usize
+crate::access: pub const MAX_TEAMS: usize
+crate::access: pub const MAX_TEAM_PEOPLE: usize
+crate::access: pub const SERVICES: usize
+crate::access: pub const TEAM_NAME: usize
+crate::access: pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Result<(), Refused>
+crate::access: pub fn affected(a: &Access, actor: &Key, op: &Op) -> Vec<Key>
+crate::access: pub fn allows(a: &Access, k: &Key, at: &Where, need: Rung) -> bool
+crate::access: pub fn belongs(a: &Access, k: &Key) -> bool
+crate::access: pub fn covers(outer: &Where, inner: &Where) -> bool
+crate::access: pub fn default_rung(r: Role) -> Rung
+crate::access: pub fn holds(a: &Access, k: &Key, set: &Where) -> bool
+crate::access: pub fn in_team(teams: &[Team], id: u64, k: &Key) -> bool
+crate::access: pub fn keys_for(a: &Access, k: &Key) -> Vec<KeySet>
+crate::access: pub fn keyset_of(a: &Access, s: Service, t: &Thing) -> KeySet
+crate::access: pub fn level(r: Rung) -> u8
+crate::access: pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access
+crate::access: pub fn reach_level(r: &Reach, at: &Where) -> u8
+crate::access: pub fn reach_of(a: &Access, k: &Key) -> Reach
+crate::access: pub fn reaches_person(teams: &[Team], who: &Who, k: &Key) -> bool
+crate::access: pub fn reaches_service(a: &Access, k: &Key, s: Service) -> bool
+crate::access: pub fn role_of(a: &Access, k: &Key) -> Option<Role>
+crate::access: pub fn rung_at(a: &Access, k: &Key, at: &Where) -> Option<Rung>
+crate::access: pub fn rung_level(a: &Access, k: &Key, at: &Where) -> u8
+crate::access: pub fn same_service(a: Service, b: Service) -> bool
+crate::access: pub fn same_where(a: &Where, b: &Where) -> bool
+crate::access: pub fn same_who(a: &Who, b: &Who) -> bool
+crate::access: pub fn sections(a: &Access, k: &Key) -> Vec<Service>
+crate::access: pub fn service_at(i: usize) -> Service
+crate::access: pub fn svc_index(s: Service) -> u8
+crate::access: pub fn teams_of(teams: &[Team], k: &Key) -> Vec<u64>
+crate::access: pub type Thing = [u8; 32]
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Pause
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Resume
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Retire
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Lifecycle
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Lifecycle :: Active
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Lifecycle :: Paused
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Lifecycle :: Retired
+crate::admission: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Lifecycle :: Revoked
+crate::admission: pub fn ban(old: Lifecycle, target: bool) -> Lifecycle
+crate::admission: pub fn fresh(issued: u64, expires: u64, now: u64, most: u64) -> bool
+crate::admission: pub fn participating(state: Lifecycle) -> bool
+crate::admission: pub fn transition(old: Lifecycle, change: Change, owner: bool) -> Option<Lifecycle>
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Operation
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Operation :: Delete
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Operation :: Edit
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Operation :: Reseal
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Changed
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Keyset
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Overflow
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Permission
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stale
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub access: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub blob_bytes: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub blob_count: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub blob_root: Key
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub ciphertext: Key
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub deleted: bool
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub epoch: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub generation: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub keyset: Where
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub logical: Key
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub names: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub protected: Key
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub sequence: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Link
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Link :: pub from: Key
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Link :: pub to: Key
+crate::content: pub fn advance(acl: &Access, account: &Key, service: Service, thing: &Thing, before: Option<Head>, previous: &Key, next: &Head, operation: Operation) -> Result<(), Refused>
+crate::content: pub fn granted(refs: &[Key], object: &Key) -> bool
+crate::content: pub fn may_seal(current_epoch: u64, current_generation: u64, epoch: u64, generation: u64) -> bool
+crate::content: pub fn monotone(seen: &Head, next: &Head) -> bool
+crate::content: pub fn reaches(links: &[Link], have: &Key, want: &Key) -> bool
+crate::guess: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Guesses
+crate::guess: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Guesses :: pub account: Key
+crate::guess: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Guesses :: pub locked_until: u64
+crate::guess: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Guesses :: pub spent: u64
+crate::guess: pub const FREE_GUESSES: u64
+crate::guess: pub const LOCK_SECS: u64
+crate::guess: pub const MAX_LOCK_SECS: u64
+crate::guess: pub fn find(all: &[Guesses], account: &Key) -> Option<usize>
+crate::guess: pub fn finished(g: &Guesses) -> Guesses
+crate::guess: pub fn fresh(account: &Key) -> Guesses
+crate::guess: pub fn guessed(g: &Guesses, now: u64) -> Guesses
+crate::guess: pub fn lock_for(spent: u64) -> u64
+crate::guess: pub fn may_guess(g: &Guesses, now: u64) -> bool
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: BadName
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: Clock
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: HasAccount
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: HeldByOther
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: NameHeld
+crate::hold: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HoldRefused :: NotInvited
+crate::hold: #[derive(Clone, Debug)] pub struct Hold
+crate::hold: #[derive(Clone, Debug)] pub struct Hold :: pub invite: Key
+crate::hold: #[derive(Clone, Debug)] pub struct Hold :: pub name: Name
+crate::hold: #[derive(Clone, Debug)] pub struct Hold :: pub until: u64
+crate::hold: pub const HOLD_SECS: u64
+crate::hold: pub fn check_hold(s: &Names, holds: &[Hold], invite: &Key, n: &Name, now: u64) -> Result<(), HoldRefused>
+crate::hold: pub fn held_by_other(holds: &[Hold], n: &[u8], invite: &Key, now: u64) -> bool
+crate::hold: pub fn hold_of(holds: &[Hold], invite: &Key, now: u64) -> Option<usize>
+crate::hold: pub fn live(h: &Hold, now: u64) -> bool
+crate::hold: pub fn may_claim(holds: &[Hold], invite: &Key, n: &[u8], now: u64) -> bool
+crate::hold: pub fn place(s: &Names, holds: &[Hold], invite: &Key, n: &Name, now: u64) -> Result<Vec<Hold>, HoldRefused>
+crate::hold: pub fn release(holds: &[Hold], invite: &Key, now: u64) -> Vec<Hold>
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Counter
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Counter :: pub key: Key
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Counter :: pub last: u64
+crate::log: #[derive(Clone, Copy, Debug)] pub struct GuestInvite
+crate::log: #[derive(Clone, Copy, Debug)] pub struct GuestInvite :: pub by: Key
+crate::log: #[derive(Clone, Copy, Debug)] pub struct GuestInvite :: pub key: Key
+crate::log: #[derive(Clone, Copy, Debug)] pub struct GuestInvite :: pub until: u64
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Request
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Request :: pub by: Key
+crate::log: #[derive(Clone, Copy, Debug)] pub struct Request :: pub key: Key
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Guest(Key)
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Organisation(Key)
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Person
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyAdmin
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyInvited
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyRequested
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadName
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Expired
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: HasAccount
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: IsOwner
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: KeyInUse
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NameHeld
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoAccount
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAGuest
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAdmin
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAnAdmin
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotInvited
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotOwner
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotProposed
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotRequested
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Removed
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Replayed
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: SameName
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stale
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyFounded
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyNames
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyRequests
+crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooSoon
+crate::log: #[derive(Clone, Debug)] pub enum Action
+crate::log: #[derive(Clone, Debug)] pub enum Action :: ApproveAdmin(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: CancelInvite(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Claim(Name)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Close
+crate::log: #[derive(Clone, Debug)] pub enum Action :: DeclineRequest(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Demote(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Found(Name, Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Heartbeat
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Invite(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: InviteGuest(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: ProposeAdmin(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Remove(Key)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: Rename(Name)
+crate::log: #[derive(Clone, Debug)] pub enum Action :: RequestInvite(Key)
+crate::log: #[derive(Clone, Debug)] pub struct Account
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub admin: bool
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub key: Key
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub kind: Kind
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub name: Name
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub old: Vec<Name>
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub renamed_at: u64
+crate::log: #[derive(Clone, Debug)] pub struct Account :: pub seen: u64
+crate::log: #[derive(Clone, Debug)] pub struct Entry
+crate::log: #[derive(Clone, Debug)] pub struct Entry :: pub action: Action
+crate::log: #[derive(Clone, Debug)] pub struct Entry :: pub at: u64
+crate::log: #[derive(Clone, Debug)] pub struct Entry :: pub seq: u64
+crate::log: #[derive(Clone, Debug)] pub struct Entry :: pub signer: Key
+crate::log: #[derive(Clone, Debug)] pub struct Names
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub accounts: Vec<Account>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub counters: Vec<Counter>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub guest_invites: Vec<GuestInvite>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub invited: Vec<Key>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub now: u64
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub owner: Key
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub proposed: Vec<Key>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub removed: Vec<Key>
+crate::log: #[derive(Clone, Debug)] pub struct Names :: pub requests: Vec<Request>
+crate::log: pub const GUEST_INVITE_LIFE: u64
+crate::log: pub const HEARTBEAT_GAP: u64
+crate::log: pub const MAX_FOUNDED: usize
+crate::log: pub const MAX_OLD_NAMES: usize
+crate::log: pub const MAX_OPEN_REQUESTS: usize
+crate::log: pub const RENAME_GAP: u64
+crate::log: pub const RULE_CUTOVER: u64
+crate::log: pub fn account_of(accounts: &[Account], k: &Key) -> Option<usize>
+crate::log: pub fn admit(s: &Names, e: &Entry) -> Result<(), Refused>
+crate::log: pub fn apply(s: &mut Names, e: &Entry) -> Result<(), Refused>
+crate::log: pub fn check(s: &Names, e: &Entry) -> Result<(), Refused>
+crate::log: pub fn contains_key(v: &[Key], k: &Key) -> bool
+crate::log: pub fn founded(accounts: &[Account], k: &Key) -> usize
+crate::log: pub fn fresh(e: &Entry) -> Result<(), Refused>
+crate::log: pub fn fresh_at(e: &Entry, index: u64) -> Result<(), Refused>
+crate::log: pub fn guest_invite_of(v: &[GuestInvite], k: &Key) -> Option<usize>
+crate::log: pub fn holder(accounts: &[Account], n: &[u8]) -> Option<usize>
+crate::log: pub fn holds(a: &Account, n: &[u8]) -> bool
+crate::log: pub fn is_admin(s: &Names, k: &Key) -> bool
+crate::log: pub fn is_guest(s: &Names, k: &Key) -> bool
+crate::log: pub fn is_guest_account(a: &Account) -> bool
+crate::log: pub fn is_member(s: &Names, k: &Key) -> bool
+crate::log: pub fn is_person(a: &Account) -> bool
+crate::log: pub fn is_removed(s: &Names, k: &Key) -> bool
+crate::log: pub fn key_in_log(s: &Names, k: &Key) -> bool
+crate::log: pub fn last_seq(counters: &[Counter], k: &Key) -> u64
+crate::log: pub fn new_names(owner: Key) -> Names
+crate::log: pub fn open_requests(v: &[Request], by: &Key) -> usize
+crate::log: pub fn replay(owner: Key, entries: &[Entry]) -> Result<Names, (usize, Refused)>
+crate::log: pub fn same_key(a: &Key, b: &Key) -> bool
+crate::log: pub type Key = [u8; 32]
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Add(Key, Role)
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Configure(Settings)
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Delete
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Leave
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Remove(Key)
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: SetRole(Key, Role)
+crate::org: #[derive(Clone, Copy, Debug)] pub enum Op :: Write
+crate::org: #[derive(Clone, Copy, Debug)] pub struct Member
+crate::org: #[derive(Clone, Copy, Debug)] pub struct Member :: pub key: Key
+crate::org: #[derive(Clone, Copy, Debug)] pub struct Member :: pub role: Role
+crate::org: #[derive(Clone, Copy, Debug)] pub struct Member :: pub since: u64
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Leaving
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Leaving :: Go
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Leaving :: Stay
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyMember
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Exhausted
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: LastOwner
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoSuccessor
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAllowed
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotMember
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Removers
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Removers :: Owners
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Removers :: OwnersAndAdmins
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Admin
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Guest
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Member
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum StorageMode
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum StorageMode :: Owners
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum StorageMode :: Shared
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings :: pub hidden: u8
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings :: pub leaving: Leaving
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings :: pub removers: Removers
+crate::org: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings :: pub storage: StorageMode
+crate::org: #[derive(Clone, Debug)] pub struct Org
+crate::org: #[derive(Clone, Debug)] pub struct Org :: pub epoch: u64
+crate::org: #[derive(Clone, Debug)] pub struct Org :: pub members: Vec<Member>
+crate::org: #[derive(Clone, Debug)] pub struct Org :: pub settings: Settings
+crate::org: pub const ACTIVE_FOR: u64
+crate::org: pub fn accepts_write(o: &Org, k: &Key) -> bool
+crate::org: pub fn act(o: &mut Org, actor: &Key, op: &Op, now: u64) -> Result<(), Refused>
+crate::org: pub fn active(seen: u64, now: u64) -> bool
+crate::org: pub fn family() -> Settings
+crate::org: pub fn has_active_owner(members: &[Member], seen: &[u64], now: u64) -> bool
+crate::org: pub fn is_manager(r: Role) -> bool
+crate::org: pub fn is_owner(r: Role) -> bool
+crate::org: pub fn keys_for(o: &Org, k: &Key) -> Option<u64>
+crate::org: pub fn may(actor: Role, op: &Op, s: &Settings) -> bool
+crate::org: pub fn may_assign(actor: Role, current: Role, new: Role, itself: bool) -> bool
+crate::org: pub fn may_remove(actor: Role, s: &Settings) -> bool
+crate::org: pub fn may_write(r: Role) -> bool
+crate::org: pub fn member_of(members: &[Member], k: &Key) -> Option<usize>
+crate::org: pub fn new_org(owner: Key, settings: Settings, now: u64) -> Org
+crate::org: pub fn oldest_active(members: &[Member], seen: &[u64], want: Role, now: u64) -> Option<usize>
+crate::org: pub fn owners(members: &[Member]) -> usize
+crate::org: pub fn rank(r: Role) -> u8
+crate::org: pub fn succeed(o: &mut Org, seen: &[u64], now: u64) -> Result<usize, Refused>
+crate::org: pub fn successor(members: &[Member], seen: &[u64], now: u64) -> Option<usize>
+crate::org: pub fn things_leave(s: &Settings) -> bool
+crate::org: pub fn work() -> Settings
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Ban { at: u64 }
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Extend { deadline: u64 }
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Purge { at: u64 }
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: ContentWrite
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: CredentialMaintenance
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: FleetParticipation
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: InternalRepair
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: JobSubmit
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: ManageContent
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Purpose :: ReadExisting
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyBanned
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Deadline
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAdmin
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotBanned
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Overflow
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Purged
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Revision
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Status
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Status :: Active
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Status :: Export { since: u64, deadline: u64 }
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Status :: Purged { since: u64, deadline: u64 }
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Policy
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Policy :: pub account: Key
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Policy :: pub revision: u64
+crate::policy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Policy :: pub status: Status
+crate::policy: #[derive(Clone, Debug)] pub struct Entry
+crate::policy: #[derive(Clone, Debug)] pub struct Entry :: pub change: Change
+crate::policy: #[derive(Clone, Debug)] pub struct Entry :: pub seq: u64
+crate::policy: #[derive(Clone, Debug)] pub struct Entry :: pub signer: Key
+crate::policy: #[derive(Clone, Debug)] pub struct Entry :: pub target: Key
+crate::policy: pub const EXPORT_SECONDS: u64
+crate::policy: pub fn advance(old: Policy, seq: u64, change: Change, admin: bool) -> Result<Policy, Refused>
+crate::policy: pub fn allows(status: Status, purpose: Purpose, now: u64) -> bool
+crate::policy: pub fn apply(policies: &mut Vec<Policy>, entry: &Entry, admin: bool) -> Result<(), Refused>
+crate::policy: pub fn current(policies: &[Policy], account: &Key) -> Policy
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Add(Way)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: AskRoot(Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Cancel(Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: CancelRoot
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Contest
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Dispute(Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Register(Key, Way)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Remove(Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: Root(Key, Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub enum Change :: RootByDevice(Key)
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub account: Key
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub at: u64
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub by: Key
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub change: Change
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub proven: bool
+crate::signin: #[derive(Clone, Copy, Debug)] pub struct Step :: pub seq: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Contest
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Dispute
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Finish(u64)
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Grant
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Redirect
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Remove
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: SignIn
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Use
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Power :: Witness
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: BadKind
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Held
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Itself
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: NoAccount
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: NotListed
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: NotProven
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: NotRegistered
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: NotSpeaker
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Registered
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Removed
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Replayed
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Taken
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Temporary
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: TooManyRotations
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: TooManyWays
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Waiting
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AskCount
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AskCount :: pub by: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AskCount :: pub n: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct HoldRef
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct HoldRef :: pub by: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct HoldRef :: pub key: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct HoldRef :: pub since: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub by: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub contestable: bool
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub disputed: bool
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub key: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub since: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Pending :: pub wait: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub by: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub new: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub old: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub since: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub key: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub until: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way :: pub key: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way :: pub kind: u8
+crate::signin: #[derive(Clone, Debug)] pub struct SignIn
+crate::signin: #[derive(Clone, Debug)] pub struct SignIn :: pub accounts: Vec<Ways>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub account: Key
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub asked_at: u64
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub asks: Vec<AskCount>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub contested: Vec<Key>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub endorsed: Vec<Key>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub last: u64
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub other_adds: u64
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub pending: Vec<Pending>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub removed: Vec<Key>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub root: Key
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub root_ask: Option<RootAsk>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub rotations: u64
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub storage: Key
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub temporary: Vec<Temporary>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub vouched: Vec<Key>
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub vouched_adds: u64
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub ways: Vec<Way>
+crate::signin: pub const ASK_EVERY: u64
+crate::signin: pub const DAY: u64
+crate::signin: pub const DEVICE: u8
+crate::signin: pub const MAX_ADDS: u64
+crate::signin: pub const MAX_KEYS: usize
+crate::signin: pub const MAX_ROTATIONS: u64
+crate::signin: pub const MAX_WAYS: usize
+crate::signin: pub const PASSKEY: u8
+crate::signin: pub const PASSWORD: u8
+crate::signin: pub const ROTATION_MOST: u64
+crate::signin: pub const SECOND: u64
+crate::signin: pub const SECURITY_KEY: u8
+crate::signin: pub const SIGNIN_CUTOVER: u64
+crate::signin: pub const TEMPORARY: u8
+crate::signin: pub const TEMPORARY_LIFE: u64
+crate::signin: pub const WAIT: u64
+crate::signin: pub fn apply(s: &mut SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused>
+crate::signin: pub fn apply_at(s: &mut SignIn, names: &Names, st: &Step, index: u64) -> Result<(), SignInRefused>
+crate::signin: pub fn asked_for(names: &Names, k: &Key) -> bool
+crate::signin: pub fn change_power(c: &Change) -> Power
+crate::signin: pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused>
+crate::signin: pub fn check_entry(s: &SignIn, names: &Names, e: &Entry, by: &Key) -> Result<(), SignInRefused>
+crate::signin: pub fn check_rules(s: &SignIn, names: &Names, st: &Step, legacy: bool) -> Result<(), SignInRefused>
+crate::signin: pub fn drop_ways(s: &mut SignIn, account: &Key)
+crate::signin: pub fn entry_power(a: &Action) -> Power
+crate::signin: pub fn expire(s: &mut SignIn, at: u64)
+crate::signin: pub fn find(s: &SignIn, account: &Key) -> Option<usize>
+crate::signin: pub fn is_held(holds: &[HoldRef], p: &Pending) -> bool
+crate::signin: pub fn leaves(w: &Ways, k: &Key, by: &Key) -> bool
+crate::signin: pub fn listed(ways: &[Way], k: &Key) -> bool
+crate::signin: pub fn may(w: &Ways, holds: &[HoldRef], by: &Key, power: Power) -> Result<(), SignInRefused>
+crate::signin: pub fn may_in(s: &SignIn, account: &Key, holds: &[HoldRef], by: &Key, power: Power) -> Result<(), SignInRefused>
+crate::signin: pub fn named(names: &Names, k: &Key) -> bool
+crate::signin: pub fn new_sign_in() -> SignIn
+crate::signin: pub fn pending_of(pending: &[Pending], k: &Key) -> Option<Pending>
+crate::signin: pub fn pending_since(pending: &[Pending], k: &Key) -> Option<u64>
+crate::signin: pub fn reminder(s: &SignIn, account: &Key) -> bool
+crate::signin: pub fn remove_power(w: &Ways, k: &Key, by: &Key) -> Power
+crate::signin: pub fn speaker_ok(s: &SignIn, names: &Names, signer: &Key, by: &Key) -> bool
+crate::signin: pub fn speaks(w: &Ways, by: &Key) -> bool
+crate::signin: pub fn step_power(s: &SignIn, st: &Step) -> Power
+crate::signin: pub fn taken(s: &SignIn, k: &Key) -> bool
+crate::signin: pub fn temporary_way(ways: &[Way], k: &Key) -> bool
+crate::signin: pub fn ways_in(s: &SignIn, account: &Key) -> usize
+crate::usage: pub fn capacity(limit: u64, k: u64, m: u64) -> Option<u64>
+crate::usage: pub fn ceil_div(a: u64, b: u64) -> Option<u64>
+crate::usage: pub fn charge(used: u64, limit: u64, add: u64) -> Option<u64>
+crate::usage: pub fn charge_shared(used: &[u64], limits: &[u64], add: u64) -> Option<Vec<u64>>
+crate::usage: pub fn limit(granted: u64, contributed: u64) -> u64
+crate::usage: pub fn release(used: u64, freed: u64) -> u64
+crate::usage: pub fn stored(len: u64, k: u64, m: u64) -> Option<u64>
+crate::username: #[derive(Clone, Debug)] pub struct Name
+crate::username: impl Name
+crate::username: impl Name :: pub fn bytes(&self) -> &[u8]
+crate::username: impl Name :: pub fn new(s: &[u8]) -> Option<Name>
+crate::username: impl Name :: pub fn stored(s: &[u8]) -> Option<Name>
+crate::username: pub const HYPHEN: u8
+crate::username: pub const MAX_LEN: usize
+crate::username: pub const MIN_LEN: usize
+crate::username: pub const RESERVED_BEFORE: usize
+crate::username: pub const RESERVED_COUNT: usize
+crate::username: pub const STEM_COUNT: usize
+crate::username: pub fn contains(s: &[u8], w: &[u8]) -> bool
+crate::username: pub fn has_stem(s: &[u8]) -> bool
+crate::username: pub fn looks(b: u8, c: u8) -> bool
+crate::username: pub fn name_byte(b: u8) -> bool
+crate::username: pub fn reserved(s: &[u8]) -> bool
+crate::username: pub fn reserved_below(s: &[u8], n: usize) -> bool
+crate::username: pub fn reserved_is(s: &[u8], i: usize) -> bool
+crate::username: pub fn same(a: &[u8], b: &[u8]) -> bool
+crate::username: pub fn same_name(a: &Name, b: &Name) -> bool
+crate::username: pub fn standing(s: &[u8]) -> bool
+crate::username: pub fn stem_is(s: &[u8], i: usize) -> bool
+crate::username: pub fn valid(s: &[u8]) -> bool
+crate::username: pub fn well_formed(s: &[u8]) -> bool

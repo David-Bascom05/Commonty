@@ -144,6 +144,18 @@ class Plan(unittest.TestCase):
         out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
         self.assertFalse(out["cargo_nix"])
 
+    def test_the_vm_tests_run_for_all_but_notes_proofs_and_other_workflows(self):
+        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"],
+                      [".github/workflows/app.yml", ".github/queue.py", ".github/storage/x.py"]):
+            out, _ = decide(files)
+            self.assertFalse(out["vm"], files)
+        for files in (["core/storage/store/src/lib.rs"], ["os/base/default.nix"], ["tests/ci/queue.sh"],
+                      ["app/web/app.css"], ["workers/site/index.js"], ["fleet/fleet.json"], ["flake.lock"],
+                      [".github/workflows/vm.yml"], [".github/changes.py"], [".github/tests/test_workflows.py"],
+                      ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
+            out, _ = decide(files)
+            self.assertTrue(out["vm"], files)
+
     def test_android_and_packaging(self):
         out, _ = decide(["app/keystore/src/lib.rs"])
         self.assertTrue(out["android"])
@@ -180,72 +192,62 @@ class Main(unittest.TestCase):
         # an empty range: nothing changed between HEAD and HEAD
         r = subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/changes.py"), head, head],
                            capture_output=True, text=True, check=True, env=env, cwd=changes.ROOT)
-        return dict(line.split("=") for line in r.stdout.split())
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    # the lists (units.py's): every unit and the whole walk, or none
+    LISTS = ("units", "app_units", "sections")
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
-        # every job; queued says whether a pull request is in the queue
-        self.assertEqual(out.pop("queued"), "false")
-        self.assertEqual(set(out.values()), {"true"}, out)
+        # every job
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
+        self.assertIn("commonty-app", out["units"].split())
+        self.assertIn("commonty-storage-core", out["units"].split())
+        self.assertEqual(out["sections"], "", "the whole walk")
 
-    def test_a_pull_request_with_nothing_changed_runs_nothing(self):
-        out = self.run_changes({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/1/merge"})
-        self.assertEqual(set(out.values()), {"false"}, out)
+    def test_a_queue_run_with_nothing_changed_runs_nothing(self):
+        out = self.run_changes({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/queue/1",
+                                "CHANGES_TREE": "true"})
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"false"}, out)
+        self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
 
-class Queued(unittest.TestCase):
-    # a pull request the queue holds leaves Windows, the Macs and the bundles
-    # to the queue's run; its labels come from the API, never the event
-    def test_a_queued_pull_request_says_so(self):
-        asked = []
-
-        def labels_of(n):
-            asked.append(n)
-            return ["queue", "other"]
-        env = {"GITHUB_EVENT_NAME": "pull_request", "PR_NUMBER": "12"}
-        self.assertTrue(changes.queued(env, labels_of))
-        self.assertEqual(asked, ["12"])
-
-    def test_without_the_label_everything_runs(self):
-        env = {"GITHUB_EVENT_NAME": "pull_request", "PR_NUMBER": "12"}
-        self.assertFalse(changes.queued(env, lambda n: ["queue-failed"]))
-        self.assertFalse(changes.queued(env, lambda n: []))
-
-    def test_only_a_pull_request_run_is_queued(self):
-        never = lambda n: self.fail("labels read for a run that is no pull request's")  # noqa: E731
-        for event in ("push", "workflow_dispatch", "schedule"):
-            self.assertFalse(changes.queued({"GITHUB_EVENT_NAME": event, "PR_NUMBER": "12"}, never))
-        self.assertFalse(changes.queued({"GITHUB_EVENT_NAME": "pull_request"}, never))
-
-    def test_labels_not_read_run_everything(self):
-        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_API_URL": "http://127.0.0.1:9", "GH_TOKEN": "x"}
-        old = dict(os.environ)
-        os.environ.update(env)
-        try:
-            self.assertEqual(changes.api_labels("12"), [])
-        finally:
-            os.environ.clear()
-            os.environ.update(old)
-
-    def test_the_plan_skips_only_windows_the_macs_and_the_bundles(self):
+class AppPlan(unittest.TestCase):
+    # app.yml's plan step: the queue's run is the only run a pull request
+    # gets, so it runs everything the change needs, a Linux bundle for a
+    # change to the packaging included (once left to the pull request's own)
+    def outputs(self, **over):
         with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
             text = f.read()
         plan = text[text.index("      - id: plan"):]
         run = plan[plan.index("        run: |"):]
         script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
-        env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "PR": "true",
+        env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
                "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
-               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false"}
+               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
+               # a unit to test and a section to walk (units.py)
+               "UNITS": "commonty-app", "WALK": "true"}
         body = "\n".join(l[10:] for l in script.splitlines()[1:])
+        r = subprocess.run(["bash", "-c", body], env=dict(env, **over), capture_output=True, text=True, check=True)
+        return dict(l.split("=", 1) for l in r.stdout.split())
 
-        def outputs(queued):
-            r = subprocess.run(["bash", "-c", body], env=dict(env, QUEUED=queued), capture_output=True, text=True, check=True)
-            return dict(l.split("=", 1) for l in r.stdout.split())
-        self.assertEqual(outputs("false"), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
-                                            "run_android": "true", "run_bundle": "true"})
-        self.assertEqual(outputs("true"), {"run_linux": "true", "run_walk": "true", "run_platforms": "false",
-                                           "run_android": "true", "run_bundle": "false"})
+    def test_the_queue_runs_what_the_change_needs(self):
+        self.assertEqual(self.outputs(), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
+                                          "run_android": "true", "run_bundle": "true"})
+        self.assertEqual(self.outputs(PACKAGING="false")["run_bundle"], "false")
+        self.assertEqual(self.outputs(PLATFORMS="false")["run_platforms"], "false")
+
+    def test_a_proven_tree_skips_its_jobs_off_main(self):
+        out = self.outputs(LINUX_PROVEN="true", PLATFORMS_PROVEN="true")
+        self.assertEqual((out["run_linux"], out["run_platforms"]), ("false", "false"))
+
+    def test_the_workflow_reads_no_pull_request_labels(self):
+        with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
+            text = f.read()
+        for word in ("QUEUED", "PR_NUMBER", "pull-requests: read"):
+            self.assertNotIn(word, text)
+
 
 class Apt(unittest.TestCase):
     # every apt-get update goes through .github/apt-update.sh, which sets the

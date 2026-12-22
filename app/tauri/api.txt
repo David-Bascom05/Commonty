@@ -1,0 +1,174 @@
+# commonty-app: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn run()
+crate::agent: #[derive(Default)] pub struct Agent
+crate::agent: impl Agent
+crate::agent: impl Agent :: pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>)
+crate::agent: impl Agent :: pub fn asked(&self) -> Vec<String>
+crate::agent: impl Agent :: pub fn set_level(&self, app: &AppHandle, key: &str, name: &str, level: &str) -> Result<(), String>
+crate::agent: impl Agent :: pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String>
+crate::agent: impl Agent :: pub fn state(&self, app: &AppHandle) -> Value
+crate::agent: impl Agent :: pub fn state_now(&self, app: &AppHandle) -> Value
+crate::agent: impl Agent :: pub fn stop(&self, app: &AppHandle, key: &str) -> Result<bool, String>
+crate::agent: impl AppKeep<'_>
+crate::agent: impl Backend for AppBackend
+crate::agent: impl Shown
+crate::agent: impl Switched
+crate::agent: impl agent_kept::Keep for AppKeep<'_>
+crate::agent: pub fn start(app: &AppHandle)
+crate::agent: pub fn turn_off(app: &AppHandle) -> Result<Value, String>
+crate::agent: pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String>
+crate::agent_kept: #[derive(Default)] pub struct Kept
+crate::agent_kept: #[derive(Default, Clone)] pub struct List
+crate::agent_kept: #[derive(Default, Clone)] pub struct List :: pub programs: Vec<KeptProgram>
+crate::agent_kept: #[derive(Default, Clone)] pub struct List :: pub switches: Option<Vec<String>>
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub digest: String
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub levels: BTreeMap<Service, Level>
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub path: PathBuf
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub services: BTreeMap<Service, Option<Grant>>
+crate::agent_kept: impl Drop for Changed<'_>
+crate::agent_kept: impl Kept
+crate::agent_kept: impl Kept :: pub fn changes(&self) -> u64
+crate::agent_kept: impl Kept :: pub fn clear(&self, k: &dyn Keep) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String>
+crate::agent_kept: impl Kept :: pub fn level(&self, k: &dyn Keep, p: &Program, s: Service) -> Level
+crate::agent_kept: impl Kept :: pub fn program(&self, k: &dyn Keep, key: &str) -> Option<Program>
+crate::agent_kept: impl Kept :: pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>, level: Level) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn remembered(&self, k: &dyn Keep, p: &Program, s: Service) -> Option<Option<Grant>>
+crate::agent_kept: impl Kept :: pub fn set_level(&self, k: &dyn Keep, p: &Program, s: Service, level: Level) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn set_switches(&self, k: &dyn Keep, on: Vec<String>) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn switches(&self, k: &dyn Keep) -> Option<Option<Vec<String>>>
+crate::agent_kept: impl Kept :: pub fn try_rows(&self, k: &dyn Keep) -> Result<Vec<Row>, String>
+crate::agent_kept: impl KeptProgram
+crate::agent_kept: impl KeptProgram :: pub fn program(&self) -> Program
+crate::agent_kept: pub const MOST_KEPT: usize
+crate::agent_kept: pub trait Keep
+crate::agent_kept: pub trait Keep :: fn dir(&self) -> PathBuf
+crate::agent_kept: pub trait Keep :: fn raise(&self) -> Result<u64, String>
+crate::agent_kept: pub trait Keep :: fn rotate(&self, generation: u64) -> Result<Zeroizing<[u8; 32]>, String>
+crate::agent_kept: pub trait Keep :: fn sealed(&self) -> Result<Option<Sealed>, String>
+crate::agent_kept: pub trait Keep :: fn stored(&self) -> Result<Option<u64>, String>
+crate::agent_kept: pub type MacKey = Zeroizing<[u8; 32]>
+crate::agent_kept: pub type Sealed = (MacKey, u64)
+crate::agenttest: impl T
+crate::agenttest: pub fn device(dir: &Path) -> Device
+crate::agenttest: pub fn on() -> bool
+crate::agenttest: pub fn run(app: tauri::AppHandle)
+crate::agenttest: pub fn seen_status()
+crate::agenttest: pub fn start()
+crate::background: #[cfg(desktop)] pub const BACKGROUND_ARG: &str
+crate::background: #[cfg(desktop)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
+crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
+crate::background: #[cfg(desktop)] pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
+crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
+crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::backups: impl Device
+crate::backups: impl Device :: pub fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::commands: pub fn activity(device: State<'_, Device>)
+crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
+crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
+crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
+crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
+crate::commands: pub fn lock(device: State<'_, Device>)
+crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
+crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
+crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
+crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
+crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
+crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
+crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
+crate::commands: pub fn scan_code(device: State<'_, Device>) -> Result<String, String>
+crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Device>, name: String, value: serde_json::Value) -> Result<Settings, String>
+crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
+crate::commands: pub fn status(device: State<'_, Device>) -> Status
+crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
+crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
+crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::frametest: pub fn on() -> bool
+crate::frametest: pub fn run(app: tauri::AppHandle)
+crate::frametest: pub fn seen_status()
+crate::frametest: pub fn start()
+crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
+crate::headless: pub fn display_number(display: &str) -> Option<u32>
+crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
+crate::headless: pub fn isolate() -> Option<PathBuf>
+crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
+crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
+crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
+crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
+crate::livecheck: impl T
+crate::livecheck: pub fn device(dir: &Path) -> Device
+crate::livecheck: pub fn frame(action: &Value) -> Result<Value, String>
+crate::livecheck: pub fn on() -> bool
+crate::livecheck: pub fn run(app: tauri::AppHandle)
+crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
+crate::livecheck: pub fn seen_status()
+crate::livecheck: pub fn start()
+crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
+crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
+crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
+crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::services: pub fn register()
+crate::services: pub mod prelude
+crate::services::prelude: pub use commonty_app_computers::prelude::*
+crate::services::prelude: pub use commonty_app_games::prelude::*
+crate::services::prelude: pub use commonty_app_git::prelude::*
+crate::services::prelude: pub use commonty_app_mail::prelude::*
+crate::services::prelude: pub use commonty_app_movies::prelude::*
+crate::services::prelude: pub use commonty_app_org::prelude::*
+crate::services::prelude: pub use commonty_app_photos::prelude::*
+crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
+crate::smoke: pub fn seen_status()
+crate::smoke: pub fn start()
+crate::tell: pub fn changed(app: &tauri::AppHandle, services: &[&str])
+crate::tell: pub fn feed(app: &tauri::AppHandle, p: &Pending)
+crate::tell: pub fn online(app: &tauri::AppHandle, offline: bool)
+crate::testexit: pub fn end(code: i32) -> !
+crate::testexit: pub fn set(app: &tauri::AppHandle)
+crate::testexit: pub fn stopping() -> bool
+crate::titlebar: #[cfg(not(target_os = "linux"))] pub fn buttons()
+crate::titlebar: #[cfg(target_os = "linux")] pub fn buttons()
+crate::walk: #[cfg(target_os = "android")] pub fn start_android()
+crate::walk: impl commonty_photos_store::Blobs for MemBlobs
+crate::walk: pub const SECTIONS: &[&str]
+crate::walk: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::walk: pub fn on() -> bool
+crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::walk: pub fn run(app: tauri::AppHandle)
+crate::walk: pub fn start()
+crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
+crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
+crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
+crate::walk_crash: pub fn settings() -> (bool, bool)
+crate::walk_crash: pub fn waiting() -> usize
+crate::walk_crash: pub fn world(v: &Value)
+crate::walk_games: impl Source for Stand
+crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
+crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
+crate::walk_games: pub struct Stand
+crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
+crate::walk_movies: pub fn ready()
+crate::walk_movies: pub fn set(v: &Value)
+crate::walk_org: impl Records for Mem
+crate::webdata: pub const CAP: u64
+crate::webdata: pub fn tidy(identifier: &str)
