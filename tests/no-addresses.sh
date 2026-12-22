@@ -45,6 +45,7 @@ deploys=$(
 )
 for file in $deploys; do
   # a script that uploads through upload.mjs beside it: the settings are there
+  # shellcheck disable=SC2016 # the script's own words, not expanded here
   if [ "${file##*/}" = deploy.sh ] && grep -qF 'node "$here/upload.mjs"' "$file"; then
     file=${file%/*}/upload.mjs
   fi
