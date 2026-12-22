@@ -680,6 +680,9 @@ pub struct Indexed {
 pub struct Book {
     // the records whose snapshots are loaded
     pub chains: BTreeMap<Key, Held>,
+    // when each was last asked for (`ensure`), for which goes first
+    used: BTreeMap<Key, u64>,
+    clock: u64,
     pub index: BTreeMap<Key, Indexed>,
     pub cold: BTreeMap<String, String>,
     // a listing the object was given: (prefix, keys)
@@ -751,6 +754,7 @@ impl Book {
     // the storage key to read first. A record not in the index has none.
     pub fn ensure(&mut self, id: &Key) -> Result<(), String> {
         if self.chains.contains_key(id) {
+            self.touch(id);
             return Ok(());
         }
         let Some(ix) = self.index.get(id).cloned() else {
@@ -775,11 +779,20 @@ impl Book {
             h
         });
         while self.chains.len() >= LOADED {
-            let Some(k) = self.chains.keys().next().copied() else { break };
+            // the least lately asked for, never the one named first: one
+            // made since the last load is new, and counts as asked for last
+            let Some(k) = self.chains.keys().copied().min_by_key(|k| self.used.get(k).copied().unwrap_or(u64::MAX)) else { break };
             self.chains.remove(&k);
+            self.used.remove(&k);
         }
         self.chains.insert(*id, h);
+        self.touch(id);
         Ok(())
+    }
+
+    fn touch(&mut self, id: &Key) {
+        self.clock += 1;
+        self.used.insert(*id, self.clock);
     }
 
     // a stored value the object read because a request needed it (None: not there)
@@ -1205,5 +1218,37 @@ mod hiding {
         let mut bad = v;
         bad["hidden"] = json!(255);
         assert!(crate::snapshot::from_json(&bad).is_none());
+    }
+}
+
+#[cfg(test)]
+mod loaded_tests {
+    use super::*;
+
+    fn held(id: Key) -> Held {
+        Held::new(id, Create { kind: Kind::Work, whose: id }, new_access([0; 32], Kind::Work, 0))
+    }
+    fn id(n: usize) -> Key {
+        let mut k = [0; 32];
+        k[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        k
+    }
+
+    // the record sorting first, asked for again and again, stays loaded
+    #[test]
+    fn the_least_lately_asked_record_goes_not_the_first_by_name() {
+        let mut book = Book::default();
+        for n in 0..LOADED {
+            book.chains.insert(id(n), held(id(n)));
+            book.touch(&id(n));
+        }
+        book.ensure(&id(0)).unwrap();
+        let new = id(LOADED);
+        book.index.insert(new, Indexed { kind: Kind::Work, whose: new, last_at: 0 });
+        assert_eq!(book.ensure(&new), Err(snapshot_key(&new)));
+        book.supply(&snapshot_key(&new), None);
+        book.ensure(&new).unwrap();
+        assert_eq!(book.chains.len(), LOADED);
+        assert!(book.chains.contains_key(&id(0)) && book.chains.contains_key(&new) && !book.chains.contains_key(&id(1)));
     }
 }

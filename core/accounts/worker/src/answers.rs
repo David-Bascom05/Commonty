@@ -39,8 +39,10 @@ impl Kept {
 
     pub fn put(&mut self, key: String, body: String, now: u64) {
         self.answers.retain(|_, (until, _)| now < *until);
-        if self.answers.len() >= MOST_KEPT {
-            self.answers.clear();
+        // full: the one that runs out first goes, never all of them
+        if self.answers.len() >= MOST_KEPT && !self.answers.contains_key(&key) {
+            let first = self.answers.iter().min_by_key(|(_, (until, _))| *until).map(|(k, _)| k.clone());
+            if let Some(first) = first { self.answers.remove(&first); }
         }
         self.answers.insert(key, (now + FRESH_SECS, body));
     }
@@ -78,5 +80,17 @@ mod tests {
             k.put(format!("/v1/log?from={i}"), "x".into(), 100);
         }
         assert!(k.answers.len() <= MOST_KEPT);
+    }
+
+    // one more than fits drops one, not every table kept
+    #[test]
+    fn a_full_cache_keeps_the_rest() {
+        let mut k = Kept::default();
+        k.put("first".into(), "1".into(), 10);
+        for i in 0..MOST_KEPT {
+            k.put(format!("{i}"), "x".into(), 11);
+        }
+        assert_eq!(k.answers.len(), MOST_KEPT);
+        assert!(k.get("first", 11).is_none() && k.get("0", 11).is_some());
     }
 }

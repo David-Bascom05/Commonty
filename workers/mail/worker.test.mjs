@@ -1346,3 +1346,12 @@ test('a closed account: told when and until; erased: one last notice, then the a
   assert.equal(sent.at(-1).subject, 'Your Commonty account was erased');
   assert.deepEqual(calls.filter(([, method]) => method === 'DELETE').map(([url]) => url), ['https://cf.invalid/accounts/acct/email/routing/addresses/abc123']);
 });
+
+import { keepIn } from './worker.js';
+test('a full cache drops the oldest, never everything', () => {
+  const kept = new Map();
+  for (const k of ['a', 'b', 'c']) keepIn(kept, 3, k, k);
+  keepIn(kept, 3, 'a', 'again');
+  keepIn(kept, 3, 'd', 'd');
+  assert.deepEqual([...kept.keys()], ['c', 'a', 'd']);
+});

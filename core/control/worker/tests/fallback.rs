@@ -212,3 +212,35 @@ fn in_slow_mode_only_trust_taken_away_is_written() {
     e.state.exclude(1, 1, 1, Lifecycle::Revoked).unwrap();
     assert_eq!(Snapshot::of(&e, now + 5).decide_slow(Some(&a)), Write::Now);
 }
+
+// The exclusions are bounded, and a box chooses its own number and, by taking
+// boxes in and out again, a member can make as many as they like. Forgetting a
+// pinned box's lets the deploy's pin put a box an admin took out back in
+// placement: it gets work and data again, its releases are taken, and a public
+// site may point at it with the controller away. So a pinned box's is kept.
+#[test]
+fn no_number_of_other_exclusions_lets_a_pinned_box_back_in() {
+    let now = 1_800_000_000;
+    let (mut e, d) = world(now);
+    d.pin(&mut e, now).unwrap();
+    // box 1 sorts first by name and by number; an admin takes it out, and it
+    // is later forgotten
+    e.state.exclude(1, 1, e.state.authority_revision + 1, Lifecycle::Revoked).unwrap();
+    e.tombstone();
+    e.state.nodes.remove(&1);
+    // other boxes come and go, numbered above and below as they please
+    for i in 0..5000u64 {
+        e.excluded.insert(format!("{}/{}", 1_000_000 + i, "ee".repeat(32)), 1);
+    }
+    e.excluded.insert(format!("0/{}", "dd".repeat(32)), 1);
+    e.tombstone();
+    assert_eq!(e.excluded.len(), 4096);
+    d.pin(&mut e, now + 1).unwrap();
+    assert!(!e.state.nodes.contains_key(&1), "a pin brought a box taken out back");
+    assert!(e.was_excluded(1, &hex::encode([1u8; 32])));
+    let snap = Snapshot::of(&e, now);
+    assert!(!origins(&snap, &d, 1, now).unwrap().0.iter().any(|o| o.contains("home1")));
+    // of the rest, the lowest numbered went first
+    assert!(!e.was_excluded(0, &"dd".repeat(32)));
+    assert!(e.excluded.contains_key(&format!("1004999/{}", "ee".repeat(32))));
+}

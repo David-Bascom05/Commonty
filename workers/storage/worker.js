@@ -2624,6 +2624,11 @@ export function relayScope(op, name) {
 export const POLICY_KEPT = 30;
 const MOST_POLICIES = 1024;
 const policyCaches = new WeakMap();
+// kept in order of writing: when full the oldest goes, never all of them
+export function keepIn(map, most, key, value) {
+  if (!map.delete(key) && map.size >= most) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
 async function policyFor(env, from, op, name) {
   const kept = policyCaches.get(env) ?? new Map();
   policyCaches.set(env, kept);
@@ -2642,8 +2647,7 @@ async function policyFor(env, from, op, name) {
   // only a yes is kept: a refusal is asked again each time, and a ban turns a
   // kept yes into a no within POLICY_EVERY
   if (allowed) {
-    if (kept.size >= MOST_POLICIES) kept.clear();
-    kept.set(key, { at: t, allowed });
+    keepIn(kept, MOST_POLICIES, key, { at: t, allowed });
   }
   return allowed;
 }

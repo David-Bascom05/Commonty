@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use crate::service::MAILBOX_SECS;
 
 fn hex(k: &[u8; 32]) -> String {
     k.iter().map(|b| format!("{b:02x}")).collect()
@@ -28,6 +29,7 @@ pub const OVERFLOW_TRIES: u32 = 30;
 pub const INVITER_SIGNUPS: u32 = 10;
 pub const SOURCE_SIGNUPS: u32 = 5;
 pub const SIGNUP_WINDOW: u64 = 60 * 60;
+pub const MAILBOX_SOURCE: u32 = 32;
 
 #[derive(Default)]
 pub struct Limits {
@@ -42,6 +44,9 @@ pub struct Limits {
     signup_sources: HashMap<String, (u64, u32)>,
     signup_guests: HashMap<String, (u64, u32)>,
     signup_overflow: (u64, u32),
+    // join mailbox messages per source
+    mailbox_sources: HashMap<String, (u64, u32)>,
+    mailbox_overflow: (u64, u32),
 }
 
 // one try in a fixed window that began at the first try
@@ -90,6 +95,18 @@ impl Limits {
         take(self.accounts.entry(name).or_insert((now, 0)), now, ACCOUNT_WINDOW, ACCOUNT_TRIES)
     }
 
+    /// Whether `source` may leave a message in the join mailbox now: of its
+    /// MAILBOX_MAX shared places one source holds at most MAILBOX_SOURCE in a
+    /// message's life. Refused: the seconds until it may
+    pub fn mailbox(&mut self, source: &str, now: u64) -> Result<(), u64> {
+        let key = source_key(source);
+        if Self::kept_try(&mut self.mailbox_sources, &mut self.mailbox_overflow, key.clone(), now, MAILBOX_SECS, MAILBOX_SOURCE) {
+            return Ok(());
+        }
+        let since = self.mailbox_sources.get(&key).unwrap_or(&self.mailbox_overflow).0;
+        Err(since.saturating_add(MAILBOX_SECS).saturating_sub(now))
+    }
+
     /// Whether a guest's sign-up through `inviter`'s link, by the guest key
     /// `guest`, from `source`, may go ahead now, `pending` more of the
     /// inviter's being in the same batch. Every try is counted against the
@@ -99,9 +116,9 @@ impl Limits {
     pub fn guest_sign_up(&mut self, inviter: &[u8; 32], guest: &[u8; 32], source: Option<&str>, pending: u32, now: u64) -> bool {
         let mut ok = true;
         if let Some(src) = source {
-            ok &= Self::kept_try(&mut self.signup_sources, &mut self.signup_overflow, source_key(src), now);
+            ok &= Self::kept_try(&mut self.signup_sources, &mut self.signup_overflow, source_key(src), now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
         }
-        ok &= Self::kept_try(&mut self.signup_guests, &mut self.signup_overflow, hex(guest), now);
+        ok &= Self::kept_try(&mut self.signup_guests, &mut self.signup_overflow, hex(guest), now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
         let used = self.inviters.get(inviter).filter(|e| now < e.0.saturating_add(SIGNUP_WINDOW)).map_or(0, |e| e.1);
         ok && used + pending < INVITER_SIGNUPS
     }
@@ -115,17 +132,17 @@ impl Limits {
         e.1 += 1;
     }
 
-    fn kept_try(map: &mut HashMap<String, (u64, u32)>, overflow: &mut (u64, u32), key: String, now: u64) -> bool {
+    fn kept_try(map: &mut HashMap<String, (u64, u32)>, overflow: &mut (u64, u32), key: String, now: u64, window: u64, most: u32) -> bool {
         if let Some(e) = map.get_mut(&key) {
-            return take(e, now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
+            return take(e, now, window, most);
         }
         if map.len() >= MOST_KEPT {
-            map.retain(|_, e| now < e.0.saturating_add(SIGNUP_WINDOW));
+            map.retain(|_, e| now < e.0.saturating_add(window));
         }
         if map.len() >= MOST_KEPT {
-            return take(overflow, now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
+            return take(overflow, now, window, most);
         }
-        take(map.entry(key).or_insert((now, 0)), now, SIGNUP_WINDOW, SOURCE_SIGNUPS)
+        take(map.entry(key).or_insert((now, 0)), now, window, most)
     }
 
     fn source_try(&mut self, key: String, now: u64) -> bool {
