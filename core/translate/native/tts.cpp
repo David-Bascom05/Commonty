@@ -4,20 +4,23 @@
 // request a line in, one answer a line out (src/engines/process.rs, speak).
 //
 //   tts MODEL.gguf MMPROJ.gguf [--threads 4] [--gpu-layers 0] [--first 2] [--chunk 24]
-//       [--seed 1] [--voice-en ryan] [--voice-zh serena] [--speaker REC.wav]
-//       [--wav-dir DIR]
+//       [--seed 1] [--voice-en ryan] [--voice-zh serena] [--wav-dir DIR]
 //
 // --first, --chunk: frames (80 ms each) in the first piece of sound and in the
 // later ones; at most 72. --voice-*: a CustomVoice model's speakers.
-// --speaker: clone the voice of a recording, with the Base model, from the
-// speaker encoder's numbers alone (giving its transcript too was slower and
-// worse). For measuring: the app takes no file for a voice
-// (docs/design/translator-voice.md, Your own voice). --wav-dir: also writes
-// each phrase as DIR/0000.wav and so on.
+// --wav-dir: also writes each phrase as DIR/0000.wav and so on.
 //
-// An answer: first_ms (to the first sound), audio_ms, total_ms (to the last),
-// stall_ms (how long playback started at first_ms would have waited for more),
-// frames, and cut (the phrase ran past its longest and was stopped).
+// A phrase, {"lang": "en", "text": "..."}, gives first_ms (to the first sound),
+// audio_ms, total_ms (to the last), stall_ms (how long playback started at
+// first_ms would have waited for more), frames, and cut (the phrase ran past
+// its longest and was stopped).
+//
+// The member's own voice, with the Base model. It is made only from sound the
+// caller sends here, never from a file, and nothing is written:
+// {"enroll": "<base64 s16le>", "rate": 24000} gives {"voice": "<base64>"},
+// the speaker encoder's numbers, all that is to be kept of the recording (its
+// transcript as well was slower and worse). {"voice": "<base64>"} speaks in
+// that voice from then on, {"voice": null} forgets it.
 #include "llama.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
@@ -41,7 +44,43 @@ static constexpr int CONTEXT = 2048;
 static constexpr int BATCH = 512;
 static constexpr int WINDOW = 72;              // the sound decoder's longest batch
 static constexpr size_t LONGEST_TEXT = 600;    // bytes; a phrase is far shorter
-static constexpr size_t LONGEST_LINE = 1 << 16;
+static constexpr size_t LONGEST_LINE = 4 << 20; // a recording is the longest thing sent
+static constexpr int SHORTEST_REC = 3, LONGEST_REC = 30; // seconds
+static constexpr float QUIETEST_REC = 0.005f;   // root mean square, of full scale
+static constexpr float LARGEST_NUMBER = 1000.0f;
+
+static const char DIGITS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static std::string from_base64(const std::string & text) {
+    std::string bytes;
+    uint32_t bits = 0;
+    int have = 0;
+    for (char c : text) {
+        if (c == '=') break;
+        const char * d = c ? strchr(DIGITS, c) : nullptr;
+        if (!d) throw std::runtime_error("not base64");
+        bits = bits << 6 | (uint32_t) (d - DIGITS);
+        if ((have += 6) >= 8) bytes.push_back((char) (bits >> (have -= 8) & 0xFF));
+    }
+    return bytes;
+}
+
+static std::string to_base64(const unsigned char * data, size_t n) {
+    std::string out;
+    for (size_t i = 0; i < n; i += 3) {
+        const uint32_t x = data[i] << 16 | (i + 1 < n ? data[i + 1] << 8 : 0) | (i + 2 < n ? data[i + 2] : 0);
+        for (int d = 0; d < 4; d++) out.push_back((size_t) d > n - i ? '=' : DIGITS[x >> (18 - 6 * d) & 63]);
+    }
+    return out;
+}
+
+// so that a voice or a recording does not stay in memory that is given back
+template <typename T>
+static void wipe(T & held) {
+    volatile char * p = (volatile char *) held.data();
+    for (size_t i = 0; i < held.size() * sizeof(held[0]); i++) p[i] = 0;
+    held.clear();
+}
 
 static double now_ms() {
     using namespace std::chrono;
@@ -85,7 +124,7 @@ static void write_wav(const std::string & path, const std::vector<float> & pcm, 
 struct Options {
     int threads = 4, gpu = 0, first = 2, chunk = 24;
     uint32_t seed = 1;
-    std::string voice_en = "ryan", voice_zh = "serena", speaker, wav_dir;
+    std::string voice_en = "ryan", voice_zh = "serena", wav_dir;
 };
 
 struct Voice {
@@ -94,7 +133,8 @@ struct Voice {
     mtmd_context * mctx = nullptr;
     const llama_vocab * vocab = nullptr;
     mtmd_helper_gen_audio * gen = nullptr;
-    mtmd_bitmap * cloned = nullptr;
+    std::vector<float> own; // the member's voice, when one is set
+    size_t n_embd = 0;
     int spoken = 0;
 
     llama_sampler * sampler() const {
@@ -119,13 +159,11 @@ struct Voice {
         const std::string text = words_only(vocab, asked);
         if (text.find_first_not_of(' ') == std::string::npos) throw std::runtime_error("nothing to say");
 
-        std::unique_ptr<mtmd_bitmap, void (*)(mtmd_bitmap *)> own(nullptr, mtmd_bitmap_free);
-        mtmd_bitmap * speaker = cloned;
-        if (!speaker) {
-            const std::string & name = lang == "en" ? opt.voice_en : opt.voice_zh;
-            own.reset(mtmd_gen_audio_get_voice(mctx, name.c_str()));
-            if (!(speaker = own.get())) throw std::runtime_error("the model has no voice " + name);
-        }
+        const std::string & name = lang == "en" ? opt.voice_en : opt.voice_zh;
+        std::unique_ptr<mtmd_bitmap, void (*)(mtmd_bitmap *)> speaker(
+            own.empty() ? mtmd_gen_audio_get_voice(mctx, name.c_str()) : mtmd_gen_audio_init_voice(mctx, own.data(), own.size()),
+            mtmd_bitmap_free);
+        if (!speaker) throw std::runtime_error("the model has no voice " + name);
 
         // one phrase at a time, from an empty memory
         llama_memory_clear(llama_get_memory(lctx), true);
@@ -135,7 +173,7 @@ struct Voice {
         inp.out_type = MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM;
         inp.prompt = text.c_str();
         inp.prompt_len = text.size();
-        inp.speaker_ref = speaker;
+        inp.speaker_ref = speaker.get();
         inp.lang = lang == "en" ? "english" : "chinese";
         inp.seed = opt.seed;
         if (mtmd_helper_gen_audio_set_input(gen, &inp) != 0) throw std::runtime_error("the voice did not take the text");
@@ -192,6 +230,93 @@ struct Voice {
         return {{"first_ms", first_ms == 0 ? total_ms : first_ms}, {"audio_ms", 1000.0 * pcm.size() / rate},
                 {"total_ms", total_ms}, {"stall_ms", stall_ms}, {"frames", frames}, {"cut", was_cut}};
     }
+
+    // a phrase in each language that nobody hears, so the next is not slower
+    void warm() {
+        std::string wavs;
+        wavs.swap(opt.wav_dir);
+        const int before = spoken;
+        speak("en", "Hello.");
+        speak("zh", "你好。");
+        spoken = before;
+        wavs.swap(opt.wav_dir);
+    }
+
+    // the speaker encoder's numbers for a recording
+    std::vector<float> encode(const std::vector<float> & sound) const {
+        std::unique_ptr<mtmd_bitmap, void (*)(mtmd_bitmap *)> heard(mtmd_bitmap_init_from_audio(sound.size(), sound.data()), mtmd_bitmap_free);
+        std::unique_ptr<mtmd_input_chunks, void (*)(mtmd_input_chunks *)> parts(mtmd_input_chunks_init(), mtmd_input_chunks_free);
+        mtmd_input_text text = {};
+        text.text = mtmd_get_marker(mctx);
+        text.text_len = strlen(text.text);
+        text.parse_special = true;
+        const mtmd_bitmap * all[] = {heard.get()};
+        std::vector<float> numbers;
+        if (mtmd_tokenize(mctx, parts.get(), &text, all, 1) == 0) {
+            for (size_t i = 0; i < mtmd_input_chunks_size(parts.get()); i++) {
+                const mtmd_input_chunk * c = mtmd_input_chunks_get(parts.get(), i);
+                if (mtmd_input_chunk_get_type(c) != MTMD_INPUT_CHUNK_TYPE_AUDIO) continue;
+                if (mtmd_encode_chunk(mctx, c) != 0) break;
+                const float * e = mtmd_get_output_embd(mctx);
+                numbers.assign(e, e + n_embd * mtmd_input_chunk_get_n_tokens(c));
+                break;
+            }
+        }
+        if (numbers.empty()) throw std::runtime_error("the recording could not be read");
+        return numbers;
+    }
+
+    json enroll(const std::string & b64, int rate) const {
+        if (!mtmd_support_audio(mctx)) throw std::runtime_error("this model cannot learn a voice");
+        if (rate != mtmd_get_audio_sample_rate(mctx)) throw std::runtime_error("the recording is at the wrong rate");
+        std::string bytes = from_base64(b64);
+        const size_t n = bytes.size() / 2;
+        std::vector<float> sound;
+        if (n >= (size_t) SHORTEST_REC * rate && n <= (size_t) LONGEST_REC * rate) {
+            sound.resize(n);
+            for (size_t i = 0; i < n; i++)
+                sound[i] = (int16_t) ((uint8_t) bytes[2 * i] | (uint8_t) bytes[2 * i + 1] << 8) / 32768.0f;
+        }
+        wipe(bytes);
+        if (sound.empty()) throw std::runtime_error("the recording is to be 3 to 30 seconds");
+        double sum = 0;
+        for (float x : sound) sum += (double) x * x;
+        if (std::sqrt(sum / sound.size()) < QUIETEST_REC) {
+            wipe(sound);
+            throw std::runtime_error("the recording is too quiet");
+        }
+        std::vector<float> numbers = encode(sound);
+        wipe(sound);
+        const json out = {{"voice", to_base64((const unsigned char *) numbers.data(), numbers.size() * sizeof(float))}};
+        wipe(numbers);
+        return out;
+    }
+
+    json use(const json & voice) {
+        wipe(own);
+        if (voice.is_null()) return {{"ok", true}};
+        std::string bytes = from_base64(voice);
+        std::vector<float> numbers(bytes.size() == n_embd * sizeof(float) ? n_embd : 0);
+        if (!numbers.empty()) memcpy(numbers.data(), bytes.data(), bytes.size());
+        wipe(bytes);
+        for (float x : numbers)
+            if (!std::isfinite(x) || std::fabs(x) > LARGEST_NUMBER) numbers.clear();
+        if (numbers.empty()) throw std::runtime_error("not a voice");
+        own.swap(numbers);
+        warm();
+        return {{"ok", true}};
+    }
+
+    json answer(json & q) {
+        if (q.contains("enroll")) {
+            std::string & b64 = q.at("enroll").get_ref<std::string &>();
+            const json out = enroll(b64, q.at("rate"));
+            wipe(b64);
+            return out;
+        }
+        if (q.contains("voice")) return use(q.at("voice"));
+        return speak(q.at("lang"), q.at("text"));
+    }
 };
 
 int main(int argc, char ** argv) {
@@ -208,7 +333,6 @@ int main(int argc, char ** argv) {
         else if (flag == "--seed") o.seed = (uint32_t) strtoul(value, nullptr, 10);
         else if (flag == "--voice-en") o.voice_en = value;
         else if (flag == "--voice-zh") o.voice_zh = value;
-        else if (flag == "--speaker") o.speaker = value;
         else if (flag == "--wav-dir") o.wav_dir = value;
         else { fprintf(stderr, "tts: unknown %s\n", flag.c_str()); return 1; }
     }
@@ -241,19 +365,12 @@ int main(int argc, char ** argv) {
     v.mctx = v.lctx ? mtmd_init_from_file(argv[2], model, pp) : nullptr;
     v.gen = v.mctx ? mtmd_helper_gen_audio_init(v.lctx, v.mctx) : nullptr;
     if (!v.gen) { fprintf(stderr, "tts: not a voice\n"); return 1; }
-    if (!o.speaker.empty()) {
-        v.cloned = mtmd_helper_bitmap_init_from_file(v.mctx, o.speaker.c_str(), false, mtmd_helper_init_opt_default()).bitmap;
-        if (!v.cloned) { fprintf(stderr, "tts: cannot read the recording\n"); return 1; }
-    }
+    v.n_embd = (size_t) llama_model_n_embd_inp(model);
 
-    // a phrase nobody hears, so the first request is not slower; only then ready
+    // ready only once it can answer at full speed; the Base model has no voice
+    // of its own, and warms when it is given one
     try {
-        std::string wavs;
-        wavs.swap(o.wav_dir);
-        v.speak("en", "Hello.");
-        v.speak("zh", "你好。");
-        wavs.swap(o.wav_dir);
-        v.spoken = 0;
+        if (mtmd_gen_audio_voice_name(v.mctx, 0)) v.warm();
     } catch (const std::exception & x) {
         fprintf(stderr, "tts: %s\n", x.what());
         return 1;
@@ -264,13 +381,17 @@ int main(int argc, char ** argv) {
     while (std::getline(std::cin, line)) {
         try {
             if (line.size() > LONGEST_LINE) throw std::runtime_error("too long a request");
-            const json q = json::parse(line);
-            std::cout << v.speak(q.at("lang"), q.at("text")).dump() << std::endl;
+            json q = json::parse(line);
+            std::cout << v.answer(q).dump() << std::endl;
+        } catch (const json::exception &) {
+            // its message quotes the request, which may be a voice or a recording
+            std::cout << json{{"error", "not a request"}}.dump() << std::endl;
         } catch (const std::exception & x) {
             std::cout << json{{"error", x.what()}}.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
         }
+        std::fill(line.begin(), line.end(), '\0');
     }
-    mtmd_bitmap_free(v.cloned);
+    wipe(v.own);
     mtmd_helper_gen_audio_free(v.gen);
     mtmd_free(v.mctx);
     llama_free(v.lctx);
