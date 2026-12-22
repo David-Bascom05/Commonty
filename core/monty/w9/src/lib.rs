@@ -60,15 +60,27 @@ pub fn settings_tab(place: &str) -> Option<&'static str> {
     })
 }
 
-/// An app of this workstream: its manifest, no state yet, no index.
-pub struct W9App(pub Manifest);
+/// An app of this workstream: its manifest, the state of its screen as the
+/// shell last built it (the shell asks when a message is sent, never on a
+/// timer), no index.
+pub struct W9App(pub Manifest, pub Option<AppState>);
+
+impl W9App {
+    pub fn new(m: Manifest) -> W9App {
+        W9App(m, None)
+    }
+    pub fn with_state(mut self, s: AppState) -> W9App {
+        self.1 = Some(s);
+        self
+    }
+}
 
 impl MontyApp for W9App {
     fn manifest(&self) -> Manifest {
         self.0.clone()
     }
     fn state(&self) -> Option<AppState> {
-        None
+        self.1.clone()
     }
     fn index(&self) -> Option<&dyn IndexProvider> {
         None
@@ -120,6 +132,10 @@ fn routine(id: &str, title: &str, description: &str, steps: Vec<Step>) -> Routin
 }
 
 fn manifest(app: &str, places: Vec<Place>, controls: Vec<Control>, actions: Vec<Action>, routines: Vec<Routine>) -> Manifest {
+    // Settings and Home say which page they are on and which apps are off:
+    // the app's own words, to the decision model only. Nothing of the
+    // account (names, devices, keys) is ever a field.
+    let shares = matches!(app, "settings" | "home");
     Manifest {
         app: app.into(),
         version: 1,
@@ -129,7 +145,45 @@ fn manifest(app: &str, places: Vec<Place>, controls: Vec<Control>, actions: Vec<
         actions,
         // W9's apps hold settings, not items: no index; state comes with the panel
         index: IndexSpec::none(),
-        state: StateSchema::none(),
+        state: if shares {
+            StateSchema {
+                shares: true,
+                fields: ["page", "apps-off"]
+                    .iter()
+                    .map(|n| FieldSpec { name: n.to_string(), origin: Origin::App, share: Share::Decide })
+                    .collect(),
+            }
+        } else {
+            StateSchema::none()
+        },
+    }
+}
+
+/// What Settings says about its screen: which page, and which apps are off.
+/// `apps_off` are app keys the window's catalogue has (mail, files, ...).
+pub fn settings_state(place: &str, apps_off: &[&str]) -> AppState {
+    page_state("settings", place, apps_off)
+}
+
+/// What Home says about its screen.
+pub fn home_state(place: &str, apps_off: &[&str]) -> AppState {
+    page_state("home", place, apps_off)
+}
+
+fn page_state(app: &str, place: &str, apps_off: &[&str]) -> AppState {
+    let m = if app == "settings" { settings() } else { home() };
+    let title = m.place(place).map(|p| p.title.clone()).unwrap_or_default();
+    let off = if apps_off.is_empty() { "none".to_string() } else { apps_off.join(", ") };
+    let field = |name: &str, value: String| Field { name: name.into(), value, origin: Origin::App, share: Share::Decide };
+    AppState {
+        app: app.into(),
+        place: place.into(),
+        summary: format!("{title}; apps off: {off}"),
+        title,
+        selection: vec![],
+        visible: vec![],
+        fields: vec![field("page", place.into()), field("apps-off", off)],
+        control_in_focus: None,
     }
 }
 
@@ -307,5 +361,5 @@ pub fn home() -> Manifest {
 }
 
 pub fn all() -> Vec<W9App> {
-    [settings(), backups(), network(), devices(), computers(), games(), home()].into_iter().map(W9App).collect()
+    [settings(), backups(), network(), devices(), computers(), games(), home()].into_iter().map(W9App::new).collect()
 }

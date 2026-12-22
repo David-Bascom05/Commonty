@@ -131,3 +131,26 @@ fn published_controls_are_marked_in_the_window() {
         }
     }
 }
+
+#[test]
+fn settings_and_home_state_fit_their_schema_and_say_nothing_of_the_account() {
+    let lim = Limits::default();
+    let s = W9App::new(settings()).with_state(settings_state("settings.apps", &["games", "sites"]));
+    kit::assert_clean(kit::check_app(&s, &requests(), &lim));
+    let h = W9App::new(home()).with_state(home_state("home.start", &[]));
+    kit::assert_clean(kit::check_app(&h, &requests(), &lim));
+    let st = s.state().unwrap();
+    assert!(st.summary.contains("Apps") && st.summary.contains("games, sites"));
+    // no field outside the two the schema lists, and no selection
+    assert!(st.fields.iter().all(|f| f.name == "page" || f.name == "apps-off"));
+    assert!(st.selection.is_empty() && st.visible.is_empty());
+    // an app that shares no state returns none
+    assert!(W9App::new(devices()).state().is_none());
+}
+
+#[test]
+fn a_state_for_an_unknown_place_is_refused() {
+    let lim = Limits::default();
+    let bad = W9App::new(settings()).with_state(settings_state("settings.nowhere", &[]));
+    assert!(!kit::check_app(&bad, &requests(), &lim).is_empty());
+}
