@@ -346,6 +346,28 @@ class Declaration(unittest.TestCase):
         self.assertTrue(checked(["ALLOWANCE_SEED"])[0])
         self.assertTrue(checked(users["secrets"] + ["OTHER"])[0])
 
+    def test_the_storage_worker_does_not_go_back_once_boxes_took_dated_lists(self):
+        storage = self.declared["workers"]["storage"]
+        code = storage["no_way_back"][0]["code"].encode()
+        older, newer = [("storage/worker.js", b"// 0.46", "js")], [("storage/worker.js", b"x " + code, "js")]
+
+        def never(url):
+            raise AssertionError("asked")
+
+        def away(url):
+            raise OSError("no answer")
+
+        # code that dates its list goes out whatever the live one does
+        workers.no_way_back("storage", storage, newer, never)
+        # code that does not: before any dated list was served, and not after
+        workers.no_way_back("storage", storage, older, lambda url: {"boxes": []})
+        with self.assertRaisesRegex(workers.Refused, "NOT DEPLOYED.*no box would accept any other box"):
+            workers.no_way_back("storage", storage, older, lambda url: {"boxes": [], "at": 1, "mark": "m", "sig": "s"})
+        with self.assertRaisesRegex(workers.Refused, "could not be read"):
+            workers.no_way_back("storage", storage, older, away)
+        # no other Worker is asked anything
+        workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
+
     def test_fleet_lists_join_by_line(self):
         spec = {"type": "plain_text", "name": "K", "fleet": "adminKeys", "end": "\n"}
         sent, _ = workers.resolve(spec, {"adminKeys": ["a", "b"]}, REPO, None)
