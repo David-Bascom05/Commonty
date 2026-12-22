@@ -696,6 +696,8 @@ in
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
   # the live translator: what is safe to say, where it is said, the clocked benchmark
   translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU matrix kernels, correct on a software Vulkan driver
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
