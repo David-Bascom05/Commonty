@@ -95,9 +95,13 @@ impl Machine<'_> {
         a.push("--cpus".into());
         a.push(format!("boot={},nested={}", self.cpus, if self.nested { "on" } else { "off" }));
         a.push("--memory".into());
-        // a vhost-user backend reads and writes the guest's memory, so it
-        // is shared with it (a memfd, never a file)
-        a.push(format!("size={}M{}", self.memory_mib, if self.net.is_some() { ",shared=on" } else { "" }));
+        // always shared (a memfd mapped shared, never a file): a vhost-user
+        // backend reads and writes the guest's memory, and unshared, Cloud
+        // Hypervisor 52 maps its memfd privately, so each page the guest
+        // touches is charged twice to the VM's cgroup, its memfd's and its
+        // private copy (measured: anon and shmem each the guest's size), so
+        // a job writing hard was killed by its cap below its own memory
+        a.push(format!("size={}M,shared=on", self.memory_mib));
         if self.disks.is_empty() {
             return Err("a VM without a disk".into());
         }
@@ -176,6 +180,9 @@ pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
     if has("--api-socket") != api {
         return Err("an API socket where none belongs, or none where one does".into());
     }
+    if !value("--memory").is_some_and(|m| m.split(',').any(|o| o == "shared=on")) {
+        return Err("guest memory not shared: charged twice to the VM's cap".into());
+    }
     if args.iter().filter(|a| *a == "--net").count() > 1 {
         return Err("more than one NIC at boot".into());
     }
@@ -228,9 +235,9 @@ mod tests {
         let all = a.join(" ");
         assert!(all.contains("--seccomp true") && all.contains("--landlock") && all.contains("--console off"), "{all}");
         assert!(all.contains("--serial null") && !all.contains("--api-socket"), "{all}");
-        assert!(all.contains("nested=off") && all.contains("backing_files=on") && !all.contains("shared=on"), "{all}");
+        assert!(all.contains("nested=off") && all.contains("backing_files=on") && all.contains("size=1024M,shared=on"), "{all}");
         let n = Machine { net: Some(Net { socket: p, mac: "52:54:00:00:00:01" }), ..machine(p) }.args().unwrap().join(" ");
-        assert!(n.contains("shared=on") && n.contains("vhost_user=true,socket=/run/x/disk,vhost_mode=client"), "{n}");
+        assert!(n.contains("vhost_user=true,socket=/run/x/disk,vhost_mode=client"), "{n}");
     }
 
     #[test]
@@ -240,6 +247,7 @@ mod tests {
         let with = |from: &str, to: &str| -> Vec<String> { good.iter().map(|a| if a == from { to.to_string() } else { a.clone() }).collect() };
         assert!(check(&with("off", "tty"), false, false).is_err(), "a console");
         assert!(check(&with("null", "pty"), false, false).is_err(), "a serial pty");
+        assert!(check(&with("size=1024M,shared=on", "size=1024M"), false, false).is_err(), "unshared memory");
         let r = Machine { reads: vec![p], ..machine(p) }.args().unwrap();
         assert!(check(&r, false, false).is_ok());
         let rw: Vec<String> = r.iter().map(|a| a.replace(",access=r", ",access=rw")).collect();

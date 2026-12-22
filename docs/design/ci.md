@@ -257,7 +257,11 @@ engines).
   - CPU: the host's model without VMX or SVM (`nested=off`); QEMU's job VM
     has its default model, also without them.
   - Memory: the same 256 MiB of the job's admission left to the VMM, under
-    the same unit cap; shared (a memfd) only when passt needs to reach it.
+    the same unit cap. Always shared (a memfd mapped shared): unshared,
+    Cloud Hypervisor 52 maps its memfd privately, and every page the guest
+    touches is charged twice to the unit (measured: anon and shmem each the
+    guest's size), so a job writing hard was killed by its cap below its
+    own memory (`ci-vm-thin` found it; `ch::check` refuses unshared memory).
 - The request, source and result (Linux guests): QEMU's fw_cfg and
   virtio-serial do not exist there, so the request is a read-only raw disk
   in the runtime directory (in memory, as fw_cfg's file was), named by its
