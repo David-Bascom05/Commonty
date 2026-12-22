@@ -13,6 +13,7 @@ pub mod hub;
 pub mod icons;
 pub mod import;
 pub mod sends;
+pub mod sharing;
 pub mod keys;
 pub mod sso;
 pub mod tokens;

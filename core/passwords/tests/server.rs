@@ -26,6 +26,7 @@ struct FakeHost {
     closed: Mutex<usize>,
     icons: IconHost,
     links: Arc<FakeLinks>,
+    shared: Arc<FakeShared>,
     emergency: Arc<FakeEmergency>,
     me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
 }
@@ -36,6 +37,42 @@ struct IconHost {
     off: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<String>>,
     dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+/// Shared folders' side: a folder at Write from one account, one at Read from another
+struct FakeShared(Mutex<Vec<commonty_passwords::sharing::Folder>>);
+
+impl Default for FakeShared {
+    fn default() -> Self {
+        use commonty_passwords::sharing::{Folder, Rung};
+        let item = |id: &str, name: &str| json!({ "id": id, "type": 1, "name": name, "login": { "username": "u", "password": "p" }, "creationDate": "2026-01-01T00:00:00.000Z", "deletedDate": null });
+        FakeShared(Mutex::new(vec![
+            Folder { id: "11111111-aaaa-4aaa-8aaa-111111111111".into(), name: "Family".into(), account: "ben".into(), account_name: "ben".into(), rung: Rung::Write, items: vec![item("aaaaaaaa-0000-4000-8000-000000000001", "Netflix")] },
+            Folder { id: "22222222-bbbb-4bbb-8bbb-222222222222".into(), name: "Team".into(), account: "cat".into(), account_name: "cat".into(), rung: Rung::Read, items: vec![item("bbbbbbbb-0000-4000-8000-000000000002", "Wiki")] },
+        ]))
+    }
+}
+
+impl commonty_passwords::sharing::Shared for FakeShared {
+    fn folders(&self) -> Vec<commonty_passwords::sharing::Folder> {
+        self.0.lock().unwrap().clone()
+    }
+    fn put(&self, folder: &str, record: &Value) -> Result<(), String> {
+        let mut m = self.0.lock().unwrap();
+        let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;
+        if f.rung != commonty_passwords::sharing::Rung::Write {
+            return Err("the storage edge refuses a write below Write".into());
+        }
+        f.items.retain(|r| r["id"] != record["id"]);
+        f.items.push(record.clone());
+        Ok(())
+    }
+    fn delete(&self, folder: &str, item: &str) -> Result<(), String> {
+        let mut m = self.0.lock().unwrap();
+        let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;
+        f.items.retain(|r| r["id"] != item);
+        Ok(())
+    }
 }
 
 /// Emergency access's side: the two holders, the vault's key (new at each rotation), the grantee's devices
@@ -142,6 +179,9 @@ impl Host for FakeHost {
     }
     fn links(&self) -> Option<Arc<dyn commonty_passwords::sends::Links>> {
         Some(self.links.clone())
+    }
+    fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
+        Some(self.shared.clone())
     }
     fn emergency(&self) -> Option<Arc<dyn commonty_passwords::emergency::Emergency>> {
         Some(self.emergency.clone())
@@ -1101,4 +1141,83 @@ fn emergency_access() {
     assert_eq!(em.worker.release(&id2, Time::Worker(t1 + 90 * day)), Err(Refused::Refused));
     assert_eq!(em.boxes.release(&id2, Time::Boxes { earliest: t1 + 90 * day, latest: t1 + 90 * day }), Err(Refused::Refused));
     assert!(api.screen(&json!({ "do": "emergencyRefuse", "id": "nope" })).is_err());
+}
+
+// Shared folders as the apps see them (passwords.md, Sharing; threats: a write below
+// Write, an item that is in a folder the member cannot reach, a removed member's
+// collection staying, a move that loses the item): an organisation per sharing
+// account, a collection per folder, items under the organisation's key
+#[test]
+fn shared_folders() {
+    use commonty_passwords::crypto::RsaKey;
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    // the organisations: Commonty's own, and one per sharing account, the member a plain User in each
+    let orgs = sync["profile"]["organizations"].as_array().unwrap();
+    assert_eq!(orgs.len(), 3);
+    assert!(orgs.iter().all(|o| o["type"] == 2));
+    let rsa = RsaKey::from_pkcs8(&user.decrypt_str(answer["PrivateKey"].as_str().unwrap()).unwrap()).unwrap();
+    let org_of = |name: &str| orgs.iter().find(|o| o["name"] == name).unwrap_or_else(|| panic!("{name}")).clone();
+    let org_key = |name: &str| SymKey::from_bytes(&rsa.decrypt(&org_of(name)["key"].as_str().unwrap().parse().unwrap()).unwrap()).unwrap();
+    assert_ne!(org_key("ben").to_bytes().to_vec(), org_key("cat").to_bytes().to_vec(), "an organisation key each");
+    // collections: Write for Family, view only for Team
+    let cols = sync["collections"].as_array().unwrap();
+    let fam = cols.iter().find(|c| c["id"] == "11111111-aaaa-4aaa-8aaa-111111111111").unwrap();
+    let team = cols.iter().find(|c| c["id"] == "22222222-bbbb-4bbb-8bbb-222222222222").unwrap();
+    assert_eq!((fam["readOnly"].clone(), team["readOnly"].clone(), fam["organizationId"].clone()), (json!(false), json!(true), org_of("ben")["id"].clone()));
+    assert_eq!(org_key("ben").decrypt_text(fam["name"].as_str().unwrap()).unwrap().as_str(), "Family");
+    // the items, under their organisation's key, edit only where Write
+    let netflix = sync["ciphers"].as_array().unwrap().iter().find(|c| c["id"] == "aaaaaaaa-0000-4000-8000-000000000001").unwrap().clone();
+    let wiki = sync["ciphers"].as_array().unwrap().iter().find(|c| c["id"] == "bbbbbbbb-0000-4000-8000-000000000002").unwrap().clone();
+    assert_eq!((netflix["edit"].clone(), wiki["edit"].clone(), netflix["organizationId"].clone()), (json!(true), json!(false), org_of("ben")["id"].clone()));
+    assert_eq!(cipher::open(&netflix, &org_key("ben")).unwrap()["name"], "Netflix");
+    assert!(cipher::open(&netflix, &user).is_err(), "not under the user's own key");
+    assert!(cipher::open(&wiki, &org_key("ben")).is_err(), "not under another account's");
+
+    // a change at Write goes to the folder; at Read it does not
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Netflix 2", "login": { "password": "q" } }), &org_key("ben")).unwrap();
+    changed["organizationId"] = org_of("ben")["id"].clone();
+    let (s, saved) = put_json(&d, "/api/ciphers/aaaaaaaa-0000-4000-8000-000000000001", &token, &changed);
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items[0]["name"], "Netflix 2");
+    let mut denied = cipher::seal(&json!({ "type": 1, "name": "Wiki 2", "login": { "password": "q" } }), &org_key("cat")).unwrap();
+    denied["organizationId"] = org_of("cat")["id"].clone();
+    assert_eq!(put_json(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", &token, &denied).0, 403);
+    assert_eq!(call(&d, "DELETE", "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token), None).0, 403);
+    assert_eq!(d.host.shared.0.lock().unwrap()[1].items[0]["name"], "Wiki");
+
+    // new in a folder: made there, with a folder's items under its organisation's key. Not in a folder at Read
+    let fresh = cipher::seal(&json!({ "type": 1, "name": "Disney", "login": { "password": "z" } }), &org_key("ben")).unwrap();
+    let (s, made) = post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] }));
+    assert_eq!(s, 200, "{made}");
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 2);
+    let fresh = cipher::seal(&json!({ "type": 1, "name": "Nope", "login": { "password": "z" } }), &org_key("cat")).unwrap();
+    assert_eq!(post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["22222222-bbbb-4bbb-8bbb-222222222222"] })).0, 403);
+    assert_eq!(post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["33333333-cccc-4ccc-8ccc-333333333333"] })).0, 404, "a folder the member does not reach");
+
+    // moving a vault item into the folder: written there, then gone from the vault
+    let mine = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 1, "name": "Mine", "login": { "password": "m" } }), &user).unwrap()).1;
+    let mid = mine["id"].as_str().unwrap().to_string();
+    let moved = cipher::seal(&json!({ "type": 1, "name": "Mine", "login": { "password": "m" } }), &org_key("ben")).unwrap();
+    let (s, _) = put_json(&d, &format!("/api/ciphers/{mid}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] }));
+    assert_eq!(s, 200);
+    assert!(d.host.shared.0.lock().unwrap()[0].items.iter().any(|r| r["id"] == mid.as_str()));
+    assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("items/{mid}.json")));
+    // into a view-only folder it does not move, and stays where it was
+    let mine2 = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 1, "name": "Mine 2", "login": { "password": "m" } }), &user).unwrap()).1;
+    let mid2 = mine2["id"].as_str().unwrap().to_string();
+    let moved = cipher::seal(&json!({ "type": 1, "name": "Mine 2", "login": { "password": "m" } }), &org_key("cat")).unwrap();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{mid2}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["22222222-bbbb-4bbb-8bbb-222222222222"] })).0, 403);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("items/{mid2}.json")));
+
+    // removed from a folder's members: it is no longer listed, and the apps drop it at their next sync
+    d.host.shared.0.lock().unwrap().remove(1);
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["collections"].as_array().unwrap().len(), 1);
+    assert!(sync["ciphers"].as_array().unwrap().iter().all(|c| c["id"] != "bbbbbbbb-0000-4000-8000-000000000002"));
+    assert_eq!(sync["profile"]["organizations"].as_array().unwrap().len(), 2);
+    assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
 }

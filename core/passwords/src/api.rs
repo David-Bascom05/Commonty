@@ -43,6 +43,10 @@ pub trait Host: Send + Sync {
     fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
         None
     }
+    /// Folders shared with the member (None: none, or not available yet)
+    fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>> {
+        None
+    }
     /// Emergency access: the holders and the keys (None: not available yet)
     fn emergency(&self) -> Option<Arc<dyn crate::emergency::Emergency>> {
         None
@@ -654,20 +658,41 @@ impl Api {
             "avatarColor": null,
             "creationDate": iso(0),
             "verifyDevices": false,
-            "organizations": [self.home_org(o)],
+            "organizations": std::iter::once(self.home_org(o)).chain(self.shared_orgs(o)).collect::<Vec<_>>(),
             "providers": [],
             "providerOrganizations": [],
         })
     }
 
+    /// The organisations of the accounts that share folders with the member
+    fn shared_orgs(&self, o: &Open) -> Vec<Value> {
+        let Some(sh) = self.host.shared() else { return vec![] };
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for f in sh.folders() {
+            if seen.contains(&f.account) {
+                continue;
+            }
+            seen.push(f.account.clone());
+            let mut v = self.org_view(o, &derive_id(&f.account, "org"), &f.account_name, &org_key_of(&o.org_key, &f.account));
+            v["usePolicies"] = false.into();
+            v["identifier"] = derive_id(&f.account, "identifier").into();
+            out.push(v);
+        }
+        out
+    }
+
     // the Passwords home organisation: no items, it carries the policies
     fn home_org(&self, o: &Open) -> Value {
-        let id = home_org_id(&o.keys.user);
-        let key = rsa_encrypt(&o.keys.rsa.public_spki(), &o.org_key.to_bytes()).map(|e| e.to_string()).unwrap_or_default();
+        self.org_view(o, &home_org_id(&o.keys.user), "Commonty", &o.org_key)
+    }
+
+    fn org_view(&self, o: &Open, id: &str, name: &str, org_key: &SymKey) -> Value {
+        let key = rsa_encrypt(&o.keys.rsa.public_spki(), &org_key.to_bytes()).map(|e| e.to_string()).unwrap_or_default();
         json!({
             "object": "profileOrganization",
             "id": id,
-            "name": "Commonty",
+            "name": name,
             "identifier": "commonty",
             "type": 2,
             "status": 2,
@@ -745,6 +770,59 @@ impl Api {
         Ok(saved)
     }
 
+    fn shared_find(&self, id: &str) -> Option<(crate::sharing::Folder, Value)> {
+        self.host.shared()?.folders().into_iter().find_map(|f| {
+            let r = f.items.iter().find(|r| r["id"] == id)?.clone();
+            Some((f, r))
+        })
+    }
+
+    /// The folder's writer, when the member's grant lets them write there
+    fn shared_writable(&self, f: &crate::sharing::Folder) -> Result<Arc<dyn crate::sharing::Shared>, Response> {
+        if f.rung != crate::sharing::Rung::Write {
+            return Err(error(403, "This folder is shared to view only."));
+        }
+        self.host.shared().ok_or_else(|| error(404, "Resource not found."))
+    }
+
+    /// The folder an app names in `collectionIds`, and its writer
+    fn shared_target(&self, body: &Value) -> Result<(crate::sharing::Folder, Arc<dyn crate::sharing::Shared>), Response> {
+        let want = body["collectionIds"].as_array().and_then(|c| c.first()).and_then(Value::as_str).ok_or_else(|| error(400, "a folder"))?;
+        let f = self.host.shared().and_then(|s| s.folders().into_iter().find(|f| f.id == want)).ok_or_else(|| error(404, "Resource not found."))?;
+        let sh = self.shared_writable(&f)?;
+        Ok((f, sh))
+    }
+
+    fn shared_sealed(&self, o: &Open, f: &crate::sharing::Folder, r: &Value) -> Result<Value, Response> {
+        let mut c = cipher::seal(r, &org_key_of(&o.org_key, &f.account)).map_err(|e| error(500, &e.to_string()))?;
+        c["organizationId"] = derive_id(&f.account, "org").into();
+        c["collectionIds"] = json!([f.id]);
+        c["edit"] = (f.rung == crate::sharing::Rung::Write).into();
+        Ok(c)
+    }
+
+    /// What the apps see of shared folders: a collection each, and their items under the
+    /// sharing account's organisation key (read-only below Write)
+    fn shared_view(&self, o: &Open) -> Result<(Vec<Value>, Vec<Value>), Response> {
+        let Some(sh) = self.host.shared() else { return Ok((vec![], vec![])) };
+        let (mut cols, mut items) = (Vec::new(), Vec::new());
+        for f in sh.folders() {
+            let (org, key) = (derive_id(&f.account, "org"), org_key_of(&o.org_key, &f.account));
+            cols.push(json!({
+                "object": "collectionDetails", "id": f.id, "organizationId": org, "name": key.encrypt_text(&f.name), "externalId": null,
+                "readOnly": f.rung != crate::sharing::Rung::Write, "hidePasswords": false, "manage": false, "assigned": true,
+            }));
+            for r in &f.items {
+                let mut c = cipher::seal(r, &key).map_err(|e| error(500, &e.to_string()))?;
+                c["organizationId"] = org.clone().into();
+                c["collectionIds"] = json!([f.id]);
+                c["edit"] = (f.rung == crate::sharing::Rung::Write).into();
+                items.push(c);
+            }
+        }
+        Ok((cols, items))
+    }
+
     fn sends_view(&self, o: &Open) -> Vec<Value> {
         o.vault.sends.values().filter_map(|r| crate::sends::response(r, &o.keys.user_key).ok()).collect()
     }
@@ -759,14 +837,16 @@ impl Api {
     }
 
     fn sync(&self, o: &Open, exclude_domains: bool) -> Result<Value, Response> {
-        let ciphers: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+        let mut ciphers: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+        let (collections, shared_ciphers) = self.shared_view(o)?;
+        ciphers.extend(shared_ciphers);
         let folders: Vec<Value> = o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect();
         let policies = self.policies(o);
         Ok(json!({
             "object": "sync",
             "profile": self.profile(o),
             "folders": folders,
-            "collections": [],
+            "collections": collections,
             "ciphers": ciphers,
             "policies": policies,
             "sends": self.sends_view(o),
@@ -824,10 +904,81 @@ impl Api {
                     let all: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
                     ok(list(all))
                 }
-                ("POST", ["ciphers"]) | ("POST", ["ciphers", "create"]) => {
+                ("POST", ["ciphers"]) | ("POST", ["ciphers", "create"]) if body.get("collectionIds").and_then(Value::as_array).is_none_or(|c| c.is_empty()) => {
                     let r = self.opened(&body, o)?;
                     let made = o.vault.create(store.as_ref(), r).map_err(vault_error)?;
                     ok(self.sealed(o, &made, true)?)
+                }
+                // items of shared folders (passwords.md, Sharing): the folder's rung decides what an app may do,
+                // and the host checks it again where the namespace is written
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(id).is_some() => {
+                    let (f, r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(id).is_some() => {
+                    let (f, old) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let sh = self.shared_writable(&f)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    r["id"] = old["id"].clone();
+                    r["creationDate"] = old["creationDate"].clone();
+                    r["deletedDate"] = old["deletedDate"].clone();
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(id).is_some() => {
+                    let (f, mut r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let sh = self.shared_writable(&f)?;
+                    r["deletedDate"] = if parts.last() == Some(&"delete") { iso(now_ms()).into() } else { Value::Null };
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    if parts.last() == Some(&"restore") { ok(self.shared_sealed(o, &f, &r)?) } else { Ok(Response::bare(200)) }
+                }
+                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(id).is_some() => {
+                    let (f, _) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    self.shared_writable(&f)?.delete(&f.id, id).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    Ok(Response::bare(200))
+                }
+                // an item moved into a shared folder: written in the folder first, then taken from the vault
+                ("PUT" | "POST", ["ciphers", id, "share"]) if o.vault.items.contains_key(*id) => {
+                    let (f, sh) = self.shared_target(&body)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    r["id"] = (*id).into();
+                    r["creationDate"] = old["creationDate"].clone();
+                    r["deletedDate"] = Value::Null;
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                // a new item made in a shared folder
+                ("POST", ["ciphers", "create"]) if body.get("collectionIds").and_then(Value::as_array).is_some_and(|c| !c.is_empty()) => {
+                    let (f, sh) = self.shared_target(&body)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    r["id"] = crate::keys::uuid().into();
+                    r["creationDate"] = iso(now_ms()).into();
+                    r["deletedDate"] = Value::Null;
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
                 }
                 // the bulk forms first: their paths would read as an item id
                 ("PUT" | "POST", ["ciphers", "delete"]) | ("PUT" | "POST", ["ciphers", "restore"]) | ("DELETE", ["ciphers"]) | ("POST", ["ciphers", "delete-permanent"]) => {
@@ -1155,6 +1306,11 @@ fn derive_id(from: &str, what: &str) -> String {
 
 // the home organisation's key: derived from the device's token key, so it
 // stays the same while the device keeps its keys
+/// A sharing account's organisation key, the device's own, made from the home one
+fn org_key_of(home: &SymKey, account: &str) -> SymKey {
+    home.derive(format!("organisation\0{account}").as_bytes())
+}
+
 fn org_key(keys: &DeviceKeys) -> SymKey {
     let hk = hkdf::Hkdf::<sha2::Sha256>::from_prk(keys.token.as_slice()).expect("32 bytes");
     let mut b = zeroize::Zeroizing::new([0u8; 64]);
