@@ -270,6 +270,20 @@ a day (`tests/years.rs` keeps the first):
   copy: 10 MB on one box after six months of weekly cleaning, 1.3 MB without.
   Whether expiry bounds this is not checked; it needs signed time evidence.
 
+## An old client beside a new one
+
+`tests/mixed.rs` runs two devices of one owner as real `commonty-storage`
+programs, one a release's and one this tree's, over the same boxes: saves,
+deletes, syncs, uploads, cleaning and an update partway. After syncing, both
+must list the same files, every save must be in its name's history and every
+listed file must read back. Nightly, against v0.46 and app-v0.12; it uses the
+programs' own clocks and keys, so it is not byte for byte. 150 runs of each
+pairing found no refused command, lost version or disagreement.
+
+**Found (v0.46, app-v0.12 and today): two conflict copies from one device
+share a name** (`tests/twins.rs`). Only one opens by it; the other's content
+is reachable through history alone.
+
 ## Status
 
 Still to do, in order: full disks, torn and lost writes and an old client beside

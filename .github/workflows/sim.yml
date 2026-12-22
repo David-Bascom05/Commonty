@@ -45,3 +45,50 @@ jobs:
             echo '```'
           } > issue.md
           gh issue create --repo "$GITHUB_REPOSITORY" --title "Storage simulator: a nightly run failed ($(date -u +%F))" --body-file issue.md
+
+  # An old client beside a new one: each release's command and this one's, two
+  # devices over the same boxes (core/storage/sim/tests/mixed.rs)
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [v0.46, app-v0.12]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.release }}
+          path: released
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - name: Old beside new
+        shell: bash
+        run: |
+          set -euo pipefail
+          build='cargo build --release --locked -p commonty-storage-net --bin commonty-storage'
+          (cd released && $build)
+          $build
+          SIM_OLD_CLI="$PWD/released/target/release/commonty-storage" \
+          SIM_NEW_CLI="$PWD/target/release/commonty-storage" \
+            cargo test --release --locked -p commonty-storage-sim --test mixed -- --ignored --nocapture 2>&1 | tee sim.log
+      - name: File the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID at $GITHUB_SHA, beside ${{ matrix.release }}"
+            echo '```'
+            tail -c 30000 sim.log 2>/dev/null || echo "it failed before the simulator ran"
+            echo '```'
+          } > issue.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Storage simulator: old beside new failed ($(date -u +%F))" --body-file issue.md
