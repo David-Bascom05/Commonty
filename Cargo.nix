@@ -263,6 +263,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-buckets" = rec {
+      packageId = "commonty-buckets";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-buckets";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ci-client" = rec {
       packageId = "commonty-ci-client";
       build = internal.buildRustCrateWithFeatures {
@@ -6655,6 +6665,53 @@ rec {
             packageId = "tauri";
             features = [ "isolation" "custom-protocol" "tray-icon" "test" ];
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-buckets" = rec {
+        crateName = "commonty-buckets";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets; };
+        libName = "commonty_buckets";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+        ];
+        devDependencies = [
           {
             name = "tempfile";
             packageId = "tempfile";

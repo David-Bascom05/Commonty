@@ -104,8 +104,9 @@ you see it before it is coded.
   multipart (create, upload, copy part, complete, abort, list), ListBuckets,
   Head/GetBucketLocation, ranges, `If-Match`, `If-None-Match`.
 - Not supported, answered `501 NotImplemented`: versioning, ACLs, bucket
-  policies, lifecycle, tagging, object lock, SSE headers, website, select,
-  ListObjects v1 beyond what rclone needs.
+  policies, lifecycle, setting tags, object lock, SSE headers, website,
+  select. Reading an object's tags answers that there are none, as the AWS
+  CLI asks before it copies. ListObjects v1 is answered too.
 - **Correct first:** an object appears only when its whole entry is committed
   by one compare-and-swap of the head; a crash leaves unreferenced pieces,
   never a partial object. Two writers: the loser retries on the new head, and
@@ -169,3 +170,17 @@ MD5 for ETags needs David's word or our own.
 
 Needs the laptop: serving through real boxes and tunnels, real link speed,
 s3fs (FUSE), and the sites domain's DNS records.
+
+## Built and not yet
+
+Built (`core/buckets`): the S3 interface above, signature version 4, every
+request checked against a limited key, over a `Store` trait with a store in
+memory. Its tests drive it with the AWS CLI, rclone and restic over loopback
+(`tests/clients.rs`, run by the `buckets` check).
+
+Not yet: the store over Files, so the crash and two-writer promises above are
+of the trait only; the app's loopback address; public serving; the screens;
+s3fs and the Nix binary cache tests; the speed budgets; buckets in the
+simulator. Open multipart uploads are held in memory, so a restart drops them
+and the program starts the upload again. A request body is held whole, at
+most 128 MiB a part.

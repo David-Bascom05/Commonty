@@ -637,6 +637,10 @@ in
   # the users Worker as Cloudflare runs it: the wasm builds
   accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
+  # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
+  # (docs/design/buckets.md)
+  buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)

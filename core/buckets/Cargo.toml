@@ -1,0 +1,21 @@
+[package]
+name = "commonty-buckets"
+description = "Buckets: the S3 interface over Files, every request checked against a limited key"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts-limited = { path = "../accounts/limited" }
+# already in the workspace: signature version 4 is HMAC-SHA256
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+getrandom = "0.2"
+# already in the workspace: the box's own HTTP server
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+
+[dev-dependencies]
+tempfile = "3"

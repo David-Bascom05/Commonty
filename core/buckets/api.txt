@@ -1,0 +1,107 @@
+# commonty-buckets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod http
+crate: pub mod md5
+crate: pub mod s3
+crate: pub mod service
+crate: pub mod sigv4
+crate: pub mod store
+crate: pub mod xml
+crate::http: pub fn router(server: Arc<Server>) -> Router
+crate::md5: pub fn md5(data: &[u8]) -> [u8; 16]
+crate::s3: #[derive(Debug, Clone, Copy)] pub struct Error(pub u16, pub &'static str, pub &'static str)
+crate::s3: #[derive(Default)] pub struct Keys
+crate::s3: #[derive(Default)] pub struct Keys :: pub list: KeyList
+crate::s3: #[derive(Default)] pub struct Keys :: pub secrets: HashMap<String, String>
+crate::s3: #[derive(Default)] pub struct Keys :: pub seen: Seen
+crate::s3: impl Error
+crate::s3: impl Error :: pub fn reply(self) -> Reply
+crate::s3: impl From<Bad> for Error
+crate::s3: impl Reply
+crate::s3: impl Request<'_>
+crate::s3: impl Server
+crate::s3: impl Server :: pub fn handle(&self, ctx: &Ctx, req: Request) -> Result<Reply, Error>
+crate::s3: impl Server :: pub fn new(store: Arc<dyn Store>, buckets: BTreeMap<String, Thing>, place: Place, head: impl Fn() -> Option<Head> + Send + Sync + 'static) -> Server
+crate::s3: impl Server :: pub fn respond(&self, raw: &Raw, body: Vec<u8>, time: u64) -> Reply
+crate::s3: impl Upload
+crate::s3: pub const DENIED: Error
+crate::s3: pub const MAX_BODY: usize
+crate::s3: pub const MAX_NAME: usize
+crate::s3: pub struct Ctx<'a>
+crate::s3: pub struct Ctx<'a> :: pub checker: Checker<'a>
+crate::s3: pub struct Ctx<'a> :: pub key: &'a str
+crate::s3: pub struct Ctx<'a> :: pub maker: Maker<'a>
+crate::s3: pub struct Ctx<'a> :: pub time: u64
+crate::s3: pub struct Reply
+crate::s3: pub struct Reply :: pub body: Vec<u8>
+crate::s3: pub struct Reply :: pub headers: Vec<(String, String)>
+crate::s3: pub struct Reply :: pub status: u16
+crate::s3: pub struct Request<'a>
+crate::s3: pub struct Request<'a> :: pub body: Vec<u8>
+crate::s3: pub struct Request<'a> :: pub bucket: &'a str
+crate::s3: pub struct Request<'a> :: pub headers: &'a[(String, String)]
+crate::s3: pub struct Request<'a> :: pub method: &'a str
+crate::s3: pub struct Request<'a> :: pub name: &'a str
+crate::s3: pub struct Request<'a> :: pub query: &'a[(String, String)]
+crate::s3: pub struct Server
+crate::s3: pub struct Server :: pub buckets: BTreeMap<String, Thing>
+crate::s3: pub struct Server :: pub keys: RwLock<Keys>
+crate::s3: pub struct Server :: pub place: Place
+crate::s3: pub struct Server :: pub store: Arc<dyn Store>
+crate::service: pub fn delete(store: &dyn Store, permit: &Permit<Bucket>)
+crate::service: pub fn get(store: &dyn Store, permit: &Permit<Bucket>) -> Option<Object>
+crate::service: pub fn list(store: &dyn Store, permit: &Permit<Bucket>, after: &str, most: usize) -> Vec<(String, Object)>
+crate::service: pub fn put(store: &dyn Store, permit: &Permit<Bucket>, object: Object, expect: &Expect) -> bool
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Body
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Checksum
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Expired
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Malformed
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Signature
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Time
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: UnknownKey
+crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Unsigned
+crate::sigv4: #[derive(Debug)] pub struct Signed
+crate::sigv4: #[derive(Debug)] pub struct Signed :: pub key: String
+crate::sigv4: impl Signed
+crate::sigv4: impl Signed :: pub fn body(&self, raw: &Raw, body: Vec<u8>) -> Result<Vec<u8>, Bad>
+crate::sigv4: impl<'a> Raw<'a>
+crate::sigv4: impl<'a> Raw<'a> :: pub fn header(&self, name: &str) -> Option<&'a str>
+crate::sigv4: pub const MAX_PRESIGN: u64
+crate::sigv4: pub const SKEW: u64
+crate::sigv4: pub fn amz_time(s: &str) -> Option<u64>
+crate::sigv4: pub fn decode(s: &str) -> Option<String>
+crate::sigv4: pub fn encode(s: &str, slash: bool) -> String
+crate::sigv4: pub fn hash(data: &[u8]) -> String
+crate::sigv4: pub fn query(q: &str) -> Option<Vec<(String, String)>>
+crate::sigv4: pub fn signing_key(secret: &str, date: &str, region: &str) -> [u8; 32]
+crate::sigv4: pub fn verify(raw: &Raw, now: u64, secret_of: impl Fn(&str) -> Option<String>) -> Result<Signed, Bad>
+crate::sigv4: pub struct Raw<'a>
+crate::sigv4: pub struct Raw<'a> :: pub headers: &'a[(String, String)]
+crate::sigv4: pub struct Raw<'a> :: pub method: &'a str
+crate::sigv4: pub struct Raw<'a> :: pub path: &'a str
+crate::sigv4: pub struct Raw<'a> :: pub query: &'a str
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Absent
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Any
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Etag(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub data: Arc<Vec<u8>>
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub etag: String
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub headers: BTreeMap<String, String>
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub modified: u64
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub writer: String
+crate::store: #[derive(Default)] pub struct Memory(Mutex<Held>)
+crate::store: impl Held
+crate::store: impl Memory
+crate::store: impl Store for Memory
+crate::store: pub trait Store: Send + Sync
+crate::store: pub trait Store: Send + Sync :: fn delete(&self, bucket: &Bucket, name: &str)
+crate::store: pub trait Store: Send + Sync :: fn get(&self, bucket: &Bucket, name: &str) -> Option<Object>
+crate::store: pub trait Store: Send + Sync :: fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Vec<(String, Object)>
+crate::store: pub trait Store: Send + Sync :: fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> bool
+crate::store: pub trait Store: Send + Sync :: fn stored_by(&self, key: &str) -> u64
+crate::store: pub type Bucket = [u8; 32]
+crate::xml: pub fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str>
+crate::xml: pub fn element(name: &str, text: &str) -> String
+crate::xml: pub fn escape(s: &str) -> String
+crate::xml: pub fn text(xml: &str, tag: &str) -> Option<String>
