@@ -5,7 +5,7 @@
 //! by `commonty-backups` when done); a running backup never holds the window
 //! or the storage client: the client is lent for one step at a time
 //! (app/backup's store) and handed back between.
-use crate::device::Device;
+use commonty_app_device::device::Device;
 use commonty_app_backup::engine::snapshot::{self as snap, Snapshot};
 use commonty_app_backup::engine::store::BackupStore;
 use commonty_app_backup::folders::{self, Plan};
@@ -112,9 +112,27 @@ fn read_shared(c: &commonty_storage::client::Client) -> Shared {
     c.get(settings::PATH).map(|b| Shared::parse(&b)).unwrap_or_default()
 }
 
-impl Device {
+/// What the window adds to the device for backups (an extension trait, as the
+/// other services do: the device names none of them)
+pub trait BackupsExt {
+    fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
+    fn backup_me(&self) -> Result<String, String>;
+    fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String>;
+    fn backups_view(&self) -> Value;
+    fn folder_plan(&self) -> Result<Plan, String>;
+    fn backups_estimate(&self) -> Result<Value, String>;
+    fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>;
+    fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
+    fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
+    fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
+    fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
+    fn save_to_files(&self, store: &ClientStore, e: &commonty_app_backup::engine::tree::Entry, dir: &str, done: &mut restore::Restored) -> Result<(), String>;
+    fn backups_tick(&self, app: &tauri::AppHandle);
+}
+
+impl BackupsExt for Device {
     /// The window's `backups` command
-    pub fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+    fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.unlocked_now()?;
         match action["do"].as_str().unwrap_or_default() {
             "view" => {
@@ -448,7 +466,7 @@ impl Device {
 
     /// The schedule, looked at every few minutes while unlocked: a due
     /// scheduled backup starts when the machine is on power and not metered
-    pub(crate) fn backups_tick(&self, app: &tauri::AppHandle) {
+    fn backups_tick(&self, app: &tauri::AppHandle) {
         if self.unlocked_now().is_err() || system() == "android" {
             return;
         }
@@ -456,7 +474,7 @@ impl Device {
         refresh(app);
         let info = lock(cache()).shared.devices.get(&me).cloned();
         let Some(info) = info else { return };
-        let Some(slot) = schedule::due(&info.schedule, info.last_scheduled, crate::device::now()) else { return };
+        let Some(slot) = schedule::due(&info.schedule, info.last_scheduled, commonty_app_device::device::now()) else { return };
         if self.backups_start(app, false, true).is_ok() {
             let _ = self.write_shared(|s| {
                 if let Some(d) = s.devices.get_mut(&me) {
@@ -549,7 +567,7 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
         }
         None => None,
     };
-    let time = crate::device::now();
+    let time = commonty_app_device::device::now();
     let out = folders::back_up(&mut store, me, time, &scanned, parent.as_ref(), on_demand, progress).map_err(err)?;
     let id = format!("{me}/{time}");
     // the chunks it added, read back from the boxes
@@ -562,7 +580,7 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
                 commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
                 commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
             };
-            if let Err(e) = commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, crate::device::now()) {
+            if let Err(e) = commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
                 eprintln!("backups: the check of {id} was not recorded: {e}");
             }
         }
@@ -650,7 +668,7 @@ fn refresh(app: &tauri::AppHandle) {
             }
         }
     }
-    let now = crate::device::now();
+    let now = commonty_app_device::device::now();
     let gone: Vec<Value> = deleted
         .iter()
         .map(|e| {

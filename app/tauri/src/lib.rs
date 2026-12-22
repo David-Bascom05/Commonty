@@ -351,7 +351,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(backups::EVERY);
-                    handle.state::<Device>().backups_tick(&handle);
+                    backups::BackupsExt::backups_tick(&*handle.state::<Device>(), &handle);
                 });
             }
 
