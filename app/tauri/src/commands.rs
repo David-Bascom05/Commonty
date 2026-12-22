@@ -632,6 +632,17 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             device.music_import_picked(&app, picked)
         }
+        // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
+        #[cfg(not(target_os = "android"))]
+        Some("playlistPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.music_unlocked()?;
+            let Some(file) = app.dialog().file().set_title("A playlist").blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "text": null })) };
+            let len = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+            if len > commonty_music_core::import::MOST_TEXT as u64 { return Err("that file is too big for a playlist".into()); }
+            let text = String::from_utf8_lossy(&std::fs::read(&file).map_err(|e| e.to_string())?).into_owned();
+            Ok(serde_json::json!({ "text": text, "name": file.file_stem().map(|s| s.to_string_lossy().into_owned()) }))
+        }
         _ => device.music(&app, &action, &pin),
     }
 }

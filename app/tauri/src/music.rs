@@ -217,12 +217,12 @@ fn keep_queue(app: tauri::AppHandle, lib: Arc<RwLock<Music>>, ids: Vec<String>) 
 
 // ---- what the window sees ----------------------------------------------
 
-fn text(t: &Tags) -> (String, String, String) {
+fn text_of(t: &Tags) -> (String, String, String) {
     (t.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled".into()), t.artists.join(", "), t.album.clone().unwrap_or_default())
 }
 
 fn song(t: &Track) -> Value {
-    let (title, artist, album) = text(&t.tags());
+    let (title, artist, album) = text_of(&t.tags());
     json!({ "id": t.id, "title": title, "artist": artist, "album": album, "ms": t.length_ms, "art": t.art, "lyrics": t.lyrics, "added": t.added })
 }
 
@@ -235,6 +235,34 @@ fn status_json(p: &Player) -> Value {
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
         "error": s.last_error.map(|(_, e)| e),
     })
+}
+
+/// A playlist from pasted or picked text: each line matched to a song of
+/// this library, with how it was matched and how sure, for the person to
+/// look over before anything is saved.
+pub(crate) fn read_playlist(m: &Music, text: &str) -> Result<Value, String> {
+    let got = commonty_music_core::import::read(text)?;
+    let matcher = commonty_music_core::matching::Matcher::new(m.tracks().map(|t| (TrackRef::new(ME, &t.id), t)));
+    let lines: Vec<Value> = got.lines.iter().map(|w| {
+        let hit = matcher.find(w);
+        let (title, by, _) = hit.as_ref().and_then(|h| m.track(&h.track.id)).map_or_else(Default::default, |t| text_of(&t.tags()));
+        json!({
+            "title": w.title, "artist": w.artist,
+            "match": hit.as_ref().map(|h| json!({ "id": h.track.id, "how": format!("{:?}", h.how).to_lowercase(), "sure": h.sure, "title": title, "by": by })),
+        })
+    }).collect();
+    Ok(json!({ "name": got.name, "lines": lines }))
+}
+
+/// The songs the person kept (those this library has, in the order given),
+/// saved as a playlist of their own.
+pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str], now: i64) -> Result<Value, String> {
+    if name.trim().is_empty() { return Err("name the playlist".into()); }
+    let mut p = Music::new_playlist(name.trim(), now)?;
+    p.tracks = ids.iter().filter(|id| m.track(id).is_some()).map(|id| TrackRef::new(ME, id)).collect();
+    let (id, kept) = (p.id.clone(), p.tracks.len());
+    m.save_playlist(mine, p)?;
+    Ok(json!({ "id": id, "songs": kept }))
 }
 
 /// The library as the window draws it: every song, the albums and artists
@@ -473,6 +501,14 @@ impl Device {
             // lyrics and covers from outside, when the person has look-ups on
             Some("lookup") => Ok(crate::music_lookup::start(app.clone(), o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
             Some("lookupState") => Ok(crate::music_lookup::state(&self.dir)),
+            // a playlist from a file or pasted text: each line matched to a song of this library, for the person to look over
+            Some("playlistRead") => read_playlist(&o.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
+            // the ones the person kept, as a playlist of their own
+            Some("playlistSave") => {
+                let store = Store(self);
+                let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
+                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, crate::device::now() as i64)
+            }
             Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
             Some("importState") => Ok(self.music_import_state()),
             _ => Err("no such action".into()),
@@ -682,5 +718,37 @@ mod tests {
         r.set_queue(queue(&done.added), 0).unwrap();
         lock_player(&r, None);
         assert!(r.status().locked && r.status().track.is_none());
+    }
+
+    #[test]
+    fn a_pasted_playlist_is_matched_to_the_library_and_saved_with_what_the_person_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let mut lib = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let mut add = |title: &str, artist: &str, seed: u8| {
+            let read = tags::Read {
+                container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+                bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+                tags: Tags { title: Some(title.into()), artists: vec![artist.into()], album: Some("Night Ferry".into()), ..Default::default() },
+            };
+            let audio = vec![seed; 4000];
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+            lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap()
+        };
+        let (a, _b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
+        let r = read_playlist(&lib, "The Low Tide Choir - Harbour Lights\nSomebody - A Song Nobody Has\nlow tide choir - harbour lights (remastered)\n").unwrap();
+        let lines = r["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!((lines[0]["match"]["id"].as_str(), lines[0]["match"]["how"].as_str(), lines[0]["match"]["sure"].as_u64()), (Some(a.as_str()), Some("exact"), Some(950)));
+        assert!(lines[1]["match"].is_null(), "an unmatched line stays unmatched: {r}");
+        assert_eq!(lines[2]["match"]["id"], a.as_str());
+        // saving keeps what the person chose, drops an id the library does not have, and needs a name
+        let mine = Mine(&mem);
+        let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], 200).unwrap();
+        assert_eq!(saved["songs"], 1);
+        let p = lib.playlists().next().unwrap();
+        assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
+        assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
+        assert!(read_playlist(&lib, "").is_err());
     }
 }

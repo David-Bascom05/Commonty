@@ -141,7 +141,8 @@ function importMenu() {
   const run = (folders) => ask({ do: "importPick", folders }).then((s) => { lib = { ...lib, import: s }; if (s.running) followImport(); else drawMain(); }, fail);
   const pop = el("div", { className: "mu-pop", role: "menu" },
     el("button", { type: "button", role: "menuitem", text: "Add songs…", onclick: () => { pop.remove(); run(false); } }),
-    el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }));
+    el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }),
+    el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }));
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   return pop;
@@ -379,4 +380,39 @@ function drawPanel() {
   }
   page.append(box);
 }
+
+// ---- a playlist from outside: read, matched to this library, looked over, saved
+
+function playlistImport() {
+  page.querySelector(".mu-modal")?.remove();
+  const close = () => modal.remove();
+  const text = el("textarea", { className: "mu-paste", rows: 8, placeholder: "Paste a list: “artist - title” lines, M3U, PLS, XSPF, a CSV from Exportify or TuneMyMusic, or Spotify's JSON", ariaLabel: "The playlist" });
+  const body = el("div", { className: "mu-modal-body" });
+  const read = (t) => ask({ do: "playlistRead", text: t }).then(review, fail);
+  const pick = el("button", { type: "button", className: "mu-btn", text: "Choose a file…", onclick: () => ask({ do: "playlistPick" }).then((f) => { if (f?.text) { text.value = f.text; if (f.name && !name.value) name.value = f.name; read(f.text); } }, fail) });
+  const name = el("input", { type: "text", className: "mu-name", placeholder: "Name of the playlist", ariaLabel: "Name of the playlist", maxLength: 100 });
+  const go_ = el("button", { type: "button", className: "mu-btn", text: "Read", onclick: () => text.value.trim() && read(text.value) });
+  body.append(text, el("div", { className: "mu-modal-row" }, pick, go_));
+  function review(r) {
+    if (r.name && !name.value) name.value = r.name;
+    const boxes = r.lines.map((l) => el("input", { type: "checkbox", checked: Boolean(l.match), disabled: !l.match, ariaLabel: `Keep ${l.title}` }));
+    const matched = r.lines.filter((l) => l.match).length;
+    const rows = r.lines.map((l, i) => el("label", { className: `mu-line${l.match ? "" : " none"}` }, boxes[i],
+      el("span", {}, el("b", { text: l.title }), el("small", { text: l.artist || "" })),
+      el("span", { className: "mu-how", text: l.match ? `${l.match.title}${l.match.by ? ` · ${l.match.by}` : ""} — ${Math.round(l.match.sure / 10)}%` : "Not in your music" })));
+    const save = el("button", { type: "button", className: "mu-play wide", text: "Save playlist", onclick: () => {
+      const ids = r.lines.filter((_, i) => boxes[i].checked).map((l) => l.match.id);
+      if (!name.value.trim()) return fail("Name the playlist");
+      ask({ do: "playlistSave", name: name.value, tracks: ids }).then(() => ask({ do: "open" })).then((l) => { lib = l; close(); draw(whole(l)); }, fail);
+    } });
+    body.replaceChildren(el("p", { className: "mu-modal-note", text: `${matched} of ${r.lines.length} songs are in your music; the rest are left out.` }), name,
+      el("div", { className: "mu-lines" }, ...rows), el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-btn", text: "Back", onclick: () => body.replaceChildren(text, el("div", { className: "mu-modal-row" }, pick, go_)) }), save));
+  }
+  const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Import a playlist" },
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Import a playlist" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))), body));
+  modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  page.append(modal);
+  text.focus();
+}
+
 export const screens = { music };

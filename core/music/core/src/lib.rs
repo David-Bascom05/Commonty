@@ -4,6 +4,7 @@ pub mod access;
 pub mod entry;
 pub mod group;
 pub mod history;
+pub mod import;
 pub mod lookup;
 pub mod lyrics;
 pub mod matching;

@@ -979,6 +979,17 @@ Not yet, and what each waits for:
   standing at a record position cannot be folded for the app. Part 2 adds
   that record with the organisation's Open change and the space switch, as
   Movies' are.
+- **Part 2, as built (2026-12-22, branch music-subsonic):** the OpenSubsonic
+  server (core/music/subsonic; app/tauri/src/music_server.rs, off until
+  turned on with the PIN, user name `commonty`, locked it streams only the
+  queue's kept files), look-ups (LRCLIB lyrics, MusicBrainz release, Cover
+  Art Archive cover; one request a second, off with one switch), and
+  playlist import from M3U, PLS, XSPF, Exportify and TuneMyMusic CSVs,
+  Spotify's JSON and pasted lines, matched on the device and looked over
+  before saving (unmatched lines are left out: a playlist holds songs of
+  the library, so the placeholders are not built). Not yet in part 2: Radio
+  Browser and the free catalogues, podcasts, other Subsonic servers as
+  sources, sharing a playlist as a list, the family library.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
   picker beyond "This device", volume, Radio and Podcasts (part 2),
