@@ -93,8 +93,6 @@ fn size_label(label: &str) -> Option<(bool, u64)> {
     (1..=1024).contains(&n).then_some((cpu, n))
 }
 
-/// The size a job asks for: what its labels say, else `standard`; a disk as
-/// large as its image needs; each held to `most` (the box's limits)
 /// Whether a job runs virtual machines of its own (a VM test): its text, or
 /// the workflow's `env`, names KVM. Such a job goes to the owner's own box,
 /// which alone gives nested virtualization; one that does not say so there
@@ -105,6 +103,8 @@ pub fn needs_kvm(source: &[u8], job: &str) -> bool {
     text(document.get("jobs").and_then(|j| j.get(job))) || text(document.get("env"))
 }
 
+/// The size a job asks for: what its labels say, else `standard`; a disk as
+/// large as its image needs; each held to `most` (the box's limits)
 pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size {
     let mut size = standard;
     for (cpu, n) in runs_on.iter().filter_map(|l| size_label(l)) {
@@ -133,6 +133,21 @@ pub fn pick<'a>(images: &'a [Image], runs_on: &[String]) -> Option<&'a Image> {
         return images.iter().find(|i| i.name == "nixos");
     }
     images.iter().find(|i| wanted.iter().all(|w| i.labels.iter().any(|l| l == w)))
+}
+
+/// The images a job may run on, the asked one first. `ubuntu-24.04` and
+/// `ubuntu-latest` ask for GitHub's full image, which takes 120 GiB to build
+/// and no box declares yet: the slim one, which boxes do carry, stands in,
+/// unless the job asks for `ubuntu-full` by name
+pub fn candidates<'a>(images: &'a [Image], runs_on: &[String]) -> Vec<&'a Image> {
+    let mut out: Vec<&Image> = pick(images, runs_on).into_iter().collect();
+    if out.first().is_some_and(|i| i.name == "ubuntu-full") && !runs_on.iter().any(|l| l == "ubuntu-full") {
+        let given: Vec<String> = runs_on.iter().filter(|l| *l != "ubuntu-latest" && *l != "ubuntu-24.04").cloned().collect();
+        let slim = images.iter().find(|i| i.name == "ubuntu-slim");
+        // any other label it names must be one the slim image answers
+        out.extend(slim.filter(|s| given.iter().all(|l| s.labels.contains(l) || size_label(l).is_some() || ["self-hosted", "x64", "X64", "linux", "Linux"].contains(&l.as_str()))));
+    }
+    out
 }
 
 /// Whether a job may use `image` on a box: a licensed Windows box offers it
@@ -186,6 +201,17 @@ mod tests {
         let most = Size { cpu_millis: 6000, memory_bytes: 8 << 30, scratch_bytes: 20 << 30 };
         assert_eq!(size(image, &asked, standard, Some(most)), most);
         assert_eq!(size(image, &labels(&["ubuntu-24.04", "cpu-0", "memory-9999gb"]), standard, None), standard);
+    }
+
+    #[test]
+    fn the_slim_ubuntu_stands_in_for_githubs() {
+        let all = builtin();
+        let names = |l: &[&str]| candidates(&all, &labels(l)).iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&["ubuntu-24.04"]), ["ubuntu-full", "ubuntu-slim"]);
+        assert_eq!(names(&["ubuntu-latest", "cpu-8"]), ["ubuntu-full", "ubuntu-slim"]);
+        assert_eq!(names(&["ubuntu-full"]), ["ubuntu-full"]);
+        assert_eq!(names(&["windows-latest"]), ["windows-lean"]);
+        assert!(names(&["no-such"]).is_empty());
     }
 
     #[test]

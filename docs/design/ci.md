@@ -718,6 +718,12 @@ Threats, and the test for each:
     `/etc/environment`, through the engine (wrkflw), not GitHub's runner:
     its walls (Engine) apply, and a job asking for another OS in its matrix
     is refused rather than run as Linux.
+- `ubuntu-24.04` and `ubuntu-latest` ask for the full image, which no box
+  declares (120 GiB to build). The slim one stands in: on the owner's own
+  boxes when none free carries the full image, and for public jobs always.
+  A job that needs the full image asks for `ubuntu-full`. The slim image is
+  declared per box (`fleet/boxes/*.json`), pinned (`images/pin.json`) and
+  rebuilt from dated snapshots when the pin moves.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
   and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those, `android` and
   `windows-lean`. Jobs get at most 2 cores and 4 GiB on home1, and 4 cores

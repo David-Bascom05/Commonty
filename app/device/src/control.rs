@@ -928,8 +928,12 @@ impl Device {
         }
         let images = commonty_ci_workflow::images::builtin();
         for spec in waiting {
-            let Some(image) = images.iter().find(|i| Some(&i.name) == spec.image.as_ref()) else { continue };
-            let Some((a, offer)) = free.iter().find(|(a, o)| !busy.contains(&a.box_key) && o.named.contains_key(&image.name)) else { continue };
+            // the image asked for on any free box, before one standing in
+            let Some((image, a, offer)) = commonty_ci_workflow::images::candidates(&images, &spec.runs_on).into_iter().find_map(|image| {
+                let (a, offer) = free.iter().find(|(a, o)| !busy.contains(&a.box_key) && o.named.contains_key(&image.name))?;
+                Some((image, a, offer))
+            }) else { continue };
+            let spec = commonty_git::dispatch::JobSpec { image: Some(image.name.clone()), ..spec };
             let sent = (|| -> Result<(), String> {
                 let _use = commonty_git::mirrors::using();
                 let fork = spec.pull.filter(|_| spec.fork);
@@ -1401,7 +1405,12 @@ impl Device {
             return Ok(());
         }
         let mut list = pending?;
-        for spec in queue.list().into_iter().filter(goes_public) {
+        for mut spec in queue.list().into_iter().filter(goes_public) {
+            // another's box is asked for what boxes carry
+            let images = commonty_ci_workflow::images::builtin();
+            if let Some(image) = commonty_ci_workflow::images::candidates(&images, &spec.runs_on).last() {
+                spec.image = Some(image.name.clone());
+            }
             let Some(input) = public_input(&spec) else { continue };
             // gone private, or its commit no longer on a tip: not sent
             if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)))? {
