@@ -169,8 +169,11 @@ their times (for admins). No samples, no counts.
   `commonty-status`): words on an incident, a notice of planned work, or an
   incident opened and later closed by hand. A notice can lower a state while
   open, never raise it.
-- **Box health**: read by an admin's device; it signs the ask, and the alerts
-  Worker checks it against the admins table the users Worker signs.
+- **Box health and errors**: read by an admin's device. It signs, with its
+  device key, the service it asks (`alerts` or `status`), the fleet
+  (`usersOwner`), the time and a nonce. Each service checks that against the
+  admins table the users Worker signs, and takes it once: an ask made for one
+  service or fleet is no ask of another, whoever received it first.
 
 ## What this cannot see
 
@@ -256,6 +259,6 @@ the alerts. It asks the controller then only for someone who has a computer.
 | The collector's own outage reads as working | not heard, never counted | collector down |
 | A blip raises an alarm | 20 requests, a check run twice, 30-minute reopening | false alarm, flapping |
 | The public answer leaks a box or usage | fields built from fixed names; no counts | walk of every response |
-| Someone reads box health | admin device signature, fresh, newer than the last | refused for others |
+| Someone reads box health | admin device signature naming the service and fleet, fresh, its nonce unused | refused for others, another service or fleet, and a second copy |
 | A flood of asks loads a service | answers kept 60 s | cached |
 | Cloudflare lies on the page | it can only mislead about service state | accepted |

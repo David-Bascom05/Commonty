@@ -23,6 +23,7 @@ export function settings(fleet, { probes = '{}', to = '', first = false } = {}) 
       ...Object.entries(SERVICES_BOUND).map(([name, service]) => ({ type: 'service', name, service })),
       text('ADMIN_KEYS', fleet.adminKeys.join('\n')),
       text('USERS_KEY', fleet.usersNamesKey),
+      text('FLEET_ID', fleet.usersOwner),
       text('PROBES', JSON.stringify(JSON.parse(probes))),
       ...mail,
     ],

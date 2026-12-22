@@ -1259,13 +1259,14 @@ test('box health is read by an admin’s device alone', async () => {
   const device = () => {
     const pair = generateKeyPairSync('ed25519');
     const id = raw(pair.publicKey);
-    return { id, ask: (at = now()) => ({ device: id, at, sig: sign(null, Buffer.from(askMessage('health', id, at)), pair.privateKey).toString('hex') }) };
+    return { id, ask: (at = now(), service = 'alerts', fleet = 'f1'.repeat(32), nonce = randomBytes(16).toString('hex')) =>
+      ({ device: id, at, nonce, sig: sign(null, Buffer.from(askMessage(service, fleet, id, at, nonce)), pair.privateKey).toString('hex') }) };
   };
   const mine = device();
   const other = device();
   const table = JSON.stringify({ devices: [mine.id] });
   const signature = sign(null, Buffer.from(ADMINS_CONTEXT + table), names.privateKey).toString('hex');
-  const s = service(false, { USERS_KEY: raw(names.publicKey), USERS: { fetch: async () => new Response(JSON.stringify({ table, signature })) } });
+  const s = service(false, { FLEET_ID: 'f1'.repeat(32), USERS_KEY: raw(names.publicKey), USERS: { fetch: async () => new Response(JSON.stringify({ table, signature })) } });
   const key = boxKey();
   await s.publish({ kitchen: { key: key.public, owner: 'admin' } });
   await s.report('kitchen', key, says([['files', [{ kind: 'own', of: 'storage-full' }]]]));
@@ -1273,6 +1274,8 @@ test('box health is read by an admin’s device alone', async () => {
   assert.equal((await s.post('/api/health', other.ask()))[0], 403);
   assert.equal((await s.post('/api/health', { ...mine.ask(), device: other.id }))[0], 403);
   assert.equal((await s.post('/api/health', mine.ask(now() - 3600)))[0], 403);
+  assert.equal((await s.post('/api/health', mine.ask(now(), 'status')))[0], 403, 'signed for the status service');
+  assert.equal((await s.post('/api/health', mine.ask(now(), 'alerts', 'f2'.repeat(32))))[0], 403, 'signed for another fleet');
   const good = mine.ask();
   const [status, text] = await s.post('/api/health', good);
   assert.equal(status, 200);

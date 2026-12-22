@@ -44,9 +44,10 @@ pub fn kept(dir: &Path) -> Value {
     std::fs::read(dir.join(KEPT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 
-/// An admin's ask, signed by this device (workers/status/admin.js)
-pub fn ask_message(what: &str, device: &str, at: u64) -> String {
-    format!("commonty admin ask v1\0{what}\0{device}\0{at}")
+/// An admin's ask of one service of one fleet, signed by this device
+/// (workers/status/admin.js): good there once, and nowhere else
+pub fn ask_message(service: &str, fleet: &str, device: &str, at: u64, nonce: &str) -> String {
+    format!("commonty admin ask v1\0{service}\0{fleet}\0{device}\0{at}\0{nonce}")
 }
 
 pub fn post(url: &str, body: &Value) -> Result<Value, String> {
@@ -135,12 +136,15 @@ impl crate::device::Device {
             Some("fetch") => fetch(&self.dir, URL),
             Some("health") => {
                 let (key, device) = self.device_signer()?;
-                let signed = |what: &str| {
+                let fleet = hex::encode(crate::signin::Config::from_fleet().owner.ok_or("this build names no fleet")?);
+                let signed = |service: &str| -> Result<Value, String> {
                     let at = crate::device::now();
-                    json!({ "device": device, "at": at, "sig": hex::encode(key.sign(ask_message(what, &device, at).as_bytes())) })
+                    let nonce = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+                    let sig = key.sign(ask_message(service, &fleet, &device, at, &nonce).as_bytes());
+                    Ok(json!({ "device": device, "at": at, "nonce": nonce, "sig": hex::encode(sig) }))
                 };
-                let boxes = post(HEALTH_URLS[0], &signed("health"))?;
-                let mut all = post(HEALTH_URLS[1], &signed("status"))?;
+                let boxes = post(HEALTH_URLS[0], &signed("alerts")?)?;
+                let mut all = post(HEALTH_URLS[1], &signed("status")?)?;
                 all["boxes"] = boxes["boxes"].clone();
                 Ok(all)
             }
@@ -221,6 +225,6 @@ mod tests {
         assert!(look(dir.path(), seen("working", false), |_| true).is_empty());
         assert!(look(dir.path(), Seen::default(), |_| true).is_empty());
         assert_eq!(look(dir.path(), seen("down", false), |_| true), ["Files is not working"]);
-        assert_eq!(ask_message("health", "ab", 7), "commonty admin ask v1\0health\0ab\x007");
+        assert_eq!(ask_message("alerts", "cd", "ab", 7, "ef"), "commonty admin ask v1\0alerts\0cd\0ab\x007\0ef");
     }
 }

@@ -734,7 +734,7 @@ export class Fleet {
 
   // each box, what is wrong with it and its history: an admin's device only
   async health(ask) {
-    if (!this.env.USERS || !(await adminDevice(this.env, this.storage, 'health', ask).catch((error) => {
+    if (!this.env.USERS || !(await adminDevice(this.env, this.storage, 'alerts', ask).catch((error) => {
       console.error(`admins not read: ${error.message}`);
       return false;
     }))) return text(403, 'only an admin\u2019s device');

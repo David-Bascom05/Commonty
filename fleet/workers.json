@@ -71,7 +71,8 @@
         { "type": "plain_text", "name": "CI_RELEASE_RULE", "fleet": "releaseProvenance" },
         { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" },
         { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },
-        { "type": "plain_text", "name": "USERS_KEY", "fleet": "usersNamesKey" }
+        { "type": "plain_text", "name": "USERS_KEY", "fleet": "usersNamesKey" },
+        { "type": "plain_text", "name": "FLEET_ID", "fleet": "usersOwner" }
       ],
       "secrets": ["ACCOUNT_ID", "OWNERS", "USAGE_TOKEN"],
       "crons": ["7,22,37,52 * * * *"],

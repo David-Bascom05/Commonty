@@ -1,12 +1,14 @@
-// An admin's device asking to read (box health, the error history). It signs
-// the ask with its device key; the users Worker signs, with its names key, the
+// An admin's device asking to read (box health, the error history). It signs,
+// with its device key, which service it asks, of which fleet (usersOwner),
+// when, and a value used once; the users Worker signs, with its names key, the
 // table of the devices that are admins' now (core/accounts/worker, admins)
 const SKEW = 600;
 const HEX64 = /^[0-9a-f]{64}$/;
+const NONCE = /^[0-9a-f]{32}$/;
 const HEX128 = /^[0-9a-f]{128}$/;
 const encoder = new TextEncoder();
 export const ADMINS_CONTEXT = 'commonty admins v1\0';
-export const askMessage = (what, device, at) => `commonty admin ask v1\0${what}\0${device}\0${at}`;
+export const askMessage = (service, fleet, device, at, nonce) => `commonty admin ask v1\0${service}\0${fleet}\0${device}\0${at}\0${nonce}`;
 
 const unhex = (s) => Uint8Array.from(s.match(/../g), (h) => parseInt(h, 16));
 
@@ -32,15 +34,19 @@ export async function admins(env) {
   return t.devices;
 }
 
-// Is `ask` = {device, at, sig} an admin's, fresh, and newer than the last one
-// this device asked of `storage`?
-export async function adminDevice(env, storage, what, ask) {
-  const { device, at, sig } = ask ?? {};
-  if (!HEX64.test(device ?? '') || !HEX128.test(sig ?? '') || !Number.isInteger(at)) return false;
-  if (Math.abs(Math.floor(Date.now() / 1000) - at) > SKEW) return false;
-  if (!(await verify(device, askMessage(what, device, at), sig))) return false;
-  if (at <= ((await storage.get(`asked:${device}`)) ?? 0)) return false;
+// Is `ask` = {device, at, nonce, sig} an admin's, made for this `service` of
+// this fleet, fresh, and not seen before? Kept per device as the storage
+// Worker keeps its signers': the newest second taken and the nonces taken in it
+export async function adminDevice(env, storage, service, ask) {
+  const { device, at, nonce, sig } = ask ?? {};
+  if (!HEX64.test(device ?? '') || !HEX128.test(sig ?? '') || !Number.isInteger(at) || !NONCE.test(nonce ?? '')) return false;
+  if (!HEX64.test(env.FLEET_ID ?? '') || Math.abs(Math.floor(Date.now() / 1000) - at) > SKEW) return false;
+  if (!(await verify(device, askMessage(service, env.FLEET_ID, device, at, nonce), sig))) return false;
   if (!(await admins(env)).includes(device)) return false;
-  await storage.put(`asked:${device}`, at);
+  // read and write with nothing but storage between: a copy sent at the same
+  // moment cannot pass while the users service is asked
+  const seen = (await storage.get(`asked:${device}`)) ?? { at: 0, nonces: [] };
+  if (at < seen.at || (at === seen.at && (seen.nonces.includes(nonce) || seen.nonces.length >= 16))) return false;
+  await storage.put(`asked:${device}`, { at, nonces: at === seen.at ? [...seen.nonces, nonce] : [nonce] });
   return true;
 }

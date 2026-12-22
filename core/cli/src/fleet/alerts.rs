@@ -86,6 +86,8 @@ struct Fleet {
     /// device is checked against before it reads box health
     #[serde(default)]
     users_names_key: Option<String>,
+    // which fleet an admin's signed ask must name
+    users_owner: Option<String>,
 }
 
 impl Fleet {
@@ -286,6 +288,12 @@ fn control_kv(namespaces: Option<&[Value]>, had: &[Value]) -> Option<String> {
     listed.or(bound).map(String::from)
 }
 
+fn with_fleet(metadata: &mut Value, owner: Option<&str>) {
+    if let (Some(owner), Some(bindings)) = (owner, metadata["bindings"].as_array_mut()) {
+        bindings.push(json!({ "type": "plain_text", "name": "FLEET_ID", "text": owner }));
+    }
+}
+
 /// The users Worker, asked who is an admin (workers/status/admin.js)
 fn with_users(metadata: &mut Value, names_key: Option<&str>) {
     let (Some(key), Some(bindings)) = (names_key, metadata["bindings"].as_array_mut()) else {
@@ -408,6 +416,7 @@ fn deploy(args: &Deploy) -> Result<()> {
         unlock::check_hex(key, "usersNamesKey")?;
     }
     with_users(&mut metadata, fleet.users_names_key.as_deref());
+    with_fleet(&mut metadata, fleet.users_owner.as_deref());
     if control.is_none() {
         println!(
             "no {CONTROL_KV} namespace (the controller's): the usage check cannot slow the controller"

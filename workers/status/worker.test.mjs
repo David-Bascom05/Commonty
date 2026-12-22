@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -300,6 +300,8 @@ function ed() {
   return { hex: raw.toString('hex'), b64: raw.toString('base64'), sign: (m, enc = 'base64') => sign(null, Buffer.from(m), privateKey).toString(enc) };
 }
 
+const FLEET = 'f1'.repeat(32);
+
 function service() {
   forget();
   const probe = ed();
@@ -320,7 +322,7 @@ function service() {
   }
   const mail = [];
   const s = local({
-    ...bindings, ADMIN_KEYS: admin.public, PROBES: JSON.stringify({ github: probe.b64 }), USERS_KEY: names.hex,
+    ...bindings, ADMIN_KEYS: admin.public, PROBES: JSON.stringify({ github: probe.b64 }), USERS_KEY: names.hex, FLEET_ID: FLEET,
     MAIL: { send: async (m) => mail.push(m) }, FROM: 'status@example.org', TO: 'admin@example.org',
   });
   const call = async (path, body, method = body === undefined ? 'GET' : 'POST') => {
@@ -413,14 +415,24 @@ test('only an admin key writes words, and words never raise a state', async () =
 test('the error history is for an admin\'s device alone; an unknown error is mailed', async () => {
   const t = service();
   await t.tick();
-  const ask = (key, at = now()) => t.call('/api/errors', { device: key.hex, at, sig: key.sign(askMessage('status', key.hex, at), 'hex') });
+  const signed = (key, at = now(), service = 'status', fleet = FLEET, nonce = randomBytes(16).toString('hex')) =>
+    ({ device: key.hex, at, nonce, sig: key.sign(askMessage(service, fleet, key.hex, at, nonce), 'hex') });
+  const ask = (key, at) => t.call('/api/errors', signed(key, at));
   assert.equal((await ask(ed()))[0], 403, 'not an admin');
   const at = now();
   const [status, text] = await ask(t.device, at);
   assert.equal(status, 200);
   assert.deepEqual(JSON.parse(text).parts.map((p) => p.service), PARTS, 'each part on its own');
-  assert.equal((await ask(t.device, at))[0], 403, 'replayed');
   assert.equal((await ask(t.device, now() - 700))[0], 403);
+  const refused = async (body, why) => assert.equal((await t.call('/api/errors', body))[0], 403, why);
+  await refused(signed(t.device, now(), 'alerts'), 'signed for the alerts service');
+  await refused(signed(t.device, now(), 'status', 'f2'.repeat(32)), 'signed for another fleet');
+  await refused({ ...signed(t.device), nonce: '0'.repeat(32) }, 'the nonce is signed');
+  const once = signed(t.device, now() + 1);
+  const both = await Promise.all([t.call('/api/errors', once), t.call('/api/errors', once)]);
+  assert.deepEqual(both.map(([code]) => code).sort(), [200, 403], 'two copies at once');
+  await refused(once, 'replayed');
+  assert.equal((await t.call('/api/errors', signed(t.device, now() + 1)))[0], 200, 'the same second, another nonce');
 });
 
 // Every public answer is walked: nothing about boxes, their places or their
