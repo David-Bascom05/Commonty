@@ -458,8 +458,9 @@ fn run_windows(
         config
             .installed
             .launch_windows(authorized.input(), image, disk, key, &request_disk, source_disk, &output_disk, &vars, &tpm)?
-            // DIAG: QEMU's stdout is the firmware's debug log
-            .stdout(Stdio::inherit())
+            // DIAG: QEMU's stdout is the firmware's debug log, sent to the
+            // executor's stderr (the journal)
+            .stdout(Stdio::from({ use std::os::fd::AsFd; std::io::stderr().as_fd().try_clone_to_owned().map_err(|e| e.to_string())? }))
             .spawn()
             .map_err(|e| e.to_string())?,
     );
