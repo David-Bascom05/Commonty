@@ -206,6 +206,23 @@ pub fn few_shot(reg: &Registry, table: &CodeTable) -> String {
     if let Some(r) = reg.routines.iter().min_by(|a, b| a.id.cmp(&b.id)) {
         ex(format!("walk me through {}", r.title.to_lowercase()), Decision::Run { r: r.id.clone(), a: None });
     }
+    // actions whose arguments are written, not picked: a quoted text, and a choice from a closed set
+    use crate::registry::ParamType;
+    let simple = |a: &&crate::registry::Action| !a.params.is_empty() && a.params.iter().all(|p| !matches!(p.ty, ParamType::Item { .. }));
+    let mut acts: Vec<&crate::registry::Action> = reg.actions.iter().filter(simple).collect();
+    acts.sort_by(|a, b| a.id.cmp(&b.id));
+    if let Some(a) = acts.iter().find(|a| a.params.len() == 1 && matches!(a.params[0].ty, ParamType::Text { .. })) {
+        ex(format!("{} \"Ideas\"", a.title.to_lowercase()), Decision::Do { a: a.id.clone(), x: vec![serde_json::json!("Ideas")], alt: None });
+    }
+    if let Some((a, v)) = acts.iter().find_map(|a| match a.params.as_slice() {
+        [p] => match &p.ty {
+            ParamType::Enum { values } => values.first().map(|v| (*a, v.clone())),
+            _ => None,
+        },
+        _ => None,
+    }) {
+        ex(format!("{} {}", a.title.to_lowercase(), v), Decision::Do { a: a.id.clone(), x: vec![serde_json::json!(v)], alt: None });
+    }
     ex("thanks".into(), Decision::Say { t: Some("You are welcome.".into()) });
     ex("summarise everything in here and tell me what matters".into(), Decision::Hand { n: Some("Summarise what is on screen and say what matters".into()), z: Some("mid".into()), tools: vec![] });
     out
