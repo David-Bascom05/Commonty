@@ -4930,8 +4930,6 @@ rec {
             name = "commonty-ai";
             packageId = "commonty-ai";
           }
-        ];
-        devDependencies = [
           {
             name = "serde_json";
             packageId = "serde_json";
