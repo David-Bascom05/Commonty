@@ -514,17 +514,9 @@ crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
 crate::pages: impl Pages
-crate::pages: impl Pages :: pub fn drain(&mut self) -> Result<Vec<(DocId, Vec<u8>)>, String>
 crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
-crate::pages: impl Pages :: pub fn load_page(&mut self, id: DocId, snapshot: &[u8]) -> Result<(), String>
-crate::pages: impl Pages :: pub fn load_sidebar(&mut self, section: &str, snapshot: &[u8]) -> Result<(), String>
 crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
-crate::pages: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
-crate::pages: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
-crate::pages: impl Pages :: pub fn refused(&self) -> usize
 crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)
-crate::pages: impl Pages :: pub fn snapshots(&self) -> Result<Vec<(DocId, Vec<u8>)>, String>
-crate::pages: impl Record for Owners<'_>
 crate::pages: pub const KINDS: &[&str]
 crate::pages: pub const MARKS: &[&str]
 crate::pages: pub const MAX_IMPORT_BYTES: usize
@@ -539,13 +531,7 @@ crate::pages: pub fn sidebar_id(section: &str) -> DocId
 crate::pages: pub fn unhex(s: &str) -> Option<DocId>
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
-crate::pages: pub trait Objects
-crate::pages: pub trait Objects :: fn device(&self) -> DeviceKey
-crate::pages: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
-crate::pages: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
-crate::pages: pub trait Objects :: fn member(&self, device: &DeviceKey) -> bool
-crate::pages: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
-crate::pages: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
+crate::pages: pub use sync_::
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize

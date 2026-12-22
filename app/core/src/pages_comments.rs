@@ -142,19 +142,10 @@ mod tests {
 
     #[test]
     fn comments_travel_as_comments() {
-        use std::cell::RefCell;
-        use std::rc::Rc;
-        struct Mem(Rc<RefCell<BTreeMap<String, Vec<u8>>>>, ed25519_dalek::SigningKey);
-        impl Objects for Mem {
-            fn list(&self, prefix: &str) -> Vec<String> { self.0.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect() }
-            fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.0.borrow().get(path).cloned().ok_or("none".into()) }
-            fn put(&mut self, path: &str, b: &[u8]) -> Result<(), String> { self.0.borrow_mut().insert(path.into(), b.to_vec()); Ok(()) }
-            fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.1, m).to_bytes() }
-            fn device(&self) -> DeviceKey { self.1.verifying_key().to_bytes() }
-            fn member(&self, _: &DeviceKey) -> bool { true }
-        }
-        let files: Rc<RefCell<BTreeMap<String, Vec<u8>>>> = Default::default();
-        let (mut ma, mb) = (Mem(files.clone(), ed25519_dalek::SigningKey::from_bytes(&[1; 32])), Mem(files.clone(), ed25519_dalek::SigningKey::from_bytes(&[2; 32])));
+        use crate::pages::tests::{mem, public, World};
+        let w = World::default();
+        let links = vec![vec![public(1), public(2)]];
+        let (mut ma, mb) = (mem(&w, 1, links.clone()), mem(&w, 2, links));
         let mut a = Pages::new(ma.device());
         let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
         a.handle(&json!({ "do": "comment_add", "page": page, "text": "hello" })).unwrap();

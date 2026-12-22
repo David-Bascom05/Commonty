@@ -52,8 +52,10 @@ crate: impl Doc :: pub fn move_page(&mut self, id: &str, parent: Option<&str>, i
 crate: impl Doc :: pub fn move_row(&mut self, from: usize, to: usize) -> Result<(), Error>
 crate: impl Doc :: pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error>
 crate: impl Doc :: pub fn order(&self) -> Vec<String>
+crate: impl Doc :: pub fn own_counter(&self) -> i32
 crate: impl Doc :: pub fn page_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
+crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
