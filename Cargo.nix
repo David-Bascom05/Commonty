@@ -5026,10 +5026,6 @@ rec {
             packageId = "commonty-games-core";
           }
           {
-            name = "commonty-games-mods";
-            packageId = "commonty-games-mods";
-          }
-          {
             name = "commonty-git";
             packageId = "commonty-git";
           }
@@ -5107,21 +5103,6 @@ rec {
           {
             name = "hex";
             packageId = "hex";
-          }
-          {
-            name = "jni";
-            packageId = "jni 0.21.1";
-            target = { target, features }: ("android" == target."os" or null);
-          }
-          {
-            name = "libc";
-            packageId = "libc";
-            target = { target, features }: (target."unix" or false);
-          }
-          {
-            name = "ndk-context";
-            packageId = "ndk-context";
-            target = { target, features }: ("android" == target."os" or null);
           }
           {
             name = "num-bigint";
@@ -5389,6 +5370,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
           }
@@ -5648,6 +5633,21 @@ rec {
             packageId = "hex";
           }
           {
+            name = "jni";
+            packageId = "jni 0.21.1";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "ndk-context";
+            packageId = "ndk-context";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
             name = "qrcode";
             packageId = "qrcode";
             usesDefaultFeatures = false;
@@ -5731,8 +5731,121 @@ rec {
         libName = "commonty_app_games";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-computers";
+            packageId = "commonty-app-computers";
+          }
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
+          }
+          {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-games-mods";
+            packageId = "commonty-games-mods";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "tauri";
+            packageId = "tauri";
+            features = [ "isolation" "custom-protocol" "tray-icon" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "time" ];
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
         ];
 
@@ -6461,6 +6574,12 @@ rec {
             name = "tauri-plugin-updater";
             packageId = "tauri-plugin-updater";
             target = { target, features }: (("linux" == target."os" or null) || (target."windows" or false) || ("macos" == target."os" or null));
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
         devDependencies = [
