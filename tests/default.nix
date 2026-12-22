@@ -828,6 +828,9 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # a server from the app through the controller and two boxes, moved from
+  # one to the other with its world
+  games-fleet = vm "games" "games-fleet" { };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

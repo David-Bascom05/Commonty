@@ -59,6 +59,8 @@ in
         [
           ../Cargo.toml
           ../Cargo.lock
+          # and a [[test]] named in one
+          ../app/games/tests
         ]
         ++ lib.concatMap (m: [
           (../. + "/${m}/Cargo.toml")

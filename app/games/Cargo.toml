@@ -33,9 +33,22 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # the window's state, for the live servers (games.rs, Live)
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
+# a server from end to end: the box's own code and the game's runner
+# (tests/fleet_e2e.rs, its own main: it stands in for the box's tools)
+[[test]]
+name = "fleet_e2e"
+harness = false
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 ed25519-dalek = "2"
 tempfile = "3"
 zeroize = "1"
+
+# the box's side is Linux's (tests/fleet_e2e.rs)
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+commonty-compute-box = { path = "../../core/compute/box" }
+commonty-games-runner = { path = "../../core/games/runner" }
+libc = "0.2"
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

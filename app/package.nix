@@ -24,6 +24,9 @@
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
+  # the games harness instead of the app (app/games/tests/fleet_e2e.rs), for
+  # the games-fleet VM test
+  fleetE2e ? false,
   # the admin's command, for the sign-in test from end to end
   commonty ? null,
   openssh,
@@ -190,7 +193,23 @@ let
     meta.mainProgram = "commonty-app";
   };
 in
-if runTests then
+if fleetE2e then
+  app.overrideAttrs (_: {
+    pname = "commonty-games-fleet-e2e";
+    buildPhase = ''
+      runHook preBuild
+      cargo test --profile quick --offline -p commonty-app-games --test fleet_e2e --no-run
+      runHook postBuild
+    '';
+    installPhase = ''
+      install -Dm755 "$(find target -type f -executable -name 'fleet_e2e-*' | head -1)" $out/bin/fleet_e2e
+    '';
+    doCheck = false;
+    dontWrapGApps = true;
+    postInstall = "";
+    meta.mainProgram = "fleet_e2e";
+  })
+else if runTests then
   pkgs.linkFarm "commonty-app-tests" [
     {
       name = "core";

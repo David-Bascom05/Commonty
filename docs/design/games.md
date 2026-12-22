@@ -524,12 +524,18 @@ Built:
   (the runner backs the world up, stops it the egg's way, and backs up what
   it left) and copies the newest backup out before the VM goes off; the
   runner does the same on SIGTERM, so a VM shut down never kills a game.
+  After a Stop from the app, it takes that copy into storage as soon as the
+  box is down.
 - Moving a server: a stopped one whose box cannot run it is moved on its
   page to one that can. The app first takes its latest world into storage,
   then asks the controller (`move`), gives the new box its settings and,
   once the game is installed there, puts the world back. Passwords are made
   anew, and mods stay on the old box (the page says both). The move is kept
   on the device and finished by the next pass if the app was closed.
+  The `games-fleet` test (tests/games) takes one server through all of it:
+  the app's commands, the controller, two boxes' compute code and the runner,
+  with a small game in the catalogue's place and QEMU stood in for; a second
+  person joins and changes the world, and it is there on the other box.
 
 - The controller places game servers (`core/control/worker`, games.rs;
   the requests in compute.md, Interfaces for other services): a member's

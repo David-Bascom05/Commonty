@@ -219,6 +219,24 @@ impl Games {
         Ok(r)
     }
 
+    /// A server just stopped: once its box has copied the stop's world, it
+    /// is taken into storage, so it is safe there before the next pass
+    pub(crate) fn take_after_stop(&'static self, src: &Arc<dyn Source>, id: &str) {
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let since = s.now();
+            while s.now() <= since + UP_WITHIN {
+                s.sleep(Duration::from_secs(5));
+                let Ok(k) = self.known(&*s, &id) else { return };
+                let Some(carrier) = k.carrier else { return };
+                let down = s.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT).is_ok_and(|v| v["vm"] == false && v["busy"] != true);
+                if down {
+                    return self.worlds_pass(&s, Some(&id));
+                }
+            }
+        }));
+    }
+
     /// Roll back to a world: one the box holds (`save`), or a version kept in
     /// storage (`version`, of server `from`, this one's by default), put on
     /// the box first. The server's VM is started for it if it is off; the
@@ -303,7 +321,14 @@ impl Games {
     /// why, the age of the world it would start with, and its mods, which
     /// stay on the old box
     pub fn move_offer(&self, src: &dyn Source, id: &str, why: &str) -> Value {
-        let at = self.newest_kept(src, id).ok().flatten().map(|(_, at)| at);
+        // the newest the move would take: storage's, or the box's own, which
+        // it copies first
+        let kept = self.newest_kept(src, id).ok().flatten().map(|(_, at)| at);
+        let boxed = self.known(src, id).ok().and_then(|k| {
+            let list = src.ask(&k.carrier?, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).ok()?;
+            list["backups"].as_array()?.iter().filter_map(|b| b["at"].as_u64()).max()
+        });
+        let at = kept.max(boxed);
         json!({ "move": true, "why": why, "at": at, "mods": self.mods_heard(id) })
     }
 

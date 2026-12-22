@@ -797,7 +797,12 @@ impl Games {
                     return match self.change(&*src, id, json!({ "id": id, "do": what })) {
                         // its box cannot run it now: the page offers to move it
                         Err(e) if what == "start" && box_cannot(&e) => Ok(self.move_offer(&*src, id, &plain(e))),
-                        r => r.map_err(plain),
+                        r => {
+                            if what == "stop" && r.is_ok() {
+                                self.take_after_stop(&src, id);
+                            }
+                            r.map_err(plain)
+                        }
                     };
                 }
                 if !may(k.place, Action::StartStop) {
