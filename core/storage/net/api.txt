@@ -442,6 +442,7 @@ crate::listed: impl Early
 crate::listed: impl Enforced
 crate::listed: impl Enforced :: pub fn new(named: Vec<(String, Key)>) -> Enforced
 crate::listed: impl Enforced :: pub fn pass(&mut self, listed: &Listed, roster: &commonty_transport::Roster, transport: Option<&dyn commonty_transport::Transport>) -> Option<(usize, usize)>
+crate::listed: impl Heard
 crate::listed: impl Listed
 crate::listed: impl Listed :: pub fn book(&self) -> Book
 crate::listed: impl Listed :: pub fn boxes(&self) -> Vec<FleetBox>
@@ -463,9 +464,9 @@ crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Reco
 crate::listed: impl Listed :: pub fn take_own_room(&self, key: Key, room: crate::copies::Room)
 crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize
 crate::listed: impl Listed :: pub fn told(&self, word: String)
-crate::listed: impl Listed :: pub fn word(&self) -> Option<(String, u64)>
+crate::listed: impl Listed :: pub fn word(&self) -> Option<String>
 crate::listed: impl Reads
-crate::listed: impl Reads :: pub fn due(&mut self, now: u64) -> bool
+crate::listed: impl Reads :: pub fn due(&mut self, now: u64, wall: u64) -> bool
 crate::listed: impl Reads :: pub fn heard(&mut self, now: u64, word: &str, mine: Option<&str>)
 crate::listed: impl Reads :: pub fn made(&mut self, now: u64, missing: bool, mine: Option<&str>)
 crate::listed: impl Reads :: pub fn new(every: u64) -> Reads

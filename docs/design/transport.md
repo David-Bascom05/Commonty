@@ -190,6 +190,8 @@ to members, the fleet's boxes and guests.
   - when its clock is set. A box whose clock is more than two minutes off is
     refused by the Worker and the other boxes as it is, and counts no list
     until the clock is right; it keeps what it knew and is back at that read.
+    A list's day also ends by the clock that only runs forward, so a clock
+    held back does not lengthen it.
   A read that settles nothing is made again after 30 seconds, doubling to the
   hour. So a box that joins is served by the others, and one that is removed
   is refused by them, about five minutes after the Worker has the new list
@@ -228,6 +230,8 @@ to members, the fleet's boxes and guests.
   overlap) for itself; a member's service with copies elsewhere names no
   primary, so two copies never both take the lead. Nothing is dropped or
   rebuilt for it: a sibling not reached is silent, and a rebuild needs a lease.
+  A box that restarts without a list it can go by (one that could not be
+  written, or is older than the newest it took) is in the same place at once.
   The first good read, tried at least hourly, brings the others back within
   seconds, with nothing restarted. The price of the 24 hours: a removed box
   that keeps the Worker from a box's reach stays on its list that long.

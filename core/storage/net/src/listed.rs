@@ -30,6 +30,7 @@ use crate::reach::Book;
 use crate::wire::{now, Key};
 use std::path::PathBuf;
 use std::sync::RwLock;
+use std::time::{Duration, Instant};
 
 pub const FRESH_FOR: u64 = 24 * 60 * 60;
 
@@ -37,9 +38,35 @@ pub const FILE: &str = "boxes-list";
 pub const DATED: &str = "boxes-list-date";
 
 #[derive(Default)]
+struct Heard {
+    boxes: Vec<FleetBox>,
+    // when the Worker made it, else when it was heard; 0: none held
+    at: u64,
+    // FRESH_FOR from then by the clock that only runs forward: setting this
+    // box's clock back does not lengthen a list's day
+    until: Option<Instant>,
+}
+
+impl Heard {
+    fn new(boxes: Vec<FleetBox>, at: u64) -> Heard {
+        let left = FRESH_FOR.saturating_sub(now().saturating_sub(at)).min(FRESH_FOR);
+        Heard { boxes, at, until: Instant::now().checked_add(Duration::from_secs(left)) }
+    }
+
+    // whether the list counts now
+    fn counts(&self) -> bool {
+        fresh(self.at, now()) && self.until.is_some_and(|u| Instant::now() < u)
+    }
+
+    fn names(&self, key: &Key) -> bool {
+        self.boxes.iter().any(|b| &b.key == key)
+    }
+}
+
+#[derive(Default)]
 pub struct Listed {
     // the boxes, and when the list was heard
-    heard: RwLock<(Vec<FleetBox>, u64)>,
+    heard: RwLock<Heard>,
     // where it is kept, when it is
     kept: Option<PathBuf>,
     // the reach book, and where it is kept beside the list
@@ -56,7 +83,7 @@ pub struct Listed {
     dated: RwLock<u64>,
     // the Worker's word for its list now, as a repair report was answered,
     // until the reading loop takes it (Reads)
-    word: std::sync::Mutex<Option<(String, u64)>>,
+    word: std::sync::Mutex<Option<String>>,
 }
 
 // When the signed boxes list is read again (docs/design/transport.md, The
@@ -65,13 +92,16 @@ pub struct Listed {
 // - the Worker says, in its answer to each repair report, what the list is
 //   now in one word (arbiter::list_mark), and this box's differs;
 // - this box is missing from the list, as one that has just joined is;
-// - this box's clock was set, which may be why the last list was refused;
+// - this box's clock was set, which may be why the last list was refused, and
+//   never sooner than EARLY after a read, however often it is set;
 // - from a Worker that says that word, none was heard for UNHEARD: a long
 //   round, or quiet mode, which stretches them to half an hour.
 // The word only says "read again": the box goes by the signed list. A read
 // that does not settle it (a deploy under way, a wrong word, an entry never
 // listed) is made again after EARLY, doubling to `every`, each reason on its
-// own, so no Worker is asked in a loop.
+// own, so no Worker is asked in a loop. Times here are of a clock that only
+// runs forward (seconds since the start): setting the box's clock neither
+// puts a read off nor brings more of them on.
 pub const EARLY: u64 = 30;
 pub const UNHEARD: u64 = 15 * 60;
 
@@ -96,18 +126,18 @@ pub struct Reads {
     differs: Early,
     // the Worker's last word, and when it was heard
     word: Option<(String, u64)>,
-    // when it was last asked whether a read is due: asked every few seconds,
-    // so a longer step is the clock being set
-    asked: Option<u64>,
+    // whether any read was made
+    read: bool,
+    // how far the box's clock was ahead of the forward one when last asked,
+    // and whether it was set since the last read
+    ahead: Option<i128>,
+    moved: bool,
 }
-
-// a step of the clock taken for one being set
-const STEP: u64 = SKEW;
 
 impl Reads {
     pub fn new(every: u64) -> Reads {
         let e = Early { on: false, wait: EARLY.min(every) };
-        Reads { every, last: 0, missing: e, differs: e, word: None, asked: None }
+        Reads { every, last: 0, missing: e, differs: e, word: None, read: false, ahead: None, moved: false }
     }
 
     // the Worker's word heard at `now`; `mine` is this box's own list's
@@ -125,20 +155,21 @@ impl Reads {
         self.word = Some((word.to_string(), now));
     }
 
-    pub fn due(&mut self, now: u64) -> bool {
-        let moved = self.asked.replace(now).is_some_and(|a| now.abs_diff(a) > STEP);
-        // a clock set back never holds a read off
-        let since = now.checked_sub(self.last).unwrap_or(u64::MAX);
+    // `wall`: this box's clock, only to see it being set
+    pub fn due(&mut self, now: u64, wall: u64) -> bool {
+        let ahead = i128::from(wall) - i128::from(now);
+        self.moved |= self.ahead.replace(ahead).is_some_and(|a| ahead.abs_diff(a) > u128::from(SKEW));
+        let since = now.saturating_sub(self.last);
         let unheard = self.word.as_ref().is_some_and(|(_, at)| now.saturating_sub(*at) >= UNHEARD && since >= UNHEARD);
-        moved || since >= self.every || unheard || [self.missing, self.differs].iter().any(|e| e.on && since >= e.wait)
+        !self.read || since >= self.every || unheard || (self.moved && since >= EARLY.min(self.every)) || [self.missing, self.differs].iter().any(|e| e.on && since >= e.wait)
     }
 
     // a read made at `now`, good or not: whether this box is missing from
     // the list it goes by now, and that list's word
     pub fn made(&mut self, now: u64, missing: bool, mine: Option<&str>) {
         self.last = now;
-        // the read itself may have taken a while
-        self.asked = Some(now);
+        self.read = true;
+        self.moved = false;
         self.missing.read(missing, self.every);
         let differs = self.differs.on && self.word.as_ref().is_some_and(|(w, _)| mine != Some(w.as_str()));
         self.differs.read(differs, self.every);
@@ -183,7 +214,7 @@ pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> 
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::default(), word: Default::default() }
+        Listed { heard: RwLock::new(Heard::new(boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::default(), word: Default::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
@@ -191,12 +222,20 @@ impl Listed {
     pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed {
         // the list's own date counts too, should the other file be lost
         let list = std::fs::read_to_string(&path).ok().and_then(|t| parse_list(t.split_once('\n')?.1, worker_key).ok()?.1);
-        let alone = std::fs::read_to_string(path.with_file_name(DATED)).ok().and_then(|t| t.trim().parse().ok());
-        let dated = list.unwrap_or(0).max(alone.unwrap_or(0));
+        // no such file: no dated list was ever taken. One that is there and
+        // does not read says one was, and not which: no kept list is then
+        // known to be the newest
+        let alone = match std::fs::read_to_string(path.with_file_name(DATED)) {
+            Ok(t) => t.trim().parse().ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+            Err(_) => None,
+        };
+        let dated = list.unwrap_or(0).max(alone.unwrap_or(1));
         // a list that is not the newest taken (one not written, an older file
         // put back, one without a date after dated ones) is none: this box
         // starts without, and reads one at once
-        let heard = if list.unwrap_or(0) == dated { read_kept(&path, worker_key).unwrap_or_default() } else { Default::default() };
+        let heard = if alone.is_some() && list.unwrap_or(0) == dated { read_kept(&path, worker_key) } else { None };
+        let heard = heard.map_or_else(Heard::default, |(boxes, at)| Heard::new(boxes, at));
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
@@ -219,7 +258,20 @@ impl Listed {
     // this box itself
     fn known(&self) -> Vec<Key> {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-        let mut keys: Vec<Key> = if fresh(h.1, now()) { h.0.iter().map(|b| b.key).collect() } else { Vec::new() };
+        let keys: Vec<Key> = if h.counts() { h.boxes.iter().map(|b| b.key).collect() } else { Vec::new() };
+        drop(h);
+        self.and_ours(keys)
+    }
+
+    // whose records are kept: the boxes the list held names, whether it counts
+    // now or not, so a day without the Worker costs this box no address. What
+    // is used and handed out goes by `known`
+    fn members(&self) -> Vec<Key> {
+        let keys = self.heard.read().unwrap_or_else(|e| e.into_inner()).boxes.iter().map(|b| b.key).collect();
+        self.and_ours(keys)
+    }
+
+    fn and_ours(&self, mut keys: Vec<Key>) -> Vec<Key> {
         keys.extend(*self.own.read().unwrap_or_else(|e| e.into_inner()));
         for k in self.peers.read().unwrap_or_else(|e| e.into_inner()).iter() {
             if !keys.contains(k) {
@@ -238,14 +290,13 @@ impl Listed {
     // signed list names, so no box can fill the book with keys of its own
     // making; how many were newer
     pub fn take_book(&self, mut other: Book) -> usize {
-        let known = self.known();
-        other.keep_only(&known);
+        other.keep_only(&self.known());
         // names only of the fleet owner's devices: an invented signer fills nothing
         self.names_allowed(&mut other.named);
         let taken = {
             let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
             let n = book.merge(other);
-            book.keep_only(&known);
+            book.keep_only(&self.members());
             n
         };
         if taken > 0 {
@@ -317,7 +368,7 @@ impl Listed {
         let Some(path) = &self.kept else { return };
         let path = path.with_file_name(crate::reach::FILE);
         let mut book = self.book.read().unwrap_or_else(|e| e.into_inner()).clone();
-        book.keep_only(&self.known());
+        book.keep_only(&self.members());
         let text = serde_json::to_vec(&book.to_json()).unwrap_or_default();
         let tmp = path.with_extension("tmp");
         if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)) {
@@ -340,7 +391,7 @@ impl Listed {
     }
 
     pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64) {
-        *self.heard.write().unwrap_or_else(|e| e.into_inner()) = (boxes, at);
+        *self.heard.write().unwrap_or_else(|e| e.into_inner()) = Heard::new(boxes, at);
     }
 
     // a list as the storage Worker answered it, checked and taken whole:
@@ -369,9 +420,16 @@ impl Listed {
         }
         let fewer = {
             let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-            h.0.iter().any(|b| !boxes.iter().any(|n| n.key == b.key))
+            h.boxes.iter().any(|b| !boxes.iter().any(|n| n.key == b.key))
         };
         kept = kept.and(self.heard_at(text, boxes, at.unwrap_or(t)));
+        if let Err(why) = &kept {
+            // whichever could not be written, what is on disk is older: a
+            // restart must not go by it, with a box in it that is gone
+            if let Err(e) = self.forget_kept() {
+                kept = Err(format!("{why}; {e}"));
+            }
+        }
         if fewer {
             // a box no longer named leaves the book on disk as well: its
             // addresses, room and word
@@ -383,32 +441,43 @@ impl Listed {
     // on disk before the list is: a date lost would let an older list in
     fn keep_date(&self, at: u64) -> Result<(), String> {
         let Some(path) = &self.kept else { return Ok(()) };
-        let path = path.with_file_name(DATED);
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, at.to_string())
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|e| format!("boxes: the list's date is not kept: {e}"))
+        put_down(&path.with_file_name(DATED), at.to_string().as_bytes()).map_err(|e| format!("boxes: the list's date is not kept: {e}"))
     }
 
-    // a list was heard once and counts no more (FRESH_FOR, a clock that is
-    // off): this box does not know who its siblings are
+    // the list on disk is no list from now on: emptied in place, or taken
+    // away, neither of which needs room
+    fn forget_kept(&self) -> Result<(), String> {
+        let Some(path) = &self.kept else { return Ok(()) };
+        let emptied = std::fs::OpenOptions::new().write(true).truncate(true).open(path).and_then(|f| f.sync_all());
+        match emptied {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => std::fs::remove_file(path).and_then(|_| settle(path)).map_err(|_| format!("boxes: the older list on disk could not be put away: {e}")),
+        }
+    }
+
+    // this box goes by the Worker's list and has none that counts: it ran out
+    // (FRESH_FOR, a clock that is off), or a dated one was taken once and none
+    // is held (a restart that refused the kept one). It does not know who its
+    // siblings are. A box that never used a Worker's list is not
     pub fn lapsed(&self) -> bool {
+        let dated = *self.dated.read().unwrap_or_else(|e| e.into_inner()) > 0;
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-        h.1 > 0 && !fresh(h.1, now())
+        (dated || h.at > 0) && !h.counts()
     }
 
     pub fn told(&self, word: String) {
-        *self.word.lock().unwrap_or_else(|e| e.into_inner()) = Some((word, now()));
+        *self.word.lock().unwrap_or_else(|e| e.into_inner()) = Some(word);
     }
 
-    pub fn word(&self) -> Option<(String, u64)> {
+    pub fn word(&self) -> Option<String> {
         self.word.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     // the word of the list held (arbiter::list_mark)
     pub fn mark(&self) -> Option<String> {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-        (h.1 > 0).then(|| list_mark(&h.0))
+        (h.at > 0).then(|| list_mark(&h.boxes))
     }
 
     // a list heard now, as the Worker sent it: kept on disk too
@@ -421,8 +490,7 @@ impl Listed {
     fn heard_at(&self, text: &str, boxes: Vec<FleetBox>, at: u64) -> Result<(), String> {
         let mut kept = Ok(());
         if let Some(path) = &self.kept {
-            let tmp = path.with_extension("tmp");
-            let done = std::fs::write(&tmp, format!("{at}\n{text}")).and_then(|_| std::fs::rename(&tmp, path));
+            let done = put_down(path, format!("{at}\n{text}").as_bytes());
             kept = done.map_err(|e| format!("boxes: the list is not kept: {e}"));
         }
         let legacy = boxes.iter().any(|b| !b.addrs.is_empty());
@@ -439,8 +507,8 @@ impl Listed {
     // book; none once it is not
     pub fn boxes(&self) -> Vec<FleetBox> {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-        if fresh(h.1, now()) {
-            let mut boxes = h.0.clone();
+        if h.counts() {
+            let mut boxes = h.boxes.clone();
             self.book.read().unwrap_or_else(|e| e.into_inner()).apply(&mut boxes);
             boxes
         } else {
@@ -454,7 +522,28 @@ impl Listed {
             return true;
         }
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
-        fresh(h.1, now()) && h.0.iter().any(|b| &b.key == key)
+        h.counts() && h.names(key)
+    }
+}
+
+// Written whole and on the disk before this says so: with the power cut a
+// moment later the file is this one, not the one before
+fn put_down(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    settle(path)
+}
+
+// a file's name, put or gone, on the disk
+fn settle(path: &std::path::Path) -> std::io::Result<()> {
+    match path.parent() {
+        #[cfg(unix)]
+        Some(dir) => std::fs::File::open(dir)?.sync_all(),
+        _ => Ok(()),
     }
 }
 
@@ -557,7 +646,7 @@ mod read_tests {
                     r.heard(START + t, w, mine);
                 }
             }
-            if r.due(START + t) {
+            if r.due(START + t, 2 * START + t) {
                 mine = Some(list(t));
                 r.made(START + t, missing(t), mine);
                 at.push(t);
@@ -610,10 +699,17 @@ mod read_tests {
         // settled late, it is read once more and is hourly again
         let at = run(day, 300, |_| Some("b"), |t| if t < 700 { "a" } else { "b" }, |_| false);
         assert!(at.iter().filter(|t| **t > 0 && **t < HOUR).count() <= 6, "{at:?}");
-        // nor does a clock set back put it off
+        // a clock set again and again, forward and back: a read each EARLY at
+        // the most, and none put off
         let mut r = Reads::new(HOUR);
-        r.made(START, false, None);
-        assert!(r.due(1));
+        let mut n = 0;
+        for t in (0..HOUR).step_by(5) {
+            if r.due(t, if t % 10 == 0 { START } else { 5 * START }) {
+                r.made(t, false, None);
+                n += 1;
+            }
+        }
+        assert!((2..=HOUR / EARLY).contains(&n), "{n} reads in an hour");
     }
 
     fn entry(worker: &SigningKey, n: &str, k: [u8; 32]) -> serde_json::Value {
@@ -715,11 +811,118 @@ mod read_tests {
         l.take(&dated(&w, now() - 100, &[ONE, TWO]), &wk).unwrap();
         // its temporary file is a folder: the write fails, whoever runs this
         std::fs::create_dir(path.with_extension("tmp")).unwrap();
+        assert_ne!(path.with_extension("tmp"), path.with_file_name(DATED).with_extension("tmp"));
         let said = l.take(&dated(&w, now() - 50, &[ONE]), &wk).unwrap_err();
         assert!(said.contains("not kept"), "{said}");
         assert!(l.has(&ONE.1) && !l.has(&TWO.1), "a removed box stayed trusted");
         let again = Listed::kept_at(path, &wk);
         assert!(!again.has(&TWO.1) && again.boxes().is_empty(), "the older list on disk was taken");
+    }
+
+    // Neither the date nor the list can be written (a full disk): the older
+    // list on disk, with a box in it that is gone, is put away, which needs no
+    // room, and a restart starts without one
+    #[test]
+    fn a_full_disk_and_a_restart_do_not_bring_a_removed_box_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (w, wk) = worker();
+        let l = Listed::kept_at(path.clone(), &wk);
+        l.take(&dated(&w, now() - 100, &[ONE, TWO]), &wk).unwrap();
+        for f in [path.clone(), path.with_file_name(DATED)] {
+            let _ = std::fs::create_dir(f.with_extension("tmp"));
+        }
+        let newer = dated(&w, now() - 50, &[ONE]);
+        assert!(l.take(&newer, &wk).is_err());
+        assert!(l.has(&ONE.1) && !l.has(&TWO.1));
+        let again = Listed::kept_at(path.clone(), &wk);
+        assert!(again.boxes().is_empty() && !again.has(&TWO.1), "the removed box is back after a restart");
+        assert!(again.lapsed(), "it does not know its siblings, and must not think it has none");
+        // room again: the next list is kept, and all is as before
+        for f in [path.clone(), path.with_file_name(DATED)] {
+            let _ = std::fs::remove_dir(f.with_extension("tmp"));
+        }
+        again.take(&newer, &wk).unwrap();
+        assert!(Listed::kept_at(path, &wk).has(&ONE.1));
+    }
+
+    // a date that is there and does not read: some dated list was taken, and
+    // which is not known, so the kept one is none and one without a date too
+    #[test]
+    fn a_date_that_does_not_read_is_not_no_date() {
+        let (w, wk) = worker();
+        for bad in ["", "soon", "-1"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join(FILE);
+            let with = dated(&w, now() - 100, &[ONE, TWO]);
+            Listed::kept_at(path.clone(), &wk).take(&with, &wk).unwrap();
+            std::fs::write(path.with_file_name(DATED), bad).unwrap();
+            let l = Listed::kept_at(path, &wk);
+            assert!(l.boxes().is_empty() && l.lapsed(), "{bad:?}");
+            assert!(l.take(&undated(&with), &wk).is_err(), "{bad:?}");
+            l.take(&dated(&w, now(), &[ONE]), &wk).unwrap();
+        }
+    }
+
+    // when a box counts as not knowing its siblings
+    #[test]
+    fn a_box_without_a_list_it_goes_by_has_lapsed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (w, wk) = worker();
+        // one that never used a Worker's list, and one new to it
+        assert!(!Listed::default().lapsed() && !Listed::kept_at(path.clone(), &wk).lapsed());
+        let l = Listed::kept_at(path.clone(), &wk);
+        l.take(&dated(&w, now() - 10, &[ONE]), &wk).unwrap();
+        assert!(!l.lapsed());
+        std::fs::remove_file(&path).unwrap();
+        let again = Listed::kept_at(path, &wk);
+        assert!(again.boxes().is_empty() && again.lapsed());
+    }
+
+    // The clock set back does not make a list's day longer: it also ends by
+    // the clock that only runs forward
+    #[test]
+    fn a_clock_set_back_does_not_keep_a_list_alive() {
+        let mut h = Heard::new(vec![], now() - FRESH_FOR + 2);
+        assert!(h.counts());
+        // as with the box's clock put back to when the list was made
+        h.at = now();
+        std::thread::sleep(Duration::from_millis(2100));
+        assert!(!h.counts());
+        // and a list from ahead of the clock has a day at the most
+        assert!(Heard::new(vec![], now() + 10 * FRESH_FOR).until.unwrap() <= Instant::now() + Duration::from_secs(FRESH_FOR));
+    }
+
+    // a day without the Worker costs no address: the book is as it was once
+    // the list counts again, whatever this box noted meanwhile
+    #[test]
+    fn what_is_known_of_the_others_outlasts_a_lapse() {
+        use crate::arbiter::addrs_message;
+        let (k1, k2) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let (one, two) = (k1.verifying_key().to_bytes(), k2.verifying_key().to_bytes());
+        let of = |k: &[Key]| -> Vec<FleetBox> { k.iter().enumerate().map(|(i, k)| FleetBox { name: format!("b{i}"), key: *k, at: 1, tpm_sig: None, addrs: vec![], relay: None }).collect() };
+        let record = |k: &SigningKey| {
+            let (key, at, addrs) = (k.verifying_key().to_bytes(), now(), vec!["http://192.168.1.21:7480".to_string()]);
+            crate::reach::Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None, room: None }
+        };
+        let l = Listed::default();
+        l.replace(of(&[one, two]));
+        let mut b = Book::default();
+        b.take(record(&k1));
+        assert_eq!(l.take_book(b), 1);
+        l.replace_at(of(&[one, two]), now() - FRESH_FOR - 1);
+        assert!(l.book().records.is_empty(), "handed out or used while the list does not count");
+        let mut b = Book::default();
+        b.take(record(&k2));
+        assert_eq!(l.take_book(b), 0, "nothing is taken of a box while it does not");
+        l.replace(of(&[one, two]));
+        assert_eq!(l.boxes()[0].addrs.len(), 1, "its address was thrown away");
+        // one the list no longer names goes, for good
+        l.replace(of(&[two]));
+        l.take_book(Book::default());
+        l.replace(of(&[one, two]));
+        assert!(l.book().records.is_empty());
     }
 
     // The transport goes by the list on every pass: a dropped box is cut off,
@@ -860,10 +1063,10 @@ mod read_tests {
         // the clock set, by a little or by years, either way: read at once
         for step in [SKEW as i64 + 1, -(SKEW as i64) - 1, 86_400 * 365, -86_400 * 365] {
             let mut r = Reads::new(HOUR);
-            assert!(r.due(true_now));
-            r.made(true_now, true, None);
-            assert!(!r.due(true_now + 5));
-            assert!(r.due((true_now + 5).saturating_add_signed(step)), "a step of {step} s");
+            assert!(r.due(0, true_now));
+            r.made(0, false, None);
+            assert!(!r.due(EARLY + 5, true_now + EARLY + 5));
+            assert!(r.due(EARLY + 10, (true_now + EARLY + 10).saturating_add_signed(step)), "a step of {step} s");
         }
     }
 }

@@ -370,6 +370,16 @@ mod tests {
         assert_eq!(stand.primary("git", &copies, t), None);
         stand.copies.listed.replace(at);
         assert_eq!(stand.primary("git", &copies, t), Some(other));
+        // restarted with its kept list refused (a full disk, an older file
+        // put back): none held is not none there
+        let dir = tempfile::TempDir::new().unwrap();
+        let wk = [9; 32];
+        std::fs::write(dir.path().join(crate::listed::DATED), t.to_string()).unwrap();
+        let listed = Arc::new(Listed::kept_at(dir.path().join(crate::listed::FILE), &wk));
+        assert!(listed.boxes().is_empty());
+        let c = Copies::new(Arc::new(k(1)), listed, CopiesConfig::default(), vec![], None);
+        let p = Replicas::new(c, t1.clone(), Arc::new(|_: &Key| None), None);
+        assert_eq!(p.primary("git", &copies, t), None, "each copy would take the lead");
         // a box that holds no copy is not heard
         assert!(!stand.take(&k(9).verifying_key().to_bytes(), &Path::Other, &json!({ "service": "git" })));
     }

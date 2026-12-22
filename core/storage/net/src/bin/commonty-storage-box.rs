@@ -476,6 +476,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // (sooner while this box is missing from it: listed.rs, Reads)
                 let mut reads = commonty_storage_net::listed::Reads::new(every.as_secs());
                 let mut enforced = commonty_storage_net::listed::Enforced::new(named);
+                let start = std::time::Instant::now();
                 std::thread::spawn(move || loop {
                     // the transport by the list as it counts now, read or not
                     let mut enforce = || {
@@ -490,10 +491,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     };
                     enforce();
-                    if let Some((word, at)) = listed.word() {
-                        reads.heard(at, &word, listed.mark().as_deref());
+                    if let Some(word) = listed.word() {
+                        reads.heard(start.elapsed().as_secs(), &word, listed.mark().as_deref());
                     }
-                    if !reads.due(commonty_storage_net::wire::now()) {
+                    if !reads.due(start.elapsed().as_secs(), commonty_storage_net::wire::now()) {
                         std::thread::sleep(Duration::from_secs(5));
                         continue;
                     }
@@ -542,7 +543,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                         Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
                     }
-                    reads.made(commonty_storage_net::wire::now(), !listed.has(&me.0), listed.mark().as_deref());
+                    reads.made(start.elapsed().as_secs(), !listed.has(&me.0), listed.mark().as_deref());
                 });
             }
             // every relay server this box runs, for the gate's kicks
