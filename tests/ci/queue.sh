@@ -92,6 +92,7 @@ landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
 [ "$tested" = "$landed" ] || fail "main's merges are not the trees tested"
 [ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
 get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
+get statuses | jq -e '[.[] | select(.context == "queue-tested" and .state == "success" and (.target_url | test("/actions/runs/")))] | length == 3' >/dev/null || fail "no queue-tested status, linking the run, on the heads"
 get runs | jq -e --arg b "$base" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == 4' >/dev/null || fail "main's runs not dispatched once, against the old main"
 [ "$(labels 1)" = "" ] || fail "#1 keeps its label"
 ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
@@ -348,5 +349,36 @@ id=$(fake run app.yml main push owner success "$u")
 fake artifact "proven-app-$(tree "$u")-test" "$id"
 [ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
 ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
+
+# 12. Main's protection reads the status: a check run GitHub files where it
+# is not seen (a superseded run's suite, #392) does not hold a merge up. If
+# GitHub counts neither, the pull request is taken out once, with what to do,
+# never retried every pass
+fake set hold '[]'
+fake set checks_unseen true
+pr 40 forty s40.txt
+fake label 40 queue
+q
+fake ci
+q
+[ "$(state 40)" = merged ] || fail "#40 not merged on the status alone: $(state 40) $(labels 40)"
+ok "a check run GitHub does not see: the merge goes through on the status"
+fake set statuses_unseen true
+pr 41 fortyone s41.txt
+fake label 41 queue
+q
+fake ci
+q
+[ "$(state 41)" = open ] && [ "$(labels 41)" = queue-failed ] || fail "#41: $(state 41) $(labels 41)"
+comments 41 | grep -q 'Merge it by hand' || fail "#41's comment does not say what to do"
+q
+q
+h41=$(get prs | jq -r '."41".head_sha')
+n41=$(get statuses | jq --arg h "$h41" '[.[] | select(.sha == $h)] | length')
+[ "$n41" = 2 ] || fail "#41 tried again: $n41 statuses on its head"
+get statuses | jq -e --arg h "$h41" '[.[] | select(.sha == $h)] | last | .state == "failure"' >/dev/null || fail "#41's status left green"
+fake set checks_unseen false
+fake set statuses_unseen false
+ok "GitHub counting nothing: taken out once with what to do, the status turned red"
 
 echo "$pass passed"
