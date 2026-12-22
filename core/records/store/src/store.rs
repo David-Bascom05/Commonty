@@ -22,6 +22,8 @@ pub enum Error {
     NoBox,
     /// the device cannot seal (no key)
     Keys,
+    /// a newer app has taken the table over: this one shows it read-only
+    NewerApp,
 }
 
 impl From<io::Error> for Error {
@@ -38,6 +40,7 @@ impl std::fmt::Display for Error {
             Error::Chain => write!(f, "who may write changed in a way this version does not know"),
             Error::NoBox => write!(f, "no box for records answered"),
             Error::Keys => write!(f, "this device cannot seal for the store"),
+            Error::NewerApp => write!(f, "a newer version of the app writes this: update to change it"),
         }
     }
 }

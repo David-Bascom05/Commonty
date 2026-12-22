@@ -3,7 +3,8 @@
 //! [`envelope`]: what a box holds, signed so a box can check it without any
 //! key. [`chain`]: who may write, as a signed chain the boxes order.
 //! [`seal`]: the store's keys. [`journal`]: the device's file. [`store`]: a
-//! store opened, synced and read.
+//! store opened, synced and read. [`app`]: what an app uses.
+pub mod app;
 pub mod chain;
 pub mod envelope;
 pub mod journal;

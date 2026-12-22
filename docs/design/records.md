@@ -212,6 +212,39 @@ Reads never ask a box. The device keeps its own sealed copy:
 
 The word index and the indexes are built on each device and never synced.
 
+## Using it
+
+`commonty_records_store::app` is all an app touches: it declares tables and
+typed fields, edits in one call that is written whole or not at all, and reads.
+
+```rust
+const NOTES: Table = Table::new("notes", 1);
+const TITLE: Text = Text::new("title");
+const TAGS: Set = Set::new("tags");
+
+let note = db.edit(&NOTES, |e| {
+    let note = e.new_record();
+    e.put(note, TITLE, "Shopping");
+    e.add(note, TAGS, "home");
+    note
+})?;
+db.search(&NOTES, "shop");   // needs Indexes::words(&NOTES, TITLE)
+db.sync(&keys, &boxes)?;
+```
+
+| Field type | When two devices change it apart |
+| --- | --- |
+| `Text`, `Bytes` | the later write wins |
+| `Kept` | both are kept until the person picks |
+| `Latest` | the latest by the writer's clock shows |
+| `Set` | adding beats a removal that had not seen it |
+| `Counter` | every addition counts |
+
+The type fixes the merge, so an app cannot write a field two ways, and it
+never sees stamps, logs, keys or files. `position(after, before)` gives a place
+in an ordered list. A table declared with a higher version takes it over:
+older apps show it read-only.
+
 ## What we took from others
 
 Ideas only; no code copied.
@@ -275,6 +308,10 @@ signing with the device key, the signed access chain, the journal file, sync,
 checkpoint publishing and clean-up) and the box's rules
 (`core/storage/net/src/records.rs`; a box says it keeps records in its free
 space answer), tested through real box servers.
+
+Also built: the app interface above (`core/records/store/src/app.rs`). Its
+read copy is built in memory when a store is opened and after a sync; saving it
+on the device, so a large store shows its first list at once, is not done.
 
 Also built: the read copy (`view`, `words`): columns in sealed pages opened
 when looked at, declared indexes, the word index, changes laid over it.

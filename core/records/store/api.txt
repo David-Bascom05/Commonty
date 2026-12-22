@@ -1,11 +1,48 @@
 # commonty-records-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub const DIR: &str
+crate: pub mod app
 crate: pub mod chain
 crate: pub mod envelope
 crate: pub mod journal
 crate: pub mod seal
 crate: pub mod store
 crate: pub use store::
+crate::app: #[derive(Clone, Copy, Debug)] pub struct Table
+crate::app: #[derive(Clone, Default)] pub struct Indexes(Declared)
+crate::app: impl Db
+crate::app: impl Db :: pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>>
+crate::app: impl Db :: pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error>
+crate::app: impl Db :: pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
+crate::app: impl Db :: pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId>
+crate::app: impl Db :: pub fn kept(&self, table: &Table, id: RecordId, field: Kept) -> Vec<String>
+crate::app: impl Db :: pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId>
+crate::app: impl Db :: pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String>
+crate::app: impl Db :: pub fn new(store: Store, keys: &Keys, indexes: Indexes) -> Result<Db, Error>
+crate::app: impl Db :: pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId>
+crate::app: impl Db :: pub fn store(&self) -> &Store
+crate::app: impl Db :: pub fn sync(&mut self, keys: &Keys, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
+crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
+crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool
+crate::app: impl Edit<'_>
+crate::app: impl Edit<'_> :: pub fn add(&mut self, id: RecordId, set: Set, member: &str)
+crate::app: impl Edit<'_> :: pub fn count(&mut self, id: RecordId, counter: Counter, more: u64)
+crate::app: impl Edit<'_> :: pub fn delete(&mut self, id: RecordId)
+crate::app: impl Edit<'_> :: pub fn new_record(&mut self) -> RecordId
+crate::app: impl Edit<'_> :: pub fn put(&mut self, id: RecordId, field: impl Single, value: impl AsRef<[u8]>)
+crate::app: impl Edit<'_> :: pub fn remove(&mut self, id: RecordId, set: Set, member: &str)
+crate::app: impl Edit<'_> :: pub fn restore(&mut self, id: RecordId)
+crate::app: impl Indexes
+crate::app: impl Indexes :: pub fn by_value(mut self, table: &Table, field: impl Single) -> Indexes
+crate::app: impl Indexes :: pub fn words(mut self, table: &Table, field: impl Single) -> Indexes
+crate::app: impl Seal for Local
+crate::app: impl Table
+crate::app: impl Table :: pub const fn new(name: &'static str, version: u64) -> Table
+crate::app: pub fn position(after: &[u8], before: &[u8]) -> Vec<u8>
+crate::app: pub struct Db
+crate::app: pub struct Edit<'a>
+crate::app: pub trait Single: Copy
+crate::app: pub trait Single: Copy :: fn spec(self) -> (&'static str, Kind)
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub access: Access
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub head: Hash
@@ -59,6 +96,7 @@ crate::store: #[derive(Debug)] pub enum Error
 crate::store: #[derive(Debug)] pub enum Error :: Chain
 crate::store: #[derive(Debug)] pub enum Error :: Io(io::Error)
 crate::store: #[derive(Debug)] pub enum Error :: Keys
+crate::store: #[derive(Debug)] pub enum Error :: NewerApp
 crate::store: #[derive(Debug)] pub enum Error :: NoBox
 crate::store: #[derive(Debug)] pub enum Error :: Refused(Refused)
 crate::store: impl From<io::Error> for Error
