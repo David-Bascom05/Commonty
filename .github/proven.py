@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# Whether a tree is proven for one of app.yml's jobs: an earlier run passed
-# it (docs/design/ci.md, Merge queue). Prints true or false.
-#   proven.py <tree> <job>
-# A proven-app-<tree>-<job> artifact counts only from a run of app.yml that
-# succeeded, of this repository's own code, on main or on a queue branch the
-# queue itself dispatched, and whose commit is that tree: an artifact any
-# other run uploads under the name proves nothing.
+# Whether a tree is proven for one of a workflow's jobs: an earlier run
+# passed it (docs/design/ci.md, Merge queue). Prints true or false.
+#   proven.py <tree> <job> [workflow]     workflow: app (the default), vm, storage
+# A proven-<workflow>-<tree>-<job> artifact counts only from a run of
+# <workflow>.yml that succeeded, of this repository's own code, on main or on
+# a queue branch the queue itself dispatched, and whose commit is that tree:
+# an artifact any other run uploads under the name proves nothing.
 import json
 import os
 import subprocess
@@ -13,6 +13,7 @@ import sys
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 QUEUE_BOT = "github-actions[bot]"
+WORKFLOWS = ("app", "vm", "storage")
 
 
 def api(path):
@@ -22,8 +23,8 @@ def api(path):
     return json.loads(r.stdout)
 
 
-def counts(run, tree):
-    if os.path.basename(run.get("path", "").split("@")[0]) != "app.yml" or run.get("conclusion") != "success":
+def counts(run, tree, wf="app"):
+    if os.path.basename(run.get("path", "").split("@")[0]) != f"{wf}.yml" or run.get("conclusion") != "success":
         return False
     if (run.get("repository") or {}).get("id") != (run.get("head_repository") or {}).get("id"):
         return False
@@ -37,9 +38,12 @@ def counts(run, tree):
 
 def main():
     tree, job = sys.argv[1], sys.argv[2]
+    wf = sys.argv[3] if len(sys.argv) > 3 else "app"
+    if wf not in WORKFLOWS:
+        sys.exit(f"proven.py: no proofs for {wf}")
     try:
-        arts = api(f"repos/{REPO}/actions/artifacts?name=proven-app-{tree}-{job}&per_page=100")["artifacts"]
-        ok = any(counts(api(f"repos/{REPO}/actions/runs/{a['workflow_run']['id']}"), tree)
+        arts = api(f"repos/{REPO}/actions/artifacts?name=proven-{wf}-{tree}-{job}&per_page=100")["artifacts"]
+        ok = any(counts(api(f"repos/{REPO}/actions/runs/{a['workflow_run']['id']}"), tree, wf)
                  for a in arts if not a.get("expired"))
     except RuntimeError as e:
         print(f"::warning::proof of {tree} not read, testing it: {e}", file=sys.stderr)
