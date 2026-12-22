@@ -164,7 +164,7 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "apps": ["mail", "files", "photos", "movies", "git", "ai", "games"],
         "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
 }
@@ -1498,29 +1498,29 @@ fn desktop() -> Vec<Step> {
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
         // again after
-        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In Family,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 7 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In Family,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
-        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,AI,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
         s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files'"),
         s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
         s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
-        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,AI,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
         // acme's owner hides Git in acme's space (its signed settings): gone
         // from acme's Home and screens, still in the person's own; shown again
         s("AppsSpaceAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search in acme for everyone in it.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept')"),
         s("AppsSpaceOff", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); setTimeout(() => import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home')), 600)", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Movies'"),
         s("AppsSpaceScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home')"),
-        s("AppsSpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,Games'"),
+        s("AppsSpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,AI,Games'"),
         s("AppsSpaceOn", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button')?.ariaChecked === 'true' && document.querySelector('#toast').textContent === 'Git is on in acme'"),
         s("AppsSpaceDone", "__w.click('c-header .home')", ".home-page .apps"),
         // a status read that began before a settings write and answers after
         // it (Home's order, the space): the write stands, the stale answer is
         // read again. Home's order and the space are put back after
         s("StatusRace", "(async () => { window.__race = null; const app = await import('./app.js'); const apps = await import('./apps.js'); const space = await import('./space.js'); const was = app.status.settings.homeOrder?.keys ?? []; await __w.world({ statusSlow: 500 }); const read = app.refresh(); await new Promise((r) => setTimeout(r, 100)); await apps.setHomeOrder(['git', 'mail']); const read2 = app.refresh(); await new Promise((r) => setTimeout(r, 100)); await space.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1'); await Promise.all([read, read2]); const got = { order: app.status.settings.homeOrder?.keys?.join(), space: app.status.settings.space }; await __w.world({ statusSlow: 0 }); await apps.setHomeOrder(was); await space.pickSpace(null); await app.refresh(); window.__race = got; })().catch((e) => window.__errors.push('walk: ' + e))", "=(window.__note = `after the writes: ${JSON.stringify(window.__race)}`) && window.__race && window.__race.order === 'git,mail' && window.__race.space === 'b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1'"),
-        s("StatusRaceDone", "__w.click('c-header .home')", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,Games'"),
+        s("StatusRaceDone", "__w.click('c-header .home')", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,AI,Games'"),
         // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
         // front of Mail, the others moving aside while it passes, drawn
         // within 50 ms, kept for the account; then back with the keyboard
@@ -1534,6 +1534,11 @@ fn desktop() -> Vec<Step> {
         // Games (docs/design/games.md, The Games screen): David's targets, failing in the walk.
         // The library painted within 100 ms of the tap, from what the app carries: every
         // game its name on a coloured tile, never a blank grid
+        // AI (docs/design/ai.md): the app's own screens, on made-up chats and a made-up provider
+        s("AiHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('.ai-page .ai-side') && [...document.querySelectorAll('.ai-recent')].map((a) => a.textContent).join() === 'Kettle descaling,Trip to Lisbon'"),
+        s("AiChat", "__w.click('.ai-recent', 'Kettle descaling')", "=[...document.querySelectorAll('.ai-answer')].some((a) => a.textContent.includes('vinegar'))"),
+        // only what works is on the Connectors page: the Commonty services, no MCP, code, images or Skills
+        s("AiConnectors", "__w.click('.ai-nav', 'Connectors')", "=[...document.querySelectorAll('.ai-conn-name')].map((n) => n.textContent).join() === 'Files,Mail,Photos,Calendar,Contacts,Git,Movies' && !/MCP|Skills|Run code|Images/.test(document.querySelector('.ai-page').textContent)"),
         s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); setTimeout(() => { const t = performance.now(); __w.click('.home-page .app', 'Games'); const d = performance.now() - t; const c = [...document.querySelectorAll('.ggrid .tile .cover')]; if (c.length > 100 && c.every((x) => x.dataset.name && getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(x, '::before').content.length > 2)) window.__g = d; }, 300); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2"),
         // covers come from the app (the walk's own, never Steam) and fade in over the
         // tiles; a game with no Steam id keeps its tile
@@ -1663,7 +1668,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "ai", "games", "computers", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -1676,6 +1681,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("GitHome", "git"),
     ("StateOffline", "shell"),
     ("SettingsAccount", "settings"),
+    ("AiHome", "ai"),
     ("GamesLibrary", "games"),
     ("Computers", "computers"),
     ("Locked", "shell"),

@@ -64,6 +64,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
             "services": commonty_ai::route::SERVICES,
+            "library": commonty_ai::connectors::Library::builtin().listed().collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
         })),
         Some("set") => {
