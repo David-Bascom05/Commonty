@@ -10,6 +10,7 @@ crate: pub mod model
 crate: pub mod notify
 crate: pub mod numbers
 crate: pub mod order
+crate: pub mod pages_access
 crate: pub mod rules
 crate: pub mod search
 crate: pub mod store
@@ -508,6 +509,8 @@ crate::numbers: pub fn claim(n: u64, block: &Block) -> serde_json::Value
 crate::numbers: pub fn label(prefix: &str, n: Option<u64>) -> String
 crate::order: pub fn between(a: Option<&str>, b: Option<&str>) -> String
 crate::order: pub fn valid(k: &str) -> bool
+crate::pages_access: pub fn level(r: Rung) -> Option<Level>
+crate::pages_access: pub fn rung(l: Option<Level>) -> Rung
 crate::rules: pub fn comment_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn current_cycle(team: &Team, today: Date) -> Option<Cycle>
 crate::rules: pub fn cycle_id(team: &str, start: Date) -> String
