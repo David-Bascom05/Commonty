@@ -11,3 +11,6 @@ commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-storage = { path = "../../core/storage/store" }
 serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

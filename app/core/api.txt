@@ -9,6 +9,7 @@ crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
 crate: pub mod pages
+crate: pub mod pages_boxes
 crate: pub mod pages_md
 crate: pub mod pages_pdf
 crate: pub mod recovery_schedule
@@ -532,6 +533,17 @@ crate::pages: pub fn unhex(s: &str) -> Option<DocId>
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use sync_::
+crate::pages_boxes: impl Objects for Boxes<'_>
+crate::pages_boxes: impl Objects for Disk<'_>
+crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages_boxes: pub struct Boxes<'a>
+crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
+crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path
+crate::pages_boxes: pub struct Boxes<'a> :: pub seal: Key
+crate::pages_boxes: pub struct Disk<'a>
+crate::pages_boxes: pub struct Disk<'a> :: pub device: [u8; 32]
+crate::pages_boxes: pub struct Disk<'a> :: pub dir: &'a Path
+crate::pages_boxes: pub struct Disk<'a> :: pub seal: Key
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize

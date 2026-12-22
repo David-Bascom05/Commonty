@@ -206,6 +206,7 @@ impl Pages {
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last,
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+            "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
 
@@ -1075,6 +1076,28 @@ pub(crate) mod tests {
         let mut fresh = Pages::new(ma.device());
         fresh.pull(&ma).unwrap();
         assert_eq!(fresh.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "last");
+    }
+
+    #[test]
+    fn a_device_that_kept_unsent_edits_sends_them_after_it_reads_storage() {
+        // the unlock's sync: documents read back from the disk, storage pulled, then pushed.
+        // The first pull once took the restored sidebar for one read back from storage and
+        // marked its unsent edits as sent: a page never left the device
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, b) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": b, "text": "tickets" }]));
+        a.after_edit(&mut ma, 1_000).unwrap();
+        a.save(&mut ma, true).unwrap();
+        drop(a);
+        let mut again = Pages::new(ma.device());
+        assert!(again.restore(&ma).unwrap());
+        again.pull(&ma).unwrap();
+        assert!(again.push(&mut ma).unwrap() >= 2, "the kept edits go out after the pull");
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        let r = other.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Trip plan"), Some("tickets")));
     }
 
     #[test]

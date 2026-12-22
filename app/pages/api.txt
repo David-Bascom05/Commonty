@@ -1,6 +1,4 @@
 # commonty-app-pages: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: impl Objects for Boxes<'_>
-crate: impl Objects for Disk<'_>
 crate: impl PagesExt for Device
 crate: impl commonty_app_device::hooks::Service for PagesService
 crate: pub fn forget()

@@ -10,6 +10,7 @@ import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, fail } from "../../app.js";
+import { currentSpace } from "../../space.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -288,6 +289,8 @@ const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
 
 let tree = [];
+// what the app could not take from another device's objects, said under the tree
+let problems = [];
 let shortcuts = true;
 let open = new Set();
 
@@ -331,8 +334,11 @@ function sidebar(page, spaces) {
   const nav = el("nav", { className: "side pages-side", ariaLabel: "Pages" });
   const draw = () => {
     const parts = [];
-    for (const [key, name] of SECTIONS) {
-      const groups = key === "space" ? spaces.map((s) => [s.id, s.title]) : [[key, name]];
+    // in a shared space the sidebar holds that space's pages alone, never the person's own
+    const here = currentSpace();
+    const inSpace = Boolean(here?.id);
+    for (const [key, name] of inSpace ? [["space", null]] : SECTIONS) {
+      const groups = key === "space" ? (inSpace ? [[here.id, here.title]] : spaces.map((s) => [s.id, s.title])) : [[key, name]];
       for (const [section, title] of groups) {
         const top = childrenOf(null, section);
         if (key === "shared" && !top.length) continue;
@@ -346,16 +352,19 @@ function sidebar(page, spaces) {
               e.preventDefault();
               try { await ask({ do: "move_page", page: id }); go("pages", { page }); } catch (err) { fail(err); }
             } }, el("span", { text: title }),
-            key === "shared" ? null : el("span", { className: "pgacts" },
+            key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New database in ${title}`, title: "New database",
                 onclick: () => newPage(null, section, "database") }, icon("all", 14)),
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: "No pages yet" })]))));
+            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : "No pages yet" })]))));
       }
     }
-    nav.replaceChildren(...parts, importer(PRIVATE_SECTION));
+    const said = problems.length ? [el("details", { className: "psaid" },
+      el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
+      ...problems.map((t) => el("p", { text: t })))] : [];
+    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...said);
   };
   draw();
   return nav;
@@ -850,12 +859,17 @@ export const pages = {
     const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" })));
     ask({ do: "open" }).then(async (o) => {
-      tree = o.tree;
+      const inSpace = Boolean(currentSpace()?.id);
+      // a shared space shows only its own pages; the person's own are not in it
+      tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
+      problems = o.problems ?? [];
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {
         wrap.firstChild.replaceWith(sidebar(null, spaces));
         const r = await ask({ do: "search", query: p.query });
+        // in a shared space, only that space's pages are found
+        if (inSpace) r.hits = r.hits.filter((h) => h.section === currentSpace().id);
         wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
           el("h1", { text: `Pages matching "${p.query}"` }),
           ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
@@ -863,13 +877,15 @@ export const pages = {
             : [el("div", { className: "empty", text: "No page matches" })])));
         return;
       }
-      const page = p.page ?? o.last ?? tree.find((n) => !n.parent)?.id ?? null;
+      const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
       for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) open.add(n.parent);
       wrap.firstChild.replaceWith(sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
-        main.replaceChildren(el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
-          el("c-button", { label: "New page", onclick: () => newPage(null, "private") })));
+        main.replaceChildren(inSpace
+          ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
+          : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
+            el("c-button", { label: "New page", onclick: () => newPage(null, "private") })));
         return;
       }
       shown = page;

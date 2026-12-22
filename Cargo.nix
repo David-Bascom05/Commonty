@@ -5637,6 +5637,10 @@ rec {
             packageId = "commonty-pages-engine";
           }
           {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -5693,6 +5697,10 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -6601,6 +6609,12 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

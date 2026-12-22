@@ -13,9 +13,10 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
-use commonty_app_core::pages::{Chain, Objects, Pages};
+use commonty_app_core::pages::{Objects, Pages};
+use commonty_app_core::pages_boxes::{Boxes, Disk};
 use commonty_app_device::device::Device;
-use commonty_storage::keys::{seal_to, Key};
+use commonty_storage::keys::Key;
 use commonty_storage::Client;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -37,94 +38,6 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-// a file of this device's own, sealed to its key, on disk (and synced) before this returns
-fn keep_file(dir: &std::path::Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    let sealed = seal_to(seal, bytes).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
-}
-
-// storage and this device's disk, as Pages asks for them
-struct Boxes<'a> {
-    client: &'a mut Client,
-    dir: &'a std::path::Path,
-    seal: Key,
-}
-
-impl Objects for Boxes<'_> {
-    fn list(&self, prefix: &str) -> Vec<String> {
-        self.client.list().into_iter().filter(|l| !l.conflict && l.path.starts_with(prefix)).map(|l| l.path).collect()
-    }
-    fn age_secs(&self, path: &str) -> Option<u64> {
-        let now = self.client.now();
-        self.client.list().into_iter().find(|l| l.path == path).map(|l| now.saturating_sub(l.time))
-    }
-    fn get(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.client.get(path).map_err(|e| e.to_string())
-    }
-    fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.client.put(path, bytes).map(|_| ()).map_err(|e| e.to_string())
-    }
-    fn delete(&mut self, path: &str) -> Result<(), String> {
-        self.client.delete(path).map_err(|e| e.to_string())
-    }
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.client.device_key().sign(message)
-    }
-    fn device(&self) -> [u8; 32] {
-        self.client.device_key().public()
-    }
-    fn chain(&self) -> Chain {
-        let a = self.client.account();
-        Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
-    }
-    fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        keep_file(self.dir, &self.seal, name, bytes)
-    }
-    fn kept(&self, name: &str) -> Option<Vec<u8>> {
-        let sealed = std::fs::read(self.dir.join(name)).ok()?;
-        self.client.device_key().unseal(&sealed).ok()
-    }
-}
-
-// this device's disk alone, when there is no client (a lock, a busy client)
-struct Disk<'a> {
-    dir: &'a std::path::Path,
-    seal: Key,
-    device: [u8; 32],
-}
-
-impl Objects for Disk<'_> {
-    fn list(&self, _prefix: &str) -> Vec<String> {
-        vec![]
-    }
-    fn get(&self, _path: &str) -> Result<Vec<u8>, String> {
-        Err("not here".into())
-    }
-    fn put(&mut self, _path: &str, _bytes: &[u8]) -> Result<(), String> {
-        Err("no connection to storage".into())
-    }
-    fn sign(&self, _message: &[u8]) -> [u8; 64] {
-        [0; 64]
-    }
-    fn device(&self) -> [u8; 32] {
-        self.device
-    }
-    fn chain(&self) -> Chain {
-        Chain::default()
-    }
-    fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        keep_file(self.dir, &self.seal, name, bytes)
-    }
-    fn kept(&self, _name: &str) -> Option<Vec<u8>> {
-        None
-    }
-}
-
 fn read_prefs(p: &mut Pages, c: &Client) {
     if let Ok(bytes) = c.get(PREFS) {
         if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
@@ -142,11 +55,16 @@ pub fn writes(action: &Value) -> bool {
 /// Locked: every document is kept whole on this device, then leaves memory
 pub fn forget() {
     let open = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(mut o) = open {
-        let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
-        if let Err(e) = o.pages.save(&mut disk, true) {
-            eprintln!("pages: could not keep the documents at the lock: {e}");
-        }
+    if let Some(o) = open {
+        close(o);
+    }
+}
+
+// what a lock does with open documents: kept whole on this device, then dropped
+fn close(mut o: Open) {
+    let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
+    if let Err(e) = o.pages.save(&mut disk, true) {
+        eprintln!("pages: could not keep the documents at the lock: {e}");
     }
 }
 
@@ -220,6 +138,11 @@ impl PagesExt for Device {
 /// others wrote comes in, and a snapshot goes out where one is due
 fn sync_pages(dir: &std::path::Path, client: &mut Client) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    sync_open(&mut state, dir, client);
+}
+
+// the sync's work on the open documents (none yet: opened here if this device kept any)
+fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
     // a sync at unlock reaches what was kept before the page was opened: opened here, no
     // rule that Pages must have been
     if state.is_none() {
@@ -254,4 +177,90 @@ pub fn register() {
 /// What this crate adds to the device
 pub mod prelude {
     pub use crate::PagesExt;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::catalog::BoxRec;
+    use commonty_storage::client::{finish_join, request_join};
+    use std::sync::Arc;
+
+    fn rec(i: usize) -> BoxRec {
+        BoxRec { place: i as u64 + 1, path: format!("mem:{}", i + 1), region: format!("r{i}"), home: format!("h{i}"), name: format!("b{i}") }
+    }
+
+    fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
+        for (i, b) in bs.iter().enumerate() {
+            let r = rec(i);
+            c.attach(r.place, &r.region, &r.home, &r.name, b.clone());
+        }
+    }
+
+    // a laptop and a phone it approved: one account, two real storage clients over shared boxes
+    fn two_devices(dir: &std::path::Path) -> (Client, Client) {
+        let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let (mut a, _) = Client::init(&dir.join("laptop"), "laptop").unwrap();
+        a.clock = Some(1_000_000);
+        attach(&mut a, &bs);
+        a.sync().unwrap();
+        let phone = dir.join("phone");
+        let code = commonty_storage::client::request_join(&phone, "phone", bs[0].clone(), &rec(0)).unwrap();
+        a.approve(&code.to_lowercase()).unwrap();
+        let (mut b, _) = finish_join(&phone, bs[0].clone()).unwrap();
+        b.clock = Some(1_000_000);
+        attach(&mut b, &bs);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let _ = request_join;
+        (a, b)
+    }
+
+    fn id(v: &Value) -> String {
+        v["id"].as_str().unwrap().to_string()
+    }
+
+    // The path the app takes: Pages opened on one device, a page written and edited, the
+    // device locked and unlocked (its sync at unlock writes what was kept, Pages not
+    // touched since), and the other device, which never opened Pages, opens it
+    #[test]
+    fn a_page_written_on_one_device_is_shown_on_another_that_never_opened_pages() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let app_a = tmp.path().join("laptop-app");
+        let mut open_a = Some(open_with(app_a.join("pages"), &mut a));
+        {
+            let o = open_a.as_mut().unwrap();
+            let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            let blk = o.pages.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+            for edits in [json!([{ "do": "set_title", "title": "Trip plan" }]), json!([{ "do": "set_text", "block": blk, "text": "tickets" }]), json!([{ "do": "set_text", "block": blk, "text": "tickets, hotel" }])] {
+                o.pages.handle(&json!({ "do": "edit", "page": page, "edits": edits })).unwrap();
+                let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
+                o.pages.after_edit(&mut disk, 1_000).unwrap();
+            }
+        }
+        // locked twice, unlocked twice: nothing was sent while Pages was open
+        for _ in 0..2 {
+            close(open_a.take().expect("open or kept"));
+            sync_open(&mut open_a, &app_a, &mut a);
+            a.sync().unwrap();
+            assert!(open_a.is_some(), "the unlock's sync opens what the device kept");
+        }
+        // the other device syncs as at an unlock; it never opened Pages
+        let app_b = tmp.path().join("phone-app");
+        let mut open_b = None;
+        b.sync().unwrap();
+        sync_open(&mut open_b, &app_b, &mut b);
+        assert!(open_b.is_none(), "nothing kept here: the sync leaves Pages alone");
+        // and the first time it opens Pages the page is there
+        let opened = open_with(app_b.join("pages"), &mut b);
+        let tree = opened.pages.problems().to_vec();
+        assert!(tree.is_empty(), "{tree:?}");
+        let mut pages = opened.pages;
+        let r = pages.handle(&json!({ "do": "open" })).unwrap();
+        assert_eq!(r["tree"].as_array().unwrap().len(), 1, "{r}");
+        assert_eq!(r["tree"][0]["title"], "Trip plan");
+        assert_eq!(pages.handle(&json!({ "do": "read", "page": r["tree"][0]["id"] })).unwrap()["blocks"][0]["text"], "tickets, hotel");
+    }
 }

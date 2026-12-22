@@ -11,6 +11,7 @@ pub mod lock;
 pub mod message;
 pub mod org;
 pub mod pages;
+pub mod pages_boxes;
 pub mod pages_md;
 pub mod pages_pdf;
 pub mod release;
