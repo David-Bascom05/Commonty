@@ -345,7 +345,10 @@ Status, 2026-12-22:
 
 - Rebased onto main. The branch still carries W2's commit (`commonty-monty-api`,
   PR 378, not merged); when 378 merges, rebase and that commit drops out.
-- Done: `core/git/monty` (`commonty-git-monty`): Git's manifest (12 places, 7
+- Done: phrasings for every Git place, action and routine (40 cases, typed and
+  spoken, in `core/git/monty/tests/phrasings.rs`, held to the manifest, so none
+  names something unpublished and nothing is published without them), and a
+  test that no routine changes anything. `core/git/monty` (`commonty-git-monty`): Git's manifest (12 places, 7
   controls, 6 actions over agent.md's git requests, 4 routines, state schema,
   index of repositories and branches), the `MontyApp` implementation and 12
   contract tests. `cargo test -p commonty-git-monty` passes. Wired into
@@ -358,6 +361,6 @@ Status, 2026-12-22:
     main, and agent.md has no `projects.*` or `pages.*` request names. They are
     the next PRs here as those land.
   - Git pull request and issue actions and index kinds need agent.md requests.
-  - Phrasings in `tests/monty/` need W3's set (PR 380).
+  - Moving the phrasings into W3's set (PR 380) once it lands.
 - Next: after 378 merges, rebase, run CI, mark ready, add `queue`; then the
   Projects and Pages manifests.
