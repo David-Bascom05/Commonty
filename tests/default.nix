@@ -241,7 +241,8 @@ in
         ];
       }
       ''
-        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        # queue.py beside the rule it shares with the release gates (release/gate.py)
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
         cat log
         mv log $out
       '';
@@ -648,6 +649,10 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Pages' rules without the merge engine: levels and permission boundaries,
+  # the signed update header, gaps and snapshot checks, formulas and views
+  # (docs/design/pages.md)
+  pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
