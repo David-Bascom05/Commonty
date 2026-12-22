@@ -84,8 +84,8 @@ impl Salsa20 {
             qr(&mut x, 10, 11, 8, 9);
             qr(&mut x, 15, 12, 13, 14);
         }
-        for i in 0..16 {
-            self.block[i * 4..i * 4 + 4].copy_from_slice(&x[i].wrapping_add(self.state[i]).to_le_bytes());
+        for (i, w) in x.iter().enumerate() {
+            self.block[i * 4..i * 4 + 4].copy_from_slice(&w.wrapping_add(self.state[i]).to_le_bytes());
         }
         self.state[8] = self.state[8].wrapping_add(1);
         if self.state[8] == 0 {
@@ -241,7 +241,7 @@ fn kdf4(params: &HashMap<String, (u8, Vec<u8>)>, key: &[u8; 32]) -> Result<[u8; 
         Some(0x10) => argon2::Version::V0x10,
         _ => argon2::Version::V0x13,
     };
-    if !(1..=64).contains(&par) || !(1..=64).contains(&iter) || mem < 8 * 1024 || mem > MOST_ARGON_MIB * 1024 * 1024 {
+    if !(1..=64).contains(&par) || !(1..=64).contains(&iter) || !(8 * 1024..=MOST_ARGON_MIB * 1024 * 1024).contains(&mem) {
         return Err("the file asks for more key derivation than this device will do (or less than is safe to open)".into());
     }
     if get("A").is_some_and(|a| !a.is_empty()) {
@@ -431,8 +431,6 @@ fn xml(text: &[u8], mut stream: Inner) -> Result<Db, String> {
     }
     Ok(db)
 }
-
-/// The XML's protected `Value` inside a binary pool is not a thing; the pool is plain
 
 pub fn parse(b: &[u8], password: &str, keyfile: Option<&[u8]>) -> Result<Parsed, String> {
     if b.len() < 12 || le32(&b[0..4]) != SIG1 || le32(&b[4..8]) != SIG2 {

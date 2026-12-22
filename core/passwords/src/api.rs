@@ -61,8 +61,16 @@ struct Open {
     user_key_id: Option<String>,
     /// attachments announced and not yet uploaded, by attachment id
     pending: std::collections::HashMap<String, Pending>,
+    /// a file read and shown to the member, waiting for their go-ahead
+    staged: Option<Staged>,
     /// one-use download addresses given out, by token
     downloads: std::collections::HashMap<String, (String, String, Instant)>,
+}
+
+/// An import shown before it is written: what the file holds, less the duplicates
+struct Staged {
+    token: String,
+    parsed: crate::import::Parsed,
 }
 
 /// An attachment an app announced (`attachment/v2`): what its upload is
@@ -164,7 +172,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), downloads: Default::default() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), staged: None, downloads: Default::default() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -272,6 +280,78 @@ impl Api {
             Some("purge") => {
                 o.vault.purge(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
                 Value::Null
+            }
+            Some("importPreview") => {
+                use base64::Engine;
+                let b64 = base64::engine::general_purpose::STANDARD;
+                let file = b64.decode(action["file"].as_str().ok_or("which file")?.as_bytes()).map_err(|_| "the file did not arrive whole")?;
+                let keyfile = action["keyfile"].as_str().map(|k| b64.decode(k.as_bytes())).transpose().map_err(|_| "the key file did not arrive whole")?;
+                let col = |k: &str| action["mapping"][k].as_u64().map(|n| n as usize);
+                let mapping = action["mapping"].is_object().then(|| crate::import::csvs::Mapping { name: col("name"), url: col("url"), username: col("username"), password: col("password"), notes: col("notes"), totp: col("totp"), folder: col("folder") });
+                let parsed = crate::import::parse_any(&file, action["password"].as_str(), keyfile.as_deref(), mapping.as_ref())?;
+                let existing: Vec<Value> = o.vault.items.values().cloned().collect();
+                let (parsed, dups) = crate::import::without_duplicates(parsed, &existing);
+                let kinds = |t: i64| parsed.items.iter().filter(|e| e.record["type"] == t).count();
+                let summary = json!({
+                    "format": parsed.format, "count": parsed.items.len(), "duplicates": dups,
+                    "logins": kinds(1), "notes": kinds(2), "cards": kinds(3), "identities": kinds(4),
+                    "files": parsed.items.iter().map(|e| e.files.len()).sum::<usize>(),
+                    "passkeys": parsed.items.iter().map(|e| e.record["login"]["fido2Credentials"].as_array().map_or(0, Vec::len)).sum::<usize>(),
+                    "folders": parsed.folders(), "skipped": parsed.skipped.iter().take(20).collect::<Vec<_>>(), "skippedCount": parsed.skipped.len(),
+                    "names": parsed.items.iter().take(8).map(|e| e.record["name"].clone()).collect::<Vec<_>>(),
+                });
+                let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                o.staged = Some(Staged { token: token.clone(), parsed });
+                let mut summary = summary;
+                summary["token"] = token.into();
+                return Ok(summary);
+            }
+            Some("importRun") => {
+                let staged = o.staged.take().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                // every item into one folder the member names, or each to its own
+                let into = action["into"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+                let mut folder_ids: std::collections::HashMap<String, String> = o.vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
+                let (mut added, mut files, mut failed) = (0usize, 0usize, Vec::new());
+                for e in staged.parsed.items {
+                    let name = e.record["name"].as_str().unwrap_or("--").to_string();
+                    let mut record = e.record;
+                    let folder = into.clone().or(e.folder);
+                    if let Some(f) = folder {
+                        if !folder_ids.contains_key(&f) {
+                            match o.vault.save_folder(store.as_ref(), None, &f) {
+                                Ok(made) => {
+                                    folder_ids.insert(f.clone(), made["id"].as_str().unwrap_or_default().to_string());
+                                }
+                                Err(err) => {
+                                    failed.push(format!("{name}: {err}"));
+                                    continue;
+                                }
+                            }
+                        }
+                        record["folderId"] = folder_ids[&f].clone().into();
+                    }
+                    match o.vault.create(store.as_ref(), record) {
+                        Ok(made) => {
+                            added += 1;
+                            let id = made["id"].as_str().unwrap_or_default().to_string();
+                            for (fname, bytes) in e.files {
+                                let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                                match o.vault.add_attachment(store.as_ref(), &id, &att, &fname, &bytes) {
+                                    Ok(_) => files += 1,
+                                    Err(err) => failed.push(format!("{name}: the attachment {fname:?}: {err}")),
+                                }
+                            }
+                        }
+                        Err(err) => failed.push(format!("{name}: {err}")),
+                    }
+                }
+                json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
+            }
+            Some("export") => {
+                let items: Vec<Value> = o.vault.items.values().cloned().collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                let password = action["password"].as_str().filter(|p| !p.is_empty());
+                return Ok(json!({ "text": crate::import::json::export(&folders, &items, password)? }));
             }
             Some("folder") => changed(o.vault.save_folder(store.as_ref(), action["id"].as_str(), action["name"].as_str().unwrap_or("")))?,
             Some("deleteFolder") => {

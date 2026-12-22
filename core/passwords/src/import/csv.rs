@@ -23,7 +23,7 @@ pub fn parse(text: &str) -> Result<Vec<Vec<String>>, String> {
         if empty {
             row.clear();
         } else {
-            if rows.len() >= MOST_ROWS + 1 {
+            if rows.len() > MOST_ROWS {
                 return Err(format!("more than {MOST_ROWS} rows"));
             }
             rows.push(std::mem::take(row));

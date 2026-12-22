@@ -6,8 +6,8 @@
 
 pub mod csv;
 pub mod csvs;
-pub mod json;
 pub mod kdbx;
+pub mod json;
 pub mod zip;
 pub mod zips;
 
@@ -118,7 +118,7 @@ pub fn fingerprint(r: &Value) -> String {
             m.insert("uris".into(), uris.into());
         }
     }
-    let pick = json!([r["type"], r["name"], plain(&r["notes"]), login, plain(&r["card"]), plain(&r["identity"]), plain(&r["fields"])]);
+    let pick = plain(&json!({ "t": r["type"], "n": r["name"], "o": r["notes"], "l": login, "c": r["card"], "i": r["identity"], "f": r["fields"] }));
     let h = sha2::Sha256::digest(pick.to_string().as_bytes());
     h.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -137,4 +137,32 @@ pub fn without_duplicates(parsed: Parsed, existing: &[Value]) -> (Parsed, usize)
         }
     }
     (out, dups)
+}
+
+/// Whatever file it is, by its first bytes: KeePass, a zip (1Password's or
+/// Bitwarden's), JSON (Bitwarden's, Vaultwarden's or Proton Pass's), or CSV
+pub fn parse_any(bytes: &[u8], password: Option<&str>, keyfile: Option<&[u8]>, mapping: Option<&csvs::Mapping>) -> Result<Parsed, String> {
+    if bytes.len() > MOST_FILE {
+        return Err(format!("a file is at most {} MB", MOST_FILE / 1_048_576));
+    }
+    if bytes.starts_with(&[0x03, 0xd9, 0xa2, 0x9a]) {
+        return kdbx::parse(bytes, password.unwrap_or(""), keyfile);
+    }
+    if zip::is_zip(bytes) {
+        let names: Vec<String> = zip::entries(bytes)?.into_iter().map(|e| e.name).collect();
+        return if names.iter().any(|n| n == "export.data") {
+            zips::one_password(bytes)
+        } else if names.iter().any(|n| n == "data.json") {
+            zips::bitwarden(bytes, password)
+        } else {
+            Err("a zip that is neither 1Password's export nor Bitwarden's".into())
+        };
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with('{') {
+        let v: Value = serde_json::from_str(trimmed).map_err(|e| format!("not JSON: {e}"))?;
+        return if v["vaults"].is_object() { json::proton(&v) } else { json::bitwarden(&v, password) };
+    }
+    csvs::parse(&text, mapping)
 }

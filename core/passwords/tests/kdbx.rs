@@ -55,9 +55,7 @@ fn the_recycle_bin_is_not_imported() {
 fn wrong_password_and_damage() {
     for n in ["py4.kdbx", "kxc4.kdbx"] {
         let f = file(n);
-        for bad in ["wrong"] {
-            assert!(kdbx::parse(&f, bad, None).unwrap_err().contains("wrong"), "{n} {bad:?}");
-        }
+        assert!(kdbx::parse(&f, "wrong", None).unwrap_err().contains("wrong"), "{n}");
         // bytes changed in the content, and, where the format authenticates the header
         // (KDBX 4), in the header too: refused, never a panic (a sample: each try runs
         // the key derivation)

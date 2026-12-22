@@ -109,13 +109,13 @@ pub fn export(folders: &[Value], items: &[Value], password: Option<&str>) -> Res
     let master = kdf.derive(password.as_bytes(), salt.as_bytes()).map_err(|e| e.to_string())?;
     let key = SymKey::stretch(&master);
     let sealed: EncString = key.encrypt(body.to_string().as_bytes());
-    Ok(serde_json::to_string_pretty(&json!({
+    serde_json::to_string_pretty(&json!({
         "encrypted": true, "passwordProtected": true, "salt": salt, "kdfType": 0, "kdfIterations": 600_000,
         "kdfMemory": null, "kdfParallelism": null,
         "encKeyValidation_DO_NOT_EDIT": key.encrypt_text("commonty"),
         "data": sealed.to_string(),
     }))
-    .map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Proton Pass's export: its vaults are the folders
@@ -255,3 +255,4 @@ mod tests {
         assert!(super::proton(&json!({ "encrypted": true, "vaults": {} })).is_err());
     }
 }
+

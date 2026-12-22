@@ -727,3 +727,86 @@ fn passkeys() {
     let (_, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &cipher::seal(&item("7"), &user).unwrap());
     assert_eq!(cipher::open(&saved, &user).unwrap()["login"]["fido2Credentials"][0]["counter"], "7");
 }
+
+// Import and export (passwords.md, Import; threats: a file that is not what it
+// says, a run no one agreed to, the same file twice, nothing key-like coming
+// in from a file): shown first, written once, duplicates skipped
+#[test]
+fn import_and_export() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, answer) = sign_in(&d, approve);
+    let _ = answer;
+    let csv = "name,url,username,password,note\nBank,https://bank.example,ana,hunter2,n\nShop,https://shop.example,bob,pw,\n";
+    let preview = |bytes: &[u8], extra: Value| {
+        let mut a = json!({ "do": "importPreview", "file": b64.encode(bytes) });
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            a[k] = v;
+        }
+        api.screen(&a)
+    };
+    let p = preview(csv.as_bytes(), json!({})).unwrap();
+    assert_eq!((p["count"].as_u64(), p["logins"].as_u64(), p["duplicates"].as_u64()), (Some(2), Some(2), Some(0)));
+    // shown, not written
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().is_empty());
+    // a run that was not asked for with this token does nothing
+    assert!(api.screen(&json!({ "do": "importRun", "token": "0".repeat(32) })).is_err());
+    // (and a wrong try spends nothing it should not: the real token still works once)
+    let p = preview(csv.as_bytes(), json!({})).unwrap();
+    let ran = api.screen(&json!({ "do": "importRun", "token": p["token"], "into": "From Chrome" })).unwrap();
+    assert_eq!(ran["added"], 2);
+    assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err(), "once");
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+    assert_eq!(list["folders"][0]["name"], "From Chrome");
+    assert_eq!(list["items"][0]["folderId"], list["folders"][0]["id"]);
+    // the same file again: every item is a duplicate
+    let again = preview(csv.as_bytes(), json!({})).unwrap();
+    assert_eq!((again["count"].as_u64(), again["duplicates"].as_u64()), (Some(0), Some(2)));
+    // a KeePass file, with its attachment and passkey
+    let kdbx = std::fs::read(format!("{}/tests/kdbx/py4.kdbx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(preview(&kdbx, json!({})).unwrap_err().contains("wrong"), "no password");
+    let p = preview(&kdbx, json!({ "password": "test-pass" })).unwrap();
+    assert_eq!((p["format"].as_str(), p["count"].as_u64(), p["files"].as_u64(), p["passkeys"].as_u64()), (Some("KeePass KDBX 4"), Some(4), Some(1), Some(1)));
+    assert!(p["folders"].as_array().unwrap().iter().any(|f| f == "Banks/Savings"));
+    let ran = api.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    assert_eq!((ran["added"].as_u64(), ran["files"].as_u64(), ran["failedCount"].as_u64()), (Some(4), Some(1), Some(0)));
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let bank = list["items"].as_array().unwrap().iter().find(|i| i["name"] == "Bank" && i["login"]["totp"].is_string()).unwrap();
+    let att = bank["commontyAttachments"][0]["id"].as_str().unwrap();
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{}/{att}", bank["id"].as_str().unwrap())).cloned().unwrap(), b"attachment bytes \x00\x01");
+    // a file that is not a password list, or too big, is refused with a reason
+    assert!(preview(b"just,some\nthings,here\n", json!({})).unwrap_err().contains("password"));
+    assert!(preview(&vec![b'a'; commonty_passwords::import::MOST_FILE + 1], json!({})).unwrap_err().contains("at most"));
+    assert!(preview(b"{\"items\":[{\"type\":1,\"name\":\"x\",\"key\":\"2.AAAA\"}]}", json!({})).unwrap().get("count") == Some(&json!(0)), "an item carrying a key is not taken");
+    // columns chosen by the member
+    let p = preview(b"h1,h2,h3\nAcme,ana,pw\n", json!({ "mapping": { "name": 0, "username": 1, "password": 2 } })).unwrap();
+    assert_eq!(p["count"], 1);
+    // Passwords closing forgets what was waiting
+    let p = preview(b"name,url,username,password\nZ,https://z.example,z,z\n", json!({})).unwrap();
+    api.close();
+    assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err());
+}
+
+#[test]
+fn export_plain_and_protected() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "hunter2", "totp": "JBSWY3DP" } } })).unwrap();
+    let gone = api.screen(&json!({ "do": "save", "item": { "type": 2, "name": "Trashed", "secureNote": { "type": 0 } } })).unwrap();
+    api.screen(&json!({ "do": "trash", "id": gone["id"], "on": true })).unwrap();
+    let plain = api.screen(&json!({ "do": "export" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(plain.contains("hunter2") && !plain.contains("Trashed"));
+    let sealed = api.screen(&json!({ "do": "export", "password": "a long enough one" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(!sealed.contains("hunter2") && !sealed.contains("Bank"));
+    assert!(api.screen(&json!({ "do": "export", "password": "short" })).is_err());
+    // what we export, we import: both forms
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let back = api.screen(&json!({ "do": "importPreview", "file": b64.encode(sealed.as_bytes()), "password": "a long enough one" })).unwrap();
+    assert_eq!((back["count"].as_u64(), back["duplicates"].as_u64()), (Some(0), Some(1)), "the same item, so a duplicate");
+    assert!(api.screen(&json!({ "do": "importPreview", "file": b64.encode(sealed.as_bytes()), "password": "another one" })).is_err());
+}

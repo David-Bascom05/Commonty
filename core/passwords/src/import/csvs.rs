@@ -5,7 +5,6 @@
 //! a column does not break
 
 use super::{csv, login, note, Entry, Parsed};
-use std::collections::HashMap;
 
 /// Where each kind of value is, by column number (the member's own mapping for
 /// a file whose headers are not known)
@@ -89,8 +88,6 @@ pub fn parse(text: &str, mapping: Option<&Mapping>) -> Result<Parsed, String> {
     };
     let mut out = Parsed { format: if given.is_some() { "CSV, columns chosen" } else { which(header) }, ..Default::default() };
     let at = |row: &Vec<String>, c: Option<usize>| c.and_then(|i| row.get(i)).map(|s| s.trim().to_string()).unwrap_or_default();
-    // a quoted folder path "a/b" stays as written
-    let mut counts: HashMap<&str, usize> = HashMap::new();
     for (n, row) in body.iter().enumerate() {
         let (mut name, url, user, pass, notes, totp, folder) = (at(row, m.name), at(row, m.url), at(row, m.username), at(row, m.password), at(row, m.notes), at(row, m.totp), at(row, m.folder));
         if row.iter().all(|f| f.trim().is_empty()) {
@@ -103,7 +100,6 @@ pub fn parse(text: &str, mapping: Option<&Mapping>) -> Result<Parsed, String> {
             note(&name, &notes)
         } else if user.is_empty() && pass.is_empty() && totp.is_empty() {
             out.skipped.push(format!("row {}: nothing to keep", n + 2));
-            *counts.entry("empty").or_default() += 1;
             continue;
         } else {
             if name.is_empty() {
