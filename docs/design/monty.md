@@ -1423,10 +1423,22 @@ Built, in W3 pull request 1 (`monty-w3`, `tests/monty/`; its README has the comm
   bag of words; the oracle scores 100% (every expectation can be written in its
   own grammar). The line is raised when a model's run is recorded.
 
+Also built, in W3 pull requests 2 and 3: `monty-score tune` (the margin
+thresholds from a saved run's log-probabilities: the chosen path is the product of its tokens, the
+runner-up the best path that leaves it, and the grid search keeps the
+wrong-action rate under a cap), `survey.md` (licences and GGUF availability, from public
+model cards, 2026-12-22) and `run-matrix.sh` (a folder of GGUFs through every
+run); `monty-gen` (registry-driven training data in the product's own prompt,
+never within 20% edit distance of an evaluation case, and a member's
+corrections as examples), `monty-score accept` (an adapter is taken only if no
+worse than its base on each set) and `tests/monty/tuning/` (LoRA training with
+loss on the target only, teacher labelling, merge and GGUF conversion; Python,
+development-time, not run in CI).
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
-session; the runs are listed in the pull request for the laptop), the survey
-and the choice per device class (W3 PR 2), the margin thresholds (they need the
-log-probabilities of a real run), and the tuning recipe (W3 PR 3).
+session; the runs are listed in the pull request for the laptop), so the model
+choice per device class, the recorded margin thresholds and any tuned model's
+list entry are not made; the Python tuning scripts are syntax-checked only.
 
 Decisions of 2026-12-21 that W3 builds to: the shortlist is automatic and
 never shown; titles and descriptions go to Monty by default for Files, Git,

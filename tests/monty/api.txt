@@ -5,6 +5,7 @@ crate: pub mod codes
 crate: pub mod decision
 crate: pub mod floor
 crate: pub mod gate
+crate: pub mod gen
 crate: pub mod grammar
 crate: pub mod margin
 crate: pub mod prompt
@@ -145,6 +146,19 @@ crate::gate: impl Line :: pub fn of(model: &str, r: &Report) -> Line
 crate::gate: pub fn check_dataset(cases: &[Case], regs: &BTreeMap<String, Registry>, l: &Limits) -> Vec<String>
 crate::gate: pub fn compare(line: &Line, r: &Report, l: &Limits) -> Vec<String>
 crate::gate: pub fn may_record(old: &Line, new: &Line) -> Result<(), String>
+crate::gate: pub fn no_worse(base: &Report, tuned: &Report) -> Result<(), String>
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub grammar: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub id: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub kind: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub message: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub prompt: String
+crate::gen: #[derive(Clone, Debug, Serialize)] pub struct Example :: pub target: String
+crate::gen: pub fn decontaminate(examples: Vec<Example>, eval_messages: &[String]) -> (Vec<Example>, usize)
+crate::gen: pub fn example(reg: &Registry, case: &Case, seed: u64) -> Option<Example>
+crate::gen: pub fn generate(reg: &Registry, n: usize, seed: u64, prefix: &str) -> Vec<Example>
+crate::gen: pub fn levenshtein(a: &str, b: &str) -> usize
+crate::gen: pub fn too_close(a: &str, b: &str) -> bool
 crate::grammar: impl Grammar
 crate::grammar: impl Grammar :: pub fn parse(text: &str) -> Result<Grammar, String>
 crate::grammar: impl Grammar :: pub fn recognize(&self, text: &str) -> bool

@@ -16,11 +16,11 @@ tests/            the gate and the safety checks, as cargo tests
 ## Commands
 
 ```
-cargo run -p commonty-decision-eval -- check                    # the set is sound (no model)
-cargo run -p commonty-decision-eval -- run  [--decider D] [--misses]
-cargo run -p commonty-decision-eval -- gate [--decider D]       # run, then hold to eval/line.json
-cargo run -p commonty-decision-eval -- record --decider D       # write the line; refuses to lower it
-cargo run -p commonty-decision-eval -- tune --decider scripted:run.jsonl [--cap 0.3] [--write]   # margin thresholds from a run with log-probabilities
+cargo run -p commonty-decision-eval --bin monty-score -- check                    # the set is sound (no model)
+cargo run -p commonty-decision-eval --bin monty-score -- run  [--decider D] [--misses]
+cargo run -p commonty-decision-eval --bin monty-score -- gate [--decider D]       # run, then hold to eval/line.json
+cargo run -p commonty-decision-eval --bin monty-score -- record --decider D       # write the line; refuses to lower it
+cargo run -p commonty-decision-eval --bin monty-score -- tune --decider scripted:run.jsonl [--cap 0.3] [--write]   # margin thresholds from a run with log-probabilities
 cargo test -p commonty-decision-eval -p commonty-decision-bench    # what CI runs (nix build .#checks.<system>.monty-eval)
 ```
 
@@ -35,7 +35,7 @@ outputs, from `monty-bench accuracy --save FILE`).
 llama-server -m MODEL.gguf --port 8080 -c 4096 --parallel 1
 cargo run --release -p commonty-decision-bench -- accuracy --server http://127.0.0.1:8080 --save run.jsonl
 cargo run --release -p commonty-decision-bench -- latency  --server http://127.0.0.1:8080 --runs 10
-cargo run -p commonty-decision-eval -- gate --decider scripted:run.jsonl
+cargo run -p commonty-decision-eval --bin monty-score -- gate --decider scripted:run.jsonl
 ```
 
 The tool refuses any server that is not on this machine: the prompts hold a
