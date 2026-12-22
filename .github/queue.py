@@ -487,6 +487,12 @@ class Queue:
                 push(f":refs/heads/queue/{p.number}")
                 break
             detail = self.final[q][1]
+            # what main's protection reads: a commit status from GitHub
+            # Actions' own token, filed under no check suite (a check run
+            # the API makes goes into the commit's oldest Actions suite, and
+            # one in a workflow's superseded run is not seen: #392,
+            # 2026-12-22). The check run stays, for the pull request's page
+            self.status(p, "success", f"tested as {q[:12]}, tree {tree(q)[:12]}", detail.split(", ")[0])
             check = api(f"repos/{REPO}/check-runs", "POST", {
                 "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "success",
                 "output": {"title": f"tested as {q[:12]}, tree {tree(q)[:12]}",
@@ -499,6 +505,13 @@ class Queue:
                 # the check must not outlive this attempt
                 self.withdraw(p, f"the merge failed: {e}")
                 log(f"#{p.number}: merge failed: {e}")
+                if "is expected" in str(e):
+                    # GitHub did not count what the queue posted: trying
+                    # again every pass would only repeat it (#392 did, 15
+                    # times). A person merges the tested tree instead
+                    self.eject(p, f"its combination passed (queue/{p.number}, {q}, tree {tree(q)}), but "
+                                  f"GitHub did not count the queue's `{CHECK}` and refused the merge: {e}. "
+                                  f"Merge it by hand if {BASE} is still {cur}: that merge is the tree tested.")
                 break
             fetch()
             new = git("rev-parse", f"refs/remotes/origin/{BASE}")
@@ -521,7 +534,14 @@ class Queue:
         if landed and not WRITER:
             self.dispatch(cur, BASE, start)
 
+    # the combination's app run, or the pull request when there is none
+    def status(self, p, state, why, url=None):
+        api(f"repos/{REPO}/statuses/{p.head}", "POST", {
+            "state": state, "context": CHECK, "description": why[:140],
+            "target_url": url or f"{SERVER}/{REPO}/pull/{p.number}"})
+
     def withdraw(self, p, why):
+        self.status(p, "failure", f"not merged: {why}")
         api(f"repos/{REPO}/check-runs", "POST", {
             "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "failure",
             "output": {"title": "not merged", "summary": why}})
@@ -532,7 +552,12 @@ class Queue:
         for p in queued():
             checks = api(f"repos/{REPO}/commits/{p.head}/check-runs?check_name={CHECK}")["check_runs"]
             mine = [c for c in checks if (c.get("app") or {}).get("slug") == ACTIONS_APP]
-            if mine and max(mine, key=lambda c: c["id"])["conclusion"] == "success":
+            green = bool(mine) and max(mine, key=lambda c: c["id"])["conclusion"] == "success"
+            # statuses come newest first
+            statuses = [x for x in api(f"repos/{REPO}/commits/{p.head}/statuses?per_page=100") or []
+                        if x.get("context") == CHECK]
+            green = green or bool(statuses) and statuses[0].get("state") == "success"
+            if green:
                 self.withdraw(p, "a driver stopped between testing and merging; tested again")
 
     def show(self, want, base):
