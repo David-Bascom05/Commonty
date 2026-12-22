@@ -14,7 +14,14 @@ fn sha_hex(bytes: &[u8]) -> String {
 }
 
 fn model() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ggml-tiny.en.bin");
+    // the Nix check hands the same pinned file in (a fixed-output fetch: its sandbox has no network)
+    if let Ok(given) = std::env::var("COMMONTY_TEST_WHISPER_MODEL") {
+        let path = PathBuf::from(given);
+        assert_eq!(sha_hex(&std::fs::read(&path).unwrap()), SHA256, "the given model is not the pinned file");
+        return path;
+    }
+    let dir = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = dir.join("ggml-tiny.en.bin");
     if let Ok(b) = std::fs::read(&path) {
         if sha_hex(&b) == SHA256 {
             return path;

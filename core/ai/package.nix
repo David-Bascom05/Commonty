@@ -1,0 +1,58 @@
+{
+  lib,
+  pkgs,
+}:
+# The shared runtime, Dictation's core and the ggml engine, each crate with
+# its unit and integration tests run (docs/design/dictation.md, Tests). The
+# engine builds whisper.cpp from the vendored source with CMake; its test
+# model is the pinned file, fetched by hash (the sandbox has no network).
+let
+  rust = import ../rust.nix { inherit pkgs lib; };
+  crate =
+    dir: extra:
+    lib.fileset.toSource {
+      root = dir;
+      fileset = lib.fileset.unions (
+        [
+          (dir + "/Cargo.toml")
+          (dir + "/src")
+        ]
+        ++ extra
+      );
+    };
+  members =
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" ]
+      (rust.workspace {
+        commonty-ai-runtime = crate ./runtime [ ];
+        commonty-voice = crate ../voice [ ];
+        commonty-ai-engine = crate ./engine [
+          ./engine/build.rs
+          ./engine/native
+          ./engine/vendor
+          ./engine/tests
+        ];
+      }).workspaceMembers;
+  model = pkgs.fetchurl {
+    url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin";
+    sha256 = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+  };
+  # CMake is only the engine's build tool: it configures nothing by itself
+  engine = members.commonty-ai-engine // {
+    build = members.commonty-ai-engine.build.override (old: {
+      crateOverrides = old.crateOverrides // {
+        commonty-ai-engine = _: {
+          nativeBuildInputs = [ pkgs.cmake ];
+          dontUseCmakeConfigure = true;
+        };
+      };
+    });
+  };
+  tested = m: ((rust.tested m).override (old: {
+    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}";
+  })).test;
+in
+pkgs.linkFarm "commonty-ai-tests" [
+  { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
+  { name = "voice"; path = (rust.tested members.commonty-voice).test; }
+  { name = "engine"; path = tested engine; }
+]

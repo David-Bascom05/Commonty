@@ -123,6 +123,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-engine" = rec {
+      packageId = "commonty-ai-engine";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-engine";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-runtime" = rec {
       packageId = "commonty-ai-runtime";
       build = internal.buildRustCrateWithFeatures {
@@ -4835,6 +4845,26 @@ rec {
         ];
 
       };
+      "commonty-ai-engine" = rec {
+        crateName = "commonty-ai-engine";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/engine; };
+        libName = "commonty_ai_engine";
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+
+      };
       "commonty-ai-runtime" = rec {
         crateName = "commonty-ai-runtime";
         version = "0.1.0";
@@ -8019,6 +8049,12 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
         ];
 
