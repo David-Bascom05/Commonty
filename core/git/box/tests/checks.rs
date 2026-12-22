@@ -1,7 +1,5 @@
 // CI check records in storage (docs/design/ci.md, Checks): see the test below.
 use commonty_git::record::hex;
-use commonty_git_box::names::File as NameFile;
-use commonty_git_box::scan::{Scanner, Shared};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
@@ -57,42 +55,6 @@ impl World {
     }
 }
 
-// bytes no compressor shrinks
-fn noise(len: usize, seed: u64) -> Vec<u8> {
-    let mut s = seed | 1;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            s as u8
-        })
-        .collect()
-}
-
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            files(&p, out);
-        } else {
-            out.push(p);
-        }
-    }
-}
-
-// whether any file under the boxes holds `needle`
-fn boxes_hold(w: &World, needle: &[u8]) -> bool {
-    let mut all = Vec::new();
-    for b in ["box1", "box2"] {
-        files(&w.p(b), &mut all);
-    }
-    all.iter().any(|f| {
-        let bytes = std::fs::read(f).unwrap_or_default();
-        bytes.windows(needle.len()).any(|x| x == needle)
-    })
-}
-
 fn place_of(path: &Path) -> u64 {
     let p = std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
     u64::from_le_bytes(blake3::hash(p.as_bytes()).as_bytes()[..8].try_into().unwrap())
@@ -125,36 +87,6 @@ fn devices(w: &World) -> [u8; 32] {
     Client::open(&w.p("laptop")).unwrap().sync().unwrap();
     owner
 }
-
-// the box's address first, which its answers name, then the box
-fn listen() -> (std::net::TcpListener, String) {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    l.set_nonblocking(true).unwrap();
-    (l, format!("http://{addr}"))
-}
-
-fn serve(l: std::net::TcpListener, shared: Arc<Shared>) {
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async move {
-            let l = tokio::net::TcpListener::from_std(l).unwrap();
-            axum::serve(l, commonty_git_box::http::router(shared)).await.unwrap();
-        });
-    });
-}
-
-
-fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
-    files(dir, out)
-}
-
-fn get(url: &str) -> (u16, Vec<u8>) {
-    let r = ureq::get(url).config().http_status_as_error(false).build().call().unwrap();
-    let code = r.status().as_u16();
-    (code, r.into_body().read_to_vec().unwrap())
-}
-
 
 // A box's check on a commit, for a run the owner's device assigned to it:
 // kept beside the repository, read back as branch protection reads it; a

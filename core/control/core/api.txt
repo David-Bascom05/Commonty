@@ -1,0 +1,43 @@
+# commonty-control-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effect
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effect :: Pure
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effect :: ReceiverFenced
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effect :: ReceiverIdempotent
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effect :: Unknown
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Capacity
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Capacity :: pub cpu: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Capacity :: pub memory: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Issued
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Issued :: pub generation: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Issued :: pub remaining: Capacity
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Resources
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Resources :: pub cpu_millis: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Resources :: pub memory_bytes: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Resources :: pub scratch_bytes: u64
+crate: pub fn accept_result(accepted: bool, current: bool, verified: bool) -> bool
+crate: pub fn admin_admits(log_read: bool, current_admin: bool, speaks: bool, fresh: bool, scope_matches: bool, floor: u64, sequence: u64) -> bool
+crate: pub fn advance_fence(current_epoch: u64, current_generation: u64, next_epoch: u64, next_generation: u64) -> bool
+crate: pub fn desired_replicas(minimum: u64, maximum: u64, demand: u64, per_instance: u64) -> u64
+crate: pub fn eligible(admitted: bool, active: bool, compatible: bool, ready: bool, private: bool, owner_grant: bool) -> bool
+crate: pub fn fence_matches(current_epoch: u64, current_generation: u64, grant_epoch: u64, grant_generation: u64) -> bool
+crate: pub fn first_acceptance(accepted: bool, current: bool, verified: bool) -> bool
+crate: pub fn grant_live(now: u64, expires: u64, revoked: bool, job_matches: bool, recipient_matches: bool) -> bool
+crate: pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued>
+crate: pub fn lost(last_seen: u64, now: u64, recovery_until: u64, incident: bool) -> bool
+crate: pub fn may_interrupt_job(canceled: bool, excluded: bool, emergency: bool, alternatives_exhausted: bool) -> bool
+crate: pub fn owner_admits(log_read: bool, box_key_signed: bool, proof_signed: bool, speaks: bool, allowed: bool, tag_matches: bool) -> bool
+crate: pub fn pair_claim_allowed(code_matches: bool, unexpired: bool, unclaimed: bool, member: bool) -> bool
+crate: pub fn pin_claim_allowed(fleet_owner: bool, speaks: bool, record_current: bool, pinned: bool, unowned: bool) -> bool
+crate: pub fn plan_allowed(pinned_epoch: u64, plan_epoch: u64, high_water: u64, generation: u64, matching: bool) -> bool
+crate: pub fn prefer(existing: bool, independent: bool, id: u64, best_existing: bool, best_independent: bool, best_id: u64) -> bool
+crate: pub fn reserve(free: Capacity, request: Capacity) -> Option<Capacity>
+crate: pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) -> Option<u64>
+crate: pub fn reserve_resources(free: Resources, need: Resources) -> Option<Resources>
+crate: pub fn reserve_units(free: u64, need: u64) -> Option<u64>
+crate: pub fn retry_allowed(effect: Effect, receiver_receipt: bool) -> bool
+crate: pub fn scale_down_ready(low_since: u64, now: u64) -> bool
+crate: pub fn successor(current: u64) -> Option<u64>
+crate: pub fn ticket_complete_allowed(pending: bool, same_ticket: bool, same_device: bool, same_account: bool, record_current: bool, unexpired: bool) -> bool
+crate: pub fn ticket_offer_allowed(signed: bool, member: bool, unexpired: bool, unused: bool, unjoined: bool) -> bool
+crate: pub fn use_allowed(granted: bool, observed: bool, on_this_box: bool, from_need: bool) -> bool
+crate: pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64>
