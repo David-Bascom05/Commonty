@@ -1,6 +1,7 @@
 # commonty-app-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn now() -> u64
 crate: pub mod folders
+crate: pub mod phone
 crate: pub mod progress
 crate: pub mod restore
 crate: pub mod schedule
@@ -43,6 +44,12 @@ crate::folders: pub struct Outcome
 crate::folders: pub struct Outcome :: pub new_bytes: u64
 crate::folders: pub struct Outcome :: pub skipped: Vec<(String, String)>
 crate::folders: pub struct Outcome :: pub snapshot: Snapshot
+crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput
+crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub apps_json: Option<Vec<u8>>
+crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub calls_json: Option<Vec<u8>>
+crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub contacts_vcf: Option<String>
+crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub conversations: Vec<(String, Vec<u8>)>
+crate::phone: pub fn backup(store: &mut dyn Sink, device: &str, time: u64, input: &PhoneInput, on_demand: bool) -> Result<Snapshot>
 crate::progress: #[derive(Default)] pub struct Progress
 crate::progress: #[derive(Default)] pub struct Progress :: pub files: AtomicU64
 crate::progress: #[derive(Default)] pub struct Progress :: pub files_total: AtomicU64

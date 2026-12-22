@@ -6,6 +6,7 @@
 //! Backups page draws from. Nothing here touches the window.
 
 pub mod folders;
+pub mod phone;
 pub mod progress;
 pub mod restore;
 pub mod schedule;
