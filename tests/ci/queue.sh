@@ -646,9 +646,9 @@ ok "a rerun by someone else counts for nothing; the queue's own attempt decides"
 # pass what failed
 for how in another-run retried-job; do
   n=$([ "$how" = another-run ] && echo 90 || echo 91)
-  pr $n "n$n" "v$n.txt"
+  pr "$n" "n$n" "v$n.txt"
   fake set hold "[\"v$n.txt\"]"
-  fake label $n queue
+  fake label "$n" queue
   q
   qn=$(ref "queue/$n")
   mine=$(get runs | jq --arg s "$qn" '[.[] | select(.head_sha == $s and (.path | endswith("os.yml")))] | max_by(.id) | .id')
@@ -664,7 +664,7 @@ for how in another-run retried-job; do
   fake set hold '[]'
   fake ci
   q
-  [ "$(state $n)" = open ] && [ "$(labels $n)" = queue-failed ] || fail "#$n merged on a $how: $(state $n) $(labels $n)"
+  [ "$(state "$n")" = open ] && [ "$(labels "$n")" = queue-failed ] || fail "#$n merged on a $how: $(state "$n") $(labels "$n")"
 done
 ok "a failed gate run is never hidden by a later pass, by another run or by its own jobs run again"
 
