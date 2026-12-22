@@ -363,6 +363,16 @@ export const pages = {
       tree = o.tree;
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
+      if (p.query) {
+        wrap.firstChild.replaceWith(sidebar(null, spaces));
+        const r = await ask({ do: "search", query: p.query });
+        wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
+          el("h1", { text: `Pages matching "${p.query}"` }),
+          ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
+            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
+            : [el("div", { className: "empty", text: "No page matches" })])));
+        return;
+      }
       const page = p.page ?? o.last ?? tree.find((n) => !n.parent)?.id ?? null;
       for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) open.add(n.parent);
       wrap.firstChild.replaceWith(sidebar(page, spaces));
@@ -383,6 +393,8 @@ export const pages = {
     return wrap;
   },
   leave() { closeSlash(); },
+  // the header's search: the pages that hold the words
+  onSearch(text) { go("pages", { query: text }); },
 };
 
 export const screens = { pages };

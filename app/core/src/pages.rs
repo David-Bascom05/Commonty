@@ -332,6 +332,7 @@ impl Pages {
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
             Some("import") => self.import(action),
+            Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
@@ -434,6 +435,29 @@ impl Pages {
         }
         self.touched.push(id);
         Ok(json!({ "id": page }))
+    }
+
+    /// Pages whose title or text holds every word of the query, titles first,
+    /// each with a short piece of the text around the first hit
+    fn search(&mut self, query: &str) -> Result<Value, String> {
+        if query.chars().count() > 200 { return Err("that search is too long".into()); }
+        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        if words.is_empty() { return Ok(json!({ "hits": [] })); }
+        let mut hits: Vec<(bool, Value)> = vec![];
+        for (section, n, _) in self.all_nodes() {
+            let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
+            let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
+                Some(d) => d.blocks().iter().map(plain).collect(),
+                None => vec![],
+            };
+            let whole = format!("{} {}", n.title, body.join(" ")).to_lowercase();
+            if !words.iter().all(|w| whole.contains(w)) { continue; }
+            let snippet = body.iter().find(|t| t.to_lowercase().contains(&words[0])).map(|t| snippet(t, &words[0])).unwrap_or_default();
+            hits.push((in_title, json!({ "id": n.page, "title": n.title, "section": section, "snippet": snippet })));
+            if hits.len() >= 500 { break; }
+        }
+        hits.sort_by_key(|(t, _)| !*t);
+        Ok(json!({ "hits": hits.into_iter().take(50).map(|(_, h)| h).collect::<Vec<_>>() }))
     }
 
     /// A page under another (or at the top of its section), at a place among its
@@ -556,6 +580,15 @@ impl Pages {
         }
         Ok(())
     }
+}
+
+// about 80 characters of `text` around the word's first place in it
+fn snippet(text: &str, word: &str) -> String {
+    let lower = text.to_lowercase();
+    let at = lower.find(word).map_or(0, |b| lower[..b].chars().count());
+    let from = at.saturating_sub(30);
+    let piece: String = text.chars().skip(from).take(80).collect();
+    format!("{}{piece}{}", if from > 0 { "…" } else { "" }, if text.chars().count() > from + 80 { "…" } else { "" })
 }
 
 fn has_page(nodes: &[PageNode], page: &str) -> bool {
@@ -862,6 +895,34 @@ mod tests {
         let ids: Vec<String> = p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect();
         assert_eq!(ids, vec![b]);
         assert!(p.handle(&json!({ "do": "read", "page": child })).is_err());
+    }
+
+    #[test]
+    fn search_finds_titles_then_text() {
+        let mut p = pages();
+        let (a, ab) = first(&mut p);
+        let (b, bb) = first(&mut p);
+        edit(&mut p, &a, json!([{ "do": "set_title", "title": "Kitchen reno" }, { "do": "set_text", "block": ab, "text": "tiles and Paint" }]));
+        edit(&mut p, &b, json!([{ "do": "set_title", "title": "Groceries" }, { "do": "set_text", "block": bb, "text": "buy paint for the kitchen" }]));
+        let hit = |p: &mut Pages, q: &str| -> Vec<String> {
+            p.handle(&json!({ "do": "search", "query": q })).unwrap()["hits"].as_array().unwrap().iter().map(|h| h["title"].as_str().unwrap().to_string()).collect()
+        };
+        // both hold "kitchen", the page with it in the title first
+        assert_eq!(hit(&mut p, "KITCHEN"), vec!["Kitchen reno", "Groceries"]);
+        assert_eq!(hit(&mut p, "paint kitchen"), vec!["Kitchen reno", "Groceries"]);
+        assert_eq!(hit(&mut p, "paint tiles"), vec!["Kitchen reno"]);
+        assert!(hit(&mut p, "absent").is_empty() && hit(&mut p, "   ").is_empty());
+        assert!(p.handle(&json!({ "do": "search", "query": "x".repeat(201) })).is_err());
+        let h = p.handle(&json!({ "do": "search", "query": "paint" })).unwrap();
+        assert!(h["hits"][0]["snippet"].as_str().unwrap().to_lowercase().contains("paint"));
+    }
+
+    #[test]
+    fn snippets_stay_inside_the_text() {
+        let long = format!("{}needle{}", "é".repeat(100), "ü".repeat(100));
+        let s = snippet(&long, "needle");
+        assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"));
+        assert_eq!(snippet("short needle", "needle"), "short needle");
     }
 
     #[test]

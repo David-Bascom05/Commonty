@@ -51,3 +51,9 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
 }
 
 .crumb-acts { display: flex; gap: 4px; }
+.psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
+.psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
+.phit { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
+.phit:hover { background: var(--panel); }
+.phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
