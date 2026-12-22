@@ -4596,9 +4596,11 @@ impl Client {
             .filter(|kp| (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m))
             .collect();
         let top = all.iter().map(|kp| kp.rev).max().unwrap_or(0);
+        // every upload asks this of every bundle there is
+        let checked = &mut self.recovery_facts.lock().unwrap().keeps;
         let valid = all
             .into_iter()
-            .filter(|kp| kp.valid(&signers))
+            .filter(|kp| kp.valid_remembered(&signers, checked))
             .max_by_key(|kp| kp.rev);
         (valid, top)
     }

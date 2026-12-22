@@ -74,6 +74,8 @@ pub(super) struct RecoveryFacts {
     requirements: HashMap<Hash,RequiredGroup>,
     plaintext: HashSet<Hash>,
     admitted: HashSet<(String,Hash)>,
+    // keep-record signatures that held (Keep::valid_remembered)
+    pub(super) keeps: HashSet<Hash>,
     piece_bytes: usize,
     requirement_bytes: usize,
     key_state:Option<Hash>,

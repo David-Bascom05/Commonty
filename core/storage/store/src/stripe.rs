@@ -225,6 +225,33 @@ impl Keep {
         signers.accepts(&self.signer) && verify(&self.signer, &self.signed_part(), &self.signature)
     }
 
+    // As `valid`, remembering in `checked` which signatures have held, so one
+    // asked about again is not checked again. The record is named by all the
+    // check reads; whether its signer still counts is asked every time
+    pub(crate) fn valid_remembered(&self, signers: &Signers, checked: &mut std::collections::HashSet<Hash>) -> bool {
+        if !signers.accepts(&self.signer) {
+            return false;
+        }
+        let message = self.signed_part();
+        let mut h = blake3::Hasher::new();
+        h.update(&self.signer);
+        h.update(&self.signature);
+        h.update(&message);
+        let name = *h.finalize().as_bytes();
+        if checked.contains(&name) {
+            return true;
+        }
+        let holds = verify(&self.signer, &message, &self.signature);
+        if holds {
+            // bounded: started over rather than grown past it
+            if checked.len() >= 1 << 17 {
+                checked.clear();
+            }
+            checked.insert(name);
+        }
+        holds
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut b = self.signed_part();
         b.extend_from_slice(&self.signer);
@@ -273,5 +300,45 @@ impl Keep {
             signer,
             signature,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn kept(by: &ed25519_dalek::SigningKey) -> Keep {
+        let mut keep = Keep { bundle: [1; 32], k: 2, m: 1, rev: 1, seen: vec![0; 3], kept: vec![], signer: [0; 32], signature: [0; 64] };
+        keep.sign(by);
+        keep
+    }
+
+    // A signature remembered as holding answers only for the very bytes it
+    // was over, and only while its signer counts
+    #[test]
+    fn threat_a_remembered_signature_vouches_for_nothing_else() {
+        let by = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let signers = Signers::root(by.verifying_key().to_bytes());
+        let mut checked = HashSet::new();
+        let keep = kept(&by);
+        assert!(keep.valid_remembered(&signers, &mut checked));
+        assert!(keep.valid_remembered(&signers, &mut checked));
+        assert_eq!(checked.len(), 1);
+
+        let changed = |change: fn(&mut Keep)| {
+            let mut other = keep.clone();
+            change(&mut other);
+            other
+        };
+        for other in [changed(|k| k.rev = 2), changed(|k| k.seen[0] = 1), changed(|k| k.bundle[0] = 2), changed(|k| k.signature[0] ^= 1)] {
+            assert!(!other.valid_remembered(&signers, &mut checked));
+            assert!(!other.valid_remembered(&signers, &mut checked), "a failure is not remembered as holding");
+        }
+        assert_eq!(checked.len(), 1);
+
+        // the signer no longer counts
+        let someone_else = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        assert!(!keep.valid_remembered(&Signers::root(someone_else.verifying_key().to_bytes()), &mut checked));
     }
 }
