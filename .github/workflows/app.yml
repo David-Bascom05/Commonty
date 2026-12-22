@@ -441,9 +441,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-26, not macos-latest (macos-15): on 2026-12-22 GitHub left
-        # macos-latest jobs unserved for 15 min three times running while a
-        # macos-26 machine came in 5 min (docs/design/ci.md); still arm64
+        # macos-26, not macos-latest: the same image (macos-26-arm64) under
+        # its own label, which GitHub served while it left macos-latest jobs
+        # without a machine for 15 min, 2026-12-22 (docs/design/ci.md)
         os: [windows-latest, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     # a hung step must never hold one of the few Mac runners for hours

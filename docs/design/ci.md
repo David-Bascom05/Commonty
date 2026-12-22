@@ -966,12 +966,15 @@ How it works:
   both `macos-latest` jobs went without a machine while both
   `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
   not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
-- The Apple-silicon jobs run on `macos-26`, not `macos-latest` (still
-  `macos-15`): probed 2026-12-22 on a scratch branch, `macos-15` went 15
-  minutes without a machine while `macos-26` was served (`macos-14` is
-  refused: "not supported"). The Intel jobs stay on `macos-15-intel`. A
-  Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`), so a build
-  against one Xcode's SDK is never restored into another. The oldest macOS
+- The Apple-silicon jobs run on `macos-26`, not `macos-latest`. Both give
+  the same image (`macos-26-arm64`; `macos-latest` has since before 0.12,
+  whose binaries were linked against SDK 26.5), but on 2026-12-22 GitHub
+  left `macos-latest` jobs without a machine for 15 minutes again and again
+  while a probe on `macos-26` was served in 5 (`macos-15` also went
+  unserved, `macos-14` is refused: "not supported"). The Intel jobs stay on
+  `macos-15-intel` (`macos-26-intel` exists too). A Mac's cargo caches name
+  its image (`cargo-macOS26-ARM64-...`), so a build against one Xcode's SDK
+  is never restored into another when a label moves to a newer image. The oldest macOS
   the app runs on is said, not left to the SDK: Tauri's
   `minimumSystemVersion` 10.13 in Info.plist, `MACOSX_DEPLOYMENT_TARGET`
   11.0 for the arm64 build (arm64's own floor), as the released 0.12 has;
