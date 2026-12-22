@@ -705,6 +705,7 @@ impl Device {
         self.privnet_turn(client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
+        crate::hooks::boxes_known(self, &crate::boxes::seen(client));
         if client.account().member(&me).is_some() {
             let left = leftover_keys(&self.storage_dir());
             if !left.is_empty() {

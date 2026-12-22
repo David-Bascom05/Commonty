@@ -32,6 +32,10 @@ impl FakeHold {
             acks: vec![],
         });
     }
+    // the member's device, once it holds what it took, acknowledges it
+    fn device_takes(&self) {
+        self.messages.borrow_mut().retain(|m| !may_drop(m.acks.len() as u64, 2, true));
+    }
 }
 
 // each box is a hold seen through its own key
@@ -83,7 +87,7 @@ const ACCOUNT: &str = "aa";
 const SPACE: &str = "bbbb";
 
 #[test]
-fn two_boxes_keep_each_message_then_the_hold_drops_it() {
+fn two_boxes_keep_each_message_and_only_the_device_releases_it() {
     let pk = public_of(&[1; 32]).unwrap();
     let hold = FakeHold::default();
     let raw: Vec<u8> = (0..2_500_000u32).map(|i| (i % 7) as u8).collect();
@@ -108,6 +112,9 @@ fn two_boxes_keep_each_message_then_the_hold_drops_it() {
     // the box keeps only sealed bytes: the body is nowhere in them
     assert!(!kept.windows(64).any(|w| w == &raw[..64]));
     round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2, None).unwrap();
+    // two boxes keep it, and the hold still does: their count releases nothing
+    assert_eq!(hold.messages.borrow().len(), 2);
+    hold.device_takes();
     assert!(hold.messages.borrow().is_empty());
     assert_eq!(box2.list(&format!("o/{SPACE}/mail/")).unwrap().len(), 2);
 }
@@ -253,7 +260,8 @@ fn mail_over_the_members_budget_or_the_boxs_room_stays_in_the_hold() {
 // Mail moves between boxes (the controller places it: control-plane.md):
 // box1 and box2 fetch; box1 is stopped between keeping a message and
 // acknowledging it, and box3 takes its place. Nothing is lost (the hold drops
-// a message only once two boxes keep it, and box1's copy stays where it is)
+// a message only once the member's device has it, and box1's copy stays where
+// it is)
 // and nothing is delivered twice (every copy has the message's id, which the
 // member's index takes once: commonty_mail::index::Index::add).
 #[test]
@@ -275,8 +283,10 @@ fn mail_moved_to_another_box_loses_nothing_and_delivers_each_message_once() {
     hold.add(&during);
     // box3, placed in box1's stead, takes both: the first now has two acks
     round(&As(&hold, "box3"), ACCOUNT, SPACE, &box3, None).unwrap();
-    assert_eq!(hold.messages.borrow().len(), 1);
+    assert_eq!(hold.messages.borrow().len(), 2);
     round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2, None).unwrap();
+    assert_eq!(hold.messages.borrow().len(), 2);
+    hold.device_takes();
     assert!(hold.messages.borrow().is_empty());
     // every message is kept on two boxes or more before it left the hold
     let ids = |s: &MemStore| -> std::collections::BTreeSet<String> {

@@ -2071,18 +2071,11 @@ impl Device {
 
     /// what a box does for this account: its hold's mail kept in the
     /// account's space on the box at `dir`
-    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+    /// A box of the test's own key takes this member's mail into `dir`, as
+    /// the device's own key does in `test_box_fetch`
+    pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String> {
         let account = self.bound().and_then(|b| b.key()).unwrap();
-        let (owner, key) = self.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
-        struct K(Arc<dyn DeviceKey>);
-        impl KeySigner for K {
-            fn public(&self) -> Key {
-                self.0.public()
-            }
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                self.0.sign(m)
-            }
-        }
+        let owner = self.with_client(|c| Ok(c.owner())).unwrap();
         // a box keeps each owner's blobs under o/<owner>/; this test's boxes
         // are folders the devices use as that owner's space directly
         struct Space(DirStore, String);
@@ -2110,11 +2103,23 @@ impl Device {
                 self.0.free()
             }
         }
-        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
+        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
-        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
-            .unwrap()
-            .stored
+        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
+    }
+
+    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+        let key = self.with_client(|c| Ok(c.device_key())).unwrap();
+        struct K(Arc<dyn DeviceKey>);
+        impl KeySigner for K {
+            fn public(&self) -> Key {
+                self.0.public()
+            }
+            fn sign(&self, m: &[u8]) -> [u8; 64] {
+                self.0.sign(m)
+            }
+        }
+        self.test_box_fetch_as(dir, Box::new(K(key))).unwrap()
     }
 }
 
