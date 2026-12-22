@@ -437,8 +437,8 @@ nothing else lands on the branch.
   `merge_group`.
 - When its required checks passed, the base moves to that very commit, so
   only a tree that was tested is merged. Every reader checks this from the
-  records: the commit's parents are the base and a queued head, and a check
-  of that commit passed. Anything else is judged as a push without the queue,
+  records: the commit is git's clean merge of the base and a queued head,
+  tree included, and a check of that commit passed. Anything else is judged as a push without the queue,
   and refused.
 - A run that was cancelled, or never got a runner, is no result: the pull
   request waits. A failed check takes the front one out; one further back
@@ -461,6 +461,9 @@ Threats, each with its test (`core/git/core/tests/queue.rs`,
 - A failed change lands with one behind it: nothing behind a failure merges.
 - A queued pull request is merged by hand, untested: refused.
 - A pull request brings a workflow that always passes: its runs do not count.
+- Someone who can push replaces a candidate with a merge that carries more
+  than was reviewed: a candidate counts only if its tree is exactly git's
+  merge of its two parents.
 
 ### Programs
 

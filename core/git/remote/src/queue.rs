@@ -254,11 +254,16 @@ fn one(c: &mut dyn Storage, local: &Local, repo: &str, base: &str, done: &mut Pa
         let out = git.cmd().args(["show", "-s", "--format=%P %ct", commit]).output().map_err(|e| format!("git: {e}"))?;
         let line = String::from_utf8_lossy(&out.stdout);
         let parts: Vec<&str> = line.split_whitespace().collect();
-        // not one the queue made: dropped
+        // not one the queue made (its tree is not the merge of its parents):
+        // dropped, and made again from the records
         let [on, head, made] = parts.as_slice() else {
             drop_branch(c, local, repo, t.number)?;
             continue;
         };
+        if !crate::protect::is_merge_of(&git, commit, on, head) {
+            drop_branch(c, local, repo, t.number)?;
+            continue;
+        }
         let tested = tested(c, local, repo, &h, &l, &git, &rules, &sets, &asked, t.number, &base_ref, &default, on, commit)?;
         candidates.push(Candidate { number: t.number, commit: oid(commit), on: oid(on), head: oid(head), made: made.parse().unwrap_or(0), tested });
     }

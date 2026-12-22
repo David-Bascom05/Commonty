@@ -161,3 +161,24 @@ fn a_pull_request_that_rewrites_the_workflow_is_not_trusted() {
     assert_eq!(steps(&out), [(n, "ejected".to_string())], "{out}");
     assert_eq!(main_tip(&w), before);
 }
+
+#[test]
+fn a_candidate_that_is_not_the_merge_of_its_parents_never_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let n = pull(&w, "beans");
+    let before = main_tip(&w);
+    ask(&w, json!({ "do": "queueSetting", "repo": "garden", "depth": 1, "checks": ["test"] }));
+    ask(&w, json!({ "do": "queue", "repo": "garden", "number": n, "on": true }));
+    ask(&w, json!({ "do": "queuePass", "repo": "garden" }));
+    // someone who can push replaces the candidate, and it passes
+    w.push_forged("garden", "beans", "docs/extra.md", &format!("queue/{n}")).unwrap();
+    let forged = ask(&w, json!({ "do": "commits", "repo": "garden", "ref": format!("queue/{n}") }))["commits"][0]["id"].as_str().unwrap().to_string();
+    check(&w, &forged, 1, Conclusion::Success);
+    let out = ask(&w, json!({ "do": "queuePass", "repo": "garden" }));
+    // made again from the records, not merged
+    assert_eq!(steps(&out), [(n, "testing".to_string())], "{out}");
+    assert_ne!(out["steps"][0]["commit"], forged.as_str());
+    assert_eq!(main_tip(&w), before);
+}

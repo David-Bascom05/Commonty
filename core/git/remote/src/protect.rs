@@ -336,6 +336,19 @@ pub fn counts(
     tip_passes(git, rules, rec, prev_target.as_deref(), &default_branch, actor, rung, pull, who)
 }
 
+/// Whether `m` is exactly the merge of `head` into `base`: those two parents
+/// and the tree git makes of them, nothing added or dropped by whoever made it
+pub fn is_merge_of(git: &Git, m: &str, base: &str, head: &str) -> bool {
+    let at = |spec: String| git.rev_parse(&spec).ok();
+    if at(format!("{m}^1")).as_deref() != Some(base) || at(format!("{m}^2")).as_deref() != Some(head) || at(format!("{m}^3")).is_some() {
+        return false;
+    }
+    let made = git.cmd().args(["merge-tree", "--write-tree", base, head]).output();
+    let Some(made) = made.ok().filter(|o| o.status.success()) else { return false };
+    let tree = String::from_utf8_lossy(&made.stdout).lines().next().map(|l| l.trim().to_string());
+    tree.is_some() && tree == at(format!("{m}^{{tree}}"))
+}
+
 // The facts of pull request `number` merged by a move from `base_tip` to
 // `merged`: up to date when the merge holds the base as it was, stacked
 // when an open pull request below it holds it up
@@ -390,8 +403,7 @@ pub fn pull_of(
     let thread = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull);
     let queued = match (thread, &head, merged, base_tip) {
         (Some(t), Some(head), Some(m), Some(base)) if t.queued_heads.iter().any(|q| crate::record::hex(q) == *head) => {
-            let at = |spec: String| git.rev_parse(&spec).ok();
-            at(format!("{m}^1")).as_deref() == Some(base) && at(format!("{m}^2")).as_deref() == Some(head.as_str()) && at(format!("{m}^3")).is_none()
+            is_merge_of(git, m, base, head)
         }
         _ => false,
     };

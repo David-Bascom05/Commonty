@@ -520,6 +520,7 @@ crate::protect: impl Rules :: pub fn named(&self) -> Vec<Ref>
 crate::protect: pub fn changes(git: &Git, old: Option<&str>, new: &str, default_tip: Option<&str>) -> Result<(Vec<Commit>, Vec<File>), String>
 crate::protect: pub fn code_owners(git: &Git, base: &str, files: &mut[File], who: &dyn Fn(&str) -> Option<[u8; 32]>)
 crate::protect: pub fn counts(l: &crate::repo::Loaded, git: &Git, rules: &Rules, fold: &Fold, acc: &Access, id: &commonty_git_core::tips::Id, rec: &TipRecord, who: &dyn Fn(&str) -> Option<[u8; 32]>, checks: &crate::checks::Held) -> bool
+crate::protect: pub fn is_merge_of(git: &Git, m: &str, base: &str, head: &str) -> bool
 crate::protect: pub fn judge(git: &Git, sets: &[(Vec<u8>, Ruleset)], refname: &str, default_branch: &str, old: Option<&str>, new: Option<&str>, forced: bool, actor: [u8; 32], rung: Rung, pull: Option<Pull>, who: &dyn Fn(&str) -> Option<[u8; 32]>) -> Result<Judged, String>
 crate::protect: pub fn judged_runs(git: &Git, runs_of: &dyn Fn(&str) -> Vec<protect::CheckRun>, head: &str, target: Option<&str>, base: Option<&str>) -> Vec<protect::CheckRun>
 crate::protect: pub fn protection(rules: &Rules, pull: u64, bypassed: Vec<(String, u8)>) -> Protection
