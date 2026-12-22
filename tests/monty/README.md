@@ -64,3 +64,17 @@ does not forbid `do`, or when a tag falls under its minimum in
 | `fixtures/files+git+settings@v3.json` | W2's fixture registries | the same name, from W2 |
 
 `survey.md` is the licence and availability survey; `run-matrix.sh` runs a folder of GGUFs through everything for the laptop.
+
+## A run on a CPU (what the cloud session did)
+
+llama.cpp from source (`cmake -B build -DLLAMA_CURL=OFF && cmake --build build --target llama-server -j4`), a GGUF from the
+publisher's repository, `llama-server -m MODEL.gguf --host 127.0.0.1 --port 8080 -c 8192 --parallel 1 -t 4`, then:
+
+```
+monty-bench accuracy --server http://127.0.0.1:8080 --stable-prefix --few-shot --every 20 --save run.jsonl
+monty-score tune --decider scripted:run.jsonl      # a partial run scores the cases it has
+```
+
+`--stable-prefix` shuffles places, actions and routines once per registry so the server's prompt cache hits (about
+5 s a case for a 0.8B model on 4 cores instead of minutes); `--few-shot` puts worked examples in the cached prefix;
+`--every K` runs every Kth case. Results so far are in `docs/design/monty.md`, Built and not yet.
