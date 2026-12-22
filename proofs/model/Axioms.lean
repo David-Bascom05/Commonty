@@ -10,6 +10,7 @@ import Photos
 import Compute
 import Transport
 import Network
+import Passwords
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -630,3 +631,12 @@ import Network
 #print axioms Storage.LocalRead.read_finishes
 #print axioms Storage.LocalRead.never_stuck
 #print axioms Storage.LocalRead.old_read_starves
+
+#print axioms Passwords.Emergency.released_after_wait
+#print axioms Passwords.Emergency.asked_valid
+#print axioms Passwords.Emergency.refused_never_releases
+#print axioms Passwords.Emergency.refusal_blocks_release
+#print axioms Passwords.Emergency.refused_after_out
+#print axioms Passwords.Emergency.key_needs_both_waits
+#print axioms Passwords.Emergency.kinds_do_not_mix
+#print axioms Passwords.Emergency.boxes_window_cannot_shorten

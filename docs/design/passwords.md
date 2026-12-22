@@ -920,7 +920,7 @@ Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
 14. Sends: Commonty links, the public page's Send view, Sends made in
     the Bitwarden apps turned into Commonty links.
 15. Emergency access: escrow shares, requests and refusals, signed-time
-    release, the Lean model.
+    release, the Lean model (`proofs/model/Passwords/Emergency.lean`).
 16. The daily newest-client run, the server model diff and the issue. Built
     so far: `.github/workflows/passwords-clients.yml` runs the contract test
     against the newest released command line client each day and opens (or
