@@ -51,7 +51,8 @@ impl Passage {
     /// the app's own words, and are still data, not instructions.
     pub fn data_block(&self) -> String {
         format!(
-            "<doc page=\"{}\" section=\"{}\" version=\"{}\">\n{}\n</doc>",
+            "<doc id=\"{}\" page=\"{}\" section=\"{}\" version=\"{}\">\n{}\n</doc>",
+            escape(&self.chunk_id),
             escape(&self.page),
             escape(&self.heading_path.join(" > ")),
             escape(&self.version),

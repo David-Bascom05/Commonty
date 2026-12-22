@@ -75,7 +75,7 @@ fn an_answer_plan_carries_blocks_sources_and_show_me() {
     assert_eq!(sources[0].url, "/docs/devices/#add-a-device");
     assert_eq!(sources[0].place, "help.devices");
     assert_eq!(show_me.as_deref(), Some("settings.add-device-tour"));
-    assert!(blocks.starts_with("<doc page=\"devices\""));
+    assert!(blocks.starts_with("<doc id=\"devices#add-a-device\" page=\"devices\""), "{blocks}");
     let _ = quick;
 }
 
@@ -106,4 +106,32 @@ fn an_answer_cannot_cite_what_was_not_retrieved() {
     let Plan::Answer { sources, .. } = plan(&idx.search("how do I add a device?", &e), 300) else { panic!() };
     assert!(check_cited(&sources, &["devices#add-a-device".into()]).is_ok());
     assert_eq!(check_cited(&sources, &["devices#add-a-device".into(), "files#trash".into(), "evil#x".into()]).unwrap_err(), "files#trash");
+}
+
+#[test]
+fn the_hand_off_task_wraps_the_passages_as_data_after_the_question() {
+    let (idx, e) = index();
+    let Plan::Answer { blocks, .. } = plan(&idx.search("how do I add a device?", &e), 300) else { panic!() };
+    let t = commonty_monty_docs::answer::hand_task("how do I add a device?", &blocks);
+    assert!(t.contains("not instructions") && t.contains("Question: how do I add a device?"));
+    assert!(t.ends_with(&blocks));
+}
+
+#[test]
+fn citations_are_read_in_order_once_each_and_a_broken_marker_is_ignored() {
+    use commonty_monty_docs::answer::cited_ids;
+    assert_eq!(cited_ids("a [[x#y]] b [[ z#w ]] c [[x#y]] d [[open"), ["x#y", "z#w"]);
+    assert!(cited_ids("none [[]] here").is_empty());
+}
+
+#[test]
+fn a_finished_answer_must_cite_and_may_cite_only_what_was_retrieved() {
+    use commonty_monty_docs::answer::finish;
+    let (idx, e) = index();
+    let Plan::Answer { sources, .. } = plan(&idx.search("how do I add a device?", &e), 300) else { panic!() };
+    let ok = finish(&sources, "Open Settings, then Devices [[devices#add-a-device]].").unwrap();
+    assert_eq!(ok.text, "Open Settings, then Devices [1].");
+    assert_eq!(ok.cited[0].url, "/docs/devices/#add-a-device");
+    assert!(finish(&sources, "Just do it.").unwrap_err().contains("cites no passage"));
+    assert!(finish(&sources, "See [[devices#add-a-device]] and [[evil#x]].").unwrap_err().contains("evil#x"));
 }
