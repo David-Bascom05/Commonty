@@ -28,6 +28,13 @@ rsa = "0.10"
 argon2 = "0.5"
 # the system's randomness as rsa 0.10's key generation takes it
 getrandom-sys = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
+# imports (passwords.md, Import): zip entries (1Password, Bitwarden's zip
+# export) are inflated with flate2, which Photos and Git already use;
+# KeePass's XML is read by quick-xml (approved for Pages), its ChaCha20
+# stream by chacha20 (Photos' importer has it); all four are already in the tree
+flate2 = "1"
+quick-xml = "0.42"
+chacha20 = "0.10"
 # the notifications hub's WebSocket (handshake: the accept key)
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 
