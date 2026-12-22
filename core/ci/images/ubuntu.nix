@@ -8,7 +8,8 @@
 # /usr, apt, sudo and the tools at GitHub's paths.
 { pkgs, lib, ... }:
 let
-  vm = pkgs.vmTools;
+  # every package from the snapshot, or the same file from Launchpad (ubuntu-fetch.nix)
+  vm = pkgs.vmTools.override { fetchurl = pkgs.callPackage ./ubuntu-fetch.nix { }; };
   # images/ubuntu-slim/ubuntu-slim-Readme.md, "Installed apt packages"
   # (image 20261129.67.1), and what its build scripts install from apt; upx
   # is upx-ucl in noble, and p7zip-rar (multiverse, non-free) is left out

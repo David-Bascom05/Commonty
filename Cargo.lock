@@ -1404,14 +1404,23 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
+ "commonty-app-computers",
  "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-games",
+ "commonty-app-git",
  "commonty-app-keystore",
+ "commonty-app-mail",
+ "commonty-app-movies",
+ "commonty-app-org",
+ "commonty-app-pages",
+ "commonty-app-photos",
+ "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
  "commonty-games-core",
- "commonty-games-mods",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
@@ -1432,10 +1441,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "image",
- "jni 0.21.1",
- "libc",
  "minisign",
- "ndk-context",
  "num-bigint 0.5.1",
  "objc2-app-kit",
  "objc2-foundation",
@@ -1481,6 +1487,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-computers"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-agent",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-control-worker",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-core"
 version = "0.1.0"
 dependencies = [
@@ -1501,6 +1530,105 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-device"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-agent",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-keystore",
+ "commonty-ci-client",
+ "commonty-ci-workflow",
+ "commonty-control-worker",
+ "commonty-feed",
+ "commonty-git",
+ "commonty-mail",
+ "commonty-mail-box",
+ "commonty-network",
+ "commonty-photos-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "jni 0.21.1",
+ "libc",
+ "ndk-context",
+ "qrcode",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-games"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-app-computers",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-control-worker",
+ "commonty-games-core",
+ "commonty-games-mods",
+ "commonty-network",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-git"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-git",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1525,6 +1653,157 @@ dependencies = [
  "zbus",
  "zeroize",
  "zvariant",
+]
+
+[[package]]
+name = "commonty-app-mail"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-mail",
+ "commonty-mail-box",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-movies"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
+ "commonty-movies-convert",
+ "commonty-movies-core",
+ "commonty-movies-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "image",
+ "num-bigint 0.5.1",
+ "rcgen",
+ "ring",
+ "rsa",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-org"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-pages"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-app-photos"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-agent",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-movies",
+ "commonty-app-org",
+ "commonty-feed",
+ "commonty-movies-convert",
+ "commonty-photos-core",
+ "commonty-photos-import",
+ "commonty-photos-render",
+ "commonty-photos-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-updater"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-app-core",
+ "commonty-app-device",
+ "minisign",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

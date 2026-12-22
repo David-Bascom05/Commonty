@@ -333,8 +333,9 @@ Open:
   checks.
 - The app's Windows tests fail ("Access is denied" in device.rs and net.rs
   tests), as they did before this round; they are not required checks.
-- VM tests are not a required check: the self-hosted KVM runner is not
-  registered yet.
+- VM tests are not a required check yet: they run on GitHub's own runners
+  (#311), and `vm-required` becomes required once every test passes on Intel
+  and AMD.
 - Disk to clean by hand: `/home/david-bascom/data/retc-load` (about 4 GB) and
   `/home/david-bascom/data/ret-h-artifact` (about 760 MB).
 

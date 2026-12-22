@@ -37,7 +37,8 @@ jobs:
 box.succeed("printf %s " + __import__('shlex').quote(workflow) + " > /tmp/source/.commonty/workflows/check.yml")
 box.succeed("ln -s C:/ProgramData/Commonty/ci/work /tmp/source/link")
 box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid add . && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
-box.succeed("COMMONTY_CI_FIXTURE_OS=Windows commonty-ci-fixture prepare /tmp/owner /tmp/source " + nix["imageHash"])
+image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
+box.succeed("COMMONTY_CI_FIXTURE_OS=Windows commonty-ci-fixture prepare /tmp/owner /tmp/source " + image_hash)
 # keep the job's disks (the fixture's test keys only) for a look at the guest outside
 if nix.get("keepDisks"):
     # the job's disks (the fixture's test keys only) as the result, for a

@@ -29,12 +29,17 @@ assert bounced["rejected"] == "No such address here", bounced
 held = json.loads(cloud.succeed(f"{helper} list"))
 assert len(held) == 1 and held[0]["pieces"] == 4, held
 
-# the box takes it, and the hold, with one fetcher named, drops it
+# the box takes it; its acknowledgement alone never drops it from the hold
+# (workers/mail/worker.js, mayDrop): only the member's device does, once the
+# copy is admitted to storage
 box.systemctl("start commonty-mail")
 box.wait_until_succeeds(f"ls /var/lib/box/store/o/{nix['space']}/mail/ | grep -q .", timeout=60)
-cloud.wait_until_succeeds(f"{helper} list | grep -qx '\\[\\]'", timeout=60)
+box.wait_until_succeeds("journalctl -u commonty-mail | grep -q 'acknowledged 1'", timeout=60)
+assert [m["id"] for m in json.loads(cloud.succeed(f"{helper} list"))] == [held[0]["id"]]
 name = box.succeed(f"ls /var/lib/box/store/o/{nix['space']}/mail/").strip()
 assert name.startswith(held[0]["id"] + "."), name
+assert json.loads(cloud.succeed(f"{helper} ack {held[0]['id']}")) == {"dropped": True}
+assert json.loads(cloud.succeed(f"{helper} list")) == []
 
 # nothing on the box is plain: the marker is nowhere in its store
 box.fail("grep -r -a -l VM-PLAINTEXT-MARKER /var/lib/box")

@@ -21,7 +21,9 @@ import urllib.request
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
 BASE = os.environ.get("QUEUE_BASE", "main")
-DEPTH = int(os.environ.get("QUEUE_DEPTH", "4"))
+# one pull request gets runs at a time (David, 2026-12-22): the next is
+# built and tested once the one in front merged or was taken out
+DEPTH = int(os.environ.get("QUEUE_DEPTH", "1"))
 POLL = int(os.environ.get("QUEUE_POLL", "90"))
 # a job lives six hours at most; the driver hands over to a new run before
 HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
@@ -34,7 +36,8 @@ LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-run
 QUEUE_ACTORS = {"github-actions[bot]"}
 # each workflow that gates main, and its gate job
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
-         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
+         "storage.yml": "storage-required", "vm.yml": "vm-required"}
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 
@@ -228,21 +231,49 @@ class Queue:
         self.comment(pr, f"Taken out of the merge queue: {why}\n\nFix it and add the `{LABEL}` label again "
                          f"(docs/design/ci.md, Merge queue).")
 
-    # A push to a queued pull request: the commits behind it are rebuilt
-    # without its old head, and it goes to the back with its new one
-    def requeue(self, pr, old):
-        log(f"#{pr.number} changed while queued ({old[:12]} -> {pr.head[:12]}): to the back")
-        self.gone.add(pr.number)
-        if not self.write:
-            return
-        self.unlabel(pr, LABEL)
-        api(f"repos/{REPO}/issues/{pr.number}/labels", "POST", {"labels": [LABEL]})
-        self.comment(pr, f"The head moved while queued ({old[:12]} to {pr.head[:12]}): its tests so far "
-                         f"were of the old head, so it is queued again, at the back.")
+    # A queued pull request is finished: nothing is pushed to it while it
+    # waits or runs (David, 2026-12-22). A push takes it out; its queue
+    # branch goes (step: stale), which cancels its runs, and only a person
+    # queues it again
+    def moved(self, pr, old):
+        self.eject(pr, f"the head moved from {old[:12]} to {pr.head[:12]} while it was queued, so it was not "
+                       f"finished. Nothing is pushed to a queued pull request; nothing of {pr.head[:12]} was "
+                       f"tested or merged")
+
+    # The head when `queue` was last added: the last push to the branch at
+    # or before that moment, from the repository's activity (pushes and
+    # force pushes, with their times). None when GitHub has no push of the
+    # branch that old: then the head the first pass saw stands for it
+    def head_at_label(self, pr):
+        try:
+            acts = api(f"repos/{REPO}/activity?ref=refs/heads/{pr.ref}&direction=desc&per_page=100")
+        except ApiError as e:
+            log(f"#{pr.number}: activity not read ({e})")
+            return None
+        before = [a for a in acts or [] if a.get("timestamp", "") <= pr.queued_at and a.get("after")
+                  and a.get("activity_type") in ("push", "force_push", "branch_creation")]
+        return max(before, key=lambda a: a["timestamp"])["after"] if before else None
+
+    # A run of this workflow the queue's identity dispatched on this ref and
+    # commit, with this base, that has not finished. It is never adopted
+    # (only a run GitHub's dispatch answer names is the queue's), but nothing
+    # is dispatched over it: on a queue branch a second dispatch cancels it
+    # (the gated workflows' concurrency), on main it doubles the work
+    def going(self, sha, ref, base):
+        out = api(f"repos/{REPO}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100")["workflow_runs"]
+        return {workflow(r) for r in out if r.get("status") != "completed" and r.get("head_branch") == ref
+                and (r.get("triggering_actor") or {}).get("login") in QUEUE_ACTORS
+                and (r.get("display_title") or "").endswith(f"queue/base {base}")}
 
     def dispatch(self, sha, ref, base, wfs=GATES):
         ids = {}
+        going = self.going(sha, ref, base)
         for wf in wfs:
+            if wf in going:
+                # looked at again once it is over (result, lost)
+                log(f"{wf} on {ref} ({sha[:12]}) is already queued or running; not dispatched again")
+                self.dispatched[(sha, wf)] = time.time()
+                continue
             log(f"dispatch {wf} on {ref} ({sha[:12]}, base {base[:12]})")
             out = api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST",
                       {"ref": ref, "inputs": {"base": base}, "return_run_details": True})
@@ -262,6 +293,8 @@ class Queue:
     def record(self, sha, n, wfs):
         base = holds(sha)["Queue-Base"]
         ids = self.dispatch(sha, f"queue/{n}", base, wfs)
+        if not ids:
+            return
         mine = self.mine.setdefault(sha, {})
         for wf, i in ids.items():
             mine.setdefault(wf, set()).add(i)
@@ -375,7 +408,7 @@ class Queue:
             if p.number in have:
                 old = holds(have[p.number]).get("Queue-Head")
                 if old and old != p.head:
-                    self.requeue(p, old)
+                    self.moved(p, old)
                     moved = True
         prs = [p for p in prs if p.number not in self.gone]
 
@@ -396,6 +429,13 @@ class Queue:
                     parent = q
                     continue
             keep = False
+            # never a head other than the one labelled, even when the push
+            # came between the label and this pass
+            labelled = self.head_at_label(p)
+            if labelled and labelled != p.head:
+                self.moved(p, labelled)
+                moved = True
+                continue
             git("fetch", "-q", "origin", f"refs/pull/{p.number}/head")
             if git("rev-parse", "FETCH_HEAD") != p.head:
                 continue  # it moved since the listing: the next pass
@@ -487,6 +527,12 @@ class Queue:
                 push(f":refs/heads/queue/{p.number}")
                 break
             detail = self.final[q][1]
+            # what main's protection reads: a commit status from GitHub
+            # Actions' own token, filed under no check suite (a check run
+            # the API makes goes into the commit's oldest Actions suite, and
+            # one in a workflow's superseded run is not seen: #392,
+            # 2026-12-22). The check run stays, for the pull request's page
+            self.status(p, "success", f"tested as {q[:12]}, tree {tree(q)[:12]}", detail.split(", ")[0])
             check = api(f"repos/{REPO}/check-runs", "POST", {
                 "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "success",
                 "output": {"title": f"tested as {q[:12]}, tree {tree(q)[:12]}",
@@ -499,6 +545,13 @@ class Queue:
                 # the check must not outlive this attempt
                 self.withdraw(p, f"the merge failed: {e}")
                 log(f"#{p.number}: merge failed: {e}")
+                if "is expected" in str(e):
+                    # GitHub did not count what the queue posted: trying
+                    # again every pass would only repeat it (#392 did, 15
+                    # times). A person merges the tested tree instead
+                    self.eject(p, f"its combination passed (queue/{p.number}, {q}, tree {tree(q)}), but "
+                                  f"GitHub did not count the queue's `{CHECK}` and refused the merge: {e}. "
+                                  f"Merge it by hand if {BASE} is still {cur}: that merge is the tree tested.")
                 break
             fetch()
             new = git("rev-parse", f"refs/remotes/origin/{BASE}")
@@ -521,7 +574,14 @@ class Queue:
         if landed and not WRITER:
             self.dispatch(cur, BASE, start)
 
+    # the combination's app run, or the pull request when there is none
+    def status(self, p, state, why, url=None):
+        api(f"repos/{REPO}/statuses/{p.head}", "POST", {
+            "state": state, "context": CHECK, "description": why[:140],
+            "target_url": url or f"{SERVER}/{REPO}/pull/{p.number}"})
+
     def withdraw(self, p, why):
+        self.status(p, "failure", f"not merged: {why}")
         api(f"repos/{REPO}/check-runs", "POST", {
             "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "failure",
             "output": {"title": "not merged", "summary": why}})
@@ -532,7 +592,12 @@ class Queue:
         for p in queued():
             checks = api(f"repos/{REPO}/commits/{p.head}/check-runs?check_name={CHECK}")["check_runs"]
             mine = [c for c in checks if (c.get("app") or {}).get("slug") == ACTIONS_APP]
-            if mine and max(mine, key=lambda c: c["id"])["conclusion"] == "success":
+            green = bool(mine) and max(mine, key=lambda c: c["id"])["conclusion"] == "success"
+            # statuses come newest first
+            statuses = [x for x in api(f"repos/{REPO}/commits/{p.head}/statuses?per_page=100") or []
+                        if x.get("context") == CHECK]
+            green = green or bool(statuses) and statuses[0].get("state") == "success"
+            if green:
                 self.withdraw(p, "a driver stopped between testing and merging; tested again")
 
     def show(self, want, base):
@@ -540,6 +605,11 @@ class Queue:
         for i, (p, q) in enumerate(want):
             st, detail = self.result(q, p.number) if q else ("unbuilt", None)
             print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
+
+
+def driver_waiting():
+    runs = api(f"repos/{REPO}/actions/workflows/queue.yml/runs?branch={BASE}&per_page=20")["workflow_runs"]
+    return any(r.get("status") in ("queued", "pending", "waiting", "requested") for r in runs)
 
 
 def token_check():
@@ -587,8 +657,10 @@ def main():
     while q.once():
         if time.time() > end:
             # a new driver takes over; it waits for this one (queue.yml's
-            # concurrency group)
-            api(f"repos/{REPO}/actions/workflows/queue.yml/dispatches", "POST", {"ref": BASE})
+            # concurrency group). One already waiting (started by a label)
+            # does the same: GitHub would only cancel it for a second
+            if not driver_waiting():
+                api(f"repos/{REPO}/actions/workflows/queue.yml/dispatches", "POST", {"ref": BASE})
             return
         time.sleep(POLL)
 

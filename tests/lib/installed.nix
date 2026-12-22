@@ -51,6 +51,10 @@ let
       {
         commonty.disks.reserve = "512M";
         documentation.enable = false;
+        # a VM: linux-firmware (~780 MiB) would only slow every copy of the system
+        hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
+        hardware.cpu.amd.updateMicrocode = pkgs.lib.mkForce false;
+        hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         # the serial line is this machine's screen and keyboard: where the
         # unlock speaks, and takes a typed key
         boot.kernelParams = pkgs.lib.mkAfter [ "console=ttyS0,115200n8" ];

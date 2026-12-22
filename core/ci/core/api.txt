@@ -1,0 +1,100 @@
+# commonty-ci-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event :: Cancel
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event :: Lost
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event :: Output
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event :: Start
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Event :: Verify
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Material
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Material :: Broker
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Material :: None
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Material :: OwnerOnly
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Material :: Unrestricted
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Accepted
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Cancelled
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Candidate
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Prepared
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Running
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Phase :: Unknown
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Visibility
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Visibility :: Private
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Visibility :: Public
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt :: pub assignment: u64
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt :: pub attempt: u64
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt :: pub box_epoch: u64
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt :: pub generation: u64
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Attempt :: pub job: [u8; 32]
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub deployment: bool
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub explicit_unrestricted: bool
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub fork: bool
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub material: Material
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub owner_hardware: bool
+crate: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Placement :: pub visibility: Visibility
+crate: pub fn accept(current: Attempt, result: Attempt, already: bool, verified: bool) -> bool
+crate: pub fn allowed(p: Placement) -> bool
+crate: pub fn publish_protected_cache(fork: bool, default_branch: bool, trusted_revision: bool) -> bool
+crate: pub fn reserve_minutes(used: u64, reserved: u64, request: u64, limit: u64) -> Option<u64>
+crate: pub fn same_attempt(a: Attempt, b: Attempt) -> bool
+crate: pub fn transition(phase: Phase, event: Event) -> Option<Phase>
+crate: pub mod checks
+crate: pub mod oidc
+crate: pub mod pins
+crate: pub mod trigger
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub assignment_trusted: bool
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub authors_machine: bool
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub elsewhere_required: bool
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub matches_assignment: bool
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub passed: bool
+crate::checks: #[derive(Clone, Copy, PartialEq, Eq)] pub struct CheckFacts :: pub signed_by_assigned_runner: bool
+crate::checks: pub fn check_counts(f: CheckFacts) -> bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub audience_declared: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub begun: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub ended: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub grant_verified: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub placed: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub record_matches: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub scheduler_ended: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub scheduler_knows: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub under_limit: bool
+crate::oidc: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Facts :: pub unexpired: bool
+crate::oidc: pub fn may_mint(f: Facts) -> bool
+crate::pins: pub fn pin_step(old: Option<Commit>, new: Option<Commit>, replaces: Option<Commit>) -> bool
+crate::pins: pub type Commit = [u8; 20]
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum RunsOn
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum RunsOn :: AnyBox
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum RunsOn :: OwnerHardware
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum SecretMode
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum SecretMode :: Broker
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum SecretMode :: OwnerHardware
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum SecretMode :: Unrestricted
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Secrets
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Secrets :: Broker
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Secrets :: None
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Secrets :: OwnerHardware
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Secrets :: Unrestricted
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum TriggerDecision
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum TriggerDecision :: Run(RunsOn, Secrets)
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub enum TriggerDecision :: Wait
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub allowance_left: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub approved: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub deployment: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub fork: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub mode: SecretMode
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub own_devices_only: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub pull_request: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub uses_secrets: bool
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub visibility: Visibility
+crate::trigger: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Request :: pub writer: bool
+crate::trigger: pub fn approval_holds(approved_review: bool, same_content: bool, never_replaced: bool) -> bool
+crate::trigger: pub fn consistent(r: Request) -> bool
+crate::trigger: pub fn decide(r: Request) -> TriggerDecision
+crate::trigger: pub fn decide_from(stranger: bool, approved: bool, home: bool, uses_secrets: bool, mode: SecretMode) -> TriggerDecision
+crate::trigger: pub fn home(r: Request) -> bool
+crate::trigger: pub fn outsider(r: Request) -> bool
+crate::trigger: pub fn placement(r: Request, place: RunsOn, secrets: Secrets) -> Placement
