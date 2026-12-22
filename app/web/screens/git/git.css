@@ -439,3 +439,7 @@ c-repohead .forked a { color: var(--link); }
 /* Images: a definition found, its builds, and Add to library */
 .img-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .img-add .check { display: inline-flex; align-items: center; gap: 6px; }
+.git .tchanges { display: flex; flex-direction: column; gap: 12px; align-items: stretch; min-width: 0; }
+.git .tchanges > .gbtn { align-self: flex-start; }
+.git .tchanges c-diff .row .n { cursor: pointer; }
+.git .tchanges .line-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; white-space: normal; }

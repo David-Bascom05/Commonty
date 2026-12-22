@@ -923,6 +923,11 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+**On the pull request page.** The owner's app shows the changes when asked;
+clicking a line's number starts a conversation on that line, and each takes
+replies. Restack sits with the stack, and the queue button with the merge box
+where the base takes changes through the queue or the pull request is in it.
+
 ## Importing from GitHub
 
 A member brings a GitHub repository into one of their own with

@@ -1365,6 +1365,74 @@ function labelChips(labels, remove) {
     remove ? el("button", { type: "button", className: "x", ariaLabel: `Remove label ${l}`, title: "Remove", onclick: () => remove(l) }, icon("x", 12)) : null));
 }
 
+// a unified diff (git's) as c-diff's files
+export function parseDiff(text) {
+  const files = [];
+  let f = null, h = null, a = 0, b = 0;
+  const name = (s) => (s === "/dev/null" ? null : s.replace(/^"?[ab]\//, "").replace(/"$/, ""));
+  for (const line of text.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const path = line.slice(line.lastIndexOf(" b/") + 3);
+      f = { path, oldPath: path, status: "modified", additions: 0, deletions: 0, binary: false, hunks: [] };
+      files.push(f);
+      h = null;
+    } else if (!f) continue;
+    else if (line.startsWith("@@")) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (!m) continue;
+      a = Number(m[1]); b = Number(m[2]);
+      h = { header: line, lines: [] };
+      f.hunks.push(h);
+    } else if (h) {
+      if (line.startsWith("+")) { h.lines.push({ kind: "add", new: b++, text: line.slice(1) }); f.additions++; }
+      else if (line.startsWith("-")) { h.lines.push({ kind: "del", old: a++, text: line.slice(1) }); f.deletions++; }
+      else if (line.startsWith(" ")) h.lines.push({ kind: "context", old: a++, new: b++, text: line.slice(1) });
+    } else if (line.startsWith("new file")) f.status = "added";
+    else if (line.startsWith("deleted file")) f.status = "deleted";
+    else if (line.startsWith("rename from ")) { f.status = "renamed"; f.oldPath = line.slice(12); }
+    else if (line.startsWith("Binary files ")) f.binary = true;
+    else if (line.startsWith("+++ ")) f.path = name(line.slice(4)) ?? f.path;
+    else if (line.startsWith("--- ")) f.oldPath = name(line.slice(4)) ?? f.oldPath;
+  }
+  return files;
+}
+
+// a pull request's changes, shown when asked for; a line's number, clicked,
+// starts a conversation on it
+function pullChanges(p, host, t, canTalk, done) {
+  const box = el("div", { className: "tchanges" });
+  const show = el("button", { type: "button", className: "gbtn", text: "Show changes" });
+  show.addEventListener("click", async () => {
+    show.disabled = true;
+    try {
+      const d = await host.data.pullDiff(p.repo, p.number);
+      const cards = parseDiff(d.diff).map((file) => {
+        const card = el("c-diff", { file });
+        if (canTalk) card.addEventListener("click", (e) => {
+          const row = e.target.closest(".row");
+          if (!row || row.classList.contains("hunk") || !e.target.classList.contains("n")) return;
+          const [was, now] = [...row.querySelectorAll(".n")].map((n) => Number(n.textContent) || 0);
+          const old = !now;
+          const line = old ? was : now;
+          card.querySelector(".line-form")?.remove();
+          const area = el("textarea", { ariaLabel: `Comment on ${file.path} line ${line}`, placeholder: `On line ${line} (Markdown)`, rows: 3 });
+          const form = el("form", { className: "line-form", onsubmit: (ev) => {
+            ev.preventDefault();
+            if (area.value.trim()) done(() => host.data.lineComment(p.owner, p.repo, p.number, { path: file.path, line, old, text: area.value }), "Commented");
+          } }, area, el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Comment" }),
+            el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => form.remove() })));
+          row.after(form);
+          area.focus();
+        });
+        return card;
+      });
+      box.replaceChildren(...(cards.length ? cards : [nothing("No changes to show")]), ...(d.truncated ? [el("c-notice", { text: "The rest of the changes are not shown here." })] : []));
+    } catch (e) { host.fail(e); show.disabled = false; }
+  });
+  box.append(show);
+  return box;
+}
+
 // a repository's issues or pull requests, open or closed, newest first
 function threads(p, host, root) {
   const pull = p.kind === "pull";
@@ -1580,6 +1648,16 @@ function thread(p, host, root) {
             askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted")));
         }
         card.append(top, text);
+        if (c.line?.path && canTalk && c.hidden === 0) {
+          const reply = btn("Reply", "", () => {
+            const area = el("textarea", { ariaLabel: "Reply", rows: 3 });
+            const form = el("form", { className: "edit-form", onsubmit: (e) => { e.preventDefault(); if (area.value.trim()) act(() => host.data.lineComment(p.owner, p.repo, p.number, { reply: c.id, text: area.value }), "Replied"); } },
+              area, el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Reply" })));
+            reply.replaceWith(form);
+            area.focus();
+          }, "small");
+          top.append(reply);
+        }
         return card;
       }
 
@@ -1600,7 +1678,12 @@ function thread(p, host, root) {
             ...t.stack.slice().reverse().map((n) => n === t.number
               ? el("span", { className: "here", text: `#${n}` })
               : link(to.pull(p.owner, p.repo, n), { text: `#${n}` })),
-            t.below ? el("span", { className: "note", text: `Merges after #${t.below}` }) : null));
+            t.below ? el("span", { className: "note", text: `Merges after #${t.below}` }) : null,
+            t.canManage && t.state === "open" && !host.readOnly ? btn("Restack", "", () => act(async () => {
+              const out = await host.data.restack(p.repo, p.number);
+              if (out.left?.length) throw new Error(out.left.map((l) => `#${l.number}: ${l.why}`).join("; "));
+              host.toast(out.rebased?.length ? `Restacked ${out.rebased.map((r) => `#${r.number}`).join(", ")}` : "Nothing to restack");
+            }), "small") : null));
         }
         const checks = t.checks ?? [];
         side.push(el("section", { className: "card tside checks" }, el("h2", { text: "Checks" }),
@@ -1622,7 +1705,11 @@ function thread(p, host, root) {
             ...(t.merge.why ?? []).map((w) => el("span", { className: "why", text: w })),
             t.below ? el("span", { className: "why", text: `#${t.below} below it merges first` }) : null,
             t.draft ? el("span", { className: "why", text: "A draft does not merge" }) : null,
-            el("div", { className: "row" }, method, go), said));
+            el("div", { className: "row" }, method, go), said,
+            // where the base takes changes by the queue alone, or it is in it
+            t.queued || (t.merge.why ?? []).some((w) => /merge queue/i.test(w))
+              ? btn(t.queued ? "Remove from merge queue" : "Add to merge queue", "", () => act(() => host.data.queue(p.repo, p.number, !t.queued), t.queued ? "Removed from the queue" : "Added to the queue"))
+              : null));
         }
       }
 
@@ -1661,7 +1748,9 @@ function thread(p, host, root) {
 
       main.replaceChildren(head, status, labels,
         el("div", { className: `tbody${side.length ? " with-side" : ""}` },
-          el("div", { className: "timeline" }, ...events.map((e) => e.card), ...ends),
+          el("div", { className: "timeline" }, ...events.map((e) => e.card),
+            pull && p.owner === me && t.verified !== false && !host.readOnly && (t.revisions ?? []).length ? pullChanges(p, host, t, canTalk && t.state !== "merged", act) : null,
+            ...ends),
           side.length ? el("div", { className: "tsides" }, ...side) : null));
     };
     load();
@@ -1948,5 +2037,9 @@ export function appData(call, me, onChange) {
     setIssue: (o, r, number, field, value, key) => wrote(call({ do: "setIssue", owner: whose(o), repo: r, number, field, key: key ?? "", value })),
     review: (o, r, number, verdict, text) => wrote(call({ do: "review", owner: whose(o), repo: r, number, verdict, text })),
     merge: (r, number, method) => wrote(call({ do: "merge", repo: r, number, method })),
+    pullDiff: (r, number) => call({ do: "pullDiff", repo: r, number }),
+    lineComment: (o, r, number, what) => wrote(call({ do: "lineComment", owner: whose(o), repo: r, number, path: "", line: 0, ...what })),
+    queue: (r, number, on) => wrote(call({ do: "queue", repo: r, number, on })),
+    restack: (r, number) => wrote(call({ do: "restack", repo: r, number })),
   };
 }
