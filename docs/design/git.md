@@ -926,7 +926,9 @@ of the GETs above.
 **On the pull request page.** The owner's app shows the changes when asked;
 clicking a line's number starts a conversation on that line, and each takes
 replies. Restack sits with the stack, and the queue button with the merge box
-where the base takes changes through the queue or the pull request is in it.
+where the base takes changes through the queue or the pull request is in it. The New
+repository page also imports from GitHub, under the name and visibility
+chosen there; a token typed for it is used once.
 
 ## Importing from GitHub
 

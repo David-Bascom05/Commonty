@@ -249,6 +249,18 @@ pub enum Git {
     Queue { repo: String, number: u64, on: bool },
     /// one pass of the repository's merge queue
     QueuePass { repo: String },
+    /// a repository brought from GitHub, or brought up to date; a token is
+    /// used for that run and kept nowhere
+    #[serde(rename = "importGitHub")]
+    ImportGitHub {
+        from: String,
+        #[serde(default)]
+        repo: Option<String>,
+        #[serde(default)]
+        public: bool,
+        #[serde(default)]
+        token: Option<String>,
+    },
     /// the stack above a pull request moved onto what is below
     Restack { repo: String, number: u64 },
     /// the issues and pull requests changed since a time
@@ -535,6 +547,9 @@ impl Git {
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Queue { repo: r, number, .. } => repo(r).and(number_ok(*number)),
             Git::QueuePass { repo: r } => repo(r),
+            Git::ImportGitHub { from, repo: r, token, .. } => r.as_deref().map_or(Ok(()), repo)
+                .and(if !from.is_empty() && from.len() <= 300 && !from.chars().any(char::is_control) { Ok(()) } else { Err("a GitHub repository, owner/name".into()) })
+                .and(if token.as_ref().is_none_or(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_graphic())) { Ok(()) } else { Err("not a token".into()) }),
             Git::Restack { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Changes { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
             Git::QueueSetting { repo: r, depth, checks } => repo(r)

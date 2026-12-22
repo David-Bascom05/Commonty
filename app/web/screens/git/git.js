@@ -476,7 +476,37 @@ function newRepo(p, host, root) {
     choices,
     el("div", { className: "buttons" }, create, linkBtn(to.home(), "Cancel", "", "big")));
   name.addEventListener("input", () => { if (said.textContent) said.textContent = nameProblem(name.value.trim()); });
-  root.append(el("main", { className: "git-page git-new" }, form));
+  root.append(el("main", { className: "git-page git-new" }, form, importForm(host, name, () => pub)));
+}
+
+// a repository brought from GitHub under the name and visibility chosen
+// above; run again, it brings what changed there since
+function importForm(host, name, pub) {
+  const from = el("input", { id: "import-from", autocomplete: "off", spellcheck: false, placeholder: "owner/name" });
+  const token = el("input", { id: "import-token", type: "password", autocomplete: "off" });
+  const said = el("span", { className: "said", role: "alert" });
+  const go = el("button", { type: "submit", className: "gbtn", text: "Import" });
+  return el("form", { className: "new-form import-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const what = from.value.trim();
+    if (!what) { said.textContent = "Which repository on GitHub?"; from.focus(); return; }
+    go.disabled = true;
+    said.className = "said done";
+    said.textContent = "Importing. A large repository takes some minutes.";
+    try {
+      const r = await host.data.importGitHub(what, name.value.trim() || null, pub(), token.value.trim() || null);
+      token.value = "";
+      host.toast(`Imported ${r.repo}: ${plural(r.issues, "issue")}, ${plural(r.pulls, "pull request")}, ${plural(r.releases, "release")}`);
+      const notes = [...(r.notes ?? []), ...(r.kept ?? []).map((k) => `Changed here and left so: ${k}`)];
+      said.replaceChildren(el("span", { text: notes.join(". ") }), " ", link(to.repo(host.me(), r.repo), { text: "Open it" }));
+    } catch (err) { said.className = "said"; said.textContent = String(err); }
+    go.disabled = false;
+  } },
+    el("h2", { text: "Import from GitHub" }),
+    el("label", {}, el("span", { className: "label", text: "Repository on GitHub" }), from),
+    el("label", {}, el("span", { className: "label", text: "Token, for a private one (used once, not kept)" }), token),
+    said,
+    el("div", { className: "buttons" }, go));
 }
 
 // the same address with the repository's name as its owner gave it
@@ -2041,5 +2071,6 @@ export function appData(call, me, onChange) {
     lineComment: (o, r, number, what) => wrote(call({ do: "lineComment", owner: whose(o), repo: r, number, path: "", line: 0, ...what })),
     queue: (r, number, on) => wrote(call({ do: "queue", repo: r, number, on })),
     restack: (r, number) => wrote(call({ do: "restack", repo: r, number })),
+    importGitHub: (from, repo, isPublic, token) => wrote(call({ do: "importGitHub", from, repo, public: isPublic, token })),
   };
 }

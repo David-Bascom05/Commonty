@@ -340,6 +340,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Dele
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Fork { owner: String, repo: String, name: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Images { repo: String, at: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ImportGitHub { from: String, repo: Option<String>, public: bool, token: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>, q: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Last { repo: String, at: Option<String>, path: Option<String>}
