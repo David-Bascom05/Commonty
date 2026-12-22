@@ -9,6 +9,11 @@ run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, input
 on:
   push:
     branches: [main]
+  # every VM test on main once a night, none standing on an earlier pass, so
+  # a hidden flake or a change outside the derivations shows; a failure
+  # opens an issue (nightly-failed)
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
       base:
@@ -96,15 +101,25 @@ jobs:
     outputs:
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
+      proven: ${{ steps.list.outputs.proven }}
+      total: ${{ steps.list.outputs.total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # A test already passed as this very derivation in a genuine run is
+      # not run again (.github/vm-plan.py): in the queue's runs and main's.
+      # The nightly run and a dispatch by hand run every test, and main on a
+      # tree the queue proved runs none (changes, proven)
       - id: list
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: >-
+            ${{ ((github.event_name == 'workflow_dispatch' && inputs.base != '') || github.event_name == 'push')
+            && 'proofs' || 'all' }}
+          TREE_PROVEN: ${{ needs.changes.outputs.proven }}
         run: |
           set -euo pipefail
           # a NixOS test has a driver; nothing else of a check is evaluated
@@ -119,15 +134,30 @@ jobs:
           windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
           checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
           [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
-          # the longest first, so the slowest never starts last
-          checks=$(GH_TOKEN="$GH_TOKEN" python3 .github/vm-order.py "$checks")
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "total=$(echo "$checks" | jq length)" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          if [ "$TREE_PROVEN" = true ]; then
+            echo "checks=[]" >> "$GITHUB_OUTPUT"
+            echo "proven={}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # each test's derivation, a few tests an evaluation
+          s=$(date +%s)
+          python3 .github/vm-plan.py eval "$checks" > "$RUNNER_TEMP/drvs.json"
+          echo "evaluated $(echo "$checks" | jq length) tests in $(( $(date +%s) - s )) s"
+          # a container test's proof holds the runner's kernel and ZFS module
+          if jq -e 'any(.[]; .container)' "$RUNNER_TEMP/drvs.json" >/dev/null; then sudo modprobe zfs; fi
+          python3 .github/vm-plan.py plan "$RUNNER_TEMP/drvs.json" "$MODE" > "$RUNNER_TEMP/plan.json"
+          echo "proven=$(jq -c .proven "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+          # the longest first, so the slowest never starts last
+          checks=$(python3 .github/vm-order.py "$(jq -c .run "$RUNNER_TEMP/plan.json")")
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
   vm:
     needs: [changes, list]
-    # main does not test again what the merge queue proved on this very tree
-    if: needs.changes.outputs.proven != 'true'
+    # main does not test again what the merge queue proved on this very
+    # tree, nor any run a test that passed as this very derivation
+    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.checks != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -169,6 +199,7 @@ jobs:
           CHECK: ${{ matrix.check }}
         run: |
           echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
+          echo "drv=$(nix eval --raw ".#checks.x86_64-linux.$CHECK.drvPath")" >> "$GITHUB_OUTPUT"
       - name: The host of a box container
         if: steps.kind.outputs.container == 'true'
         run: |
@@ -193,6 +224,28 @@ jobs:
             systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
       - if: always()
         run: df -h /
+      # The proof: this test passed as this very derivation (evaluated here,
+      # in this run) on this runner, for later runs to stand on
+      # (.github/vm-plan.py). Written by main's runs and the queue's alone,
+      # the only ones a later run believes
+      - id: proof
+        if: >-
+          github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/queue/') && inputs.base != '')
+        env:
+          CHECK: ${{ matrix.check }}
+          DRV: ${{ steps.kind.outputs.drv }}
+          CONTAINER: ${{ steps.kind.outputs.container }}
+        run: |
+          name=$(python3 .github/vm-plan.py key "$DRV" "$CONTAINER")
+          jq -n --arg check "$CHECK" --arg drv "$DRV" --arg sha "$GITHUB_SHA" '{check: $check, drv: $drv, commit: $sha}' > "$RUNNER_TEMP/proof.json"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "$CHECK passed as $DRV: $name"
+      - if: steps.proof.outputs.name != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.proof.outputs.name }}
+          path: ${{ runner.temp }}/proof.json
+          retention-days: 90
 
   vm-windows:
     needs: list
@@ -277,6 +330,11 @@ jobs:
           MAIN: ${{ github.ref == 'refs/heads/main' }}
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
+          # the tests this run ran, and those that stood on an earlier pass
+          RAN: ${{ needs.list.outputs.checks }}
+          PROVEN_BY: ${{ needs.list.outputs.proven }}
+          TOTAL: ${{ needs.list.outputs.total }}
+          NIGHTLY: ${{ github.event_name == 'schedule' }}
         run: |
           echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, vm: $VM"
           test "$CHANGES" = success
@@ -295,7 +353,25 @@ jobs:
             echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
             exit 0
           fi
-          test "$VM" = success
+          # every test ran here or passed as this very derivation before
+          [ -n "$RAN" ] || RAN='[]'
+          [ -n "$PROVEN_BY" ] || PROVEN_BY='{}'
+          ran=$(echo "$RAN" | jq length)
+          stood=$(echo "$PROVEN_BY" | jq length)
+          echo "ran here ($ran):"
+          echo "$RAN" | jq -r '.[] | "  " + .'
+          echo "passed before as this very derivation ($stood):"
+          echo "$PROVEN_BY" | jq -r 'to_entries[] | "  \(.key): \(.value)"'
+          test "$((ran + stood))" = "$TOTAL"
+          if [ "$NIGHTLY" = true ] && [ "$stood" != 0 ]; then
+            echo "::error::the nightly run stood on earlier passes: it runs every test"
+            exit 1
+          fi
+          if [ "$ran" = 0 ]; then
+            test "$VM" = skipped
+          else
+            test "$VM" = success
+          fi
           proof
         id: gate
       - if: steps.gate.outputs.prove == 'true'
@@ -304,3 +380,25 @@ jobs:
           name: proven-vm-${{ needs.changes.outputs.tree }}-vm
           path: ${{ runner.temp }}/tree
           retention-days: 90
+
+  # the nightly run failed: loud, an issue for whoever looks next
+  nightly-failed:
+    needs: [vm-required]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "::error title=nightly VM tests failed::main at $GITHUB_SHA: $URL"
+          title="Nightly VM tests failed on main"
+          body="Every VM test on main at $GITHUB_SHA, none standing on an earlier pass, and at least one failed: $URL"
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

@@ -28,7 +28,8 @@ def gate_script():
 class Gate(unittest.TestCase):
     def gate(self, **env):
         base = {"CHANGES": "success", "NEEDED": "true", "PROVEN": "false", "BASE_PROVEN": "false",
-                "TREE": "t" * 40, "MAIN": "false", "LIST": "success", "VM": "success"}
+                "TREE": "t" * 40, "MAIN": "false", "LIST": "success", "VM": "success",
+                "RAN": '["a","b"]', "PROVEN_BY": "{}", "TOTAL": "2", "NIGHTLY": "false"}
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "out")
             open(out, "w").close()
@@ -58,8 +59,99 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped"), (True, False))
         self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped", BASE_PROVEN="true"), (True, True))
 
+    def test_a_test_that_passed_as_this_very_derivation_is_not_run_again(self):
+        some = {"RAN": '["a"]', "PROVEN_BY": '{"b": "https://x/runs/1"}'}
+        self.assertEqual(self.gate(**some), (True, True))
+        self.assertEqual(self.gate(**some, VM="failure")[0], False)
+        every = {"RAN": "[]", "PROVEN_BY": '{"a": "u", "b": "u"}', "VM": "skipped"}
+        self.assertEqual(self.gate(**every), (True, True))
+        self.assertEqual(self.gate(**every, MAIN="true"), (True, True))
+
+    def test_every_test_runs_or_stands_on_a_proof(self):
+        self.assertEqual(self.gate(RAN='["a"]')[0], False)
+        self.assertEqual(self.gate(RAN="[]", VM="skipped")[0], False)
+
+    def test_the_nightly_run_never_stands_on_a_proof(self):
+        self.assertEqual(self.gate(MAIN="true", NIGHTLY="true", RAN='["a"]', PROVEN_BY='{"b": "u"}')[0], False)
+        self.assertEqual(self.gate(MAIN="true", NIGHTLY="true"), (True, True))
+
     def test_a_failed_changes_job_fails(self):
         self.assertEqual(self.gate(CHANGES="failure")[0], False)
+
+
+class Plan(unittest.TestCase):
+    """.github/vm-plan.py: a test stands on an earlier pass only of its very
+    derivation, from a genuine run whose own job for it passed"""
+
+    DRV = "/nix/store/" + "a" * 32 + "-vm-test-run-access.drv"
+    RUNNER = {"image": "ubuntu24 20261215.1", "kernel": "6.11.0-1018-azure", "zfs": "2.2.2"}
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("vm_plan", GITHUB / "vm-plan.py")
+        self.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.m)
+
+    def run_(self, **over):
+        r = {"id": 7, "path": ".github/workflows/vm.yml", "head_branch": "queue/12", "event": "workflow_dispatch",
+             "triggering_actor": {"login": "github-actions[bot]"}, "repository": {"id": 1},
+             "head_repository": {"id": 1}, "html_url": "https://x/runs/7"}
+        r.update(over)
+        return r
+
+    def fake(self, run, jobs, artifacts=None, fail=False):
+        name = self.m.key(self.DRV, False)
+        arts = artifacts if artifacts is not None else [{"name": name, "expired": False, "workflow_run": {"id": 7}}]
+
+        def get(path):
+            if fail:
+                raise RuntimeError("gh: 401")
+            if "/artifacts?" in path:
+                return {"artifacts": arts}
+            if path.endswith("/runs/7"):
+                return run
+            if "/runs/7/jobs" in path:
+                return {"jobs": jobs}
+            raise AssertionError(path)
+        return get
+
+    def plan(self, get, mode="proofs"):
+        return self.m.plan({"access": {"drv": self.DRV, "container": False}}, mode, get)
+
+    def test_a_genuine_pass_of_the_very_derivation_counts(self):
+        ok = [{"name": "vm (access)", "conclusion": "success"}]
+        self.assertEqual(self.plan(self.fake(self.run_(), ok)), {"run": [], "proven": {"access": "https://x/runs/7"}})
+        main = self.run_(head_branch="main", event="push", triggering_actor={"login": "David-Bascom05"})
+        self.assertEqual(self.plan(self.fake(main, ok))["run"], [])
+
+    def test_anything_else_runs_the_test(self):
+        ok = [{"name": "vm (access)", "conclusion": "success"}]
+        for run in [self.run_(path=".github/workflows/app.yml"),
+                    self.run_(triggering_actor={"login": "David-Bascom05"}),
+                    self.run_(head_branch="feature"),
+                    self.run_(head_branch="queue/12", event="push"),
+                    self.run_(head_repository={"id": 2})]:
+            self.assertEqual(self.plan(self.fake(run, ok))["run"], ["access"], run)
+        for jobs in [[{"name": "vm (access)", "conclusion": "failure"}],
+                     [{"name": "vm (alerts)", "conclusion": "success"}], []]:
+            self.assertEqual(self.plan(self.fake(self.run_(), jobs))["run"], ["access"], jobs)
+        expired = [{"name": self.m.key(self.DRV, False), "expired": True, "workflow_run": {"id": 7}}]
+        self.assertEqual(self.plan(self.fake(self.run_(), ok, expired))["run"], ["access"])
+        self.assertEqual(self.plan(self.fake(self.run_(), ok, fail=True))["run"], ["access"])
+
+    def test_the_nightly_run_and_a_dispatch_by_hand_run_everything(self):
+        ok = [{"name": "vm (access)", "conclusion": "success"}]
+        self.assertEqual(self.plan(self.fake(self.run_(), ok), mode="all")["run"], ["access"])
+
+    def test_a_container_test_is_keyed_on_its_runner_too(self):
+        plain = self.m.key(self.DRV, False)
+        self.assertEqual(plain, "proven-vmtest-" + "a" * 32)
+        c = self.m.key(self.DRV, True, self.RUNNER)
+        self.assertTrue(c.startswith(plain + "-"))
+        for k in self.RUNNER:
+            other = dict(self.RUNNER, **{k: "else"})
+            self.assertNotEqual(self.m.key(self.DRV, True, other), c, k)
+        with self.assertRaises(SystemExit):
+            self.m.key("/nix/store/short-x.drv", False)
 
 
 class Order(unittest.TestCase):

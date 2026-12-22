@@ -998,6 +998,28 @@ How it works:
   tree only when the main it was built on was proven: its VM tests are
   those of that main. Storage is not proven this way yet: its one job takes
   about 20 minutes and keeps main's Rust cache current.
+- A VM test already passed is not run again, test by test
+  (`.github/vm-plan.py`, 2026-12-22). A test is its derivation: the same
+  `.drv` has the same inputs, and the drvs of untouched tests stay the same
+  from commit to commit (checked on 32 tests across #430: nothing of a git
+  revision, the whole source or a date reaches one). The list job evaluates
+  every test's drv in the run itself, a few tests a `nix eval` (all at once
+  took over 12 GB), and each test job evaluates its own again. A test job
+  that passes leaves `proven-vmtest-<drv hash>`, in main's runs and the
+  queue's only; a container test (`tests/lib/box-container.nix`, run as root
+  outside the Nix sandbox) adds a hash of the runner image, the kernel and
+  the ZFS module, so a new runner image runs it. A proof counts only from
+  `vm.yml` itself, in this repository, on main or on a queue branch the
+  queue dispatched (GitHub Actions' own token), and only when that run's own
+  job for the test passed; a proof that cannot be read means the test runs.
+  The queue's runs and main's stand on proofs; a dispatch by hand runs
+  every test. `vm-required` lists what ran and, for each test that did not,
+  the run it passed in. The Windows tests keep running on main every time.
+- Every VM test on main once a night (`schedule`), none standing on a proof
+  and none on the tree's: a flake that passed once, or a change outside the
+  derivations (the runner, a server a test reaches), shows there. Its
+  `vm-required` fails if anything stood on a proof, and a failure opens an
+  issue, or comments on the open one (`nightly-failed`).
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests

@@ -71,7 +71,12 @@ class Workflows(unittest.TestCase):
         strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    needs: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", "\n" + j.split("\n", 1)[1])
         # never on the queue's runs, which wait for the whole run
         self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
-        self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
+        # the gating job alone keeps its proofs (the Windows tests run on
+        # main every time): its derivation's line and the proof's steps
+        proofless = lambda j: re.sub(r"\n          echo \"drv=.*", "", j.split("      # The proof:", 1)[0])
+        self.assertIn("      # The proof:", js["vm"])
+        self.assertNotIn("proof", js["vm-windows"])
+        self.assertEqual(strip(proofless(js["vm"])), strip(js["vm-windows"]))
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -123,7 +128,13 @@ class Workflows(unittest.TestCase):
                 # VM test result is not this run's own
                 proven = '          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then\n'
                 self.assertEqual(text.count(proven), 1)
-                self.assertIn("    if: needs.changes.outputs.proven != 'true'\n", jobs(text)["vm"])
+                self.assertIn("    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.checks != '[]'\n", jobs(text)["vm"])
+                # and a run whose every test passed before as this very
+                # derivation (.github/vm-plan.py), the job with nothing to run
+                stood = '            test "$VM" = skipped\n'
+                self.assertEqual(text.count(stood), 1)
+                self.assertIn('          if [ "$ran" = 0 ]; then\n' + stood, text)
+                text = text.replace(stood, "")
                 self.assertIn("            proven=$(python3 .github/proven.py \"$tree\" vm vm)\n", jobs(text)["changes"])
                 self.assertIn('          if [ "$MAIN" = true ]; then\n', jobs(text)["changes"])
                 text = text.replace(proven, "")
