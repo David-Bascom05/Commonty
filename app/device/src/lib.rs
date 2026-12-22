@@ -31,6 +31,8 @@ pub mod signin;
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
 pub mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod thread_cpu;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;

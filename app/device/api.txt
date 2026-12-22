@@ -1,5 +1,6 @@
 # commonty-app-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
+crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
@@ -523,3 +524,5 @@ crate::testing: pub struct World :: pub key: Arc<Fake>
 crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
+crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
+crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration

@@ -1919,9 +1919,17 @@ mod tests {
             std::thread::spawn(move || d.after_unlock())
         };
         std::thread::sleep(Duration::from_millis(300));
-        let t = Instant::now();
+        // the status never waits for the client the sync holds: counted
+        // where every wait for it begins; and its own work within 100 ms of
+        // this thread's time on a CPU, which a busy machine does not
+        // stretch (a Windows runner's wall clock took 155 ms for a status
+        // that waited for nothing, #394's queue run, 2026-12-22)
+        let waits = d.client_waits.load(std::sync::atomic::Ordering::SeqCst);
+        let (cpu, wall) = (crate::thread_cpu::now(), Instant::now());
         assert!(d.status().unlocked);
-        assert!(t.elapsed() < Duration::from_millis(100), "the status waited {:?}", t.elapsed());
+        let (cpu, wall) = (crate::thread_cpu::now() - cpu, wall.elapsed());
+        assert_eq!(d.client_waits.load(std::sync::atomic::Ordering::SeqCst), waits, "the status waited for the client ({wall:?})");
+        assert!(cpu < Duration::from_millis(100), "the status took {cpu:?} ({wall:?} by the wall clock)");
         // and the sitting is current: a program's call (Developer settings)
         // goes on, waiting for the client, never told the app is locked
         assert!(d.session().is_some(), "a sitting with its client away was taken as locked");

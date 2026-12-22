@@ -42,37 +42,15 @@ fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::t
         }));
         out_rx.recv().unwrap();
         let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
-        let (cpu, wall) = (thread_cpu(), std::time::Instant::now());
+        let (cpu, wall) = (commonty_app_device::thread_cpu::now(), std::time::Instant::now());
         let out = region();
-        let (cpu, wall) = (thread_cpu() - cpu, wall.elapsed());
+        let (cpu, wall) = (commonty_app_device::thread_cpu::now() - cpu, wall.elapsed());
         let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
         let _ = done_tx.send(());
         assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
         assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
         (out, cpu, wall)
     })
-}
-
-// this thread's time on a CPU (CLOCK_THREAD_CPUTIME_ID: 3 on Linux, 16 on
-// the Mac)
-fn thread_cpu() -> std::time::Duration {
-    use std::ffi::{c_int, c_long};
-    #[repr(C)]
-    struct Timespec {
-        sec: c_long,
-        nsec: c_long,
-    }
-    unsafe extern "C" {
-        fn clock_gettime(clock: c_int, at: *mut Timespec) -> c_int;
-    }
-    #[cfg(target_os = "macos")]
-    const CLOCK_THREAD_CPUTIME_ID: c_int = 16;
-    #[cfg(not(target_os = "macos"))]
-    const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
-    let mut at = Timespec { sec: 0, nsec: 0 };
-    // fills `at` and nothing else
-    assert_eq!(unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut at) }, 0, "no thread CPU clock");
-    std::time::Duration::new(at.sec as u64, at.nsec as u32)
 }
 
 #[test]
