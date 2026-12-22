@@ -34,6 +34,7 @@ pub struct Outcome {
     pub output_tokens: usize,
     pub grammar_rules: usize,
     pub text: String,
+    pub top: Vec<crate::backend::Choice>,
 }
 
 fn item_ids(d: &Decision, reg: &Registry) -> Vec<String> {
@@ -112,6 +113,7 @@ pub fn run_case(reg: &Registry, case: &Case, decider: &dyn Decider, seed: u64) -
         output_tokens: reply.output_tokens.max(approx_tokens(&reply.text)),
         grammar_rules: rules,
         text: reply.text,
+        top: reply.top,
     })
 }
 

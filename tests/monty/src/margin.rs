@@ -159,3 +159,77 @@ pub fn tune(rs: &[Record], cap_percent: f64) -> Option<(Thresholds, Result)> {
 fn round(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ch(token: &str, alts: &[(&str, f64)]) -> Choice {
+        Choice { token: token.into(), top: alts.iter().map(|(t, p)| (t.to_string(), p.ln())).collect() }
+    }
+
+    /// {"k":"go","p":"p1 2"}: tokens as an engine with digit tokens writes them
+    fn run(first: (f64, f64), second: (f64, f64)) -> Vec<Choice> {
+        vec![
+            ch("{\"k\":\"go\",\"p\":\"", &[("{\"k\":\"go\",\"p\":\"", 1.0)]),
+            ch("p", &[("p", 1.0)]),
+            ch("1", &[("1", first.0), ("2", first.1)]),
+            ch("2", &[("2", second.0), ("3", second.1)]),
+            ch("\"}", &[("\"}", 1.0)]),
+        ]
+    }
+
+    #[test]
+    fn the_chosen_path_is_the_product_and_the_runner_up_leaves_it_once() {
+        let c = confidence("", &run((0.9, 0.05), (0.8, 0.1))).unwrap();
+        assert!((c.best - 0.72).abs() < 1e-9);
+        // leave at the first digit: 0.05; leave at the second: 0.9 * 0.1 = 0.09
+        assert!((c.second - 0.09).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_code_means_nothing_to_be_unsure_between() {
+        let say = vec![ch("{\"k\":\"say\",\"t\":\"hi\"}", &[("x", 0.5)])];
+        assert_eq!(confidence("", &say), None);
+        let th = Thresholds { p_hi: 0.8, p_lo: 0.2, p_two: 0.3 };
+        assert_eq!(th.verdict(None), Verdict::Decide);
+    }
+
+    #[test]
+    fn verdicts() {
+        let th = Thresholds { p_hi: 0.8, p_lo: 0.2, p_two: 0.3 };
+        assert_eq!(th.verdict(Some(Conf { best: 0.9, second: 0.05 })), Verdict::Decide);
+        assert_eq!(th.verdict(Some(Conf { best: 0.5, second: 0.4 })), Verdict::Two);
+        assert_eq!(th.verdict(Some(Conf { best: 0.5, second: 0.1 })), Verdict::Ask);
+        assert_eq!(th.verdict(Some(Conf { best: 0.9, second: 0.25 })), Verdict::Ask);
+    }
+
+    fn rec(kind: Kind, exact: bool, best: f64, second: f64) -> Record {
+        Record { kind: Some(kind), exact, conf: Some(Conf { best, second }), expects_two: false }
+    }
+
+    #[test]
+    fn tuning_never_lets_a_wrong_action_run_over_the_cap() {
+        // 200 sure and right; 1 wrong `do` that the model was fairly sure of (0.6)
+        let mut rs: Vec<Record> = (0..200).map(|_| rec(Kind::Go, true, 0.97, 0.01)).collect();
+        rs.push(rec(Kind::Do, false, 0.6, 0.3));
+        rs.extend((0..20).map(|_| rec(Kind::Go, true, 0.7, 0.1)));
+        let (th, r) = tune(&rs, 0.0).unwrap();
+        assert_eq!(r.decided_wrong_action, 0);
+        assert!(r.decided_right >= 200, "{r:?}");
+        assert!(th.p_hi > 0.6 || th.p_lo <= 0.3);
+        // an impossible cap
+        let all_wrong: Vec<Record> = (0..10).map(|_| rec(Kind::Do, false, 0.99, 0.0)).collect();
+        assert!(tune(&all_wrong, 0.0).is_none());
+        // the same input, the same answer
+        assert_eq!(tune(&rs, 0.0), tune(&rs, 0.0));
+    }
+
+    #[test]
+    fn a_saved_run_keeps_its_log_probabilities() {
+        let line = serde_json::json!({"id":"a","text":"{}","top":[{"token":"p","top":[["p",-0.1],["i",-2.5]]}]}).to_string();
+        let s = crate::backend::Scripted::from_jsonl("x", &line).unwrap();
+        assert_eq!(s.tops["a"][0].top[1], ("i".to_string(), -2.5));
+        assert!(crate::backend::Scripted::from_jsonl("x", "{\"id\":\"b\",\"text\":\"{}\"}").unwrap().tops.is_empty());
+    }
+}
