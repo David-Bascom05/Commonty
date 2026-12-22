@@ -86,6 +86,52 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     Ok(())
 }
 
+/// The Run button for a program: one workflow that takes `workflow_dispatch`,
+/// on a branch or tag, its inputs held to their types
+pub fn run_workflow(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, reference: Option<&str>, inputs: &std::collections::BTreeMap<String, String>) -> Result<Value, String> {
+    use commonty_ci_workflow::event::{Event, Repo};
+    let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
+    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
+    let (l, _) = local.fill(c, repo)?;
+    let want = reference.unwrap_or(&meta.default_branch);
+    let (git_ref, sha) = ["refs/heads/", "refs/tags/"]
+        .iter()
+        .map(|p| format!("{p}{want}"))
+        .find_map(|name| l.target(&name).map(|sha| (name, sha)))
+        .ok_or_else(|| format!("no branch or tag {want}"))?;
+    let bare = local.bare(repo);
+    let sha = Git::at(&bare).rev_parse(&format!("{sha}^{{commit}}"))?;
+    let on_failure = crate::secrets::on_failure(c, repo);
+    let settings = commonty_ci_workflow::Settings { on_failure, ..Default::default() };
+    let mut files = crate::dispatch::workflow_files(&bare, &sha, &settings.folder)?;
+    files.retain(|(path, _)| path == workflow || path.rsplit('/').next() == Some(workflow));
+    let (path, bytes) = files.first().ok_or_else(|| format!("{want} has no workflow {workflow}"))?;
+    let parsed = commonty_ci_workflow::workflow::parse(path, bytes)?;
+    let on = parsed.trigger("workflow_dispatch").ok_or_else(|| format!("{path} is not run by hand: it has no `workflow_dispatch`"))?;
+    let inputs = commonty_ci_workflow::workflow::dispatch_inputs(on, inputs)?;
+    let event = Event::dispatch(&r, &git_ref, &sha, path, &inputs, &local.username);
+    let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
+    if let Some((_, why)) = failed.first() {
+        return Err(why.clone());
+    }
+    let lock = crate::actions::signed_for_job(c, &lock);
+    let d = crate::dispatch::Dispatch {
+        repo: &r,
+        settings: &settings,
+        account_mode: commonty_ci_core::trigger::SecretMode::Broker,
+        who: commonty_ci_workflow::Who { writer: true, approved: false },
+        allowance_left: crate::dispatch::allowance_left(&local.dir, repo::now()),
+        now: repo::now(),
+        actions: Some(&lock),
+        pull: None,
+    };
+    let (specs, invalid) = crate::dispatch::dispatch(&d, &files, &event, &crate::dispatch::Queue::at(&local.dir))?;
+    if let Some((_, why)) = invalid.first() {
+        return Err(why.clone());
+    }
+    Ok(json!({ "commit": sha, "workflow": path, "queued": specs.iter().map(|s| s.job_name.clone()).collect::<Vec<_>>() }))
+}
+
 /// A pass, and the jobs it raises
 pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String> {
     let done = pass(c, local, repo)?;

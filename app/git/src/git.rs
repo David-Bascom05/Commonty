@@ -76,6 +76,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::QueuePass { .. }
         | Action::QueueSetting { .. }
         | Action::Restack { .. }
+        | Action::RunWorkflow { .. }
         | Action::MirrorGitHub { .. }
         // an import fetches and pushes with git
         | Action::ImportGitHub { .. } => true,

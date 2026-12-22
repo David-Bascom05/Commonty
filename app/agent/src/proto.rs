@@ -453,6 +453,7 @@ pub enum Risk {
     Restack { repo: String, number: u64 },
     /// a repository's commits sent to GitHub
     Mirror { repo: String, to: String },
+    RunWorkflow { repo: String, workflow: String },
     /// a pull request merged or queued, or the queue's setting changed
     /// (`number` 0)
     Merge { repo: String, number: u64 },
@@ -485,7 +486,8 @@ impl Risk {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
             | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::UpdateAction { repo, .. }
-            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } | Self::Merge { repo, .. } | Self::Restack { repo, .. } | Self::Mirror { repo, .. } => {
+            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } | Self::Merge { repo, .. } | Self::Restack { repo, .. } | Self::Mirror { repo, .. }
+            | Self::RunWorkflow { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
             _ => {},
@@ -509,6 +511,7 @@ impl Risk {
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::Restack { repo, number } => format!("rewrite the branches of the pull requests stacked at #{number} of {repo}"),
             Risk::Mirror { repo, to } => format!("send {repo}'s branches and tags to {to} on GitHub"),
+            Risk::RunWorkflow { repo, workflow } => format!("run the workflow {workflow} of {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
             Risk::DeletePackage { repo, registry, name, version } => {
@@ -691,7 +694,7 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let (writes, merges) = match what {
         "issues" | "issue" | "pullDiff" | "changes" => (false, false),
         "importGitHub" | "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
-        "restack" | "mirrorGitHub" => (true, false),
+        "restack" | "mirrorGitHub" | "runWorkflow" => (true, false),
         "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
         "merge" | "queueSetting" => (true, true),
         _ => return Err(format!("{what:?} is not something programs do")),
@@ -717,6 +720,7 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let asks = match what {
         "restack" => Some(Risk::Restack { repo: r.into(), number }),
         "mirrorGitHub" => Some(Risk::Mirror { repo: r.into(), to: s("to").ok_or("to which repository?")?.into() }),
+        "runWorkflow" => Some(Risk::RunWorkflow { repo: r.into(), workflow: s("workflow").ok_or("which workflow?")?.into() }),
         _ => None,
     };
     if asks.is_some() && action.get("owner").is_some() {
@@ -1249,6 +1253,7 @@ mod tests {
     #[test]
     fn rewriting_a_stack_and_sending_to_github_are_asked_about() {
         let risk = |v: serde_json::Value| Request::GitTalk { action: v }.risk().map(|r| r.words());
+        assert_eq!(risk(json!({ "do": "runWorkflow", "repo": "t", "workflow": "release.yml" })).unwrap(), "run the workflow release.yml of t");
         assert_eq!(risk(json!({ "do": "restack", "repo": "t", "number": 3 })).unwrap(), "rewrite the branches of the pull requests stacked at #3 of t");
         assert_eq!(risk(json!({ "do": "mirrorGitHub", "repo": "t", "to": "octo/t" })).unwrap(), "send t's branches and tags to octo/t on GitHub");
         assert!(Request::GitTalk { action: json!({ "do": "restack", "repo": "t", "number": 3, "owner": "bo" }) }.check().is_err());

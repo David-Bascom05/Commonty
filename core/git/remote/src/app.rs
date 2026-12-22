@@ -121,6 +121,15 @@ pub enum Action {
         #[serde(default)]
         token: Option<String>,
     },
+    // a workflow that takes `workflow_dispatch`, run by hand
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(default, rename = "ref")]
+        reference: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     // a repository brought from GitHub, or brought up to date (import.rs)
     #[serde(rename = "importGitHub")]
     ImportGitHub {
@@ -1333,6 +1342,7 @@ impl Local {
                 Ok(serde_json::json!({ "path": dest }))
             }
             Action::Restack { repo, number } => crate::collabapp::restack(c, self, &repo, number),
+            Action::RunWorkflow { repo, workflow, reference, inputs } => crate::queue::run_workflow(c, self, &repo, &workflow, reference.as_deref(), &inputs),
             Action::MirrorGitHub { repo, to, token } => {
                 let (owner, name) = crate::import::parse(&to)?;
                 let target = crate::import::Source { owner: &owner, repo: &name, token: token.as_deref().filter(|t| !t.is_empty()) };

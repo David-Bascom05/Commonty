@@ -230,3 +230,21 @@ fn a_required_job_that_fails_takes_it_out_while_others_still_run() {
     // the candidate's jobs still waiting are not sent
     assert!(jobs(tmp.path(), &candidate).is_empty());
 }
+
+#[test]
+fn a_workflow_is_run_by_hand_only_where_it_says_and_with_its_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/sow.yml", "on:\n  workflow_dispatch:\n    inputs:\n      crop: {type: choice, options: [beans, peas], required: true}\njobs:\n  sow:\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let run = |workflow: &str, inputs: Value| json!({ "do": "runWorkflow", "repo": "garden", "workflow": workflow, "inputs": inputs });
+    let out = ask(&w, run("sow.yml", json!({ "crop": "peas" })));
+    assert_eq!(out["queued"], json!(["sow"]), "{out}");
+    assert_eq!(jobs(tmp.path(), out["commit"].as_str().unwrap()).iter().filter(|e| *e == "workflow_dispatch").count(), 1);
+    let why = refused(&w, run("sow.yml", json!({ "crop": "rice" })));
+    assert!(why.contains("one of"), "{why}");
+    let why = refused(&w, run("ci.yml", json!({})));
+    assert!(why.contains("workflow_dispatch"), "{why}");
+    let why = refused(&w, run("gone.yml", json!({})));
+    assert!(why.contains("no workflow"), "{why}");
+}

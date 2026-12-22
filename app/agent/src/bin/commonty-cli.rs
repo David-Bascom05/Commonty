@@ -115,7 +115,7 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "as", "branches", "workflows"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "as", "branches", "workflows", "ref"])?;
     let req = match what {
         "mirror-github" => {
             let [r, to] = plain.as_slice() else { return Err("git mirror-github <repo> <owner/name>".into()) };
@@ -129,6 +129,16 @@ fn git(args: &[String]) -> Result<(), String> {
             let [from] = plain.as_slice() else { return Err("git import-github <owner/name> [--as <name>] [--public]".into()) };
             let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
             return import(from, named.get("as").map(String::as_str), named.contains_key("public"), token);
+        }
+        "run-workflow" => {
+            const HOW: &str = "git run-workflow <repo> <workflow> [<input>=<value>...] [--ref <branch or tag>]";
+            let [r, workflow, given @ ..] = plain.as_slice() else { return Err(HOW.into()) };
+            let inputs = given.iter().map(|g| g.split_once('=').map(|(k, v)| (k.to_string(), json!(v))).ok_or(HOW)).collect::<Result<serde_json::Map<_, _>, _>>()?;
+            let mut action = json!({ "do": "runWorkflow", "repo": repo_arg(std::slice::from_ref(r))?, "workflow": workflow, "inputs": inputs });
+            if let Some(b) = named.get("ref") {
+                action["ref"] = json!(b);
+            }
+            return report(Request::GitTalk { action });
         }
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
