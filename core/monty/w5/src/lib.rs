@@ -6,6 +6,7 @@ pub mod files;
 pub mod movies;
 pub mod phrasings;
 pub mod photos;
+pub mod routes;
 
 use commonty_monty_api::manifest::{Action, Control, Manifest, Param, ParamType, Place, ScreenRoute};
 

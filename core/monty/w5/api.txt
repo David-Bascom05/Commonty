@@ -4,6 +4,7 @@ crate: pub mod files
 crate: pub mod movies
 crate: pub mod photos
 crate: pub mod phrasings
+crate: pub mod routes
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub name: String
 crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub namespace: Option<String>
@@ -44,3 +45,7 @@ crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing :: 
 crate::phrasings: pub fn all() -> Vec<(Manifest, Vec<Phrasing>)>
 crate::phrasings: pub fn check(m: &Manifest, set: &[Phrasing]) -> Vec<String>
 crate::phrasings: pub fn p(target: &'static str, text: &'static str) -> Phrasing
+crate::routes: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open
+crate::routes: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub params: Vec<(&'static str, String)>
+crate::routes: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub screen: &'static str
+crate::routes: pub fn open_place(place: &str, it: Option<&str>) -> Result<Open, String>

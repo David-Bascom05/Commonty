@@ -56,16 +56,21 @@ pub fn manifest() -> Manifest {
             ),
         ],
         controls: vec![control("files.search", "files.home", "Search"), control("files.table", "files.home", "The files table")],
-        actions: vec![action(
-            "files.list",
-            "List files",
-            "List the files and folders under a folder, or every file when no folder is given",
-            vec![Param::new("prefix", ParamType::Path)],
-            Effect::Read,
-            "files.list",
-            None,
-            "files",
-        )],
+        actions: vec![
+            action(
+                "files.list",
+                "List files",
+                "List the files and folders under a folder, or every file when no folder is given",
+                vec![Param::new("prefix", ParamType::Path)],
+                Effect::Read,
+                "files.list",
+                None,
+                "files",
+            ),
+            // agent.md: asks every time, whatever the rules. No undo is published:
+            // the app on main has no Trash to put it back from (files-drive.md)
+            action("files.delete", "Delete a file", "Delete one file by name", vec![item("file", "file")], Effect::Risky, "files.delete", None, "files"),
+        ],
         routines: vec![
             Routine {
                 id: "files.tour".into(),
@@ -258,5 +263,10 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("files.list", "list everything in the receipts folder"),
         p("files.list", "show every file name"),
         p("files.list", "ls taxes"),
+        p("files.delete", "delete budget.txt"),
+        p("files.delete", "remove the file notes.md"),
+        p("files.delete", "get rid of the old lease"),
+        p("files.delete", "delete that file"),
+        p("files.delete", "erase passport scan"),
     ]
 }
