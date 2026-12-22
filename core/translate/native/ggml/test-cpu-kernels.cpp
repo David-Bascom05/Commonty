@@ -7,9 +7,9 @@
 //   test-cpu-kernels
 //   test-cpu-kernels --time THREADS
 //
-// --time: no checks; the median time of Hy-MT2-1.8B's output layer (Q6_K,
-// 2048 x 120818) and its widest Q4_K product (2048 x 6144) at batches of 8 to
-// 64. GGML_CPU_COMMONTY=0 times ggml's own kernels.
+// --time: no checks; the median time at batches of 8 to 64 of Hy-MT2-1.8B's
+// output layer (Q6_K, 2048 x 120818), its widest Q4_K product (2048 x 6144)
+// and its widest Q6_K one in the layers (6144 x 2048). GGML_CPU_COMMONTY=0 times ggml's own kernels.
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -478,6 +478,31 @@ template <class F> static void repacked_cases(ggml_backend_t cpu, uint64_t & see
     through_ggml_repacked<F>(cpu, 2048, 2048, 13, Weights::random, Values::random, 8, seed++);
 }
 
+template <class F> static void time_repacked(ggml_backend_t cpu, int threads, int k, int m, int n) {
+    std::vector<typename F::Block> x((size_t) m * (k / QK_K));
+    F::fill(x.data(), x.size(), Weights::random, 3);
+    Repacked packed(F::type, x, k, m);
+    ggml_init_params p = { 1024 * 1024, nullptr, true };
+    ggml_context * ctx = ggml_init(p);
+    ggml_tensor * b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, n);
+    ggml_cgraph * graph = ggml_new_graph(ctx);
+    ggml_build_forward_expand(graph, ggml_mul_mat(ctx, packed.a, b));
+    ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, cpu);
+    std::vector<float> values((size_t) k * n);
+    fill_f32(values.data(), values.size(), Values::random, 4);
+    ggml_backend_tensor_set(b, values.data(), 0, values.size() * sizeof(float));
+    std::vector<int64_t> us;
+    for (int i = 0; i < 9; i++) {
+        const int64_t start = ggml_time_us();
+        ggml_backend_graph_compute(cpu, graph);
+        us.push_back(ggml_time_us() - start);
+    }
+    std::sort(us.begin(), us.end());
+    printf("%s %d x %d, batch %2d, %d threads: %.1f ms\n", F::name, k, m, n, threads, us[us.size() / 2] / 1000.0);
+    ggml_backend_buffer_free(buffer);
+    ggml_free(ctx);
+}
+
 static int time_output(ggml_backend_t cpu, int threads) {
     const int k = 2048, m = 120818;
     ggml_backend_cpu_set_n_threads(cpu, threads);
@@ -498,31 +523,9 @@ static int time_output(ggml_backend_t cpu, int threads) {
         std::sort(us.begin(), us.end());
         printf("Q6_K %d x %d, batch %2d, %d threads: %.1f ms\n", k, m, n, threads, us[us.size() / 2] / 1000.0);
     }
-    for (const int n : { 8, 16, 32, 64 }) {
-        const int wide = 6144;
-        std::vector<block_q4_K> x((size_t) wide * (k / QK_K));
-        fill_q4(x.data(), x.size(), Weights::random, 3);
-        Repacked packed(GGML_TYPE_Q4_K, x, k, wide);
-        ggml_init_params p = { 1024 * 1024, nullptr, true };
-        ggml_context * ctx = ggml_init(p);
-        ggml_tensor * b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, n);
-        ggml_cgraph * graph = ggml_new_graph(ctx);
-        ggml_build_forward_expand(graph, ggml_mul_mat(ctx, packed.a, b));
-        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, cpu);
-        std::vector<float> values((size_t) k * n);
-        fill_f32(values.data(), values.size(), Values::random, 4);
-        ggml_backend_tensor_set(b, values.data(), 0, values.size() * sizeof(float));
-        std::vector<int64_t> us;
-        for (int i = 0; i < 9; i++) {
-            const int64_t start = ggml_time_us();
-            ggml_backend_graph_compute(cpu, graph);
-            us.push_back(ggml_time_us() - start);
-        }
-        std::sort(us.begin(), us.end());
-        printf("Q4_K %d x %d, batch %2d, %d threads: %.1f ms\n", k, wide, n, threads, us[us.size() / 2] / 1000.0);
-        ggml_backend_buffer_free(buffer);
-        ggml_free(ctx);
-    }
+    // the layers' widest Q4_K product, and their widest Q6_K one (feed-forward down)
+    for (const int n : { 8, 16, 32, 64 }) time_repacked<Q4>(cpu, threads, k, 6144, n);
+    for (const int n : { 8, 16, 32, 64 }) time_repacked<Q6>(cpu, threads, 6144, k, n);
     return 0;
 }
 
