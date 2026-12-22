@@ -167,8 +167,21 @@ fn status_now() -> Value {
     })
 }
 
-// The status page, made up: all working but Git, which was down yesterday
-fn service_status(action: &Value) -> Value {
+/// Commands the walk leaves to the app's own handler, through the isolation
+/// frame and the window's permissions, so one the window cannot call fails
+/// here: `service_status`, but for the admin's box health. It reaches nothing
+/// but this machine (service_status.rs)
+pub fn real(command: &str, args: &Value) -> bool {
+    command == "service_status" && args["action"]["do"] != "health"
+}
+
+/// The answer kept on the device before the walk, in the walk's own folder:
+/// all working but Git, which was down yesterday
+pub fn seed(dir: &std::path::Path) {
+    let _ = std::fs::write(dir.join(crate::service_status::KEPT), kept_status().to_string());
+}
+
+fn kept_status() -> Value {
     let now = now();
     let day = |up: u64, down: u64| json!([up, 0, down, 0]);
     let row = |service: &str, state: &str| {
@@ -183,9 +196,6 @@ fn service_status(action: &Value) -> Value {
         r
     };
     let rows: Vec<Value> = ["commonty", "files", "photos", "movies", "mail", "git", "computers"].iter().map(|s| row(s, "working")).collect();
-    if action["do"] == "health" {
-        return json!({ "at": now, "parts": [], "errors": [], "boxes": [{ "box": "attic", "lastReport": now - 60, "silent": false, "open": {}, "errors": [], "history": [] }] });
-    }
     json!({ "at": now, "heard": now, "services": rows, "notices": [],
         "incidents": [{ "service": "git", "state": "down", "affected": ["fetch", "push"], "start": now - 90_000, "end": now - 88_200, "words": "" }] })
 }
@@ -372,7 +382,6 @@ fn from_device(command: &str, args: &Value) -> bool {
         "git" => what == "repos",
         "agent" => what == "state",
         "apps" => what == "read",
-        "service_status" => what == "kept",
         "control" => what == "adminBoxesKept",
         _ => false,
     }
@@ -438,7 +447,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
-        "service_status" => Ok(service_status(&args["action"])),
+        // only the admin's box health: the rest of it is the real command (`real`)
+        "service_status" => Ok(json!({ "at": now(), "parts": [], "errors": [], "boxes": [{ "box": "attic", "lastReport": now() - 60, "silent": false, "open": {}, "errors": [], "history": [] }] })),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
             let began = std::time::Instant::now();
@@ -1085,6 +1095,10 @@ fn desktop() -> Vec<Step> {
         s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6"),
         s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
         // every app's tile a colour of its own: no two within a clear distance
+        // Status from the menu, on the real command: what the device kept is
+        // drawn, and the fetch, to an address nothing listens on, says so
+        s("StatusReal", "__w.menu('Status')", "=document.querySelector('.status-screen .st-rows') && document.querySelector('.status-screen .st-none')?.textContent === 'No connection to the status page.' && document.querySelector('.status-screen .st-head h2')?.textContent === 'Everything is working'"),
+        s("StatusLeft", "__w.click('c-header .home')", ".home-page .apps"),
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),

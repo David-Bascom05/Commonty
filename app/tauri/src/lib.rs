@@ -109,9 +109,6 @@ fn handler() -> Handler {
     if frametest::on() {
         return Box::new(frametest::handle);
     }
-    if walk::on() {
-        return Box::new(walk::handle);
-    }
     let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
         commands::list_things,
@@ -146,11 +143,16 @@ fn handler() -> Handler {
         commands::service_status,
         commands::crash,
     ]);
-    // the phone's walk begins once the app's context is there (setup)
-    #[cfg(target_os = "android")]
-    return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
-    #[cfg(not(target_os = "android"))]
-    real
+    // the walk answers the commands itself, but for those it leaves to the
+    // app's own (walk::real); the phone's walk begins once the app's context
+    // is there (setup), so it is asked at each call
+    Box::new(move |invoke| {
+        let body = match invoke.message.payload() {
+            tauri::ipc::InvokeBody::Json(v) => v.clone(),
+            _ => serde_json::Value::Null,
+        };
+        if walk::on() && !walk::real(invoke.message.command(), &body) { walk::handle(invoke) } else { real(invoke) }
+    })
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a
@@ -379,6 +381,9 @@ pub fn run() {
             // the walk or the tests' made-up devices
             if !walk::on() && !agenttest::on() && !frametest::on() {
                 crash::start(&dir, &settings);
+            }
+            if walk::on() {
+                walk::seed(&dir);
             }
             app.manage(device);
             app.manage(agent::Agent::default());

@@ -12,10 +12,13 @@ use std::time::Duration;
 
 pub const URL: &str = "https://status.commonty.org/status.json";
 pub const HEALTH_URLS: [&str; 2] = ["https://alerts.commonty.org/api/health", "https://status.commonty.org/api/errors"];
+/// in the walk, an address of this machine that nothing listens on: the walk
+/// reaches nothing else
+const NOWHERE: &str = "http://127.0.0.1:9/status.json";
 /// asked for the alerts this often, while unlocked
 pub const EVERY: u64 = 60 * 60;
 const MOST: u64 = 256 * 1024;
-const KEPT: &str = "status.json";
+pub(crate) const KEPT: &str = "status.json";
 const SEEN: &str = "status-seen.json";
 
 fn agent() -> ureq::Agent {
@@ -138,7 +141,7 @@ impl crate::device::Device {
     pub fn service_status(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("kept") => Ok(kept(&self.dir)),
-            Some("fetch") => fetch(&self.dir, URL).inspect_err(|e| eprintln!("status: not fetched: {e}")),
+            Some("fetch") => fetch(&self.dir, if crate::walk::on() { NOWHERE } else { URL }).inspect_err(|e| eprintln!("status: not fetched: {e}")),
             // why the page could not show it
             Some("note") => {
                 let reason = action["reason"].as_str().unwrap_or_default();

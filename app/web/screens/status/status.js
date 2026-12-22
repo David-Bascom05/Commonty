@@ -14,9 +14,15 @@ import { fromLists } from "../../status/things.js";
 const ask = (what) => invoke("service_status", { action: { do: what } });
 // why the page is not right, into the app's log
 const note = (reason) => {
-  console.error(`status: ${reason}`);
   invoke("service_status", { action: { do: "note", reason: String(reason).slice(0, 500) } }).catch(() => {});
 };
+// a command the window cannot call gives no answer at all: not waited for long
+// (the app gives its own fetch 10 seconds)
+const LIMIT = 15000;
+const answered = (what) => new Promise((done, failed) => {
+  const late = setTimeout(() => failed(new Error(`the app gave no answer to ${what}`)), LIMIT);
+  ask(what).then(done, failed).finally(() => clearTimeout(late));
+});
 // what was last shown this sitting, so the page draws whole when opened again
 const last = { view: null, things: [], health: null };
 
@@ -50,10 +56,10 @@ function statusScreen() {
     heard(v);
     return true;
   };
-  ask("kept")
+  answered("kept")
     .then((v) => { if (v !== null) { take(v, "kept"); draw(); } })
     .catch((e) => note(`kept answer not read: ${e}`))
-    .then(() => ask("fetch"))
+    .then(() => answered("fetch"))
     .then((v) => {
       if (!take(v, "fetched")) problem = "refused";
       else if (Date.now() / 1000 - v.at > STALE) {
