@@ -179,8 +179,20 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             }
         }
     }
+    // jobs their owner stopped: ended at once, their results not wanted
+    let stop: std::collections::BTreeSet<String> = if claimed { serde_json::from_value(took["stop"].clone()).unwrap_or_default() } else { Default::default() };
     let mut still = Vec::new();
-    for job in running {
+    for mut job in running {
+        if stop.contains(&job.notice.job) {
+            match private::stop(&job.assignment, &mut exec) {
+                Ok(()) => soft(told(config, key, &job.notice.space, &JobReport { job: job.notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None })),
+                Err(e) => {
+                    eprintln!("private job {}: {e}", &job.notice.job[..12]);
+                    still.push(job);
+                }
+            }
+            continue;
+        }
         let now = super::now()?;
         match store(config, &job.notice.space).and_then(|s| match private::poll(&job, &s, &mut exec)? {
             Some(r) => private::checked(&job, r, &s, key, now).map(Some),
@@ -190,7 +202,12 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
                 hand_to_storage(config);
                 told(config, key, &job.notice.space, &r)?;
             }
-            Ok(None) => still.push(job),
+            Ok(None) => {
+                if let Some(r) = private::failing(&job.assignment, &job.notice.job, &mut job.failing, &mut exec) {
+                    soft(told(config, key, &job.notice.space, &r));
+                }
+                still.push(job)
+            }
             Err(e) => {
                 eprintln!("private job {}: {e}", &job.notice.job[..12]);
                 still.push(job);
@@ -199,7 +216,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     }
     commonty_control_agent::save_value(&running_path, &still)?;
     let mut still = Vec::new();
-    for job in public_running {
+    for mut job in public_running {
         let now = super::now()?;
         match store(config, &job.notice.space).and_then(|s| private::poll_public(&job, &s, &mut exec, key, now)) {
             Ok(Some(r)) => {
@@ -207,7 +224,12 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
                 // a job placed elsewhere since is refused: it goes either way
                 soft(told(config, key, &job.notice.space, &r));
             }
-            Ok(None) => still.push(job),
+            Ok(None) => {
+                if let Some(r) = private::failing(&job.assignment, &job.notice.job, &mut job.failing, &mut exec) {
+                    soft(told(config, key, &job.notice.space, &r));
+                }
+                still.push(job)
+            }
             Err(e) => {
                 eprintln!("public job {}: {e}", &job.notice.job[..12]);
                 still.push(job);

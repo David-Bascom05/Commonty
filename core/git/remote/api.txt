@@ -758,16 +758,36 @@ crate::repo: pub struct Update :: pub force: bool
 crate::repo: pub struct Update :: pub src: Option<String>
 crate::repo: pub type Answers = Vec<(String, Result<(), String>)>
 crate::repo: pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a[(Vec<u8>, Signers)], Option<&'a crate::record::Key>)
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub commit: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub failed: Option<String>
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub repo: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub running: usize
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub workflow: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice :: pub at: u64
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice :: pub commit: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice :: pub job: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice :: pub repo: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice :: pub workflow: String
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved
+crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub because: Option<String>
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub cancel: Vec<String>
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub finished: Option<Conclusion>
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub queued: Vec<JobSpec>
+crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub stopped: Vec<JobSpec>
+crate::runs: impl Live
+crate::runs: impl Live :: pub fn words(&self) -> String
 crate::runs: impl Runs
 crate::runs: impl Runs :: pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String>
 crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
+crate::runs: impl Runs :: pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String>
+crate::runs: impl Runs :: pub fn live(&self, repo: &str) -> Vec<Live>
+crate::runs: impl Runs :: pub fn notices(&self) -> Vec<Notice>
 crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String>
-crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, queue: &Queue, now: u64) -> Result<Moved, String>
+crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String>
+crate::runs: impl Runs :: pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>>
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
 crate::runs: pub struct Runs
@@ -777,12 +797,15 @@ crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Nam
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub set: u64
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub workflows: Vec<String>
 crate::secrets: pub const MOST: usize
+crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
+crate::secrets: pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure>
 crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
 crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String>
 crate::secrets: pub struct Given
 crate::secrets: pub struct Given :: pub name: String
 crate::secrets: pub struct Given :: pub reference: String

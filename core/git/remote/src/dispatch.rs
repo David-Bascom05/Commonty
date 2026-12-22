@@ -344,7 +344,8 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
             specs.extend(jobs);
             continue;
         }
-        match queue.runs().start(bytes, jobs, queue, d.now) {
+        let on_failure = commonty_ci_workflow::graph::on_failure(bytes, d.settings.on_failure, &event.name);
+        match queue.runs().start(bytes, jobs, on_failure, queue, d.now) {
             Ok(moved) => specs.extend(moved.queued),
             Err(e) => invalid.push((path.clone(), e)),
         }

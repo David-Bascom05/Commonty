@@ -24,6 +24,9 @@ pub struct Running {
     /// the job's own words, from its signed input
     #[serde(default)]
     pub signed: Option<Signed>,
+    /// its failed step has been reported
+    #[serde(default)]
+    pub failing: bool,
 }
 
 fn attempt(exec: &mut impl Executor, a: &JobAssignment, action: &str) -> Result<serde_json::Value, String> {
@@ -81,7 +84,7 @@ pub fn start(
     let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
     exec.call("secure-stage", &execute)?;
     attempt(exec, &a, "ensure")?;
-    Ok(Running { notice: notice.clone(), assignment: a, started: 0, signed })
+    Ok(Running { notice: notice.clone(), assignment: a, started: 0, signed, failing: false })
 }
 
 fn read_all(exec: &mut impl Executor, id: &str, digest: &str) -> Result<Vec<u8>, String> {
@@ -100,6 +103,20 @@ fn read_all(exec: &mut impl Executor, id: &str, digest: &str) -> Result<Vec<u8>,
             return Err("result bounds".into());
         }
     }
+}
+
+/// The report that a running job has a failed step, the first time it does
+pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport> {
+    if *told || attempt(exec, assignment, "status").ok()?["failing"] != true {
+        return None;
+    }
+    *told = true;
+    Some(JobReport { job: job.into(), state: "failing".into(), outputs: vec![], at: 0, ran_seconds: None })
+}
+
+/// Ends a job its owner stopped
+pub fn stop(assignment: &JobAssignment, exec: &mut impl Executor) -> Result<(), String> {
+    attempt(exec, assignment, "cancel").map(|_| ())
 }
 
 /// How a started job is: None while it runs; its report once it ended,
@@ -153,6 +170,9 @@ pub struct PublicRunning {
     /// (`secure-stage`): the box's check must name them
     #[serde(default)]
     pub signed: Option<Signed>,
+    /// its failed step has been reported
+    #[serde(default)]
+    pub failing: bool,
 }
 
 /// What the executor reports of a public job's signed input
@@ -226,7 +246,7 @@ pub fn start_public(
     let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
     exec.call("secure-stage", &execute)?;
     attempt(exec, &a, "ensure")?;
-    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now, signed })
+    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now, signed, failing: false })
 }
 
 /// How a started public job is: None while it runs; its report once it
@@ -252,6 +272,7 @@ pub fn poll_public(
         assignment: job.assignment.clone(),
         started: job.started,
         signed: job.signed.clone(),
+        failing: false,
     };
     let Some(mut report) = poll(&running, store, exec)? else { return Ok(None) };
     // the check names the repository this box bundled

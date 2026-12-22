@@ -37,6 +37,9 @@ pub struct Reply {
     pub generation: u64,
     pub state: String,
     pub candidate: Option<AttemptResult>,
+    /// still running, and a step of it has already failed
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failing: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -474,7 +477,13 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         generation: a.generation,
         state: state.into(),
         candidate: output,
+        failing: state == "running" && failing_mark(config, &id).exists(),
     })
+}
+
+/// Where the host marks an attempt whose job has a failed step
+pub fn failing_mark(config: &Config, id: &str) -> PathBuf {
+    config.spool.join(format!("{id}.failing"))
 }
 
 /// The key of this box's owner and its version (when the box joined), which

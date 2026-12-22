@@ -37,11 +37,13 @@ pub struct Settings {
     pub folder: String,
     pub secret_mode: Option<SecretMode>,
     pub own_devices_only: bool,
+    /// what a failed job does to the rest, unless the workflow says
+    pub on_failure: Option<graph::OnFailure>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { folder: DEFAULT_FOLDER.into(), secret_mode: None, own_devices_only: false }
+        Settings { folder: DEFAULT_FOLDER.into(), secret_mode: None, own_devices_only: false, on_failure: None }
     }
 }
 

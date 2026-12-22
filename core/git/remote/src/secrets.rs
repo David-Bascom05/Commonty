@@ -8,6 +8,7 @@
 use crate::area::{Area, Private};
 use crate::repo::locate;
 use crate::storage::Storage;
+use commonty_ci_workflow::graph::OnFailure;
 use commonty_ci_workflow::secrets::{name_ok, Scope, SecretRecord};
 use crypto_box::SecretKey;
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,34 @@ fn seal(c: &dyn Storage, repo: &str, name: &str, value: &str, branches: &[String
     record.workflows = workflows.to_vec();
     let record = record.signed_by(signer.public(), &|m| signer.sign(m));
     Ok(Kept { record, key: secret.to_bytes() })
+}
+
+// The repository's choice of what a failed job does to the others, beside
+// its secrets; none is the default by event
+const ON_FAILURE: &str = "ci-settings/on-failure";
+
+pub fn choice(word: &str) -> Option<OnFailure> {
+    match word {
+        "finish" => Some(OnFailure::Finish),
+        "stop" => Some(OnFailure::Stop),
+        _ => None,
+    }
+}
+
+pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure> {
+    owned(c, repo).ok()?;
+    choice(std::str::from_utf8(&Private::new(c, repo).get(ON_FAILURE).ok()?).ok()?)
+}
+
+pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String> {
+    owned(c, repo)?;
+    let mut a = Private::new(c, repo);
+    match to {
+        Some(to) => a.put_all(None, &[(ON_FAILURE.into(), if to == OnFailure::Stop { b"stop".to_vec() } else { b"finish".to_vec() })])?,
+        None if a.names("ci-settings").iter().any(|n| n == "on-failure") => a.delete(ON_FAILURE)?,
+        None => {}
+    }
+    a.done()
 }
 
 /// Sets (or replaces) a repository's secret

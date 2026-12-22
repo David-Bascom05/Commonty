@@ -373,6 +373,8 @@ pub fn run(
     input: &Input,
     secrets: &BTreeMap<String, String>,
     log: &Path,
+    // told once, the moment a step fails the job, while it still runs
+    failing: &mut dyn FnMut(),
 ) -> Result<Verdict, String> {
     input.validate()?;
     if actual_os() != input.target.os {
@@ -524,6 +526,7 @@ pub fn run(
     let mut reader = BufReader::new(stdout);
     let mut file = file;
     let mut terminal = None;
+    let mut failed = false;
     loop {
         let mut line = Vec::new();
         // Each machine event has a bounded metadata size. Logs/artifacts are
@@ -544,6 +547,11 @@ pub fn run(
         mask.push(&line, false, &mut file)
             .map_err(|e| e.to_string())?;
         let event: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        // `conclusion` is after the step's `continue-on-error`
+        if !failed && event["type"] == "step_finished" && event["conclusion"] == "failure" {
+            failed = true;
+            failing();
+        }
         if event["type"] == "run_finished" {
             if terminal.is_some() {
                 let _ = child.0.kill();

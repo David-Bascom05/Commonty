@@ -76,6 +76,7 @@ crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub assignment: u64
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub attempt: u64
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub candidate: Option<AttemptResult>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub failing: bool
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub generation: u64
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub job: String
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub state: String
@@ -91,6 +92,7 @@ crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub busy: bool
 crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub draining: bool
 crate::adapter: pub const OWNER_FRESH: u64
 crate::adapter: pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String>
+crate::adapter: pub fn failing_mark(config: &Config, id: &str) -> PathBuf
 crate::adapter: pub fn id(a: &JobAssignment) -> String
 crate::adapter: pub fn load_config(path: &Path) -> Result<Config, String>
 crate::adapter: pub fn owner_epoch(config: &Config) -> Option<u64>
@@ -135,7 +137,7 @@ crate::engine: pub fn inert(value: &str) -> bool
 crate::engine: pub fn inherit_steps(executable: &mut yaml_serde::Value, job: &str, workspace: &Path) -> Result<Vec<String>, String>
 crate::engine: pub fn oidc_env(executable: &mut yaml_serde::Value, job: &str, secrets: &BTreeMap<String, String>) -> Result<(), String>
 crate::engine: pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String>
-crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path) -> Result<Verdict, String>
+crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path, failing: &mut dyn FnMut()) -> Result<Verdict, String>
 crate::engine: pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String>
 crate::guest: #[cfg(target_os = "linux")] pub mod cloud_hypervisor
 crate::guest: #[cfg(windows)] pub mod windows
@@ -150,6 +152,7 @@ crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub source
 crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub source_length: u64
 crate::guest: impl Drop for Request
 crate::guest: pub const CACHE: &str
+crate::guest: pub const FAILING: &[u8; 8]
 crate::guest: pub const INHERITED: &str
 crate::guest: pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32]
 crate::guest: pub fn cache_home() -> Option<std::path::PathBuf>
@@ -157,7 +160,8 @@ crate::guest: pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Resul
 crate::guest: pub fn collect_report(artifacts: &Path) -> Result<(), String>
 crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write) -> Result<(), String>
 crate::guest: pub fn homes(workspace: &Path) -> std::path::PathBuf
-crate::guest: pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>
+crate::guest: pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>
+crate::guest: pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String>
 crate::guest: pub fn seed_home(from: &Path, to: &Path) -> Result<(), String>
 crate::guest: pub fn stream_hash(mut reader: impl Read) -> Result<String, String>
 crate::guest: pub fn system_env() -> Vec<(String, String)>

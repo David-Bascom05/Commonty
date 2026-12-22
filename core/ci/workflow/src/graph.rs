@@ -57,6 +57,8 @@ pub enum JobState {
     Legs(Vec<Leg>),
     /// its `if:` was false, or a job it needs did not succeed
     Skipped,
+    /// never started: the run stopped at another job's failure
+    Stopped,
     /// it could not be worked out (why)
     Invalid(String),
 }
@@ -68,6 +70,12 @@ pub struct Progress {
     pub jobs: BTreeMap<String, JobState>,
     #[serde(default)]
     pub cancelled: bool,
+    /// stop the other jobs once one that counts fails (`on_failure`)
+    #[serde(default)]
+    pub stop_on_failure: bool,
+    /// the first job that counts and has failed: the run has, from then on
+    #[serde(default)]
+    pub failed: Option<String>,
 }
 
 /// What a job's VM is told that it cannot work out itself
@@ -282,7 +290,7 @@ impl Graph {
     }
 
     pub fn start(&self) -> Result<Progress, String> {
-        Ok(Progress { jobs: self.nodes()?.into_iter().map(|n| (n.id, JobState::Waiting)).collect(), cancelled: false })
+        Ok(Progress { jobs: self.nodes()?.into_iter().map(|n| (n.id, JobState::Waiting)).collect(), cancelled: false, stop_on_failure: false, failed: None })
     }
 
     /// Moves the run on: settles every job whose needs are done, and returns
@@ -293,8 +301,31 @@ impl Graph {
         let mut ready = Vec::new();
         loop {
             let mut moved = false;
+            // the first job that counts and has failed, known before anything
+            // else starts
+            if progress.failed.is_none() {
+                progress.failed = nodes
+                    .iter()
+                    .find(|n| {
+                        !self.continues(n)
+                            && match progress.jobs.get(&n.id) {
+                                Some(JobState::Invalid(_)) => true,
+                                Some(JobState::Legs(legs)) => legs.iter().any(|l| l.done == Some(Conclusion::Failure)),
+                                _ => false,
+                            }
+                    })
+                    .map(|n| n.id.clone());
+                moved |= progress.failed.is_some();
+            }
             for node in &nodes {
                 if progress.jobs.get(&node.id) != Some(&JobState::Waiting) {
+                    continue;
+                }
+                // after a stop only the jobs that say they run on a failure
+                // start; the others never will, whatever they still wait for
+                if progress.stops(&node.id) && !runs_after_a_stop(node) {
+                    progress.jobs.insert(node.id.clone(), JobState::Stopped);
+                    moved = true;
                     continue;
                 }
                 if !node.needs.iter().all(|n| progress.finished(n)) {
@@ -310,7 +341,7 @@ impl Graph {
                     .and_then(|s| get(s, "max-parallel"))
                     .and_then(Yaml::as_u64)
                     .map_or(MOST_LEGS, |n| n.clamp(1, MOST_LEGS as u64) as usize);
-                let cancelled = progress.cancelled;
+                let cancelled = progress.cancelled || (progress.stops(&node.id) && !runs_after_a_stop(node));
                 let continues = self.continues(node);
                 let needs = self.needs_context(node, &nodes, progress);
                 let Some(JobState::Legs(legs)) = progress.jobs.get_mut(&node.id) else { continue };
@@ -356,11 +387,16 @@ impl Graph {
             let Some(JobState::Legs(legs)) = progress.jobs.get(&node.id) else { continue };
             let fail_fast = strategy(node.body).and_then(|s| get(s, "fail-fast")).and_then(Yaml::as_bool).unwrap_or(true);
             let failed = fail_fast && !self.continues(&node) && legs.iter().any(|l| l.done == Some(Conclusion::Failure));
-            if failed || progress.cancelled {
+            if failed || progress.cancelled || (progress.stops(&node.id) && !runs_after_a_stop(&node)) {
                 out.extend(legs.iter().enumerate().filter(|(_, l)| l.started && l.done.is_none()).map(|(i, _)| (node.id.clone(), i)));
             }
         }
         Ok(out)
+    }
+
+    /// Whether a failure of this job fails the run (not `continue-on-error`)
+    pub fn counts(&self, job: &str) -> bool {
+        self.nodes().ok().and_then(|n| n.into_iter().find(|n| n.id == job).map(|n| !self.continues(&n))).unwrap_or(true)
     }
 
     fn continues(&self, node: &Node) -> bool {
@@ -520,6 +556,43 @@ impl Graph {
     }
 }
 
+/// A job whose `if:` asks to run whatever happened before it (clean-up,
+/// reports): a stop at the first failure leaves it
+fn runs_after_a_stop(node: &Node) -> bool {
+    let condition = get(node.body, "if").and_then(scalar).unwrap_or_default();
+    ["always()", "failure()", "cancelled()"].iter().any(|f| condition.contains(f))
+}
+
+/// What a run does with its other jobs once a job that counts has failed
+/// (docs/design/ci.md, Failing at once)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnFailure {
+    Finish,
+    Stop,
+}
+
+/// A workflow's own choice: a comment `# commonty: on-failure=stop` (or
+/// `finish`) above its first key. A comment, because GitHub refuses a
+/// workflow with a key it does not know
+pub fn on_failure_directive(workflow: &[u8]) -> Option<OnFailure> {
+    String::from_utf8_lossy(workflow)
+        .lines()
+        .map(str::trim)
+        .take_while(|l| l.is_empty() || l.starts_with('#') || *l == "---")
+        .find_map(|l| match l.trim_start_matches('#').trim().strip_prefix("commonty:")?.trim() {
+            "on-failure=stop" => Some(OnFailure::Stop),
+            "on-failure=finish" => Some(OnFailure::Finish),
+            _ => None,
+        })
+}
+
+/// The workflow's own choice, else the repository's, else by the event: the
+/// merge queue stops (its candidate is already refused), others finish
+pub fn on_failure(workflow: &[u8], repository: Option<OnFailure>, event: &str) -> OnFailure {
+    on_failure_directive(workflow).or(repository).unwrap_or(if event == "merge_group" { OnFailure::Stop } else { OnFailure::Finish })
+}
+
 fn strings(v: Value) -> Vec<String> {
     match v {
         Value::Array(a) => a.iter().map(expr::text).collect(),
@@ -530,10 +603,29 @@ fn strings(v: Value) -> Vec<String> {
 
 impl Progress {
     /// A job's result once every leg is done
+    /// Whether a stop at the first failure reaches `job`. The failed job
+    /// itself runs out (its clean-up steps), and within its matrix GitHub's
+    /// `fail-fast` says what happens to the other legs
+    pub fn stops(&self, job: &str) -> bool {
+        self.stop_on_failure && self.failed.as_deref().is_some_and(|f| f != job)
+    }
+
+    /// Legs sent and not done
+    pub fn running(&self) -> usize {
+        self.jobs
+            .values()
+            .map(|j| match j {
+                JobState::Legs(legs) => legs.iter().filter(|l| l.started && l.done.is_none()).count(),
+                _ => 0,
+            })
+            .sum()
+    }
+
     pub fn conclusion_of(&self, job: &str) -> Option<Conclusion> {
         match self.jobs.get(job)? {
             JobState::Waiting => None,
             JobState::Skipped => Some(Conclusion::Skipped),
+            JobState::Stopped => Some(Conclusion::Cancelled),
             JobState::Invalid(_) => Some(Conclusion::Failure),
             JobState::Legs(legs) => {
                 let all: Vec<Conclusion> = legs.iter().filter_map(|l| l.done).collect();
@@ -626,6 +718,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps: []
 "#;
+
+    #[test]
+    fn what_a_failure_does_is_the_workflows_say_then_the_repositorys_then_the_events() {
+        let plain = b"name: x\non: push\n";
+        assert_eq!(on_failure(plain, None, "push"), OnFailure::Finish);
+        assert_eq!(on_failure(plain, None, "pull_request"), OnFailure::Finish);
+        assert_eq!(on_failure(plain, None, "merge_group"), OnFailure::Stop);
+        assert_eq!(on_failure(plain, Some(OnFailure::Stop), "push"), OnFailure::Stop);
+        let says = b"# CI\n# commonty: on-failure=finish\non: push\n";
+        assert_eq!(on_failure(says, Some(OnFailure::Stop), "merge_group"), OnFailure::Finish);
+        // only above the first key
+        assert_eq!(on_failure_directive(b"on: push\n# commonty: on-failure=stop\n"), None);
+    }
 
     #[test]
     fn needs_if_matrix_and_max_parallel() {

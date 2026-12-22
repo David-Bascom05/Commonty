@@ -20,6 +20,7 @@ crate: #[derive(Clone, PartialEq, Eq)] pub struct Planned :: pub workflow_digest
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Planned :: pub workflow_name: String
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub folder: String
+crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub on_failure: Option<graph::OnFailure>
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub own_devices_only: bool
 crate: #[derive(Clone, PartialEq, Eq)] pub struct Settings :: pub secret_mode: Option<SecretMode>
 crate: impl Default for Settings
@@ -279,6 +280,9 @@ crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize
 crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Conclusion :: Failure
 crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Conclusion :: Skipped
 crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Conclusion :: Success
+crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum OnFailure
+crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum OnFailure :: Finish
+crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum OnFailure :: Stop
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub artifacts: Option<String>
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub inputs: Map<String, Value>
@@ -297,6 +301,7 @@ crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enu
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Invalid(String)
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Legs(Vec<Leg>)
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Skipped
+crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Stopped
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Waiting
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Leg
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Leg :: pub done: Option<Conclusion>
@@ -305,12 +310,15 @@ crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub str
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Leg :: pub started: bool
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Progress
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Progress :: pub cancelled: bool
+crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Progress :: pub failed: Option<String>
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Progress :: pub jobs: BTreeMap<String, JobState>
+crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Progress :: pub stop_on_failure: bool
 crate::graph: impl Conclusion
 crate::graph: impl Conclusion :: pub fn word(self) -> &'static str
 crate::graph: impl Graph
 crate::graph: impl Graph :: pub fn advance(&self, progress: &mut Progress, base: &Contexts) -> Result<Vec<Ready>, String>
 crate::graph: impl Graph :: pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String>
+crate::graph: impl Graph :: pub fn counts(&self, job: &str) -> bool
 crate::graph: impl Graph :: pub fn parse(workflow: &[u8]) -> Result<Graph, String>
 crate::graph: impl Graph :: pub fn start(&self) -> Result<Progress, String>
 crate::graph: impl Graph :: pub fn to_cancel(&self, progress: &Progress) -> Result<Vec<(String, usize)>, String>
@@ -318,10 +326,14 @@ crate::graph: impl Progress
 crate::graph: impl Progress :: pub fn conclusion_of(&self, job: &str) -> Option<Conclusion>
 crate::graph: impl Progress :: pub fn finished(&self, job: &str) -> bool
 crate::graph: impl Progress :: pub fn report(&mut self, job: &str, leg: usize, conclusion: Conclusion, outputs: BTreeMap<String, String>) -> Result<(), String>
+crate::graph: impl Progress :: pub fn running(&self) -> usize
+crate::graph: impl Progress :: pub fn stops(&self, job: &str) -> bool
 crate::graph: pub const DEFAULT_TIMEOUT_MINUTES: u64
 crate::graph: pub const MOST_JOBS: usize
 crate::graph: pub const MOST_LEGS: usize
 crate::graph: pub const MOST_OUTPUT_BYTES: usize
+crate::graph: pub fn on_failure(workflow: &[u8], repository: Option<OnFailure>, event: &str) -> OnFailure
+crate::graph: pub fn on_failure_directive(workflow: &[u8]) -> Option<OnFailure>
 crate::graph: pub struct Graph
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Android

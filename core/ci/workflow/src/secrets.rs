@@ -364,6 +364,7 @@ pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>)
         folder: repo.and_then(|r| r.folder.clone()).unwrap_or_else(|| crate::DEFAULT_FOLDER.into()),
         secret_mode: repo.and_then(|r| r.mode.as_deref()).and_then(mode_from),
         own_devices_only: repo.is_some_and(|r| r.own_devices_only),
+        on_failure: None,
     };
     (s, account_mode)
 }

@@ -470,6 +470,46 @@ other inputs (`api-level` among them) are ignored: the image has one system.
 This repository's workflows do not use the action; not run on an emulator
 yet (needs a box).
 
+## Failing at once
+
+A run has failed the moment a job that counts has: not when its last job
+ends. The job is named and the rest counted ("failed, 3 still running").
+"Counts": every job but one with `continue-on-error`; a job that is to be
+tried again counts only once it has reported. It holds for steps too: the
+box tells the owner's device as soon as a step fails the job, and the job
+goes on to its clean-up steps.
+
+What the run says:
+
+- `commonty git runs` lists runs still going first, with those words.
+- The device notifies once, naming the job.
+- The merge queue reads the same state (`Runs::live`, `failed`) as it reads a
+  failed check, and takes the pull request out while other jobs still run.
+
+What happens to the other jobs is the workflow's choice, else the
+repository's (`commonty git on-failure <repo> finish|stop|default`), else by
+the event: the merge queue stops, everything else finishes. A workflow says
+it in a comment above its first key, since GitHub refuses a workflow with a
+key it does not know:
+
+    # commonty: on-failure=stop
+
+Stopping ends the jobs still running (their boxes are free at once) and never
+starts those waiting. Each is recorded as `stopped`, "stopped, because <job>
+failed", never cancelled or failed. A job whose `if:` uses `always()`,
+`failure()` or `cancelled()` still runs, and the failed job itself runs out.
+Within a matrix, GitHub's `fail-fast` alone says what happens to the other
+legs.
+
+Threats: a box lies that a step failed (it could as well report the job
+failed; it changes only its own job's run); another account stops a job
+(`job-stop` takes the box owner's proof, as `job-send`); a stopped box's late
+result (the job is no longer waited for, and a leg reports once).
+
+Deploy the controller before the app: an older one refuses the `failing`
+report and `job-stop`. A box on an older release reports only at the end and
+does not stop a job it has taken.
+
 ## Caches on the owner's box
 
 Built, for queued jobs on the owner's own boxes. Each repository has, for each
@@ -1817,7 +1857,7 @@ Built (`core/ci`, `os/services/ci`):
 Not yet:
 
 - OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
-  already on a box.
+  sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

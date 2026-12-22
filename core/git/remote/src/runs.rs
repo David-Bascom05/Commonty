@@ -9,7 +9,7 @@
 
 use crate::dispatch::{job_id, JobSpec, Queue};
 use commonty_ci_workflow::expr::Contexts;
-use commonty_ci_workflow::graph::{Conclusion, Graph, Progress, Ready, Resolved};
+use commonty_ci_workflow::graph::{Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
 use commonty_ci_workflow::images;
 use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,12 @@ struct Run {
     progress: Progress,
     /// the legs queued and not done: job id as queued -> (job, leg)
     out: BTreeMap<String, (String, usize)>,
+    /// the failed job as its check names it, once one that counts has
+    #[serde(default)]
+    failed_name: Option<String>,
+    /// the leg that failed by a step and still runs its clean-up
+    #[serde(default)]
+    failing: Option<String>,
 }
 
 /// What a finished job moved
@@ -34,11 +40,51 @@ struct Run {
 pub struct Moved {
     /// jobs queued now
     pub queued: Vec<JobSpec>,
-    /// queued or running jobs to stop (`fail-fast`), by job id
+    /// queued or running jobs to stop (`fail-fast`, or a stop at the first
+    /// failure), by job id
     pub cancel: Vec<String>,
+    /// jobs that never start because the run stopped
+    pub stopped: Vec<JobSpec>,
+    /// the failed job's name, when the run stops the others for it
+    pub because: Option<String>,
     /// the whole run's result, once its last job is done
     pub finished: Option<Conclusion>,
 }
+
+/// A run still going, as everything that shows or gates on it reads it: it
+/// has failed once a job that counts has, whatever still runs
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Live {
+    pub repo: String,
+    pub commit: String,
+    pub workflow: String,
+    /// the failed job's name
+    pub failed: Option<String>,
+    pub running: usize,
+}
+
+impl Live {
+    pub fn words(&self) -> String {
+        match (&self.failed, self.running) {
+            (None, _) => "running".into(),
+            (Some(_), 0) => "failed".into(),
+            (Some(_), n) => format!("failed, {n} still running"),
+        }
+    }
+}
+
+/// A run that failed, kept for the notification
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub repo: String,
+    pub commit: String,
+    pub workflow: String,
+    pub job: String,
+    pub at: u64,
+}
+
+const NOTICES: &str = "failed.json";
+const MOST_NOTICES: usize = 50;
 
 pub struct Runs {
     dir: PathBuf,
@@ -167,8 +213,10 @@ impl Runs {
     /// Queues what may start now and keeps the run; the queue is written
     /// first, so a stop in between queues the same jobs again, not none
     fn advance(&self, key: &str, graph: &Graph, mut run: Run, queue: &Queue, now: u64) -> Result<Moved, String> {
-        let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
+        let first = run.jobs.values().next().ok_or("a run of no job")?.clone();
+        let base = contexts(&first);
         let mut moved = Moved::default();
+        let before: Vec<String> = run.progress.jobs.iter().filter(|(_, s)| **s == JobState::Stopped).map(|(j, _)| j.clone()).collect();
         for ready in graph.advance(&mut run.progress, &base)? {
             let mut spec = leg_spec(&run, key, &ready, now)?;
             // a job after others may download what they uploaded; which
@@ -181,6 +229,21 @@ impl Runs {
             queue.put(&spec)?;
             run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
             moved.queued.push(spec);
+        }
+        // said once, the moment it is so
+        if let Some(job) = run.progress.failed.clone() {
+            if !self.noticed(&first) {
+                let name = run.failed_name.get_or_insert(job).clone();
+                self.notice(&first, &name, now)?;
+            }
+        }
+        if run.progress.stop_on_failure {
+            moved.because = run.failed_name.clone();
+        }
+        for (id, state) in &run.progress.jobs {
+            if *state == JobState::Stopped && !before.contains(id) {
+                moved.stopped.extend(run.jobs.get(id).cloned());
+            }
         }
         for (job, leg) in graph.to_cancel(&run.progress)? {
             moved.cancel.extend(run.out.iter().filter(|(_, at)| **at == (job.clone(), leg)).map(|(id, _)| id.clone()));
@@ -205,15 +268,17 @@ impl Runs {
 
     /// One workflow's jobs for one event (`specs`, as the dispatcher made
     /// them): the ones that need nothing are queued
-    pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, queue: &Queue, now: u64) -> Result<Moved, String> {
+    pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
         let first = specs.first().ok_or("a run of no job")?;
         let key = job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id);
         let graph = Graph::parse(source)?;
         let run = Run {
             source: String::from_utf8(source.to_vec()).map_err(|_| "the workflow is not text")?,
-            progress: graph.start()?,
+            progress: Progress { stop_on_failure: on_failure == OnFailure::Stop, ..graph.start()? },
             jobs: specs.into_iter().map(|s| (s.job_name.clone(), s)).collect(),
             out: BTreeMap::new(),
+            failed_name: None,
+            failing: None,
         };
         self.advance(&key, &graph, run, queue, now)
     }
@@ -224,12 +289,86 @@ impl Runs {
         let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
         let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
         let Some((job, leg)) = run.out.remove(&spec.job) else { return Ok(Moved::default()) };
+        if conclusion == Conclusion::Failure && run.failed_name.is_none() && Graph::parse(run.source.as_bytes())?.counts(&job) {
+            run.failed_name = Some(spec.name.clone().unwrap_or_else(|| job.clone()));
+        }
         // outputs too large for GitHub fail the job, and nothing of them is kept
         if run.progress.report(&job, leg, conclusion, outputs).is_err() {
             run.progress.report(&job, leg, Conclusion::Failure, BTreeMap::new())?;
         }
         let graph = Graph::parse(run.source.as_bytes())?;
         self.advance(key, &graph, run, queue, now)
+    }
+
+    /// A step of a job still running failed: the run has failed now, though
+    /// the job goes on to its clean-up steps
+    pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
+        let Some((job, _)) = run.out.get(&spec.job).cloned() else { return Ok(Moved::default()) };
+        let graph = Graph::parse(run.source.as_bytes())?;
+        if run.progress.failed.is_some() || !graph.counts(&job) {
+            return Ok(Moved::default());
+        }
+        run.failed_name = Some(spec.name.clone().unwrap_or_else(|| job.clone()));
+        run.progress.failed = Some(job);
+        run.failing = Some(spec.job.clone());
+        self.advance(key, &graph, run, queue, now)
+    }
+
+    /// Whether a leg queued or sent is to be stopped now, and the failed job
+    /// it is stopped for (none: its matrix's `fail-fast`)
+    pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
+        let run = self.load(spec.run_key.as_ref()?).ok()??;
+        let at = run.out.get(&spec.job)?.clone();
+        let graph = Graph::parse(run.source.as_bytes()).ok()?;
+        graph.to_cancel(&run.progress).ok()?.contains(&at).then(|| run.progress.stops(&at.0).then(|| run.failed_name.clone()).flatten())
+    }
+
+    /// The runs of `repo` still going
+    pub fn live(&self, repo: &str) -> Vec<Live> {
+        let mut out: Vec<Live> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| self.load(e.file_name().to_str()?.strip_suffix(".json")?).ok()?)
+            .filter_map(|run| {
+                let spec = run.jobs.values().next()?;
+                // the leg failing by a step is still on its box, and counts
+                // as failed, not as still running
+                let failing = usize::from(run.failing.as_ref().is_some_and(|j| run.out.contains_key(j)));
+                (spec.repo == repo).then(|| {
+                    Live {
+                        repo: repo.into(),
+                        commit: spec.commit.clone(),
+                        workflow: spec.workflow.clone(),
+                        failed: run.failed_name.clone(),
+                        running: run.progress.running().saturating_sub(failing),
+                    }
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| (&a.commit, &a.workflow).cmp(&(&b.commit, &b.workflow)));
+        out
+    }
+
+    /// The runs that failed lately, newest last
+    pub fn notices(&self) -> Vec<Notice> {
+        std::fs::read(self.dir.with_file_name(NOTICES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn noticed(&self, spec: &JobSpec) -> bool {
+        self.notices().iter().any(|n| n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow)
+    }
+
+    fn notice(&self, spec: &JobSpec, job: &str, at: u64) -> Result<(), String> {
+        let mut all = self.notices();
+        all.retain(|n| !(n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow));
+        all.push(Notice { repo: spec.repo.clone(), commit: spec.commit.clone(), workflow: spec.workflow.clone(), job: job.into(), at });
+        let extra = all.len().saturating_sub(MOST_NOTICES);
+        all.drain(..extra);
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::write(self.dir.with_file_name(NOTICES), serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
 }
 
@@ -342,6 +481,131 @@ jobs:
 
     fn names(specs: &[JobSpec]) -> Vec<&str> {
         specs.iter().map(|s| s.name.as_deref().unwrap()).collect()
+    }
+
+    const FIVE: &str = r#"
+on: push
+jobs:
+  a: {runs-on: nixos, steps: [{run: a}]}
+  b: {runs-on: nixos, steps: [{run: b}]}
+  c: {runs-on: nixos, steps: [{run: c}]}
+  lint: {runs-on: nixos, continue-on-error: true, steps: [{run: l}]}
+  e: {needs: c, runs-on: nixos, steps: [{run: e}]}
+  report: {needs: [a, b, c, e], if: 'always()', runs-on: nixos, steps: [{run: r}]}
+"#;
+
+    fn of(dir: &Path, workflow: &str) -> (Queue, Vec<JobSpec>) {
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+        let event_of = Event::push(&repo, "refs/heads/main", ZERO, &"b".repeat(40), false, "ann", None, vec![]);
+        let queue = Queue::at(dir);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None,
+        };
+        let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event_of, &queue).unwrap();
+        assert!(invalid.is_empty(), "{invalid:?}");
+        (queue, specs)
+    }
+
+    fn job<'a>(specs: &'a [JobSpec], name: &str) -> &'a JobSpec {
+        specs.iter().find(|s| s.job_name == name).unwrap()
+    }
+
+    fn live(queue: &Queue) -> String {
+        let live = queue.runs().live("tool");
+        format!("{} {}", live[0].words(), live[0].failed.clone().unwrap_or_default())
+    }
+
+    #[test]
+    fn the_first_job_of_five_to_fail_fails_the_run_while_the_others_go_on() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), FIVE);
+        assert_eq!(live(&queue), "running ");
+        let moved = done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        assert!(moved.cancel.is_empty() && moved.stopped.is_empty());
+        assert_eq!(moved.because, None);
+        assert_eq!(live(&queue), "failed, 3 still running a");
+        assert_eq!(queue.runs().notices().len(), 1);
+        // a second failure is not a second notice, and the first stays named
+        done(&queue, job(&first, "b"), Conclusion::Failure, &[]);
+        assert_eq!(live(&queue), "failed, 2 still running a");
+        assert_eq!(queue.runs().notices()[0].job, "a");
+        // the jobs that need what passed still run
+        let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
+        assert_eq!(names(&after.queued), ["e"]);
+    }
+
+    #[test]
+    fn a_workflow_that_stops_frees_the_rest_and_still_cleans_up() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stop = format!("# commonty: on-failure=stop\n{FIVE}");
+        let (queue, first) = of(tmp.path(), &stop);
+        let moved = done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        assert_eq!(moved.because.as_deref(), Some("a"));
+        let mut cancel = moved.cancel.clone();
+        cancel.sort();
+        let mut others: Vec<String> = ["b", "c", "lint"].iter().map(|n| job(&first, n).job.clone()).collect();
+        others.sort();
+        assert_eq!(cancel, others);
+        // never started: e
+        assert_eq!(moved.stopped.iter().map(|s| s.job_name.as_str()).collect::<Vec<_>>(), ["e"]);
+        let mut queued = Vec::new();
+        for n in ["b", "c", "lint"] {
+            queued.extend(done(&queue, job(&first, n), Conclusion::Cancelled, &[]).queued);
+        }
+        assert_eq!(names(&queued), ["report"]);
+        let end = done(&queue, &queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Failure));
+        assert!(queue.runs().live("tool").is_empty());
+    }
+
+    #[test]
+    fn a_job_that_may_fail_does_not_count() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), &format!("# commonty: on-failure=stop\n{FIVE}"));
+        let moved = done(&queue, job(&first, "lint"), Conclusion::Failure, &[]);
+        assert!(moved.cancel.is_empty());
+        assert_eq!(live(&queue), "running ");
+        assert!(queue.runs().notices().is_empty());
+        let moved = done(&queue, job(&first, "b"), Conclusion::Failure, &[]);
+        assert_eq!(moved.cancel.len(), 2);
+        assert_eq!(live(&queue), "failed, 2 still running b");
+    }
+
+    #[test]
+    fn a_failed_step_fails_the_run_before_the_job_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stop = format!("# commonty: on-failure=stop\n{FIVE}");
+        let (queue, first) = of(tmp.path(), &stop);
+        let a = job(&first, "a");
+        let moved = queue.runs().failing(a, &queue, 20).unwrap();
+        // the failing job itself goes on to its clean-up steps
+        assert_eq!(moved.cancel.len(), 3);
+        assert!(!moved.cancel.contains(&a.job));
+        assert_eq!(queue.runs().to_stop(job(&first, "b")), Some(Some("a".into())));
+        assert_eq!(queue.runs().to_stop(a), None);
+        assert_eq!(live(&queue), "failed, 3 still running a");
+        assert_eq!(queue.runs().failing(a, &queue, 20).unwrap(), Moved::default());
+        // a job that may fail says nothing
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), &stop);
+        queue.runs().failing(job(&first, "lint"), &queue, 20).unwrap();
+        assert_eq!(live(&queue), "running ");
+    }
+
+    #[test]
+    fn a_failed_matrix_leg_fails_the_run_and_fail_fast_keeps_its_meaning() {
+        let workflow = |fail_fast: bool| format!("# commonty: on-failure=stop\non: push\njobs:\n  t:\n    runs-on: nixos\n    strategy: {{fail-fast: {fail_fast}, matrix: {{n: [1, 2, 3]}}}}\n    steps: [{{run: t}}]\n  other: {{runs-on: nixos, steps: [{{run: o}}]}}\n");
+        for fail_fast in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (queue, first) = of(tmp.path(), &workflow(fail_fast));
+            let leg = first.iter().find(|s| s.job_name == "t").unwrap();
+            let moved = done(&queue, leg, Conclusion::Failure, &[]);
+            // the other job stops; the matrix's own legs only with fail-fast
+            assert_eq!(moved.cancel.len(), if fail_fast { 3 } else { 1 }, "{fail_fast}");
+            assert_eq!(live(&queue), "failed, 3 still running t (1)", "{fail_fast}");
+        }
     }
 
     #[test]

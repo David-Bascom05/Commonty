@@ -28,6 +28,7 @@ commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
 commonty git secrets <repo>   (their names, never their values)
 commonty git secret-set <repo> <NAME> [--branches <a,b>] [--workflows <x.yml,y.yml>]   (the value on stdin)
 commonty git secret-delete <repo> <NAME>
+commonty git on-failure <repo> [finish|stop|default]   (what a failed job does to the others)
 commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
@@ -152,6 +153,11 @@ fn git(args: &[String]) -> Result<(), String> {
         "secret-delete" => match plain.as_slice() {
             [r, name] => Request::GitSecretDelete { repo: repo_arg(std::slice::from_ref(r))?, name: name.clone() },
             _ => return Err("git secret-delete <repo> <NAME>".into()),
+        },
+        "on-failure" => match plain.as_slice() {
+            [r] => Request::GitOnFailure { repo: repo_arg(std::slice::from_ref(r))?, choice: None },
+            [r, to] => Request::GitOnFailure { repo: repo_arg(std::slice::from_ref(r))?, choice: Some(to.clone()) },
+            _ => return Err("git on-failure <repo> [finish|stop|default]".into()),
         },
         "actions" => return actions(&repo_arg(&plain)?, false),
         "action-updates" => return actions(&repo_arg(&plain)?, true),

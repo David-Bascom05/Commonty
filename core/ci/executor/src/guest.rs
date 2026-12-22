@@ -352,7 +352,10 @@ pub fn execute(
         git(tools, &workspace, &["config", "user.name", &context.actor])?;
     }
     let log = root.join("engine.log");
-    let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log)?;
+    let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log, &mut || {
+        // the host hears at once; one that does not is told by the result
+        let _ = wire.write_all(FAILING).and_then(|_| wire.flush());
+    })?;
     if input.cache.as_ref().is_some_and(|c| c.write) {
         cache_script("save");
         #[cfg(unix)]
@@ -478,9 +481,21 @@ fn write_report(artifacts: &Path, folder: &str, file: &str, bytes: &[u8]) -> Res
 
 /// Receives ciphertext only, with bounded buffers and the admitted local spool
 /// capacity. It never extracts a guest archive on the execution host.
-pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
+pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
+    receive_telling(wire, directory, capacity, &mut || {})
+}
+
+/// Sent before the result, when a step has already failed the job
+pub const FAILING: &[u8; 8] = b"CMTCIF01";
+
+/// `receive`, saying when the guest reports a failed step ahead of its result
+pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String> {
     let mut magic = [0; 8];
     wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic == FAILING {
+        failing();
+        wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    }
     if &magic != b"CMTCIO01" {
         return Err("invalid guest result stream".into());
     }

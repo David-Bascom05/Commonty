@@ -442,10 +442,13 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         };
         let (stream, watch) = stream;
         let output = watch.reason(
-            guest::receive(
+            guest::receive_telling(
                 DeadlineStream { stream, deadline },
                 &config.spool.join("outputs").join(id),
                 output_capacity,
+                &mut || {
+                    let _ = fs::write(crate::adapter::failing_mark(config, id), b"");
+                },
             ),
             write_cap,
         )?;

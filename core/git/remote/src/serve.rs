@@ -178,8 +178,13 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 eprintln!("git: not synced first: {e}");
             }
             let runs = crate::ci::runs(c, &repo)?;
+            // first the runs still going: one is failed as soon as a job is
+            let live = crate::dispatch::Queue::at(&local.dir).runs().live(&repo);
+            let going = live.iter().map(|l| json!({
+                "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true,
+            }));
             Ok(Reply::Json(Value::Array(
-                runs.values().filter(|r| !r.deleted).map(run_card).collect(),
+                going.chain(runs.values().filter(|r| !r.deleted).map(run_card)).collect(),
             )))
         }),
         Request::GitRunOutput { repo, run: id, name } => {
@@ -301,6 +306,12 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             crate::secrets::delete(c, &repo, &name)?;
             Ok(Reply::Json(Value::Null))
         }),
+        Request::GitOnFailure { repo, choice } => run(with, |c| {
+            if let Some(choice) = &choice {
+                crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+            }
+            Ok(Reply::Json(json!({ "onFailure": crate::secrets::on_failure(c, &repo) })))
+        }),
         Request::GitActions { repo } => run(with, |c| {
             Ok(Reply::Json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })))
         }),
@@ -396,7 +407,8 @@ fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: 
         let before = listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string());
         updated.push((dst.clone(), before, after));
     }
-    let settings = commonty_ci_workflow::Settings::default();
+    let on_failure = run(with, |c| Ok(crate::secrets::on_failure(c, repo)))?;
+    let settings = commonty_ci_workflow::Settings { on_failure, ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     for event in crate::dispatch::push_events(&r, &updated, &bare, &local.username) {
         let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;

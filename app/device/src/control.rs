@@ -1019,6 +1019,12 @@ impl Device {
                     let run = self.store_private_run(&p, &report)?;
                     done.push(run);
                 }
+                "failing" => {
+                    if let Some(spec) = &p.spec {
+                        self.failing_run(spec)?;
+                    }
+                    still.push(p);
+                }
                 "failed" => {
                     done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "failure" }));
                     self.moved_on(&p, false, Default::default())?;
@@ -1026,8 +1032,32 @@ impl Device {
                 _ => still.push(p),
             }
         }
-        self.save_pending(&still)?;
-        Ok(serde_json::json!({ "done": done, "waiting": still.len() }))
+        // jobs a failure stops: their boxes are freed at once
+        let mut kept = Vec::new();
+        for p in still {
+            let stop = p.spec.as_ref().and_then(|s| Some((s, self.run_queue().ok()?.runs().to_stop(s)?)));
+            let Some((spec, because)) = stop else {
+                kept.push(p);
+                continue;
+            };
+            let Some(a) = self.added()?.into_iter().find(|a| a.box_key == p.box_key) else {
+                self.halt(spec, because.as_deref())?;
+                continue;
+            };
+            let body = serde_json::to_string(&(&p.box_key, &p.kept.job)).map_err(|e| e.to_string())?;
+            match self.owner_call(&control, &a, "job-stop", body) {
+                Ok(_) => {
+                    done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "stopped" }));
+                    self.halt(spec, because.as_deref())?;
+                }
+                Err(e) => {
+                    eprintln!("CI: a job not stopped: {e}");
+                    kept.push(p);
+                }
+            }
+        }
+        self.save_pending(&kept)?;
+        Ok(serde_json::json!({ "done": done, "waiting": kept.len() }))
     }
 
     fn store_private_run(&self, p: &Pending, report: &commonty_control_worker::jobs::JobReport) -> Result<serde_json::Value, String> {
@@ -1109,21 +1139,77 @@ impl Device {
         queue.runs().keep_artifacts(spec, artifacts)
     }
 
-    fn report_run(&self, spec: &commonty_git::dispatch::JobSpec, passed: bool, outputs: BTreeMap<String, String>) -> Result<(), String> {
-        use commonty_ci_workflow::graph::Conclusion;
+    fn run_queue(&self) -> Result<commonty_git::dispatch::Queue, String> {
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-        let queue = commonty_git::dispatch::Queue::at(&crate::gitlocal::local(&self.dir.join("git"), &me).dir);
-        let conclusion = if passed { Conclusion::Success } else { Conclusion::Failure };
-        let moved = queue.runs().report(spec, conclusion, outputs, &queue, now())?;
-        // `fail-fast`: the legs not sent yet are not; one already on a box
-        // runs out and its result is kept
+        Ok(commonty_git::dispatch::Queue::at(&crate::gitlocal::local(&self.dir.join("git"), &me).dir))
+    }
+
+    /// A step of a running job failed: its run has failed now
+    fn failing_run(&self, spec: &commonty_git::dispatch::JobSpec) -> Result<(), String> {
+        let queue = self.run_queue()?;
+        let moved = queue.runs().failing(spec, &queue, now())?;
+        self.act_on(&queue, moved)
+    }
+
+    /// A job ended by us, not by its own doing
+    fn halt(&self, spec: &commonty_git::dispatch::JobSpec, because: Option<&str>) -> Result<(), String> {
+        use commonty_ci_workflow::graph::Conclusion;
+        let queue = self.run_queue()?;
+        if let Some(job) = because {
+            self.stopped_run(spec, job)?;
+        }
+        let moved = queue.runs().report(spec, Conclusion::Cancelled, BTreeMap::new(), &queue, now())?;
+        self.act_on(&queue, moved)
+    }
+
+    /// What a run's move asks of the queue: queued legs to drop (one on a box
+    /// is stopped by the next collection) and jobs that never start
+    fn act_on(&self, queue: &commonty_git::dispatch::Queue, moved: commonty_git::runs::Moved) -> Result<(), String> {
+        if let Some(job) = &moved.because {
+            for spec in &moved.stopped {
+                self.stopped_run(spec, job)?;
+            }
+        }
         for job in moved.cancel {
             if let Some(waiting) = queue.list().into_iter().find(|s| s.job == job) {
                 queue.take(&job)?;
-                queue.runs().report(&waiting, Conclusion::Cancelled, BTreeMap::new(), &queue, now())?;
+                self.halt(&waiting, queue.runs().to_stop(&waiting).flatten().or_else(|| moved.because.clone()).as_deref())?;
             }
         }
         Ok(())
+    }
+
+    /// The record of a job stopped for another's failure: neither cancelled
+    /// nor failed, so nobody looks for a second fault
+    fn stopped_run(&self, spec: &commonty_git::dispatch::JobSpec, because: &str) -> Result<(), String> {
+        let tmp = self.dir.join("ci-tmp");
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let log = tmp.join(format!("{}.stopped", &spec.job[..16]));
+        std::fs::write(&log, format!("stopped, because {because} failed\n")).map_err(|e| e.to_string())?;
+        let run = commonty_git::ci::Run {
+            run: spec.job[..32].to_string(),
+            commit: spec.commit.clone(),
+            workflow: spec.workflow.clone(),
+            job: spec.name.clone().unwrap_or_else(|| spec.job_name.clone()),
+            conclusion: "stopped".into(),
+            started: now(),
+            finished: now(),
+        };
+        let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log.clone() }];
+        let stored = self.with_client_mut(|c| {
+            let fresh = commonty_git::repo::Fresh::sync(c, 0);
+            commonty_git::ci::store(c, &spec.repo, run, &files, &[], &fresh)
+        });
+        let _ = std::fs::remove_file(log);
+        stored.map(|_| ())
+    }
+
+    fn report_run(&self, spec: &commonty_git::dispatch::JobSpec, passed: bool, outputs: BTreeMap<String, String>) -> Result<(), String> {
+        use commonty_ci_workflow::graph::Conclusion;
+        let queue = self.run_queue()?;
+        let conclusion = if passed { Conclusion::Success } else { Conclusion::Failure };
+        let moved = queue.runs().report(spec, conclusion, outputs, &queue, now())?;
+        self.act_on(&queue, moved)
     }
 
     /// A job's opened results stored as the repository's CI run (Logs)
@@ -1524,6 +1610,16 @@ impl Device {
         if same && report["state"] == "failed" {
             eprintln!("public job {}: the box could not run it", p.spec.job_name);
             self.report_run(&p.spec, false, BTreeMap::new())?;
+            return Ok(true);
+        }
+        if same && report["state"] == "failing" {
+            self.failing_run(&p.spec)?;
+            return Ok(false);
+        }
+        // stopped for another job's failure: the box is told, the job over
+        if let Some(because) = self.run_queue()?.runs().to_stop(&p.spec) {
+            let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
+            self.halt(&p.spec, because.as_deref())?;
             return Ok(true);
         }
         if same && (report["state"] == "running" || at.saturating_sub(p.sent) < RESEND_SECONDS) {

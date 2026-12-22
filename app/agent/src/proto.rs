@@ -263,6 +263,15 @@ pub enum Request {
     },
     #[serde(rename = "git.secretDelete")]
     GitSecretDelete { repo: String, name: String },
+    /// what a failed job does to a run's other jobs, unless the workflow
+    /// says (ci.md, Failing at once): "finish", "stop" or "default" to set
+    /// it, nothing to read it
+    #[serde(rename = "git.onFailure")]
+    GitOnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     /// the actions the repository's workflows use, pinned (ci.md, Actions)
     #[serde(rename = "git.actions")]
     GitActions { repo: String },
@@ -657,7 +666,7 @@ impl Request {
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
-            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
+            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
@@ -677,13 +686,13 @@ impl Request {
             GitAt { request, .. } => request.writes(),
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
-            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitActions { .. } | GitActionUpdates { .. }
+            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey => false,
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
-            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
+            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } => true,
@@ -721,6 +730,7 @@ impl Request {
             GitCacheDelete { .. } => "git.cacheDelete",
             GitSecrets { .. } => "git.secrets",
             GitSecretSet { .. } => "git.secretSet",
+            GitOnFailure { .. } => "git.onFailure",
             GitSecretDelete { .. } => "git.secretDelete",
             GitActions { .. } => "git.actions",
             GitActionUpdates { .. } => "git.actionUpdates",
@@ -886,6 +896,13 @@ impl Request {
                 tag(t)
             }
             GitSecrets { repo: r } => repo(r),
+            GitOnFailure { repo: r, choice } => {
+                repo(r)?;
+                if !matches!(choice.as_deref(), None | Some("finish" | "stop" | "default")) {
+                    return Err("finish, stop or default".into());
+                }
+                Ok(())
+            }
             GitSecretDelete { repo: r, name } => {
                 repo(r)?;
                 if !plain(name, 100) {
