@@ -37,7 +37,7 @@ structure Rights (Account : Type) where
   edit : Holders Account
   delete : Holders Account
 
-def Rights.default : Rights Account := ⟨.everyone, .managers, .managers⟩
+def Rights.default {Account : Type} : Rights Account := ⟨.everyone, .managers, .managers⟩
 
 inductive Action | add | edit | trash | restore
   deriving DecidableEq

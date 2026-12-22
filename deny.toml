@@ -20,6 +20,12 @@ targets = [
 unmaintained = "all"
 yanked = "deny"
 ignore = [
+    # audiopus_sys 0.2.2, under opus 0.3 (core/music/play, the approved libopus
+    # binding): unmaintained, and its vendored build breaks under CMake 4. We
+    # never build the vendored copy: every build links the system libopus
+    # (libopus-dev in LINUX_DEPS, pkg-config; the nix override in
+    # core/rust.nix). No other crate binds libopus; revisit if one is approved
+    { id = "RUSTSEC-2026-0150", reason = "unmaintained FFI binding; the system libopus is linked, never its vendored CMake build" },
     # curve25519-dalek 4.1.3, AVX-512 backend: 4.x selects it only in nightly
     # builds, and every build here is stable. crypto_box 0.9, opaque-ke 4 and
     # snow 0.9 have no release on 5.x
