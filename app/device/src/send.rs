@@ -239,7 +239,7 @@ impl Device {
     /// client (`with_client`), which the sender needs
     pub fn send_now(&self, most: Duration) -> Result<(), String> {
         let (writes, target) = self.with_client_mut_bg(|c| {
-            c.ask_send();
+            c.ask_send().map_err(|e| e.to_string())?;
             let writes = c.writes();
             let target = writes.now().count;
             Ok((writes, target))

@@ -458,7 +458,7 @@ crate::client: impl Client :: pub fn add_box(&mut self, path: &Path, region: &st
 crate::client: impl Client :: pub fn add_member(&mut self, name: &str, sign: Key, seal: Key) -> Result<u64, Error>
 crate::client: impl Client :: pub fn approve(&mut self, code: &str) -> Result<(String, String), Error>
 crate::client: impl Client :: pub fn approve_in(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>) -> Result<Approved, Error>
-crate::client: impl Client :: pub fn ask_send(&mut self)
+crate::client: impl Client :: pub fn ask_send(&mut self) -> Result<(), Error>
 crate::client: impl Client :: pub fn attach(&mut self, place: u64, region: &str, home: &str, name: &str, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64>
 crate::client: impl Client :: pub fn clean_strays(&mut self) -> usize

@@ -2519,8 +2519,8 @@ impl Client {
     /// other devices
     /// Asks the app's sender for a send, as a write does, also for what no
     /// write was noted for (chunks put ahead of their record)
-    pub fn ask_send(&mut self) {
-        self.note_write();
+    pub fn ask_send(&mut self) -> Result<(), Error> {
+        self.note_write()
     }
 
     pub fn unsent(&self) -> bool {
