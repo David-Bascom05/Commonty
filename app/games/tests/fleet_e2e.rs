@@ -92,6 +92,8 @@ mod fleet {
         Path::new(&at).parent().unwrap().join(format!("{}.pid", unit.trim_end_matches(".service")))
     }
 
+    // the VM outlives this process, as a unit does: init reaps it
+    #[allow(clippy::zombie_processes)]
     fn systemd_run(args: &[String]) {
         let end = args.iter().position(|a| a == "--").unwrap();
         let cmd = &args[end + 1..];
@@ -619,7 +621,7 @@ mod fleet {
         println!("stop");
         ask(json!({ "do": "stop", "id": id })).unwrap();
         is(&id, "stopped");
-        until("its game is gone", || joined().map_or(Ok(()), |w| Err(w)));
+        until("its game is gone", || joined().map_or(Ok(()), Err));
         until("the stop's world is in storage", || {
             let kept = laptop.store_versions(&commonty_app_games::games_worlds::world_path(&id))?;
             (!kept.is_empty()).then_some(()).ok_or_else(|| "none".to_string())
