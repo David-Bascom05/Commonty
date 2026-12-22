@@ -227,9 +227,34 @@ are estimates from those parts, not measurements.
 | Our own kernels for both halves | 0.5 to 0.85, a re-run as much | Work on each chip (the kernel work) |
 | A streaming model such as Nemotron 3.5, ported to ggml | under 0.25 | About 20% character errors on Mandarin by its card |
 
-Frozen rows come first: the largest gain that needs no training. If it costs
-too many errors, fine-tuning the encoder for it is the next step, and the same
-program serves both.
+Frozen rows came first: the largest gain that needs no training.
+
+### Frozen rows
+
+`asr --ahead N` keeps a second's encoder rows once N more seconds follow it.
+Newer rows attend to the kept keys and values, and the decoder's state up to
+them stays. Off by default.
+
+Stepped every 500 ms as it would run, 25 FLEURS sentences each way, on the
+same CPU:
+
+| | A step, EN / ZH | Of a re-run | Errors EN / ZH |
+| --- | --- | --- | --- |
+| exact (no `--ahead`) | | 0.55 to 0.58 | 8.49% / 13.36% |
+| `--ahead 2` | 353 / 365 ms | 0.46 to 0.48 | 8.67% / 14.26% |
+| `--ahead 1` | 304 / 302 ms | 0.37 to 0.40 | 8.30% / 14.26% |
+
+(The exact row's share of a re-run is from the 12-sentence runs above; its
+errors are the re-run's, on these 25.)
+
+- **Still not a quarter, and Mandarin pays 0.9 points.** With `--ahead 1` a
+  step is about 110 ms of encoder (front-end convolutions 25 to 60 ms,
+  attention 50 to 100 ms on the newest one or two seconds), 110 ms of the
+  decoder reading and 45 ms of new words. What is left is arithmetic.
+- **Exact stays the default.** `--ahead 1` is worth it only where a step must
+  fit a slower chip; it is one flag in the phone session.
+- **Next:** fine-tuning the encoder to hear this way, to win the errors back
+  (needs a GPU); kernels for both halves; smaller weights.
 
 ## Measured
 
