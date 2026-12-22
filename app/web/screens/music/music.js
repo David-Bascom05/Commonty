@@ -146,6 +146,25 @@ function draw(l) {
 // ---- Import
 
 // the menu opens under the button that asked for it, kept inside the window
+// the speaker picker: this device, and the speakers found on this network when it was opened
+let castTo = "";
+function speakerMenu(button) {
+  document.querySelector(".mu-pop")?.remove();
+  const pop = el("div", { className: "mu-pop", role: "menu" }, el("button", { type: "button", role: "menuitem", text: "This device", onclick: () => { pop.remove(); ask({ do: "castStop" }).then(() => { castTo = ""; drawBar(); }, fail); } }), el("p", { className: "mu-modal-note", text: "Looking for speakers…" }));
+  page.append(pop);
+  const r = button.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 240))}px`;
+  pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
+  const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
+  setTimeout(() => document.addEventListener("click", away, true));
+  ask({ do: "outputs" }).then((o) => {
+    pop.querySelector("p").remove();
+    if (!o.found.length) pop.append(el("p", { className: "mu-modal-note", text: "No speakers found on this network." }));
+    for (const s of o.found) pop.append(el("button", { type: "button", role: "menuitem", text: s.name + (s.sonos ? " (Sonos)" : ""), onclick: () => { pop.remove(); ask({ do: "castStart", id: s.id }).then(() => { castTo = s.name; drawBar(); }, fail); } }));
+    pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
+  }, (e) => { pop.querySelector("p").textContent = String(e); });
+}
+
 function openMenu(button) {
   const pop = importMenu();
   page.append(pop);
@@ -438,7 +457,7 @@ function drawBar() {
     el("div", { className: "mu-right" },
       el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
       el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !s?.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
-      el("span", { className: "mu-out", title: "Where it plays", text: "This device" })),
+      el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
     ...(s?.error || outputError ? [el("p", { className: "mu-error", role: "alert", text: s?.error || outputError })] : []));
   drawPanel();
 }

@@ -143,6 +143,18 @@ impl Backend for DeviceBackend {
 
 // ---- the player ---------------------------------------------------------
 
+/// What is cast now and the speakers last found (by id).
+struct Casting { cast: Option<crate::music_cast::Cast>, found: Vec<commonty_music_cast::found::Renderer> }
+fn casting() -> &'static Mutex<Casting> {
+    static C: OnceLock<Mutex<Casting>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Casting { cast: None, found: Vec::new() }))
+}
+
+fn cast_json(c: &Casting) -> Value {
+    json!({ "found": c.found.iter().map(|r| json!({ "id": r.id, "name": r.name, "model": r.model, "sonos": r.sonos })).collect::<Vec<_>>(),
+        "to": c.cast.as_ref().map(|k| k.renderer.id.clone()) })
+}
+
 fn player_slot() -> &'static Mutex<Option<Arc<Player>>> {
     static P: OnceLock<Mutex<Option<Arc<Player>>>> = OnceLock::new();
     P.get_or_init(Default::default)
@@ -580,6 +592,49 @@ impl MusicExt for Device {
                 save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
             }
             // podcasts: followed in the person's own storage, listed and played from the web
+            // speakers on this network: asked for by the person opening the picker, never in the background
+            Some("outputs") => {
+                let found = crate::music_cast::discover(None, std::time::Duration::from_secs(3), false);
+                let mut c = casting().lock().unwrap_or_else(|e| e.into_inner());
+                c.found = found;
+                Ok(cast_json(&c))
+            }
+            // play what is playing on a speaker, from where it is; this device goes quiet
+            Some("castStart") => {
+                let id = action["id"].as_str().ok_or("no speaker")?;
+                let renderer = casting().lock().unwrap_or_else(|e| e.into_inner()).found.iter().find(|r| r.id == id).cloned().ok_or("that speaker was not found")?;
+                let p = player()?;
+                let (track, at) = { let s = p.status(); (s.track.ok_or("nothing is playing")?, s.position_ms) };
+                let item = Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }.item(&track).map_err(|e| e.to_string())?;
+                p.pause();
+                let cast = crate::music_cast::Cast::start(renderer, &item, false)?;
+                if at > 1000 { let _ = cast.seek(at); }
+                let mut c = casting().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(old) = c.cast.replace(cast) { old.stop(); }
+                Ok(cast_json(&c))
+            }
+            Some("castDo") => {
+                let c = casting().lock().unwrap_or_else(|e| e.into_inner());
+                let k = c.cast.as_ref().ok_or("nothing is cast")?;
+                match action["op"].as_str() {
+                    Some("play") => k.play(), Some("pause") => k.pause(),
+                    Some("seek") => k.seek(action["ms"].as_u64().unwrap_or(0)),
+                    _ => Err("no such control".into()),
+                }?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("castStatus") => {
+                let c = casting().lock().unwrap_or_else(|e| e.into_inner());
+                let Some(k) = c.cast.as_ref() else { return Ok(Value::Null) };
+                let w = k.status()?;
+                Ok(json!({ "to": k.renderer.name, "state": w.state, "ms": w.ms, "length": w.length }))
+            }
+            // back to this device
+            Some("castStop") => {
+                let mut c = casting().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(k) = c.cast.take() { k.stop(); }
+                Ok(cast_json(&c))
+            }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))

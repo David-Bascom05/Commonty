@@ -2,8 +2,6 @@
 //! Casting and speakers), on `commonty-music-cast`'s rules: the SSDP search
 //! over UDP and the SOAP call over HTTP. Only addresses of this network are
 //! asked; a reply or a control that is not is dropped before anything is sent.
-// not called from the window yet: the output picker and the LAN address that serves the audio are the next step
-#![allow(dead_code)]
 use commonty_music_cast::found::{self, Renderer};
 use commonty_music_cast::soap::Call;
 use std::io::{Read, Write};
@@ -69,6 +67,71 @@ pub fn discover(also: Option<SocketAddr>, wait: Duration, loopback_ok: bool) -> 
         let desc = get(&r.location, Duration::from_secs(3)).ok()?;
         found::read_description(&desc, &r.location)
     }).collect()
+}
+
+
+/// Where a speaker is: its state, position and length.
+pub struct Where { pub state: Option<String>, pub ms: Option<u64>, pub length: Option<u64> }
+
+/// A cast going on: the speaker, the address serving it, the song's look.
+pub struct Cast {
+    pub renderer: Renderer,
+    serve: crate::music_cast_serve::Serve,
+    loopback_ok: bool,
+}
+
+const CALL: Duration = Duration::from_secs(4);
+
+fn mime_of(c: commonty_music_core::tags::Container) -> &'static str {
+    use commonty_music_core::tags::Container as C;
+    match c { C::Mp3 => "audio/mpeg", C::Mp4 => "audio/mp4", C::Flac => "audio/flac", C::Ogg => "audio/ogg", C::Wav | C::Aiff => "audio/wav", C::Unknown => "audio/mpeg" }
+}
+
+/// This computer's address as the speaker sees it: the one a route to it leaves by.
+fn my_address_towards(ip: IpAddr) -> std::io::Result<IpAddr> {
+    let s = UdpSocket::bind(if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+    s.connect((ip, 9))?;
+    Ok(s.local_addr()?.ip())
+}
+
+fn ok(answer: Result<String, String>) -> Result<(), String> {
+    let a = answer?;
+    match commonty_music_cast::soap::fault(&a) { Some((code, why)) => Err(format!("the speaker refused ({code}) {why}")), None => Ok(()) }
+}
+
+impl Cast {
+    /// Send `item` to `renderer`: serve its audio to that speaker only, tell the speaker where to fetch it, play.
+    pub fn start(renderer: Renderer, item: &commonty_music_play::Item, loopback_ok: bool) -> Result<Cast, String> {
+        use commonty_music_cast::{didl, soap};
+        let (host, _, _) = found::split_http(&renderer.transport).ok_or("not an address")?;
+        let ip: IpAddr = host.parse().map_err(|_| "a name, not an address")?;
+        if !(found::on_this_network(ip) || loopback_ok && ip.is_loopback()) { return Err("not an address of this network".into()); }
+        let source = item.original.open().map_err(|e| e.to_string())?;
+        let mine = my_address_towards(ip).map_err(|e| e.to_string())?;
+        let token = commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?;
+        let mime = mime_of(item.track.container);
+        let serve = crate::music_cast_serve::Serve::start(source, mime, ip, mine, token).map_err(|e| e.to_string())?;
+        let t = &item.track;
+        let tags = t.tags();
+        let artist = tags.artists.join(", ");
+        let meta = didl::item(&didl::Item { title: tags.title.as_deref().unwrap_or(""), artist: &artist, album: tags.album.as_deref().unwrap_or(""), mime, length_ms: t.length_ms, uri: &serve.url() });
+        let cast = Cast { renderer, serve, loopback_ok };
+        let go = (|| { ok(send(&cast.renderer.transport, &soap::set_uri(&cast.serve.url(), &meta), CALL, loopback_ok))?; ok(send(&cast.renderer.transport, &soap::play(), CALL, loopback_ok)) })();
+        match go { Ok(()) => Ok(cast), Err(e) => { cast.serve.end(); Err(e) } }
+    }
+
+    pub fn play(&self) -> Result<(), String> { ok(send(&self.renderer.transport, &commonty_music_cast::soap::play(), CALL, self.loopback_ok)) }
+    pub fn pause(&self) -> Result<(), String> { ok(send(&self.renderer.transport, &commonty_music_cast::soap::pause(), CALL, self.loopback_ok)) }
+    pub fn seek(&self, ms: u64) -> Result<(), String> { ok(send(&self.renderer.transport, &commonty_music_cast::soap::seek(ms), CALL, self.loopback_ok)) }
+    /// Where the speaker is: (state, position ms, length ms).
+    pub fn status(&self) -> Result<Where, String> {
+        use commonty_music_cast::soap;
+        let st = soap::read_state(&send(&self.renderer.transport, &soap::state(), CALL, self.loopback_ok)?);
+        let p = soap::read_position(&send(&self.renderer.transport, &soap::position(), CALL, self.loopback_ok)?);
+        Ok(Where { state: st, ms: p.as_ref().and_then(|p| p.at_ms), length: p.and_then(|p| p.length_ms) })
+    }
+    /// Stop the speaker and end the address.
+    pub fn stop(self) { let _ = send(&self.renderer.transport, &commonty_music_cast::soap::stop(), CALL, self.loopback_ok); self.serve.end(); }
 }
 
 #[cfg(test)]
@@ -144,6 +207,43 @@ mod tests {
         let l = log.lock().unwrap();
         assert!(l[0].0.contains("setavtransporturi") && l[0].1.contains(uri) && l[0].1.contains("&lt;DIDL-Lite/&gt;"), "{l:?}");
         assert!(l[1].0.contains("#play"));
+    }
+
+    #[test]
+    fn a_song_is_cast_served_to_the_speaker_by_its_address_and_stopped() {
+        use commonty_music_core::entry::{Track, TrackRef};
+        use commonty_music_core::tags::{Codec, Container, Read as Rd, Tags};
+        let (port, log) = renderer();
+        let found = Renderer { name: "T".into(), maker: String::new(), model: String::new(), id: "uuid:T".into(), transport: format!("http://127.0.0.1:{port}/ctl"), rendering: None, sonos: false };
+        let bytes: Vec<u8> = (0..5000u32).map(|i| (i % 7) as u8).collect();
+        struct H(Vec<u8>);
+        impl commonty_music_play::FileHandle for H { fn open(&self) -> std::io::Result<Arc<dyn commonty_music_play::RangeSource>> { Ok(Arc::new(self.0.clone())) } }
+        let read = Rd { container: Container::Flac, codec: Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(1000), bitrate: None, delay: 0, padding: 0,
+            tags: Tags { title: Some("Rope & Rail".into()), artists: vec!["Low Tide".into()], album: Some("Ferry".into()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
+        let item = commonty_music_play::Item { track_ref: TrackRef::new("x", "t1"), original: Arc::new(H(bytes.clone())), small: None, track: Track::from_read("t1", "00000000000000000000000000000000", 5000, &read, 0) };
+        let cast = Cast::start(found, &item, true).unwrap();
+        // the speaker was told where to fetch and to play; the address gives the song to it
+        let uri = {
+            let l = log.lock().unwrap();
+            assert!(l[0].0.contains("setavtransporturi") && l[1].0.contains("#play"), "{l:?}");
+            assert!(l[0].1.contains("Rope &amp;amp; Rail"), "title escaped twice: once in the DIDL, once as its text");
+            let b = &l[0].1;
+            let i = b.find("<CurrentURI>").unwrap() + 12;
+            b[i..b[i..].find("</CurrentURI>").unwrap() + i].to_string()
+        };
+        let (hostport, path) = uri.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let mut c = TcpStream::connect(hostport).unwrap();
+        write!(c, "GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut raw = Vec::new();
+        c.read_to_end(&mut raw).unwrap();
+        assert!(raw.starts_with(b"HTTP/1.1 200") && raw.ends_with(&bytes));
+        assert!(cast.pause().is_ok() && cast.seek(1500).is_ok());
+        cast.stop();
+        let l = log.lock().unwrap();
+        assert!(l.iter().any(|(a, b)| a.contains("#seek") && b.contains("0:00:01.500")) && l.last().unwrap().0.contains("#stop"), "{l:?}");
+        // a speaker that is not on this network is not cast to
+        let far = Renderer { transport: "http://8.8.8.8/ctl".into(), ..Renderer { name: String::new(), maker: String::new(), model: String::new(), id: String::new(), transport: String::new(), rendering: None, sonos: false } };
+        assert!(Cast::start(far, &item, false).is_err());
     }
 
     #[test]

@@ -21,9 +21,22 @@ crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Ve
 crate::music: pub trait MusicExt :: fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
+crate::music_cast: impl Cast
+crate::music_cast: impl Cast :: pub fn pause(&self) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn play(&self) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn seek(&self, ms: u64) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn start(renderer: Renderer, item: &commonty_music_play::Item, loopback_ok: bool) -> Result<Cast, String>
+crate::music_cast: impl Cast :: pub fn status(&self) -> Result<Where, String>
+crate::music_cast: impl Cast :: pub fn stop(self)
 crate::music_cast: pub const MOST_RENDERERS: usize
 crate::music_cast: pub fn discover(also: Option<SocketAddr>, wait: Duration, loopback_ok: bool) -> Vec<Renderer>
 crate::music_cast: pub fn send(control: &str, call: &Call, limit: Duration, loopback_ok: bool) -> Result<String, String>
+crate::music_cast: pub struct Cast
+crate::music_cast: pub struct Cast :: pub renderer: Renderer
+crate::music_cast: pub struct Where
+crate::music_cast: pub struct Where :: pub length: Option<u64>
+crate::music_cast: pub struct Where :: pub ms: Option<u64>
+crate::music_cast: pub struct Where :: pub state: Option<String>
 crate::music_cast_serve: impl Serve
 crate::music_cast_serve: impl Serve :: pub fn end(&self)
 crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>, mime: &str, renderer: IpAddr, bind: IpAddr, token: [u8; 16]) -> std::io::Result<Serve>

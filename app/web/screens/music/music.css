@@ -119,7 +119,7 @@
 .mu-tab { border: 0; background: none; color: var(--mu-muted); font: 600 13px var(--sans); cursor: pointer; }
 .mu-tab:hover:not(:disabled), .mu-tab.on { color: #fff; }
 .mu-tab:disabled { opacity: .4; cursor: default; }
-.mu-out { color: var(--mu-amber); font-weight: 600; }
+.mu-out { border: 0; background: none; font: inherit; cursor: pointer; color: var(--mu-amber); font-weight: 600; }
 .mu-error { position: absolute; left: 16px; right: 16px; bottom: 100%; margin: 0 0 6px; padding: 6px 12px; border-radius: 6px; background: #6E1E15; color: #fff; font-size: 12px; line-height: 1.4; }
 .mu-pop { position: fixed; z-index: 30; display: grid; min-width: 180px; padding: 6px; border-radius: 8px; background: #1B3350; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
 .mu-pop button { padding: 10px 12px; border: 0; border-radius: 6px; background: none; color: #fff; font: 600 14px var(--sans); text-align: left; cursor: pointer; }
