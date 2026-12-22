@@ -62,7 +62,7 @@ function send(edit) {
 
 // ---- databases: the table view ----
 
-const COLUMN_TYPES = [["text", "Text"], ["number", "Number"], ["checkbox", "Checkbox"], ["select", "Select"], ["date", "Date"], ["formula", "Formula"]];
+const COLUMN_TYPES = [["text", "Text"], ["number", "Number"], ["checkbox", "Checkbox"], ["select", "Select"], ["date", "Date"], ["formula", "Formula"], ["relation", "Relation"], ["rollup", "Rollup"]];
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 const dayOf = (c) => (c && c.date != null ? new Date(c.date).toISOString().slice(0, 10) : "");
 
@@ -72,6 +72,18 @@ async function dbEdit(page, edits) {
 
 function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
+  if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
+  if (col.type === "relation") {
+    // the other database's rows, any number of them chosen
+    const s = el("select", { multiple: true, ariaLabel: col.name, className: "dbrel",
+      onchange: () => {
+        const value = [...s.selectedOptions].map((o) => o.value);
+        row.cells[col.id] = value;
+        dbEdit(page, [{ do: "set_cell", row: row.id, prop: col.id, value }]).catch(() => {});
+      } },
+    ...(state.options?.[col.id] ?? []).map((o) => el("option", { value: o.id, text: o.name || "Untitled", selected: (cell ?? []).includes(o.id) })));
+    return s;
+  }
   const save = (value) => { row.cells[col.id] = value; dbEdit(page, [{ do: "set_cell", row: row.id, prop: col.id, value }]).catch(() => {}); };
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") return el("input", { type: "checkbox", checked: Boolean(cell), ariaLabel: col.name, onchange: (e) => save(e.target.checked) });
@@ -95,13 +107,14 @@ async function databaseView(page, spaces) {
   const holder = el("div", { className: "dbwrap" });
   const draw = async () => {
     const d = await ask({ do: "db_read", page, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
+    state.options = d.options ?? {};
     shown = page;
     const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col" },
       el("button", { type: "button", className: "dbsort", title: "Sort",
         onclick: () => { state.sort = state.sort?.prop === c.id && !state.sort.descending ? { prop: c.id, descending: true } : { prop: c.id, descending: false }; draw(); } },
       c.name, state.sort?.prop === c.id ? el("span", { className: "arrow", text: state.sort.descending ? "↓" : "↑", ariaHidden: "true" }) : null),
       c.id === "name" ? null : el("button", { type: "button", className: "dbx", ariaLabel: `Remove ${c.name}`, onclick: async () => { await dbEdit(page, [{ do: "remove_column", column: c.id }]); draw(); } }, icon("x", 12)))),
-    el("th", {}, el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(page, draw) }, icon("plus", 14), "Column")));
+    el("th", {}, el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(page, d.columns, draw) }, icon("plus", 14), "Column")));
     const body = d.rows.map((r) => el("tr", {}, ...d.columns.map((c) => el("td", {}, cellInput(page, c, r, state))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
     const selects = d.columns.filter((c) => c.type === "select");
@@ -135,7 +148,7 @@ async function databaseView(page, spaces) {
 }
 
 const openRow = (page, d, r, redraw) => {
-  const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, {}))));
+  const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, { options: d.options }))));
   const p = popup({ title: r.cells.name || "Untitled", body, onclose: redraw });
   return p;
 };
@@ -211,21 +224,31 @@ function boardView(page, d, state, redraw) {
       } }, icon("plus", 14), "New")))));
 }
 
-function addColumn(page, redraw) {
+function addColumn(page, columns, redraw) {
   const name = el("input", { type: "text", ariaLabel: "Column name", placeholder: "Name", maxLength: 80, autofocus: true });
   const type = el("select", { ariaLabel: "Type" }, ...COLUMN_TYPES.map(([v, t]) => el("option", { value: v, text: t })));
   const formula = el("input", { type: "text", ariaLabel: "Formula", placeholder: 'prop("cost") * 2', hidden: true });
   const options = el("input", { type: "text", ariaLabel: "Options", placeholder: "Options, comma separated", hidden: true });
-  type.onchange = () => { formula.hidden = type.value !== "formula"; options.hidden = type.value !== "select"; };
+  const target = el("select", { ariaLabel: "Database", hidden: true }, ...tree.filter((n) => n.kind === "database").map((n) => el("option", { value: n.id, text: n.title || "Untitled" })));
+  const through = el("select", { ariaLabel: "Relation", hidden: true }, ...columns.filter((c) => c.type === "relation").map((c) => el("option", { value: c.id, text: c.name })));
+  const prop = el("input", { type: "text", ariaLabel: "Column id to read", placeholder: "Column id to read (name for the Name column)", value: "name", hidden: true });
+  const fn = el("select", { ariaLabel: "Roll up as", hidden: true }, ...["count", "sum", "min", "max", "list"].map((f) => el("option", { value: f, text: f })));
+  type.onchange = () => {
+    formula.hidden = type.value !== "formula"; options.hidden = type.value !== "select";
+    target.hidden = type.value !== "relation";
+    for (const x of [through, prop, fn]) x.hidden = type.value !== "rollup";
+  };
   const problem = el("c-notice", { tone: "warn", hidden: true });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Add column", onclick: async () => {
     const def = { name: name.value.trim(), type: type.value };
     if (type.value === "formula") def.formula = formula.value;
+    if (type.value === "relation") def.target = target.value;
+    if (type.value === "rollup") Object.assign(def, { relation: through.value, prop: prop.value.trim(), fn: fn.value });
     if (type.value === "select") def.options = options.value.split(",").map((o) => o.trim()).filter(Boolean);
     try { await ask({ do: "db_edit", page, edits: [{ do: "add_column", column: `c${newId()}`, def }] }); p.close(); redraw(); }
     catch (e) { problem.text = String(e); problem.hidden = false; }
   } });
-  const p = popup({ title: "New column", className: "small", body: el("div", { className: "dbform" }, name, type, formula, options, problem),
+  const p = popup({ title: "New column", className: "small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
 }
 
