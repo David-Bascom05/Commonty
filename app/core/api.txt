@@ -83,6 +83,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub recovery: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: CancelInvite { key: String }

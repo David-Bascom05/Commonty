@@ -69,9 +69,15 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
                 let app = app.clone();
                 std::thread::spawn(move || app.state::<Device>().lock(Why::Asked));
             }
+            // what waits to be sent goes first, within BEFORE_CLOSE
             "quit" => {
-                app.state::<Device>().locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                app.exit(0)
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let d = app.state::<Device>();
+                    d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
+                    d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    app.exit(0)
+                });
             }
             _ => {}
         });

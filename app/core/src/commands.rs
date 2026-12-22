@@ -131,6 +131,8 @@ pub struct Uploads {
     pub waiting: usize,
     /// the last upload's error, until one goes up
     pub error: Option<String>,
+    /// nothing of this account is on a box yet, and has not been for a while
+    pub unstored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

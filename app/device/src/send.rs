@@ -1,0 +1,242 @@
+//! Sending what was saved (docs/design/storage.md, Sending a save): every
+//! app's save is noted by the storage client (writes.rs), and this one loop
+//! seals it, puts it on the boxes and then tells the other devices, a moment
+//! after the writes pause. Nothing saved: nothing sent. The window's state
+//! does not matter; while locked nothing goes, and what waits is kept and
+//! sent after the next unlock.
+
+use crate::device::Device;
+use commonty_app_core::commands::Uploads;
+use commonty_storage::writes::Writes;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// a burst is taken as one: sent once the writes pause this long
+const GATHER: Duration = Duration::from_millis(1200);
+/// and at the latest this long after its first write
+const MOST: Duration = Duration::from_secs(4);
+/// nothing stored yet is said only after this long: a new account's first
+/// send takes a few seconds
+const QUIET: Duration = Duration::from_secs(15);
+/// during a long upload the others are told this often what has arrived, so
+/// a small save is not held behind a large one
+const TELL_EVERY: Duration = Duration::from_secs(10);
+/// how long closing the window or quitting waits for what is left to send
+// while nothing at all of theirs is stored yet (a new account the boxes may
+// not have heard of), the longest pause between tries, and for how long
+const NEW_PAUSE: Duration = Duration::from_secs(10);
+const NEW_FOR: Duration = Duration::from_secs(10 * 60);
+pub const BEFORE_CLOSE: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub struct Sender {
+    running: AtomicBool,
+    status: Mutex<Uploads>,
+    /// closing: no gathering pause
+    hurry: AtomicBool,
+    /// the first wait after a send that failed, in ms (0: core's, doubling
+    /// from there as a box away is asked again); tests shorten it
+    pub retry_ms: AtomicU64,
+}
+
+impl Sender {
+    pub fn status(&self) -> Uploads {
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set(&self, f: impl FnOnce(&mut Uploads)) {
+        f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+struct Off<'a>(&'a AtomicBool);
+
+impl Drop for Off<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Device {
+    /// Whether the uploader runs
+    pub fn uploading(&self) -> bool {
+        self.sender.running.load(Ordering::SeqCst)
+    }
+
+    /// The uploader: one runs at a time, while unlocked. Sealed bundles go up
+    /// one at a time, the client held only between the steps (storage's
+    /// upload.rs), so reads and saves never wait on an upload; a sync leaves
+    /// them to this. A box away is tried again later, longer each time
+    pub fn upload_loop(&self) {
+        if self.sender.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _off = Off(&self.sender.running);
+        let mut wait = 0u64;
+        // the bundle that last failed: the next try is the one after it
+        let mut failed: Option<[u8; 32]> = None;
+        // cached bundles found not whole on the boxes, and when: asked again later
+        let mut unsure: std::collections::HashMap<[u8; 32], Instant> = Default::default();
+        let mut not_before = Instant::now();
+        // since when something waits with nothing at all on the boxes
+        let mut unstored: Option<Instant> = None;
+        loop {
+            if crate::hooks::stopping() {
+                return;
+            }
+            let Ok((writes, count, unsent, waiting, stored)) = self.with_client_mut_bg(|c| {
+                c.upload_elsewhere = true;
+                let writes = c.writes();
+                let count = writes.now().count;
+                Ok((writes, count, c.unsent(), c.waiting_uploads(), c.stored_any()))
+            }) else {
+                return;
+            };
+            unstored = (unsent && !stored).then(|| unstored.unwrap_or_else(Instant::now));
+            self.sender.set(|s| {
+                s.waiting = waiting.max(unsent as usize);
+                s.unstored = unstored.is_some_and(|at| at.elapsed() >= QUIET);
+            });
+            // a Worker that has not taken the account yet: asked again
+            self.tell_due();
+            if !unsent {
+                wait = 0;
+                self.reclaim_cache(&mut unsure);
+                writes.wait(count, Duration::from_secs(5));
+                continue;
+            }
+            self.gather(&writes, not_before);
+            let began = Instant::now();
+            match self.send_round(&writes, &mut failed) {
+                Ok(true) => {
+                    wait = 0;
+                    failed = None;
+                    // a slow send (a large catalog, a slow link) is not
+                    // followed at once by another
+                    not_before = Instant::now() + (began.elapsed() * 3).min(Duration::from_secs(60));
+                    self.sender.set(|s| {
+                        s.error = None;
+                    });
+                    self.reclaim_cache(&mut unsure);
+                }
+                // a sync has the client: its turn first
+                Ok(false) => std::thread::sleep(Duration::from_millis(200)),
+                Err(e) => {
+                    eprintln!("upload: {e}");
+                    self.upload_log(&e);
+                    self.sender.set(|s| s.error = Some(e.clone()));
+                    wait = commonty_app_core::sync::next_wait(wait);
+                    let short = self.sender.retry_ms.load(Ordering::SeqCst);
+                    let mut pause = if short > 0 { Duration::from_millis(short) } else { Duration::from_secs(wait) };
+                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                        pause = pause.min(NEW_PAUSE);
+                    }
+                    let began = Instant::now();
+                    // cut short once a Worker takes the account: what was
+                    // refused goes now
+                    while began.elapsed() < pause && !crate::hooks::stopping() {
+                        std::thread::sleep(pause.min(Duration::from_millis(200)));
+                        if self.tell_due() {
+                            wait = 0;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn tell_due(&self) -> bool {
+        let taken = self.with_client(|c| Ok(self.net.tell(c))).unwrap_or(false);
+        if taken {
+            // everything a sync does, at its next turn
+            self.sync_soon();
+        }
+        taken
+    }
+
+    // the pause that makes a burst one send
+    fn gather(&self, writes: &Writes, not_before: Instant) {
+        while !self.sender.hurry.load(Ordering::SeqCst) && !crate::hooks::stopping() {
+            let w = writes.now();
+            let due = match (w.first, w.last) {
+                (Some(first), Some(last)) => (last + GATHER).min(first + MOST),
+                // saved in an earlier sitting: nothing to wait for
+                _ => Instant::now(),
+            }
+            .max(not_before);
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
+    }
+
+    // One send: seal, upload, commit, then tell. In that order, so another
+    // device is told of a change once it can read it
+    fn send_round(&self, writes: &Writes, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
+        let count = writes.now().count;
+        self.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string()))?;
+        let mut uploaded = false;
+        let mut told_at = Instant::now();
+        while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
+            let bundle = job.bundle();
+            let step = || -> Result<(), String> {
+                let p = job.prepare().map_err(|e| e.to_string())?;
+                if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
+                    return Ok(());
+                }
+                p.send().map_err(|e| e.to_string())?;
+                for w in self.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
+                    eprintln!("upload: {w}");
+                }
+                Ok(())
+            };
+            if let Err(e) = step() {
+                *failed = Some(bundle);
+                return Err(e);
+            }
+            uploaded = true;
+            if told_at.elapsed() >= TELL_EVERY {
+                let _ = self.with_client_away(|c| c.send_catalog(count).map_err(|e| e.to_string()));
+                told_at = Instant::now();
+            }
+        }
+        let told = self.with_client_away(|c| {
+            // nothing new to upload (a delete, a rename): its recovery commit
+            // is a flush's (finish_upload's otherwise)
+            if !uploaded {
+                c.flush().map_err(|e| e.to_string())?;
+            }
+            c.send_catalog(count).map_err(|e| e.to_string())
+        });
+        match told {
+            None => Ok(false),
+            Some(Ok(true)) => Ok(true),
+            // flush closed what was written meanwhile: the next round's
+            Some(Ok(false)) if self.with_client_mut_bg(|c| Ok(c.writes().now().count != count))? => Ok(false),
+            Some(Ok(false)) => Err("saved here, waiting for a box".into()),
+            Some(Err(e)) => Err(e),
+        }
+    }
+
+    /// Before the window closes or the app quits: what waits is sent first,
+    /// for at most `most`. Nothing is dropped: what did not go stays, and is
+    /// sent after the next unlock. False when something still waits
+    pub fn send_before_close(&self, most: Duration) -> bool {
+        let unsent = || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
+        if !unsent() {
+            return true;
+        }
+        self.sender.hurry.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        // with the last send failed (offline) there is nothing to wait for
+        while unsent() && self.uploading() && self.sender.status().error.is_none() && began.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.sender.hurry.store(false, Ordering::SeqCst);
+        !unsent()
+    }
+}

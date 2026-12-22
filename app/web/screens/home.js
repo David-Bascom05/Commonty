@@ -73,8 +73,16 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
+    // nothing of theirs is on a box yet (a first send refused, or no box
+    // reached): said once it has lasted
+    const unstored = el("c-notice", { tone: "warn", text: "Not stored on your boxes yet: your files are only on this device. Commonty keeps trying.", hidden: !status.uploads?.unstored });
+    const look = () => setTimeout(() => {
+      if (!unstored.isConnected) return;
+      invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
+    }, 5000);
+    if (status.uploads?.waiting) look();
     return el("div", { className: "home-page" },
-      warn, askNote, check,
+      unstored, warn, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
