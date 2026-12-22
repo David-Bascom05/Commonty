@@ -214,11 +214,24 @@ export function passwordsTab() {
       try { await ask({ do: "export", password: take("export-password") || null }).then(download); }
       catch (e) { fail(e); }
     };
+    const saveZip = async () => {
+      try {
+        await ask({ do: "exportZip" }).then((r) => {
+          const bin = Uint8Array.from(atob(r.zip), (c) => c.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bin], { type: "application/zip" }));
+          const a = el("a", { href: url, download: "commonty-passwords.zip" });
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+        });
+      } catch (e) { fail(e); }
+    };
     return [back,
       section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
         el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
-      section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save })),
-        el("p", { className: "meta", text: "Bitwarden's format. Without a password the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
+      section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip })),
+        el("p", { className: "meta", text: "Bitwarden's format. Without a password, and always in the zip, the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
   };
   const draw = (s) => {
     last = s;

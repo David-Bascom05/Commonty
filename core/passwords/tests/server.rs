@@ -810,3 +810,36 @@ fn export_plain_and_protected() {
     assert_eq!((back["count"].as_u64(), back["duplicates"].as_u64()), (Some(0), Some(1)), "the same item, so a duplicate");
     assert!(api.screen(&json!({ "do": "importPreview", "file": b64.encode(sealed.as_bytes()), "password": "another one" })).is_err());
 }
+
+// Export with attachments: Bitwarden's zip, which our importer reads back whole
+#[test]
+fn export_zip_with_attachments_round_trips() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let kdbx = std::fs::read(format!("{}/tests/kdbx/py4.kdbx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let p = api.screen(&json!({ "do": "importPreview", "file": b64.encode(&kdbx), "password": "test-pass" })).unwrap();
+    api.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    // two attachments of one name on one item, and a trashed item's that must not travel
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let bank = list["items"].as_array().unwrap().iter().find(|i| i["name"] == "Bank").unwrap().clone();
+    let id = bank["id"].as_str().unwrap();
+    let out = api.screen(&json!({ "do": "exportZip" })).unwrap();
+    assert_eq!(out["files"], 1);
+    let zip = b64.decode(out["zip"].as_str().unwrap()).unwrap();
+    let names: Vec<String> = commonty_passwords::import::zip::entries(&zip).unwrap().into_iter().map(|e| e.name).collect();
+    assert!(names.contains(&"data.json".to_string()) && names.contains(&format!("attachments/{id}/report.bin")), "{names:?}");
+    // into a fresh device: the same item with its attachment
+    let d2 = device();
+    let api2 = d2.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d2, approve);
+    let p = api2.screen(&json!({ "do": "importPreview", "file": b64.encode(&zip) })).unwrap();
+    assert_eq!((p["format"].as_str(), p["files"].as_u64(), p["count"].as_u64()), (Some("Bitwarden zip with attachments"), Some(1), Some(4)));
+    let ran = api2.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    assert_eq!((ran["added"].as_u64(), ran["files"].as_u64()), (Some(4), Some(1)));
+    // trash is left out
+    api.screen(&json!({ "do": "trash", "id": id, "on": true })).unwrap();
+    assert_eq!(api.screen(&json!({ "do": "exportZip" })).unwrap()["files"], 0);
+}

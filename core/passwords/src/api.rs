@@ -353,6 +353,37 @@ impl Api {
                 let password = action["password"].as_str().filter(|p| !p.is_empty());
                 return Ok(json!({ "text": crate::import::json::export(&folders, &items, password)? }));
             }
+            // Bitwarden's zip export: data.json and attachments/<item>/<file>, unprotected (as
+            // Bitwarden's is); the bytes come back as base64
+            Some("exportZip") => {
+                use base64::Engine;
+                let items: Vec<Value> = o.vault.items.values().cloned().collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                let data = crate::import::json::export(&folders, &items, None)?;
+                let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut total = 0usize;
+                for r in items.iter().filter(|r| r["deletedDate"].is_null()) {
+                    let id = r["id"].as_str().unwrap_or_default();
+                    let mut used: Vec<String> = Vec::new();
+                    for a in crate::vault::attachments(r) {
+                        let (Some(att), Some(name)) = (a["id"].as_str(), a["fileName"].as_str()) else { continue };
+                        // one folder per item: a name that repeats gets its attachment's id in front
+                        let base: String = name.rsplit(['/', '\\']).next().unwrap_or(name).chars().filter(|c| !c.is_control()).collect();
+                        let base = if base.is_empty() || base == ".." || base == "." { att.to_string() } else { base };
+                        let file = if used.contains(&base) { format!("{att}-{base}") } else { base };
+                        used.push(file.clone());
+                        let bytes = store.get(&format!("files/{id}/{att}")).map_err(|e| format!("an attachment could not be read: {e}"))?;
+                        total += bytes.len();
+                        if total > crate::import::zip::MOST_TOTAL as usize {
+                            return Err("the attachments are over 200 MB together: export without them".into());
+                        }
+                        files.push((format!("attachments/{id}/{file}"), bytes));
+                    }
+                }
+                let mut all: Vec<(&str, &[u8])> = vec![("data.json", data.as_bytes())];
+                all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+                return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
+            }
             Some("folder") => changed(o.vault.save_folder(store.as_ref(), action["id"].as_str(), action["name"].as_str().unwrap_or("")))?,
             Some("deleteFolder") => {
                 o.vault.delete_folder(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
