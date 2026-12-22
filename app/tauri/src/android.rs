@@ -227,6 +227,13 @@ pub fn notify_mail(count: usize) {
     }
 }
 
+/// A line of the status page's alerts (service_status.rs)
+pub fn notify_status(line: &str) {
+    if let Err(e) = call("notifyStatus", line) {
+        eprintln!("status: not shown: {e}");
+    }
+}
+
 /// An update checked against the release key: the system's installer asks
 /// the person to confirm it when the app is in front
 pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {

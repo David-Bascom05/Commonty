@@ -171,7 +171,7 @@ fn seed_signer(seed: &[u8; 32]) -> (SigningKey, String) {
 }
 
 impl Device {
-    fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String> {
+    pub(crate) fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String> {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let public = hex::encode(key.public());
         Ok((key, public))

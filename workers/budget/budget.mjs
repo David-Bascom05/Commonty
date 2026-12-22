@@ -66,6 +66,8 @@ export const USE = {
   siteVisitsPerMember: 50,
   // times a day a member looks at the status page
   statusViews: 5,
+  // the share of members with a computer or a game server of their own
+  haveThings: 0.25,
   // share of unlocked device time spent away from the boxes' network, and
   // relay frames a device sync costs there
   away: 0.25,
@@ -136,6 +138,7 @@ export function rates() {
     // the status page's collector (its cron, deploy.sh) and the outside
     // check's (status.yml), in seconds
     statusTick: 60 * constant('workers/status/deploy.sh', /\[\{"cron":"\*\/(\d+) \* \* \* \*"\}\]/, 'the status collector\'s cron'),
+    statusLook: constant('app/tauri/src/service_status.rs', /pub const EVERY: u64 = (\d+) \* 60;/, 'the app\'s status look') * 60,
     statusProbe: 60 * constant('.github/workflows/status.yml', /cron: "\d+-59\/(\d+) \* \* \* \*"/, 'the outside check\'s schedule'),
   };
 }
@@ -268,6 +271,12 @@ export function sources(m, b, unit, r, use = USE) {
     })()],
     // the answer is kept a minute, so the object is asked once a minute at most
     ['status: the page and the app read it', `${use.statusViews} a member`, { ...zero, workers: m * use.statusViews, objects: Math.min(m * use.statusViews, DAY / 60) }],
+    // for the alerts, while unlocked; a member with a computer or a game
+    // server asks the controller for them too
+    ['status: the app looks for alerts', `${r.statusLook} s`, (() => {
+      const n = appSeconds / r.statusLook;
+      return { ...zero, workers: n * (1 + 2 * use.haveThings), objects: n / 10 + n * 2 * use.haveThings };
+    })()],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -301,6 +310,7 @@ export const CAPS = {
   'status: the collector asks every service': 'its cron (deploy.sh), one round a tick; each service keeps its answer a minute; status worker.test',
   'status: the outside check': 'its schedule (status.yml); one report a place a run, older ones refused; status worker.test',
   'status: the page and the app read it': 'status.json kept a minute per isolate (KEPT, beat.js); status worker.test',
+  'status: the app looks for alerts': 'service_status.rs EVERY, while unlocked; the controller only for someone with things; budget test',
   'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
 };
 

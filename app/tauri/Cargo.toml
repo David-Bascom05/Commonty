@@ -64,6 +64,8 @@ commonty-git = { path = "../../core/git/remote" }
 commonty-agent = { path = "../agent" }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
+# the status page's services by name (service_status.rs)
+commonty-status = { path = "../../core/status" }
 # the one transport to the boxes (docs/design/transport.md)
 commonty-transport = { path = "../../core/transport" }
 # the live change feed (docs/design/feed.md)

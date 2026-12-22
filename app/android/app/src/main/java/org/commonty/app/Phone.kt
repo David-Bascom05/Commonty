@@ -33,6 +33,7 @@ object Phone {
     private const val TAG = "Commonty"
     private const val WAIT_SECONDS = 300L
     private const val MAIL_CHANNEL = "mail"
+    private const val STATUS_CHANNEL = "status"
     private const val MAIL_NOTE = 1
     private val keys = AtomicInteger()
 
@@ -160,6 +161,42 @@ object Phone {
             }
         } catch (e: Exception) {
             null
+        }
+    }
+
+    // The status page's alerts (docs/design/uptime.md): a service or one of
+    // the person's own things, by name; never more, the lock screen may show it
+    @JvmStatic
+    fun notifyStatus(context: Context, line: String): String {
+        val manager = NotificationManagerCompat.from(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return failure("notifications are off")
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(STATUS_CHANNEL, "Status", NotificationManager.IMPORTANCE_DEFAULT)
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val note = NotificationCompat.Builder(context, STATUS_CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Commonty")
+            .setContentText(line)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        return try {
+            manager.notify(line.hashCode(), note)
+            ok()
+        } catch (e: SecurityException) {
+            failure(e.message)
         }
     }
 

@@ -30,6 +30,9 @@ pub struct Settings {
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
+    /// the status page's alerts on this device (docs/design/uptime.md): each
+    /// kind on or off; a kind not named is on
+    pub status_alerts: std::collections::BTreeMap<String, bool>,
     /// Developer settings: the services programs may use, each switched on
     /// by the person (docs/design/cli.md). None on a device that had
     /// Developer settings on before the switches: the services it served
@@ -53,6 +56,8 @@ const AGENT_SERVICES_BEFORE: &[&str] = &["git", "files", "mail", "photos", "comp
 
 /// the services that send a locked phone previews
 pub const PREVIEW_SERVICES: &[&str] = &["mail", "photos"];
+/// the kinds of alert from the status page
+pub const STATUS_ALERTS: &[&str] = &["services", "computers", "games"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -66,6 +71,7 @@ impl Default for Settings {
             home_order: Default::default(),
             cache_mb: DEFAULT_CACHE_MB,
             previews: Default::default(),
+            status_alerts: Default::default(),
             services: None,
             crash_reports: false,
             crash_always: false,
@@ -92,6 +98,10 @@ impl Settings {
     /// Whether a locked phone says what `service`'s previews say
     pub fn preview_on(&self, service: &str) -> bool {
         PREVIEW_SERVICES.contains(&service) && self.previews.get(service).copied().unwrap_or(true)
+    }
+
+    pub fn status_alert(&self, kind: &str) -> bool {
+        self.status_alerts.get(kind).copied().unwrap_or(true)
     }
 
     /// A damaged file is the defaults, not a failure to start
@@ -139,6 +149,15 @@ impl Settings {
                 }
                 self.previews.insert(service.clone(), on.as_bool().ok_or("previews are on or off")?);
             }
+            // one kind at a time: {"games": false}
+            "statusAlerts" => {
+                let m = value.as_object().filter(|m| m.len() == 1).ok_or("one kind of alert, on or off")?;
+                let (kind, on) = m.iter().next().ok_or("one kind of alert, on or off")?;
+                if !STATUS_ALERTS.contains(&kind.as_str()) {
+                    return Err(format!("no alerts of kind {kind:?}"));
+                }
+                self.status_alerts.insert(kind.clone(), on.as_bool().ok_or("alerts are on or off")?);
+            }
             "crashReports" => {
                 self.crash_reports = value.as_bool().ok_or("crash reports are on or off")?;
                 if !self.crash_reports {
@@ -182,6 +201,17 @@ mod tests {
         assert!(s.crash_always);
         s.set("crashReports", &json!(false)).unwrap();
         assert!(!s.crash_reports && !s.crash_always, "off is off, always too");
+    }
+
+    // docs/design/uptime.md: every kind of status alert on until turned off
+    #[test]
+    fn status_alerts_are_turned_off_one_kind_at_a_time() {
+        let mut s = Settings::default();
+        assert!(s.status_alert("services") && s.status_alert("games"));
+        s.set("statusAlerts", &json!({ "games": false })).unwrap();
+        assert!(!s.status_alert("games") && s.status_alert("computers"));
+        assert!(s.set("statusAlerts", &json!({ "mail": false })).is_err());
+        assert!(s.set("statusAlerts", &json!(false)).is_err());
     }
 
     // cli.md: switches start off; a device on before them keeps what it served

@@ -167,6 +167,29 @@ fn status_now() -> Value {
     })
 }
 
+// The status page, made up: all working but Git, which was down yesterday
+fn service_status(action: &Value) -> Value {
+    let now = now();
+    let day = |up: u64, down: u64| json!([up, 0, down, 0]);
+    let row = |service: &str, state: &str| {
+        let mut days: Vec<Value> = (0..90).map(|_| day(86400, 0)).collect();
+        if service == "git" {
+            days[88] = day(84600, 1800);
+        }
+        let mut r = json!({ "service": service, "state": state, "since": Value::Null, "affected": [], "days": days });
+        if service == "commonty" {
+            r["parts"] = json!([]);
+        }
+        r
+    };
+    let rows: Vec<Value> = ["commonty", "files", "photos", "movies", "mail", "git", "computers"].iter().map(|s| row(s, "working")).collect();
+    if action["do"] == "health" {
+        return json!({ "at": now, "parts": [], "errors": [], "boxes": [{ "box": "attic", "lastReport": now - 60, "silent": false, "open": {}, "errors": [], "history": [] }] });
+    }
+    json!({ "at": now, "heard": now, "services": rows, "notices": [],
+        "incidents": [{ "service": "git", "state": "down", "affected": ["fetch", "push"], "start": now - 90_000, "end": now - 88_200, "words": "" }] })
+}
+
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
 type WalkApps = (Value, Vec<Value>);
@@ -349,6 +372,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "git" => what == "repos",
         "agent" => what == "state",
         "apps" => what == "read",
+        "service_status" => what == "kept",
         "control" => what == "adminBoxesKept",
         _ => false,
     }
@@ -414,6 +438,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "service_status" => Ok(service_status(&args["action"])),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
             let began = std::time::Instant::now();

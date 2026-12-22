@@ -1374,6 +1374,7 @@ dependencies = [
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-status",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",

@@ -34,6 +34,7 @@ mod photos_import;
 mod photos_backup;
 mod ownership;
 mod shared;
+mod service_status;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
@@ -88,6 +89,20 @@ use tauri::{Manager, WindowEvent};
 
 type Handler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
 
+/// What is new on the status page and in the person's own things, told
+/// (service_status.rs); nothing locked
+fn status_alerts(app: &tauri::AppHandle) {
+    if walk::on() {
+        return;
+    }
+    let ask = serde_json::json!({ "do": "servers" });
+    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(app.clone()));
+    let games = games::live().handle(src, &ask).unwrap_or_default();
+    for line in app.state::<Device>().status_alerts(&games) {
+        service_status::show(&line);
+    }
+}
+
 /// The window's commands; with `--walk` or `--frame-test`, the same names
 /// answered from the walk's made-up account (walk.rs, frametest.rs)
 fn handler() -> Handler {
@@ -128,6 +143,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::service_status,
         commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -476,6 +492,7 @@ pub fn run() {
                 }
             });
             let handle = app.handle().clone();
+            let mut status_due = 0u64;
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
                 // an ending app takes no new work here (testexit.rs)
@@ -523,6 +540,12 @@ pub fn run() {
                         }
                         control::ci_done();
                     });
+                }
+                // the status page's alerts, hourly, the window open or not
+                if device::now() >= status_due {
+                    status_due = device::now() + service_status::EVERY;
+                    let handle = handle.clone();
+                    std::thread::spawn(move || status_alerts(&handle));
                 }
                 // the page told when a service stops or starts answering,
                 // asked only while the window is in front

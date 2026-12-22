@@ -4962,6 +4962,10 @@ rec {
             packageId = "commonty-photos-store";
           }
           {
+            name = "commonty-status";
+            packageId = "commonty-status";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

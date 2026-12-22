@@ -65,7 +65,7 @@ const health = (kind) => ({
   ],
 });
 
-const alerts = { sites: false };
+const alerts = { games: false };
 const $ = (id) => document.getElementById(id);
 
 function draw() {
