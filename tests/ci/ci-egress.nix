@@ -20,7 +20,7 @@ in
 {
   imports = [ (import ./ci-vm.nix { inherit inputs self engine; network = "Outbound"; }) ];
   name = lib.mkForce (if engine == "qemu" then "ci-egress-qemu" else "ci-egress");
-  nodes.box = lib.mkMerge [
+  containers.box = lib.mkMerge [
     {
       virtualisation.vlans = [ 1 2 ];
       networking.useDHCP = false;

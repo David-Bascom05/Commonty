@@ -527,6 +527,7 @@ mod tests {
                     virtual_size: 1 << 20,
                     name: None,
                     previous: false,
+                    engines: commonty_vmm::qemu_only(),
                 },
             )]),
             host_os: Os::Linux,
@@ -536,6 +537,8 @@ mod tests {
             maximum_memory_bytes: 4 << 30,
             maximum_scratch_bytes: 1 << 30,
             windows: Some(WindowsFirmware { code: "/ovmf/code.fd".into(), vars: "/ovmf/vars.fd".into(), swtpm: "/swtpm".into() }),
+            cloud_hypervisor: None,
+            engines: Default::default(),
         };
         let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
         let command = installed
