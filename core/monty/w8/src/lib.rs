@@ -9,6 +9,7 @@ mod build;
 pub mod dictation;
 pub mod music;
 pub mod passwords;
+pub mod screens;
 
 use commonty_monty_api::Manifest;
 
