@@ -1553,7 +1553,6 @@ fn desktop() -> Vec<Step> {
         s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', 'craft'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
-        s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', \"Sam's world\"), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === \"Sam's world\" && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // Projects (docs/design/projects.md, Screens), on the real core with a
         // made-up world: My issues, a team's list grouped by status, the filter
         // language, keys on a picked issue painted in the same frame, the board
