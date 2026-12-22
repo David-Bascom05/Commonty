@@ -48,6 +48,9 @@ members = [
     "core/movies/store",
     "core/movies/convert",
     "core/monty/w5",
+
+    "core/pages/core",
+    "core/pages/engine",
     "core/games/core",
     "core/games/mods",
     "core/games/runner",
