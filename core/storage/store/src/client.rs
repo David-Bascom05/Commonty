@@ -4678,10 +4678,12 @@ impl Client {
                 // a place already keeping another piece of the stripe comes
                 // last: two pieces kept on one box is no spread, and the
                 // recovery commit would place the piece elsewhere again,
-                // round after round, while this record lets it go there
+                // round after round, while this record lets it go there. By the
+                // records alone (this one, the last for the pieces after): the
+                // holder list still names boxes that gave their piece up
                 let others: BTreeSet<u64> = kept
                     .iter()
-                    .chain(st.holders.iter().filter(|h| h.piece != i))
+                    .chain(last.kept.iter().filter(|h| h.piece > i))
                     .map(|h| h.place)
                     .collect();
                 let pick = |free_only: bool| {

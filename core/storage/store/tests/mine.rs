@@ -961,6 +961,57 @@ impl PieceStore for Counting {
     }
 }
 
+// A box that gave its piece of a stripe up is free for another of it, though
+// this device's catalog still has the old piece there: the record then kept
+// the lower of two copies, which no box may drop the higher for, and with no
+// box to spare the next one lost found no room (storage-mixed)
+#[test]
+fn a_box_that_gave_its_piece_up_may_keep_another_of_the_stripe() {
+    use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 63)).unwrap();
+    w.c.flush().unwrap();
+    let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    w.c.sign_keeps();
+    let at = |p: u64| (p - 100) as usize;
+    let gave = *st.holders.iter().max_by_key(|h| h.place).unwrap();
+    let low = *st.holders.iter().min_by_key(|h| h.place).unwrap();
+    let free = (100..104).find(|p| !st.holders.iter().any(|h| h.place == *p)).unwrap();
+    let copy = |w: &World, piece: u64, from: u64, to: u64| {
+        let name = piece_name(&st.bundle, st.k, st.m, piece as u32);
+        let bytes = w.boxes[at(from)].get(&name).unwrap();
+        w.boxes[at(to)].put(&name, &bytes).unwrap();
+        name
+    };
+    // its piece rebuilt on the free box while it was away, and given up
+    let name = copy(&w, gave.piece, gave.place, free);
+    w.boxes[at(gave.place)].delete(&name).unwrap();
+    // then another box away, whose piece is rebuilt onto it
+    copy(&w, low.piece, low.place, gave.place);
+    let sent = |w: &World, st: &commonty_storage::stripe::Stripe| {
+        for b in &w.boxes {
+            b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+        }
+    };
+    st.holders.retain(|h| h.piece != gave.piece);
+    st.holders.push(Holder { piece: gave.piece, place: free, gen: 1 });
+    st.rev += 1;
+    sent(&w, &st);
+    w.c.sign_keeps();
+    st.holders.push(Holder { piece: low.piece, place: gave.place, gen: 1 });
+    st.rev += 1;
+    sent(&w, &st);
+    w.boxes[at(low.place)].offline.store(true, Ordering::SeqCst);
+    w.c.sign_keeps();
+    w.boxes[at(low.place)].offline.store(false, Ordering::SeqCst);
+    w.c.sign_keeps();
+    let kp = Keep::decode(&w.boxes[at(gave.place)].get(&keep_name(&st.bundle, st.k, st.m)).unwrap()).unwrap();
+    let kept: Vec<u64> = kp.kept.iter().filter(|h| h.piece == low.piece).map(|h| h.place).collect();
+    assert_eq!(kept, vec![gave.place], "one copy, on the higher box: the lower may drop its own");
+}
+
 // Every sync worked out every stripe's keep record, a dozen requests a
 // stripe: a device back after a week spent its catch-up on them
 // (storage-speed-net). A sync works out only stripes new or changed since,

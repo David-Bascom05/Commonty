@@ -162,6 +162,19 @@ def rebuilds(twice, lost=frozenset()):
                 show(name[:64])
 
 
+# after a sync of both owners: by every box's newest record of each stripe,
+# each piece is on one box
+def one_copy_each():
+    laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+    newest: dict[str, tuple[int, list[tuple[int, int, int]]]] = {}
+    for n in named:
+        for whose in (owner, other):
+            for bundle, rec in records(n, whose).items():
+                if rec[0] > newest.get(bundle, (-1, []))[0]:
+                    newest[bundle] = rec
+    return bool(newest) and all(len({i for i, _, _ in h}) == len({(i, p) for i, p, _ in h}) for _, h in newest.values())
+
+
 # one box lost: every piece it held is on another within the deadline, each
 # rebuilt once. `synced`: the owner's laptop syncs while the box is away
 def lose(name, synced=True):
@@ -196,7 +209,11 @@ def lose(name, synced=True):
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
     named[name].succeed("systemctl start commonty-storage")
     named[name].wait_for_open_port(7480)
-    laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+    if synced:
+        # one of the two copies goes once a device has synced with both there
+        until(f"one copy of each piece after {name}", one_copy_each)
+    else:
+        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
     return did
 
 
@@ -216,7 +233,7 @@ def doubles_go():
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
         m.succeed("systemctl start commonty-storage")
         m.wait_for_open_port(7480)
-        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+        until(f"one copy of each piece after {name}", one_copy_each)
     until("quiet", settled)
 
 
