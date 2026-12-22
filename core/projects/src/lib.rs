@@ -14,6 +14,7 @@
 //! - `notify`, `inbox`: notifications made on the device, the person's own
 //!   file, and the window's actions for them and for links
 //! - `local`: in-memory stand-ins until the store is on Pages' crates
+pub mod pages_access;
 pub mod date;
 pub mod filter;
 pub mod inbox;
