@@ -208,7 +208,7 @@ impl AiDevice for Device {
                 chat::id_ok(&id).then(|| (m.at, json!({ "id": id, "title": m.title, "folder": m.folder, "at": m.at, "pin": m.pin })))
             })
             .collect();
-        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.sort_by_key(|b| std::cmp::Reverse(b.0));
         out.into_iter().map(|(_, v)| v).collect()
     }
 
