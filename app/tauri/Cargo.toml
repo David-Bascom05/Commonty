@@ -73,6 +73,7 @@ commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # game servers: the catalogue and its rules, and mods from their sources (docs/design/games.md)
 commonty-games-core = { path = "../../core/games/core" }
+commonty-monty = { path = "../../core/monty" }
 commonty-games-mods = { path = "../../core/games/mods" }
 # its fallback socket at the storage Worker, when no box answers
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }

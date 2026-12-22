@@ -141,6 +141,7 @@ pub struct Field {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppState {
     pub app: String,
     pub place: String,

@@ -16,6 +16,7 @@ mod git;
 mod guests;
 mod gitworld;
 mod mail;
+mod monty;
 mod map;
 mod org;
 mod photos;
@@ -107,6 +108,7 @@ fn handler() -> Handler {
         commands::sign_in,
         commands::manage,
         commands::mail,
+        commands::monty,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -366,6 +368,7 @@ pub fn run() {
             }
             app.manage(device);
             app.manage(agent::Agent::default());
+            app.manage(monty::Monty::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish

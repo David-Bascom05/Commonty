@@ -1365,6 +1365,7 @@ dependencies = [
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-monty",
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",

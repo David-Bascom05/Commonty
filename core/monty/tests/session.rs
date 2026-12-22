@@ -181,3 +181,13 @@ fn voice_goes_through_the_same_send() {
     let ev = sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1));
     assert!(ev.contains(&Event::Text("Python, naturally.".into())));
 }
+
+#[test]
+fn events_are_plain_typed_records() {
+    let j = Event::Ask { ask_id: 3, text: "<b>x</b>".into(), offers_always: false }.to_json();
+    assert_eq!(j["t"], "ask");
+    assert_eq!(j["text"], "<b>x</b>", "data, drawn as text by the window");
+    // an Execute never carries the arguments to the window
+    let j = Event::Execute { action: "files.move".into(), args: vec![("x".into(), Value::Int(1))] }.to_json();
+    assert!(j.get("args").is_none());
+}

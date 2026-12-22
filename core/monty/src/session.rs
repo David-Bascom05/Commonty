@@ -298,3 +298,48 @@ impl Session {
         self.chat.msgs.last().map(|m| MessageId(m.id))
     }
 }
+
+/// No model runtime is wired into this build yet: every decision says so and
+/// the panel offers the lists that need no model (monty.md, Where the decision
+/// model runs). The runtime's job replaces this when it lands.
+pub struct NoRuntime;
+impl Generate for NoRuntime {
+    fn generate(&self, _: &crate::backend::GenerateRequest) -> Result<crate::backend::Generation, crate::backend::GenerateError> {
+        Err(crate::backend::GenerateError::Unavailable)
+    }
+}
+
+/// Monty's default mode with no member rule matching: reads run, changes ask.
+pub struct NoRules;
+impl Rules for NoRules {
+    fn check(&self, _: &str, _: &Args) -> actions::Rule {
+        actions::Rule::Unmatched
+    }
+    fn named_allow_for_risky(&self, _: &str, _: &Args) -> bool {
+        false
+    }
+}
+
+impl Event {
+    /// The typed record the window draws (`step`, `text`, `go`, `ask`,
+    /// `buttons`, `done`, ...). Plain data: no markup.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Event::Working => json!({"t":"working"}),
+            Event::Step(s) => json!({"t":"step","text":s}),
+            Event::Text(s) => json!({"t":"text","text":s}),
+            Event::Go { place, item } => json!({"t":"go","place":place,"item":item}),
+            Event::Point { control, text } => json!({"t":"point","control":control,"text":text}),
+            Event::Ask { ask_id, text, offers_always } => json!({"t":"ask","id":ask_id,"text":text,"always":offers_always}),
+            Event::Buttons(b) => json!({"t":"buttons","buttons":b.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()}),
+            Event::Execute { action, .. } => json!({"t":"execute","action":action}),
+            Event::HandOff { big, tools, .. } => json!({"t":"hand","big":big,"tools":tools}),
+            Event::RoutineAsk { ask_id, text, buttons } => {
+                json!({"t":"routine-ask","id":ask_id,"text":text,"buttons":buttons.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()})
+            }
+            Event::NoModel => json!({"t":"no-model"}),
+            Event::Done => json!({"t":"done"}),
+        }
+    }
+}

@@ -227,3 +227,20 @@ pub fn arrow_direction(edge: Edge, tucked: bool) -> i8 {
     };
     if tucked { -inward } else { inward }
 }
+
+impl FaceEvent {
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        let name = |l: &Look| match l {
+            Look::Look => "look",
+            Look::Wink => "wink",
+            Look::Surprised => "surprised",
+            Look::Happy => "happy",
+        };
+        match self {
+            FaceEvent::Eyes { look, ms, follow, still } => json!({"t":"eyes","look":name(look),"ms":ms,"follow":follow,"still":still}),
+            FaceEvent::Sleepy { z } => json!({"t":"sleepy","z":z}),
+            FaceEvent::Peek { ms, still } => json!({"t":"peek","ms":ms,"still":still}),
+        }
+    }
+}
