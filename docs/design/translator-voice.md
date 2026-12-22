@@ -1,8 +1,8 @@
 # The translator's voice
 
-Status: the stock voices run on a Linux computer (Built and not yet, at the
-end). Your own voice is designed here and not built. There is no screen, and
-nothing has run on a phone. Part of the live translator (translator.md).
+Status: the stock voices and the engine's part of your own voice run on a
+Linux computer (Built and not yet, at the end). The app's part is designed here
+and not built. There is no screen, and nothing has run on a phone. Part of the live translator (translator.md).
 
 ## The voice
 
@@ -36,6 +36,13 @@ when `tts` is built.
    its speakers are written into the `mmproj` as named voices.
 3. **Those voices load**, through the voice list llama.cpp has for other
    models.
+4. **A voice can be made from numbers the caller kept**
+   (`mtmd_gen_audio_init_voice`), for your own voice.
+5. **The code predictor's last matrix is kept in 8 bits** in the 8-bit file. It
+   was in 32 bits because its input passes the 16-bit float range, which 8-bit
+   blocks, each with its own scale, do not have. On a CPU the predictor is
+   bound by memory, and this one change took the real-time factor from about
+   1.6 to 1.2, with the recogniser's errors unchanged.
 
 `decoder_check` shows the first: 200 frames of made-up codes, decoded in
 batches of 1, 3, 4, 12, 29, 30, 54 and 71 and compared with batches of 72.
@@ -49,55 +56,67 @@ quantisation noise, in whole batches as much as in pieces.
 
 ## Measured
 
-Linux, 4 virtual cores of a 2.3 GHz Xeon, CPU only; development figures, not
+Linux, 4 virtual cores of a 2.1 GHz Xeon, CPU only; development figures, not
 the phone's. 12 FLEURS sentences each way. 8-bit talker and decoder, 4
 threads, nothing else running except where said.
 
 | Stock voice, a sentence at a time | English | Mandarin |
 | --- | --- | --- |
-| First sound, median (worst) | 0.37 s (0.81 s) | 0.38 s (0.76 s) |
-| Real-time factor | 1.30 | 1.25 |
-| Silence inside a sentence if played as made, median | 4.4 s | 3.0 s |
-| Misheard by Qwen3-ASR: word errors, character errors | 8.2% | 6.9% |
+| First sound, median (worst) | 0.42 s (0.45 s) | 0.39 s (0.46 s) |
+| Real-time factor | 1.20 | 1.15 |
+| Silence inside a sentence if played as made, median | 3.1 s | 2.4 s |
+| Misheard by Qwen3-ASR: word errors, character errors | 6.9% | 5.4% |
 | The same, for the human recordings of the sentences | 2.4% | 4.4% |
 
 - **It is not faster than real time.** Sound starts early and then stops and
-  starts: a second of speech takes 1.25 to 1.3 s to make.
+  starts: a second of speech takes about 1.2 s to make.
 - The recogniser writes spoken numbers as words. Without the two sentences with
-  numbers, errors are 2.6% and 3.1% (human: 1.6% and 4.4%).
-- A 4-bit (Q4_K_M) talker was understood about as well and ran about as fast.
-- **Memory** of the voice alone: about 1.8 GB loaded and 3.0 GB at most with the
-  8-bit talker; 1.3 GB and 2.2 to 2.3 GB with the 4-bit one.
-- **Pieces.** A first piece of 2 frames gives the sound in about 0.4 s; 4 frames
-  take 0.6 to 0.75 s, 8 frames 1.2 to 1.4 s. Smaller later pieces cost speed.
+  numbers, errors are 1.6% and 1.3% (human: 1.6% and 4.4%).
+- A 4-bit (Q4_K_M) talker was no faster and was misheard more: 8.6% and 9.8%.
+  The 8-bit one is the one to use.
+- **Memory** of the voice alone: 2.9 to 3.0 GB at most with the 8-bit talker
+  (0.6 GB of it the mapped file), 2.4 to 2.5 GB with the 4-bit one.
+- **Pieces.** The first is 2 frames. Later ones of 24 frames: 12 or 4 frames
+  raised the real-time factor to 1.4 and 1.5, and 48 lowered it only to 1.18.
 - Two voice processes at once ran at a real-time factor of 6: ggml's threads
   spin while they wait, and telling them to sleep doubled the time alone.
 
-In the whole translator (`translate-bench`, perfect recognition, `agree`),
-medians, with the assumed voice run again on the same computer:
+In the whole translator (`translate-bench`, `agree`), medians. The benchmark
+counts the time the real voice takes to make its sound, and its silences:
 
-| | First sound, assumed | measured | Voice behind, assumed | measured | Voice ends after speaker, assumed | measured |
+| Recognition, voice | Direction | First sound | Text behind | Voice behind | Voice ends after the speaker | Real-time factor |
 | --- | --- | --- | --- | --- | --- | --- |
-| EN to ZH | 2.6 s | 2.9 s | 3.4 s | 5.9 s | 3.8 s | 7.8 s |
-| ZH to EN | 2.1 s | 2.3 s | 3.2 s | 8.4 s | 3.7 s | 15.5 s |
+| perfect, assumed | EN to ZH | 2.6 s | 1.9 s | 3.4 s | 3.8 s | 0.41 |
+| perfect, real | EN to ZH | 2.8 s | 4.9 s | 9.2 s | 12.2 s | 1.64 |
+| Qwen3-ASR, assumed | EN to ZH | 3.2 s | 3.8 s | 4.8 s | 5.3 s | 0.98 |
+| Qwen3-ASR, real | EN to ZH | 3.3 s | 6.1 s | 10.6 s | 14.1 s | 2.12 |
+| perfect, assumed | ZH to EN | 2.2 s | 1.8 s | 3.2 s | 3.8 s | 0.44 |
+| perfect, real | ZH to EN | 2.4 s | 5.5 s | 11.2 s | 16.3 s | 1.89 |
+| Qwen3-ASR, assumed | ZH to EN | 3.0 s | 3.7 s | 5.1 s | 6.3 s | 0.92 |
+| Qwen3-ASR, real | ZH to EN | 3.1 s | 5.6 s | 11.3 s | 17.1 s | 2.20 |
 
-The voice falls behind because it speaks more slowly than was assumed: over
-whole sentences 473 ms a word of English (assumed 350), 227 ms a Mandarin
-character (assumed 220), and each short phrase is spoken on its own. The
-benchmark does not yet count the time the voice takes to make its sound after
-it starts, or the silences that causes, so the real lag is longer still.
+**On this CPU the translator with its voice does not keep up with a speaker.**
+Recognising and translating already take nearly all the time there is, and the
+voice needs more than the whole of it again. The first sound still comes about
+3 s in, but what follows falls further behind the longer someone talks. The
+voice has to run beside the other two, on another chip or with much faster
+kernels, before this is usable for speech of any length.
 
-**Your own voice**, measured with the Base model and a 5 s CC BY 4.0 FLEURS
-recording, 6 sentences each way, the recogniser loaded but idle:
+**Your own voice**, with the Base model, enrolled from a 7 s CC BY 4.0 FLEURS
+recording, 6 sentences each way, the recogniser loaded beside it (which slows
+the voice):
 
-| What is kept from the recording | First sound | Real-time factor | Errors | Cut off as runaway |
-| --- | --- | --- | --- | --- |
-| The speaker's 1,024 numbers | 0.49 s, 0.50 s | 1.51, 1.48 | 2.2%, 1.5% | 0, 1 |
-| Those, the sound's codes and its words | 3.3 s, 3.2 s | 1.69, 1.59 | 3.0%, 4.5% | 2, 5 |
+| | English | Mandarin |
+| --- | --- | --- |
+| First sound, median | 0.50 s | 0.48 s |
+| Real-time factor | 1.58 | 1.66 |
+| Word errors, character errors | 2.2% | 1.9% |
+| Cut off as runaway, of 6 | 0 | 1 |
 
-(English, Mandarin.) So only the numbers are kept. The first phrase takes about
-1 s while the recording is read. Whether it sounds like the speaker was not
-measured.
+Only the speaker's 1,024 numbers are kept. An earlier run also gave the
+recording's transcript and the sound's codes: the first sound took 3.3 s, it
+ran slower, errors were higher and more phrases ran away, so that way is not
+used. Whether it sounds like the speaker was not measured.
 
 ## Your own voice (designed, not built)
 
@@ -121,11 +140,22 @@ recording you choose to make, never leaving your devices.
 
 ### What the code allows
 
-- The engine's way to make a voice takes a `Recording`, a type only the app's
-  microphone recorder can make. It has no constructor from a path, a file, a
-  message or bytes from elsewhere. There is no "import a voice".
-- `tts --speaker FILE` exists for measuring, in the benchmark's program only.
-  The app links the engine and not that program's flags.
+Built, in `tts` (the protocol is at the top of `tts.cpp`):
+
+- A voice is made only from samples its caller sends: **nothing in it reads a
+  voice or a recording from a file**, and it writes none. 3 to 30 s, at 24 kHz,
+  and not near silence.
+- It gives back the 1,024 numbers, speaks from them, and forgets them. Its
+  copies of the recording are zeroed.
+- An error never repeats what was sent.
+
+To build with the app:
+
+- Only a `Recording`, a type only the app's microphone recorder can make, is
+  ever sent to enroll. It has no constructor from a path, a file, a message or
+  bytes from elsewhere. There is no "import a voice".
+- Enrolling runs in a voice process of its own that then ends, so what
+  llama.cpp's encoder held of the recording goes with it.
 - The kept numbers are one file in the app's own data folder, sealed with the
   device's key (app.md, the Android keystore). It is not in Commonty storage,
   so it is in no catalog, no sync, no box and no file history. The app has
@@ -133,10 +163,9 @@ recording you choose to make, never leaving your devices.
 - Each device makes its own. Nothing sends it to another of your devices, and
   a helper computer (translator.md, "Use my computer") is never given it: your
   voice is spoken on the device that made it, or the stock voice is used.
-- **Delete**, one button, removes the file, zeroes the copy in memory, stops
-  the voice process and removes the Base model. There is nothing else to
-  remove.
-- Never in a log, a crash report or an error message.
+- **Delete**, one button, removes the file, stops the voice process and removes
+  the Base model. There is nothing else to remove.
+- Never in a log or a crash report.
 
 The sound your voice makes does leave the phone, as sound: the other person
 hears it, and could record it. The first-run line says they are hearing a
@@ -144,15 +173,17 @@ translation in a voice made to sound like you.
 
 ### Threats
 
-| Threat | Met by | Test (to write with the app's code) |
+| Threat | Met by | Test |
 | --- | --- | --- |
-| Someone else's voice is cloned from a file or a message | Only a `Recording` from the microphone recorder can make a voice | The type has no other constructor (a compile-fail test); the app's commands take no path or bytes for a voice |
-| Someone else's voice is cloned from a recording played to the phone | A sentence with random words, checked by recognition, at that moment | A recording of another sentence is refused; one with the wrong words is refused |
-| It is on by default | Off in every new install, and after Delete | A fresh profile has no voice and speaks with the stock one |
-| It leaves the device | One sealed file outside storage; never offloaded or backed up | After making a voice, the storage catalog, the outgoing requests and the helper's requests hold none of it |
-| It survives Delete | One file, one copy in memory, one process | After Delete the file is gone, the buffer is zero and the next phrase is the stock voice |
-| The recording is kept | Zeroed once the numbers are made; never written | The buffer is zero after making, and on every failure; no new file holds audio |
-| A thief of the unlocked phone speaks as you | The app's own lock; the voice says only translations of what is said to the microphone | No command speaks arbitrary text in your voice |
+| Someone else's voice is cloned from a file or a message | The engine reads no file; only a `Recording` from the microphone is sent to it | To write with the app: the type has no other constructor (a compile-fail test), and the app's commands take no path or bytes for a voice |
+| Someone else's voice is cloned from a recording played to the phone | A sentence with random words, checked by recognition, at that moment | To write: a recording of another sentence, or with the wrong words, is refused |
+| It is on by default | Off in every new install, and after Delete | To write: a fresh profile has no voice and speaks with the stock one |
+| It leaves the device | One sealed file outside storage; never offloaded or backed up | To write: after making a voice, the storage catalog, the outgoing requests and the helper's requests hold none of it |
+| It survives Delete | One file and one process | Engine, built: forgotten, it speaks no more (`check_tts.py`). To write: after Delete the file is gone and the process stopped |
+| The recording is kept | Zeroed once the numbers are made; never written | `check_tts.py`: the voice program wrote no file. That the buffers are zero has no test |
+| A voice or recording gets into a log | Errors say what was wrong, never what was sent | `check_tts.py` |
+| Numbers that are not a voice crash it or are spoken | Exactly 1,024 finite numbers of a sane size; a refused one leaves no voice | `check_tts.py` |
+| A thief of the unlocked phone speaks as you | The app's own lock; the voice says only translations of what is said to the microphone | To write: no command speaks arbitrary text in your voice |
 
 Not met: someone who plays a good imitation of another person saying the
 random words. Spoken consent cannot be proved by sound alone.
@@ -169,13 +200,15 @@ random words. Spoken consent cannot be proved by sound alone.
 ## Running it
 
 ```
-python3 tests/translate/fetch.py <folder> --models tts,asr
+python3 tests/translate/fetch.py <folder> --models tts,tts-own,asr,mt
 cmake -S core/translate/native -B <out> -DLLAMA=<llama.cpp> -DCMAKE_BUILD_TYPE=Release
 cmake --build <out> --target tts decoder_check
 tests/translate/convert_tts.sh <out>/llama-src <folder>
 M=<folder>/models N=Qwen3-TTS-12Hz-0.6B-CustomVoice
 <out>/decoder_check $M/$N-Q8_0.gguf $M/mmproj-$N-f16.gguf
-python3 tests/translate/check_tts.py <out>/tts $M/$N-Q8_0.gguf $M/mmproj-$N-Q8_0.gguf
+B=Qwen3-TTS-12Hz-0.6B-Base
+python3 tests/translate/check_tts.py <out>/tts $M/$N-Q8_0.gguf $M/mmproj-$N-Q8_0.gguf \
+    $M/$B-Q8_0.gguf $M/mmproj-$B-Q8_0.gguf <folder>/fleurs/wav/en-1521.wav
 ```
 
 `llama.cpp` is the source inside llama-cpp-python 0.3.38's source package, as
@@ -184,9 +217,10 @@ model list will need them hosted somewhere, which is open.
 
 ## Built and not yet
 
-Built: the stock voices in both languages, sound in pieces, the patch and its
-check, the engine's checks, the fetching, converting and measuring.
+Built: the stock voices in both languages, sound in pieces, your own voice in
+the engine, the patch and its check, the engine's checks, and the fetching,
+converting and measuring.
 
-Not yet: anything on a phone; your own voice (only measured through the
-benchmark's flag); the app; playing sound as it is made (the protocol returns
-times, not sound); faster than real time.
+Not yet: anything on a phone; the app (its recorder, its screens, the sealed
+file and Delete); playing sound as it is made (the protocol returns times, not
+sound); faster than real time.
