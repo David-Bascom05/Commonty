@@ -6839,6 +6839,13 @@ rec {
         crateName = "commonty-monty-w8";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "w8-eval";
+            path = "src/bin/w8-eval.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/w8; };
         libName = "commonty_monty_w8";
         dependencies = [

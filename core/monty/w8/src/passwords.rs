@@ -6,7 +6,6 @@
 //! no button at all (W1's rule; nothing here changes that).
 
 use crate::build::*;
-use crate::{Expect, Phrasing};
 use commonty_monty_api::{IndexSpec, Manifest, StateSchema};
 
 pub fn manifest() -> Manifest {
@@ -46,74 +45,4 @@ pub fn manifest() -> Manifest {
         index: IndexSpec::none(),
         state: StateSchema::none(),
     }
-}
-
-pub fn phrasings() -> &'static [Phrasing] {
-    use Expect::*;
-    &[
-        Phrasing {
-            text: "open my passwords",
-            expect: Go("passwords.browse"),
-        },
-        Phrasing {
-            text: "take me to the vault",
-            expect: Go("passwords.browse"),
-        },
-        Phrasing {
-            text: "where are my logins",
-            expect: Go("passwords.browse"),
-        },
-        Phrasing {
-            text: "restore a deleted password",
-            expect: Go("passwords.trash"),
-        },
-        Phrasing {
-            text: "make me a strong password",
-            expect: Go("passwords.generator"),
-        },
-        Phrasing {
-            text: "I want a passphrase",
-            expect: Go("passwords.generator"),
-        },
-        Phrasing {
-            text: "send someone a secret that expires",
-            expect: Go("passwords.sends"),
-        },
-        Phrasing {
-            text: "set up emergency access",
-            expect: Go("passwords.emergency"),
-        },
-        Phrasing {
-            text: "import from lastpass",
-            expect: Go("passwords.import-export"),
-        },
-        Phrasing {
-            text: "export my vault",
-            expect: Go("passwords.import-export"),
-        },
-        Phrasing {
-            text: "what is the address for the bitwarden app",
-            expect: Go("passwords.bitwarden-apps"),
-        },
-        Phrasing {
-            text: "how long does the vault stay unlocked",
-            expect: Go("passwords.settings"),
-        },
-        Phrasing {
-            text: "connect the bitwarden browser extension",
-            expect: Run("passwords.connect-bitwarden-app"),
-        },
-        Phrasing {
-            text: "how do I use my passwords in chrome",
-            expect: Run("passwords.connect-bitwarden-app"),
-        },
-        Phrasing {
-            text: "show me around passwords",
-            expect: Run("passwords.tour"),
-        },
-        Phrasing {
-            text: "is my password strong enough",
-            expect: Hand,
-        },
-    ]
 }

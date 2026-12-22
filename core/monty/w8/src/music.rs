@@ -2,7 +2,6 @@
 //! Actions (play, pause, queue) are W8's second pull request.
 
 use crate::build::*;
-use crate::{Expect, Phrasing};
 use commonty_monty_api::{Effect, Manifest, Origin, Param, ParamType, Share};
 
 pub fn manifest() -> Manifest {
@@ -48,6 +47,7 @@ pub fn manifest() -> Manifest {
         ],
         actions: vec![
             action("music.play", "Play", "Play an album, playlist, podcast or station from the library", vec![item("what", "album")], Effect::Change, "music.play"),
+            action("music.play-playlist", "Play a playlist", "Play one of your playlists", vec![item("what", "playlist")], Effect::Change, "music.play"),
             action("music.pause", "Pause", "Pause what is playing", vec![], Effect::Change, "music.pause"),
             action("music.resume", "Resume", "Carry on playing", vec![], Effect::Change, "music.resume"),
             action("music.next", "Next song", "Skip to the next song in the queue", vec![], Effect::Change, "music.next"),
@@ -63,102 +63,4 @@ pub fn manifest() -> Manifest {
             ("library-name", Origin::Member, Share::Decide),
         ]),
     }
-}
-
-pub fn phrasings() -> &'static [Phrasing] {
-    use Expect::*;
-    &[
-        Phrasing {
-            text: "open music",
-            expect: Go("music.home"),
-        },
-        Phrasing {
-            text: "show me my albums",
-            expect: Go("music.library"),
-        },
-        Phrasing {
-            text: "show all my songs",
-            expect: Go("music.songs"),
-        },
-        Phrasing {
-            text: "browse by genre",
-            expect: Go("music.genres"),
-        },
-        Phrasing {
-            text: "help me find new music",
-            expect: Go("music.discover"),
-        },
-        Phrasing {
-            text: "list every artist",
-            expect: Go("music.artists"),
-        },
-        Phrasing {
-            text: "go to my playlists",
-            expect: Go("music.playlists"),
-        },
-        Phrasing {
-            text: "my podcast episodes",
-            expect: Go("music.podcasts"),
-        },
-        Phrasing {
-            text: "internet radio",
-            expect: Go("music.radio"),
-        },
-        Phrasing {
-            text: "show the lyrics",
-            expect: Go("music.now-playing"),
-        },
-        Phrasing {
-            text: "what is in my queue",
-            expect: Go("music.now-playing"),
-        },
-        Phrasing {
-            text: "music settings",
-            expect: Go("music.settings"),
-        },
-        Phrasing {
-            text: "how do I add my mp3s",
-            expect: Run("music.import-tour"),
-        },
-        Phrasing {
-            text: "play this on the kitchen speaker",
-            expect: Run("music.cast-tour"),
-        },
-        Phrasing {
-            text: "connect a subsonic app",
-            expect: Run("music.subsonic-setup"),
-        },
-        Phrasing {
-            text: "pause the music",
-            expect: Do("music.pause"),
-        },
-        Phrasing {
-            text: "carry on playing",
-            expect: Do("music.resume"),
-        },
-        Phrasing {
-            text: "skip this song",
-            expect: Do("music.next"),
-        },
-        Phrasing {
-            text: "go back a song",
-            expect: Do("music.previous"),
-        },
-        Phrasing {
-            text: "play the white album",
-            expect: Do("music.play"),
-        },
-        Phrasing {
-            text: "add this album to the queue",
-            expect: Do("music.queue-add"),
-        },
-        Phrasing {
-            text: "turn the volume down to 20",
-            expect: Do("music.volume"),
-        },
-        Phrasing {
-            text: "who played drums on this album",
-            expect: Hand,
-        },
-    ]
 }

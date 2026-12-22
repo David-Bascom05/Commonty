@@ -3,7 +3,6 @@
 //! model never sees or edits them (monty.md, Rules it keeps).
 
 use crate::build::*;
-use crate::{Expect, Phrasing};
 use commonty_monty_api::{Effect, Manifest, Origin, Param, ParamType, Share};
 
 pub fn manifest() -> Manifest {
@@ -56,66 +55,4 @@ pub fn manifest() -> Manifest {
             ("model", Origin::App, Share::Handoff),
         ]),
     }
-}
-
-pub fn phrasings() -> &'static [Phrasing] {
-    use Expect::*;
-    &[
-        Phrasing {
-            text: "show my past chats",
-            expect: Go("ai.chats"),
-        },
-        Phrasing {
-            text: "start a new chat",
-            expect: Go("ai.new-chat"),
-        },
-        Phrasing {
-            text: "which of my apps can the ai read",
-            expect: Go("ai.connectors"),
-        },
-        Phrasing {
-            text: "what models do I have",
-            expect: Go("ai.models"),
-        },
-        Phrasing {
-            text: "what is the ai allowed to do",
-            expect: Go("ai.rules"),
-        },
-        Phrasing {
-            text: "show my agent sessions",
-            expect: Go("ai.agent"),
-        },
-        Phrasing {
-            text: "how much ai have I used",
-            expect: Go("ai.allowance"),
-        },
-        Phrasing {
-            text: "what do you remember about me",
-            expect: Go("ai.monty-memory"),
-        },
-        Phrasing {
-            text: "I want to use my openai key",
-            expect: Run("ai.add-provider-tour"),
-        },
-        Phrasing {
-            text: "stop the ai leaving my devices",
-            expect: Run("ai.keep-private"),
-        },
-        Phrasing {
-            text: "turn off your memory",
-            expect: Run("ai.memory-tour"),
-        },
-        Phrasing {
-            text: "start a chat about my holiday plans",
-            expect: Do("ai.start-chat"),
-        },
-        Phrasing {
-            text: "open my chat about taxes",
-            expect: Do("ai.open-chat"),
-        },
-        Phrasing {
-            text: "why is the sky blue",
-            expect: Hand,
-        },
-    ]
 }

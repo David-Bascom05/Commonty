@@ -3,7 +3,6 @@
 //! said, so Monty learns their titles only when the member turns it on.
 
 use crate::build::*;
-use crate::{Expect, Phrasing};
 use commonty_monty_api::{Effect, Manifest};
 
 pub fn manifest() -> Manifest {
@@ -132,58 +131,4 @@ pub fn manifest() -> Manifest {
         index: index(&["dictation", "meeting"], false),
         state: state(&[]),
     }
-}
-
-pub fn phrasings() -> &'static [Phrasing] {
-    use Expect::*;
-    &[
-        Phrasing {
-            text: "open dictation",
-            expect: Go("dictation.home"),
-        },
-        Phrasing {
-            text: "find my old transcripts",
-            expect: Go("dictation.library"),
-        },
-        Phrasing {
-            text: "where are my meeting notes",
-            expect: Go("dictation.meetings"),
-        },
-        Phrasing {
-            text: "dictation settings",
-            expect: Go("dictation.settings"),
-        },
-        Phrasing {
-            text: "dictate in chinese",
-            expect: Go("dictation.languages"),
-        },
-        Phrasing {
-            text: "teach it a new word",
-            expect: Go("dictation.vocabulary"),
-        },
-        Phrasing {
-            text: "change the dictation shortcut",
-            expect: Run("dictation.set-hotkey"),
-        },
-        Phrasing {
-            text: "download whisper",
-            expect: Run("dictation.get-model"),
-        },
-        Phrasing {
-            text: "my phone is too slow at dictating",
-            expect: Run("dictation.use-helper"),
-        },
-        Phrasing {
-            text: "start dictating",
-            expect: Do("dictation.start"),
-        },
-        Phrasing {
-            text: "stop listening",
-            expect: Do("dictation.stop"),
-        },
-        Phrasing {
-            text: "summarise my last meeting",
-            expect: Hand,
-        },
-    ]
 }

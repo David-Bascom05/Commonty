@@ -7,6 +7,7 @@
 pub mod ai;
 mod build;
 pub mod dictation;
+pub mod evalset;
 pub mod music;
 pub mod passwords;
 pub mod screens;
@@ -28,6 +29,8 @@ pub enum Expect {
 pub struct Phrasing {
     pub text: &'static str,
     pub expect: Expect,
+    /// For an action: its arguments, `;` apart (an item id, a number, text).
+    pub args: &'static str,
 }
 
 /// All four W8 manifests, for the registry.
@@ -40,14 +43,52 @@ pub fn manifests() -> Vec<Manifest> {
     ]
 }
 
+const PHRASINGS: &str = include_str!("phrasings.txt");
+
+/// The sentences, from `phrasings.txt`, for one app: at least five for every
+/// place, routine and action it publishes, plus questions for a bigger model.
 pub fn phrasings(app: &str) -> &'static [Phrasing] {
-    match app {
-        "passwords" => passwords::phrasings(),
-        "music" => music::phrasings(),
-        "dictation" => dictation::phrasings(),
-        "ai" => ai::phrasings(),
-        _ => &[],
-    }
+    use std::collections::BTreeMap;
+    use std::sync::OnceLock;
+    static ALL: OnceLock<BTreeMap<String, &'static [Phrasing]>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let leak = |s: &str| -> &'static str { Box::leak(s.trim().to_string().into_boxed_str()) };
+        let mut by: BTreeMap<String, Vec<Phrasing>> = BTreeMap::new();
+        for line in PHRASINGS.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut parts = line.split('|');
+            let head = parts.next().unwrap().trim();
+            let (kind, id) = head.split_once(' ').expect("kind and id");
+            let app = id.split('.').next().unwrap().to_string();
+            for text in parts {
+                let (text, args) = match text.split_once("=>") {
+                    Some((t, a)) => (t, a.trim()),
+                    None => (text, ""),
+                };
+                let expect = match kind {
+                    "go" => Expect::Go(leak(id)),
+                    "run" => Expect::Run(leak(id)),
+                    "do" => Expect::Do(leak(id)),
+                    "hand" => Expect::Hand,
+                    k => panic!("unknown kind {k}"),
+                };
+                by.entry(app.clone()).or_default().push(Phrasing {
+                    text: leak(text),
+                    expect,
+                    args: leak(args),
+                });
+            }
+        }
+        by.into_iter()
+            .map(|(k, v)| (k, &*Box::leak(v.into_boxed_slice())))
+            .collect()
+    })
+    .get(app)
+    .copied()
+    .unwrap_or(&[])
 }
 
 /// One sample item per index kind, for the contract kit: the real providers
