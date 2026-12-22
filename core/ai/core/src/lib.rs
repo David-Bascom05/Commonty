@@ -18,6 +18,7 @@
 pub mod allowance;
 pub mod attest;
 pub mod chat;
+pub mod connectors;
 pub mod context;
 pub mod engine;
 pub mod fit;
