@@ -2,6 +2,8 @@
 //! content policy and called a command through the isolation frame; exit 1
 //! if it has not within a minute. `--audit`: check the configuration and
 //! pages built into this binary. Both for CI on each system
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 

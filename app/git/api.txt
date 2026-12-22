@@ -1,0 +1,41 @@
+# commonty-app-git: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Git
+crate: pub fn register()
+crate: pub mod git
+crate: pub mod gitworld
+crate: pub mod prelude
+crate::git: impl GitExt for Device
+crate::git: impl NamesLog
+crate::git: impl Ordering
+crate::git: impl commonty_accounts::Speaker for Way<'_>
+crate::git: impl commonty_git::collabapp::Names for NamesLog
+crate::git: impl commonty_git::order::Order for Ordering
+crate::git: impl commonty_git::talk::Counter for Counter
+crate::git: pub fn action(v: Value) -> Result<Action, String>
+crate::git: pub fn before_client(local: &Local, a: &Action) -> Option<Result<Value, String>>
+crate::git: pub fn changes(a: &Action) -> bool
+crate::git: pub fn held(device: &Device) -> u64
+crate::git: pub fn trim(device: &Device)
+crate::git: pub fn wants_sync(a: &Action) -> bool
+crate::git: pub trait GitExt
+crate::git: pub trait GitExt :: fn git(&self, action: Action) -> Result<Value, String>
+crate::git: pub trait GitExt :: fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>
+crate::git: pub trait GitExt :: fn order_git(&self)
+crate::git: pub use commonty_app_device::gitlocal::
+crate::gitworld: impl Counter
+crate::gitworld: impl Far
+crate::gitworld: impl PieceStore for Far
+crate::gitworld: impl World
+crate::gitworld: impl World :: pub fn agent(&self) -> Result<PathBuf, String>
+crate::gitworld: impl World :: pub fn at(root: &Path, username: &str) -> Result<World, String>
+crate::gitworld: impl World :: pub fn local(&self) -> commonty_git::app::Local
+crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
+crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
+crate::gitworld: impl commonty_git::talk::Counter for Counter
+crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
+crate::gitworld: pub struct World
+crate::gitworld: pub struct World :: pub root: PathBuf
+crate::gitworld: pub struct World :: pub username: String
+crate::prelude: pub use crate::git::GitExt
