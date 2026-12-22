@@ -294,8 +294,8 @@ load = device("/tmp/load", nix["recovery"])
 laptop.succeed("head -c 24000000 /dev/urandom > /tmp/big", f"{load} commonty-storage put /tmp/big big", f"{load} commonty-storage sync")
 files_now = " ".join(files)
 for n in range(3):
-    laptop.succeed(f"systemd-run --unit=load{n} --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do for f in big {files_now}; do commonty-storage get $f /tmp/load{n}.out; done; done'")
-laptop.succeed(f"systemd-run --unit=loadw --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do head -c 3000000 /dev/urandom > /tmp/loadw; commonty-storage put /tmp/loadw loadw; commonty-storage sync; sleep 20; done'")
+    laptop.succeed(f"systemd-run --unit=load{n} --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do for f in big {files_now}; do commonty-storage get $f /tmp/load{n}.out && echo done one; done; done'")
+laptop.succeed(f"systemd-run --unit=loadw --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do head -c 3000000 /dev/urandom > /tmp/loadw; commonty-storage put /tmp/loadw loadw && commonty-storage sync && echo done one; sleep 20; done'")
 
 with subtest("the released Worker: boxes of both releases repair"):
     lost_in_turn("old", {"old", "new"})
@@ -325,6 +325,10 @@ for name in ("b2", "a1"):
         lost_in_turn("new", {"new"} | ({"old"} if older else set()), which=["b1", name])
 
 rebuilds({})
+for unit in ("load0", "load1", "load2", "loadw"):
+    did = int(laptop.succeed(f"journalctl -u {unit} -o cat --no-pager | grep -c 'done one' || true"))
+    print(f"{unit}: {did}")
+    assert did > 20, f"{unit} was to keep the boxes busy, and did {did}"
 print("known fault, no room beside a spare:", known_no_room)
 assert not faults, "\n".join(faults)
 assert known_no_room, "the known fault is gone: every piece was rebuilt with no device syncing; make it a fault again"

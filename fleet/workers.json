@@ -86,6 +86,7 @@
         { "type": "durable_object_namespace", "name": "MAILBOX", "class_name": "Mailbox" },
         { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
         { "type": "plain_text", "name": "OWNER", "text": "2aba3507595c47013853367407f26ef68a148e45ccb57104bc84b3e0b5f7c388" },
+        { "type": "plain_text", "name": "RELAY_OLD_UNTIL", "text": "2027-02-01" },
         { "type": "durable_object_namespace", "name": "STORAGE", "class_name": "Storage" },
         { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },
         { "type": "plain_text", "name": "WORKER_KEY", "fleet": "storageWorkerKey" }

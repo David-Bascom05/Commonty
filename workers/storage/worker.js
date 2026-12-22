@@ -1266,7 +1266,15 @@ export class Storage {
     }
     await this.learnRemoved();
     const url = new URL(request.url);
-    if (url.pathname === '/internal/bound') return json(await this.boxes());
+    if (url.pathname === '/internal/bound') {
+      const boxes = await this.boxes();
+      for (const key of (await this.oldBoxes()).keys()) boxes[key].old = true;
+      return json(boxes);
+    }
+    if (url.pathname === '/internal/knows') {
+      await this.knowsBudget((await request.json()).key);
+      return json({});
+    }
     if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
     if (url.pathname === '/internal/owner-signers') return json([...(await this.signers())]);
     if (url.pathname === '/internal/seen') return this.seen(await request.json());
@@ -1917,6 +1925,36 @@ export class Storage {
     return out;
   }
 
+  // The boxes that never showed they know the relay's budget (RELAY_OLD):
+  // key to name. Kept by name, so a new key wins it back for no box; an
+  // admin gives it back by the row's removal alone
+  async oldBoxes(t = now()) {
+    if (this.env.RELAY_ALL_KNOW === '1' || t >= oldUntil(this.env)) return new Map();
+    const knows = (await this.storage.get('knows-budget')) ?? {};
+    return new Map(Object.entries(await this.boxes()).filter(([, b]) => !Object.hasOwn(knows, b.name)).map(([key, b]) => [key, b.name]));
+  }
+  async knowsBudget(key) {
+    const box = (await this.boxes())[key];
+    const knows = (await this.storage.get('knows-budget')) ?? {};
+    if (!box || Object.hasOwn(knows, box.name)) return;
+    await this.storage.put('knows-budget', { ...knows, [box.name]: now() });
+  }
+  // the week before RELAY_OLD_UNTIL, once a day: who will be held to the
+  // budget without knowing it
+  async warnOld(t = now()) {
+    const until = oldUntil(this.env);
+    const old = [...(await this.oldBoxes(t)).values()].sort();
+    const day = Math.floor(t / 86400);
+    if (!old.length || t < until - RELAY_OLD_WARN || (await this.storage.get('old-warned')) === day) return;
+    const date = new Date(until * 1000).toISOString().slice(0, 10);
+    try {
+      await mail(this.env, 'boxes not updated yet', old.map((name) => `${name} runs a release that does not know the relay's budget: from ${date} it is held to it, and rebuilds pieces nobody lost. Update it before then`));
+      await this.storage.put('old-warned', day);
+    } catch (error) {
+      console.error(`not mailed: ${error.message}`);
+    }
+  }
+
   // Each bound box of the fleet: its name, network key and when its TPM key
   // bound it, with the TPM's signature where it was kept, and this service's
   // signature over the three. Anyone may ask: nothing here says whose a box is
@@ -2081,6 +2119,7 @@ export class Storage {
     if (!report || !fields.every((f) => Number.isSafeInteger(report[f]) && report[f] >= 0)) {
       return text(400, 'not a report');
     }
+    if (report.relay_budget === true) await this.knowsBudget(key);
     const t = now();
     const name = (await this.boxes())[key].name;
     const s = await this.boxState(key);
@@ -2362,7 +2401,11 @@ export class Storage {
       const stored = await this.storage.get(this.accountRow(o));
       out.owners[o] = { devices: stored ? stored.devices.length : 0 };
     }
-    if (fleet) for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+    if (fleet) {
+      const old = await this.oldBoxes();
+      for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+      out.relay_budget_unknown_to = [...old.values()].sort();
+    }
     for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) {
       const owner = name.slice(6, 6 + 64);
       if (mine.includes(owner)) out.leases[name.slice(6 + 65)] = e;
@@ -2374,6 +2417,7 @@ export class Storage {
     await this.learnRemoved();
     await this.dropRemoved();
     await this.forgetOld();
+    await this.warnOld();
     await this.checkRound(CHECKS);
     await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
   }
@@ -2687,13 +2731,16 @@ export const RELAY_QUIET_BOX = { minute: 5, day: 100 };
 export const RELAY_FROM = { minute: 20, day: 600 };
 export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
 // A box of 0.46 knows none of this: a refusal is a lost piece to it, which it
-// rebuilds at once. It says nothing of urgency (every later sender does), and
-// while RELAY_ALL_KNOW is not set a box of the fleet that says nothing has
-// these caps alone, apart from everyone's, quiet or not. A box that lies
-// about its age gets these, where the Worker of 0.46 had none.
-// RELAY_ALL_KNOW goes to "1" once every box runs a later release, and this
-// goes with the code for 0.46
+// rebuilds at once. It says nothing of urgency (every later sender does), so
+// a box of the fleet that has never said it has these caps alone, apart from
+// everyone's, quiet or not (this.oldBoxes). That ends by itself: for a box the
+// first time it shows it knows the budget (a relay frame, a repair report),
+// for good, by its name; for every box at RELAY_OLD_UNTIL (a date, said in
+// the mail each day of the week before), or with RELAY_ALL_KNOW "1". A box
+// that lies about its age gets these, where the Worker of 0.46 had none. It
+// all goes with the code for 0.46
 export const RELAY_OLD = { minute: 300, day: 10000 };
+export const RELAY_OLD_WARN = 7 * 86400;
 export const RELAY_SAVE_EVERY = 10;
 export const BUDGET_HEADER = 'x-commonty-budget';
 export const URGENT_HEADER = 'x-commonty-urgent';
@@ -2857,6 +2904,12 @@ async function reservedSender(env, from) {
 export function relayCount(env, from, quiet, t = now()) {
   const wait = relayTake(relayCountsFor(env).senders, `${quiet ? 'quiet:' : ''}${from}`, scaled(env, quiet ? RELAY_QUIET_FROM : RELAY_FROM), t);
   return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
+}
+
+// when boxes of 0.46 stop having caps of their own, in seconds; never, unset
+function oldUntil(env) {
+  const at = Date.parse(env.RELAY_OLD_UNTIL ?? '') / 1000;
+  return Number.isFinite(at) ? at : Infinity;
 }
 
 // the same for a box of 0.46 (RELAY_OLD)
@@ -3195,7 +3248,7 @@ export default {
         const t = now();
         const quiet = await fleetQuiet(env, t);
         const urgent = request.headers.get(URGENT_HEADER) === '1';
-        const mayBeOld = !request.headers.has(URGENT_HEADER) && env.RELAY_ALL_KNOW !== '1';
+        const mayBeOld = !request.headers.has(URGENT_HEADER);
         // the cheap refusals first: nothing read, no object asked
         const gated = relayGate(env, box, urgent, quiet, t);
         if (gated && !mayBeOld) return gated;
@@ -3209,7 +3262,8 @@ export default {
         // counted only once the sender is one the fleet knows: a stranger's
         // key, made up per frame, is refused and never counted
         if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
-        const old = mayBeOld && Object.hasOwn(await fleetBoxes(env, peeked.from), peeked.from);
+        const sender = (await fleetBoxes(env, peeked.from))[peeked.from];
+        const old = mayBeOld && sender?.old === true;
         if (gated && !old) return gated;
         const over = old ? relayCountOld(env, peeked.from, t) : relayCount(env, peeked.from, quiet, t);
         if (over) return over;
@@ -3217,6 +3271,11 @@ export default {
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
+        if (!mayBeOld && sender?.old) {
+          // asked once an isolate; the next list says it to the others
+          sender.old = false;
+          await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/knows', { method: 'POST', body: JSON.stringify({ key: peeked.from }) });
+        }
         const headers = {
           [RELAYED_HEADER]: old ? 'old' : quiet ? 'quiet' : '1',
           [RELAY_FROM_HEADER]: peeked.from,
