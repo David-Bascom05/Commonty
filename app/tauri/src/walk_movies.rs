@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 // The walk's Movies library, made up: films and a show with two seasons,
 // one episode part-way watched; every video is the walk's own sample file
 // ("/walk/mv/<id>", walk::video), every picture one made once. With
@@ -84,7 +86,7 @@ fn film() -> Option<&'static Film> {
     static F: OnceLock<Option<Film>> = OnceLock::new();
     F.get_or_init(|| {
         let path = std::path::PathBuf::from(std::env::var_os("WALK_MOVIE")?);
-        let f = crate::movies::LocalFile::open(&path)?;
+        let f = commonty_app_movies::movies::LocalFile::open(&path)?;
         let size = std::fs::metadata(&path).ok()?.len();
         let found = commonty_movies_core::probe::probe("mkv", &f)?;
         let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
@@ -226,7 +228,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         "convert" => {
             let f = film().ok_or("no such video")?;
             let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
-            let copied = action["copy"].as_str().and_then(|how| crate::movies::copy_of(&f.tracks, how));
+            let copied = action["copy"].as_str().and_then(|how| commonty_app_movies::movies::copy_of(&f.tracks, how));
             let path = f.path.clone();
             let dies = CONVERT_DIES.load(Ordering::SeqCst);
             let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(move |at, len| {
@@ -240,8 +242,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             });
             let target = commonty_movies_convert::plan::Target::for_link(12_000);
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
-            let (pieces, stop) = crate::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
-            let session = crate::movies_convert::keep_session(pieces, stop)?;
+            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
+            let session = commonty_app_movies::movies_convert::keep_session(pieces, stop)?;
             let held = std::time::Instant::now();
             while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
@@ -249,7 +251,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         }
         "walkFrame" => frame_psnr(action),
         "convertStop" => {
-            if let Some(s) = action["session"].as_str() { crate::movies_convert::end_session(s); }
+            if let Some(s) = action["session"].as_str() { commonty_app_movies::movies_convert::end_session(s); }
             Ok(json!({ "ok": true }))
         }
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
@@ -264,7 +266,7 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     let mut parts = path.trim_start_matches('/').split('/');
     let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
-    let p = crate::movies_convert::piece(session, n)?;
+    let p = commonty_app_movies::movies_convert::piece(session, n)?;
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)
 }

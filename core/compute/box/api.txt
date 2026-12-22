@@ -1,0 +1,285 @@
+# commonty-compute-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod attach
+crate: pub mod computer
+crate: pub mod games
+crate: pub mod host
+crate: pub mod now
+crate: pub mod order
+crate: pub mod qemu
+crate: pub mod qmp
+crate: pub mod seed
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub dns: Vec<String>
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub domain: String
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub mac: String
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub mtu: usize
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub v4: Option<String>
+crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub v6: String
+crate::attach: impl Settings
+crate::attach: impl Settings :: pub fn check(&self) -> Result<(), String>
+crate::attach: pub fn request(attach: &Path, nic: &Nic) -> Result<(Settings, OwnedFd), String>
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Debian
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Fedora
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Games
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Nixos
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Ubuntu
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Where
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Where :: Any
+crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Where :: MyHardwareOnly
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub cpu_millis: u64
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub home_bytes: u64
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub id: String
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub memory: u64
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub name: String
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub nested: bool
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub networks: Vec<Nic>
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub os: Os
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub place: Where
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Computer :: pub root_bytes: u64
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Nic
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Nic :: pub network: String
+crate::computer: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Nic :: pub node: String
+crate::computer: impl Computer
+crate::computer: impl Computer :: pub fn check(&self) -> Result<(), String>
+crate::computer: impl Computer :: pub fn needs(&self) -> commonty_compute_core::placement::Res
+crate::computer: impl Computer :: pub fn resize(&self, to: &Computer) -> Result<(), String>
+crate::computer: impl Os
+crate::computer: impl Os :: pub fn label(self) -> &'static str
+crate::computer: impl Where
+crate::computer: impl Where :: pub fn choice(self) -> Choice
+crate::computer: pub const GIB: u64
+crate::computer: pub const MAX_NETWORKS: usize
+crate::computer: pub const MIN_HOME: u64
+crate::computer: pub const MIN_MEMORY: u64
+crate::computer: pub const MIN_ROOT: u64
+crate::computer: pub const OVERHEAD: u64
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, offset: u64 }
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings }
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
+crate::games: #[derive(Debug, Deserialize)] pub struct Ask
+crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String
+crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub req: Option<Value>
+crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub verb: Option<Verb>
+crate::games: #[derive(Default)] pub struct OneAtATime
+crate::games: impl Default for Games
+crate::games: impl Drop for Held
+crate::games: impl Games
+crate::games: impl Games :: pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String>
+crate::games: impl Games :: pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut()>>
+crate::games: impl Games :: pub fn slot(&self) -> Option<Counted<impl FnMut()>>
+crate::games: impl OneAtATime
+crate::games: impl OneAtATime :: pub fn take(self: &Arc<Self>, id: &str, wait: Duration) -> Option<Held>
+crate::games: impl<F: FnMut()> Drop for Counted<F>
+crate::games: pub const AT_ONCE: usize
+crate::games: pub const COPY_MAX: u64
+crate::games: pub const FILES: [&str; 4]
+crate::games: pub const LINE_MAX: u64
+crate::games: pub const PIECE: u64
+crate::games: pub const SETTINGS: &str
+crate::games: pub const WATCH_EVERY: Duration
+crate::games: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
+crate::games: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String>
+crate::games: pub fn deadline(req: &Value) -> Duration
+crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
+crate::games: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value
+crate::games: pub fn game_of(k: Option<&Kept>) -> Value
+crate::games: pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String>
+crate::games: pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>)
+crate::games: pub fn memory_mib(r: &Record) -> u32
+crate::games: pub fn open(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String>
+crate::games: pub fn parse(line: &str) -> Result<Ask, String>
+crate::games: pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String>
+crate::games: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
+crate::games: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
+crate::games: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
+crate::games: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
+crate::games: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
+crate::games: pub fn wakeable(r: &Record) -> Result<(), String>
+crate::games: pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>)
+crate::games: pub struct Counted<F: FnMut()>(F)
+crate::games: pub struct Games
+crate::games: pub struct Games :: pub catalogue: Catalogue
+crate::games: pub struct Games :: pub channels: Arc<OneAtATime>
+crate::games: pub struct Games :: pub waking: Arc<OneAtATime>
+crate::games: pub struct Held
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub boot: String
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub computers: BTreeMap<String, Record>
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub epoch: u64
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub sequence: u64
+crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub system: String
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub attach: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub cpu_millis: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub images: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub mcopy: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub memory: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub mkfs_fat: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub nested: bool
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub now_gid: Option<u32>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub orders_gid: Option<u32>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub pins: Pins
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub qemu: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub qemu_img: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub run: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub state: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub systemctl: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub systemd_run: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub time_policy: Option<Policy>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub uids: (u32, u32)
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub asleep: bool
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub backing: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub closing_start: Option<u64>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub events: Vec<crate::now::Event>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub generation: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub running: bool
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub saves: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub settings: Computer
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub ssh_keys: Vec<String>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub trashed: Option<u64>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub uid: u32
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub user: String
+crate::host: impl Host
+crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, String>
+crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
+crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
+crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
+crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
+crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool
+crate::host: impl Host :: pub fn status(&self) -> Value
+crate::host: impl Host :: pub fn take(&mut self, envelope: &Envelope) -> Result<Job, String>
+crate::host: impl Host :: pub fn to_tell(&self) -> Vec<(String, u32, Value)>
+crate::host: impl Host :: pub fn uid(&self, id: &str) -> Option<u32>
+crate::host: impl Host :: pub fn wanted(&self) -> Vec<String>
+crate::host: impl Host :: pub fn with_time(mut self, time: TimeFn) -> Host
+crate::host: impl Job
+crate::host: impl Job :: pub fn run(&self) -> Result<(Change, Value), String>
+crate::host: pub const BEHIND: &str
+crate::host: pub const NOTICE: &str
+crate::host: pub enum Change
+crate::host: pub enum Change :: Remove
+crate::host: pub enum Change :: Set(Record)
+crate::host: pub fn behind(images: &Path, r: &Record) -> bool
+crate::host: pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(), String>
+crate::host: pub fn dirs(c: &Config, id: &str) -> Dirs
+crate::host: pub fn disk_ok(info: &str, backing: Option<&Path>) -> Result<(), String>
+crate::host: pub fn free_uid(range: (u32, u32), held: impl Iterator<Item = u32>) -> Option<u32>
+crate::host: pub fn image_tag(images: &Path, os: Os) -> Option<String>
+crate::host: pub fn lock(host: &std::sync::Mutex<Host>) -> std::sync::MutexGuard<'_, Host>
+crate::host: pub fn notice(r: &Record) -> Value
+crate::host: pub fn now() -> u64
+crate::host: pub fn own_uid() -> u32
+crate::host: pub fn replace_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(), String>
+crate::host: pub fn root_dir(path: &Path, mode: u32) -> Result<(), String>
+crate::host: pub fn running(c: &Config, id: &str) -> bool
+crate::host: pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<Value, String>
+crate::host: pub struct Host
+crate::host: pub struct Host :: pub config: Config
+crate::host: pub struct Host :: pub state: State
+crate::host: pub struct Job
+crate::host: pub struct Job :: pub config: Config
+crate::host: pub struct Job :: pub order: Order
+crate::host: pub struct Job :: pub record: Option<Record>
+crate::host: pub struct Job :: pub sleep: bool
+crate::host: pub struct Job :: pub time: TimeFn
+crate::host: pub struct Job :: pub uid: Option<u32>
+crate::host: pub type TimeFn = Arc<dyn Fn(&Policy, &[u8; 32]) -> std::io::Result<Evidence> + Send + Sync>
+crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event
+crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub at: u64
+crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub what: String
+crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub why: Option<String>
+crate::now: #[derive(Default)] pub struct Now
+crate::now: impl Now
+crate::now: impl Now :: pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String>
+crate::now: pub const EVENTS: usize
+crate::now: pub const FRESH: Duration
+crate::now: pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value
+crate::now: pub fn cpu_share(before: (Instant, u64), after: (Instant, u64), cpu_millis: u64) -> Option<f64>
+crate::now: pub fn cpu_usec(stat: &str) -> Option<u64>
+crate::now: pub fn event_of(verb: &str) -> Option<&'static str>
+crate::now: pub fn filesystems(fsinfo: &Value) -> (Option<Value>, Option<Value>)
+crate::now: pub fn push(r: &mut Record, what: &str, why: Option<String>)
+crate::now: pub fn unit_facts(show: &str) -> (Option<String>, Option<u64>)
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Create { settings: Computer, user: String, ssh_keys: Vec<String> }
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Delete { id: String, closing: bool}
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Purge { id: String, closed: bool}
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Rebuild { id: String, os: Option<Os>, wipe: bool}
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Resize { settings: Computer }
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Restore { id: String }
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: SaveNow { id: String }
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Start { id: String }
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Stop { id: String }
+crate::order: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins
+crate::order: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub box_id: u64
+crate::order: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub controller_epoch: u64
+crate::order: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub controller_key: String
+crate::order: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub fleet: String
+crate::order: impl Order
+crate::order: impl Order :: pub fn id(&self) -> &str
+crate::order: impl Order :: pub fn verb(&self) -> &'static str
+crate::order: impl Pins
+crate::order: impl Pins :: pub fn audience(&self) -> String
+crate::order: pub const OPERATION: &str
+crate::order: pub fn bare_keys(keys: &[String]) -> Vec<String>
+crate::order: pub fn check_keys(keys: &[String]) -> Result<(), String>
+crate::order: pub fn check_user(user: &str) -> Result<(), String>
+crate::order: pub fn verify(pins: &Pins, envelope: &Envelope, last: u64, now: u64) -> Result<Order, String>
+crate::qemu: impl Dirs
+crate::qemu: impl Dirs :: pub fn agent(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn console(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn game(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn home(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn key(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn qmp(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn root(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn seed(&self) -> PathBuf
+crate::qemu: impl Dirs :: pub fn vm(&self) -> PathBuf
+crate::qemu: impl Installed
+crate::qemu: impl Installed :: pub fn grow(&self, from: &Computer, to: &Computer, d: &Dirs) -> Result<Vec<Command>, String>
+crate::qemu: impl Installed :: pub fn image(&self, c: &Computer) -> PathBuf
+crate::qemu: impl Installed :: pub fn info(&self, disk: &Path, d: &Dirs) -> Result<Command, String>
+crate::qemu: impl Installed :: pub fn launch(&self, c: &Computer, d: &Dirs) -> Result<Command, String>
+crate::qemu: impl Installed :: pub fn make_home(&self, c: &Computer, d: &Dirs) -> Result<Command, String>
+crate::qemu: impl Installed :: pub fn make_root(&self, c: &Computer, image: &Path, d: &Dirs) -> Result<Command, String>
+crate::qemu: impl Installed :: pub fn memory_max(c: &Computer) -> u64
+crate::qemu: impl Installed :: pub fn unit(systemd_run: &Path, unit: &str, uid: u32, c: &Computer, d: &Dirs, command: &Command, wait: bool) -> Result<Command, String>
+crate::qemu: pub const GAME_PORT: &str
+crate::qemu: pub const WAN_MAC: &str
+crate::qemu: pub fn nic(i: usize, mac: &str) -> Result<Vec<String>, String>
+crate::qemu: pub fn save_now(save: u64) -> Vec<(&'static str, String)>
+crate::qemu: pub struct Dirs
+crate::qemu: pub struct Dirs :: pub disks: PathBuf
+crate::qemu: pub struct Dirs :: pub run: PathBuf
+crate::qemu: pub struct Installed
+crate::qemu: pub struct Installed :: pub images: PathBuf
+crate::qemu: pub struct Installed :: pub nested: bool
+crate::qemu: pub struct Installed :: pub qemu: PathBuf
+crate::qemu: pub struct Installed :: pub qemu_img: PathBuf
+crate::qmp: impl Drop for Line
+crate::qmp: impl Line
+crate::qmp: impl Line :: pub fn ask(&mut self, msg: &str) -> Result<Value, String>
+crate::qmp: impl Line :: pub fn read_capped(&mut self, cap: u64) -> Result<Vec<u8>, String>
+crate::qmp: impl Line :: pub fn send_line(&mut self, msg: &[u8]) -> Result<(), String>
+crate::qmp: pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
+crate::qmp: pub fn b64(bytes: &[u8]) -> String
+crate::qmp: pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
+crate::qmp: pub fn pipe_main(socket: &Path) -> Result<(), String>
+crate::qmp: pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
+crate::qmp: pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>, limit: Duration) -> Result<(), String>
+crate::qmp: pub fn start_main(socket: &Path, macs: &[&str]) -> Result<(), String>
+crate::qmp: pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::qmp: pub struct Line
+crate::seed: pub const RESOLVERS: [&str; 4]
+crate::seed: pub fn hostname(c: &Computer) -> String
+crate::seed: pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[Settings]) -> Seed
+crate::seed: pub struct Seed
+crate::seed: pub struct Seed :: pub meta_data: String
+crate::seed: pub struct Seed :: pub network_config: String
+crate::seed: pub struct Seed :: pub user_data: String
