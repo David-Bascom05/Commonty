@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # a draft runs nothing; marking it ready starts the full run
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,7 @@ jobs:
   # which jobs the change needs (.github/changes.py); "storage-required"
   # reports for the whole run, so a skipped job still ends in a result
   changes:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       storage: ${{ steps.changes.outputs.storage }}
@@ -35,6 +38,7 @@ jobs:
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
   coverage:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,7 +103,11 @@ jobs:
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
 
   storage-required:
-    if: always()
+    # a draft starts no job at all, this gate included (no runner waits for
+    # it): it reports nothing, and marking the pull request ready starts
+    # the full run. Only queue-tested is required on main, and GitHub
+    # merges no draft (docs/design/ci.md, Drafts)
+    if: always() && github.event.pull_request.draft != true
     needs: [changes, coverage, tests]
     runs-on: ubuntu-24.04
     steps:

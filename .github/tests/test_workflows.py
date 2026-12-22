@@ -64,12 +64,56 @@ class Workflows(unittest.TestCase):
         strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # the Windows tests.*|\n        check: .*", "", j.split("\n", 1)[1])
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
 
-    def test_a_draft_runs_no_vm_test_and_never_passes_the_gate(self):
+    def test_a_draft_runs_no_vm_test_and_no_gate(self):
         text = (WORKFLOWS / "vm.yml").read_text()
         js = jobs(text)
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
         self.assertIn("if: github.event.pull_request.draft != true", js["list"])
-        self.assertIn('DRAFT: ${{ github.event.pull_request.draft == true }}', js["vm-required"])
+        self.assertIn("if: always() && github.event.pull_request.draft != true", js["vm-required"])
+
+    # Drafts start no job (docs/design/ci.md, Drafts): every job of every
+    # workflow a pull request starts is skipped on a draft, by its own `if`,
+    # or because a job it needs is and nothing (always(), !cancelled(),
+    # failure()) makes it run anyway. A trigger on pushes takes
+    # ready_for_review too, which starts the full run
+    def test_every_pull_request_workflow_starts_no_job_on_a_draft(self):
+        guard = "github.event.pull_request.draft != true"
+        checked = 0
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("#"))
+            on = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+            if not re.search(r"^  pull_request:", on, re.M):
+                continue
+            checked += 1
+            types = re.search(r"^  pull_request:\n    types: \[(.*)\]", on, re.M)
+            self.assertTrue(types, f"{path.name}: pull_request without types runs on every draft push")
+            if "synchronize" in types.group(1):
+                self.assertIn("ready_for_review", types.group(1), path.name)
+            js = jobs(text)
+            safe = {}
+
+            def skipped(name, seen=()):
+                if name in safe:
+                    return safe[name]
+                job = js[name]
+                cond = re.search(r"^    if: (>-\n(?:      .*\n?)+|.*)$", job, re.M)
+                cond = cond.group(1) if cond else ""
+                needs = re.search(r"^    needs: (\[.*\]|\S+)$", job, re.M)
+                needs = re.findall(r"[a-z][a-z0-9_-]*", needs.group(1)) if needs else []
+                if guard in cond:
+                    ok = True
+                elif re.search(r"always\(\)|cancelled\(\)|failure\(\)", cond):
+                    # forced to run whatever its needs did: only a push or
+                    # schedule job stands without the guard
+                    ok = "||" not in cond and "github.event_name == 'push'" in cond
+                else:
+                    ok = any(skipped(n, seen + (name,)) for n in needs if n not in seen)
+                safe[name] = ok
+                return ok
+
+            for name in js:
+                self.assertTrue(skipped(name), f"{path.name}: job {name} starts on a draft")
+        self.assertGreaterEqual(checked, 7)
 
     def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
         for name in ["check.yml", "vm.yml"]:

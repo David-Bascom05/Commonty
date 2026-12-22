@@ -381,4 +381,54 @@ fake set checks_unseen false
 fake set statuses_unseen false
 ok "GitHub counting nothing: taken out once with what to do, the status turned red"
 
+# 14. Labelling another pull request appends a combination behind the ones
+# being tested: they keep their branches and their runs, nothing is
+# cancelled or built again, and only the new combination is dispatched
+fake set hold '["t50.txt"]'
+pr 50 fifty t50.txt
+pr 51 fiftyone t51.txt
+fake label 50 queue
+fake label 51 queue
+q
+fake ci
+q50=$(ref queue/50)
+q51=$(ref queue/51)
+d=$(dispatches)
+cancelled() { get runs | jq '[.[] | select(.conclusion == "cancelled")] | length'; }
+c=$(cancelled)
+going() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .status == "in_progress")] | length'; }
+[ "$(going "$q50")" = 4 ] && [ "$(going "$q51")" = 4 ] || fail "the combinations are not running"
+pr 52 fiftytwo t52.txt
+fake label 52 queue
+q
+[ "$(ref queue/50)" = "$q50" ] && [ "$(ref queue/51)" = "$q51" ] || fail "labelling #52 rebuilt a combination being tested"
+[ "$(cancelled)" = "$c" ] || fail "labelling #52 cancelled $(( $(cancelled) - c )) runs"
+[ "$(going "$q50")" = 4 ] && [ "$(going "$q51")" = 4 ] || fail "the running combinations lost runs"
+[ "$(dispatches)" = $((d + 4)) ] || fail "labelling #52 dispatched $(( $(dispatches) - d )), not its own 4"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/52^1)" = "$q51" ] || fail "#52 not built behind #51"
+ok "labelling a new pull request leaves the running combinations alone and dispatches only its own"
+
+# 15. No double dispatch: further passes ask for nothing while the runs go,
+# and a driver that lost the record of the runs (its queue-runs check gone)
+# does not dispatch over the ones still running; it asks again only once
+# they are over, since a run it cannot name is never adopted
+d=$(dispatches)
+q
+q
+[ "$(dispatches)" = "$d" ] || fail "passes while the runs go dispatched $(( $(dispatches) - d )) more"
+fake set checks "$(get checks | jq --arg s "$q50" 'map(if .head_sha == $s and .name == "queue-runs" then .name = "lost" else . end)')"
+q
+[ "$(dispatches)" = "$d" ] || fail "a driver without the record dispatched over running runs"
+[ "$(going "$q50")" = 4 ] || fail "the runs on #50 were cancelled"
+grep -q 'already queued or running; not dispatched again' "$tmp/driver.log" || fail "no word of the runs still going"
+fake set hold '[]'
+fake ci
+q
+[ "$(dispatches)" = $((d + 4)) ] || fail "the unnamed finished runs were not asked for again: $(( $(dispatches) - d ))"
+[ "$(state 50)" = open ] || fail "#50 merged on runs the driver cannot name"
+fake ci
+q
+[ "$(state 50)$(state 51)$(state 52)" = mergedmergedmerged ] || fail "#50 $(state 50) #51 $(state 51) #52 $(state 52)"
+ok "no dispatch twice for one workflow and commit while a run of it is queued or running"
+
 echo "$pass passed"

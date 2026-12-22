@@ -305,8 +305,10 @@ all at once (`fail-fast: false`, each job at most 150 minutes); its
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
 retried or skipped. [check.yml](../../.github/workflows/check.yml)
-(`ghbuild`) runs one check, a VM test the same way. A draft pull request
-runs no VM test, and its `vm-required` fails until it is marked ready.
+(`ghbuild`) runs one check, a VM test the same way, one run per check and
+commit at a time (its `concurrency`; ghbuild follows a run already going
+rather than send the same dispatch again). A draft pull request starts no
+job, `vm-required` included, until it is marked ready.
 
 One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 `ci-vm-windows-disks`) run in vm.yml's `vm-windows` job, which

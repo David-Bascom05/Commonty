@@ -29,19 +29,14 @@ concurrency:
 
 jobs:
   cargo-deny:
+    # a draft starts no job at all, this gate included (no runner waits for
+    # it): it reports nothing, and marking the pull request ready starts
+    # the full run. Only queue-tested is required on main, and GitHub
+    # merges no draft (docs/design/ci.md, Drafts)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # a draft is never checked, so its gate never passes: drafts run
-      # nothing, and marking one ready starts the full run
-      - name: Not a draft
-        env:
-          DRAFT: ${{ github.event.pull_request.draft == true }}
-        run: |
-          if [ "$DRAFT" = true ]; then
-            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

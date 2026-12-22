@@ -732,11 +732,17 @@ runner for nothing.
 
 - Drafts run nothing (David, 2026-12-20). Every workflow's `pull_request`
   trigger takes `opened`, `synchronize`, `reopened` and `ready_for_review`;
-  on a draft the `changes` job, and so every job after it, is skipped, and
-  each gate (`app-required`, `os-required`, `proofs-required`, `cargo-deny`)
-  fails with "a draft pull request is not checked", so a draft can never
-  pass. Marking it ready starts the full run. Pushes to main and dispatches
-  are unaffected. Agents open pull requests as drafts and push freely while
+  on a draft every job is skipped, the gates (`app-required`, `os-required`,
+  `proofs-required`, `cargo-deny`, `vm-required`, `storage-required`)
+  included, so a draft's push takes no runner at all. Until 2026-12-22 the
+  gates ran on a draft to fail on purpose: a few seconds each, but each
+  waited for a runner behind the backlog, and storage.yml (added after)
+  ran its whole suite on every draft push. A skipped gate passes nothing
+  that matters: main requires only `queue-tested`, which the queue sets
+  after testing, the queue takes out a draft, and GitHub merges no draft.
+  `.github/tests/test_workflows.py` fails if a workflow a pull request
+  starts has a job that would run on a draft. Marking it ready starts the
+  full run. Pushes to main and dispatches are unaffected. Agents open pull requests as drafts and push freely while
   the security review runs on each push, fixing what it finds. A pull
   request stays a draft until its agent is ready to merge it: feature
   complete, tests passing locally, security review clean. Marking it ready
@@ -883,7 +889,25 @@ How it works:
   no secret and only `actions: write`, and does nothing but dispatch main's
   `queue.yml`: GitHub refuses `pull_request_target` on public repositories
   by default, and at worst a branch's copy starts a driver early. It polls every 90 seconds until the queue is empty and
-  hands over to a new run before GitHub's six hours.
+  hands over to a new run before GitHub's six hours. GitHub keeps one run
+  waiting in the group and cancels the one waiting before it, so the label
+  and the hand-over dispatch nothing while a driver already waits: the
+  cancelled `queue` runs in the list (2026-12-22: 12:22, 12:34, 12:44,
+  14:53) were such waiting drivers, never a driver that had started, and no
+  test was lost with them.
+- A label appends a combination behind the ones being tested: their
+  branches, runs and results stay as they are (`tests/ci/queue.sh`, 14).
+  What builds combinations again is only what changes their trees: a
+  failure, a conflict, a push to a queued pull request, or main moved by
+  anything but the queue.
+- Nothing is dispatched twice: before dispatching a workflow on a queue
+  branch or main, the driver looks for a run of it on that commit by the
+  queue's identity with that base that has not finished, and dispatches
+  nothing while there is one. On a queue branch a second dispatch would
+  cancel the first (the gated workflows' concurrency). Such a run is never
+  adopted, since only a run a dispatch answer names is the queue's: when a
+  driver has lost the record of its runs, it waits for them to end and
+  then asks again (`tests/ci/queue.sh`, 15).
 - The first four queued pull requests A, B, C, D are built as merges on
   throwaway branches: `queue/A` is main+A, `queue/B` is main+A+B, and so on.
   Each commit says what it holds (`Queue-PR`, `Queue-Head`, `Queue-At`), so

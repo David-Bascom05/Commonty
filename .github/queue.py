@@ -240,9 +240,26 @@ class Queue:
         self.comment(pr, f"The head moved while queued ({old[:12]} to {pr.head[:12]}): its tests so far "
                          f"were of the old head, so it is queued again, at the back.")
 
+    # A run of this workflow the queue's identity dispatched on this ref and
+    # commit, with this base, that has not finished. It is never adopted
+    # (only a run GitHub's dispatch answer names is the queue's), but nothing
+    # is dispatched over it: on a queue branch a second dispatch cancels it
+    # (the gated workflows' concurrency), on main it doubles the work
+    def going(self, sha, ref, base):
+        out = api(f"repos/{REPO}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100")["workflow_runs"]
+        return {workflow(r) for r in out if r.get("status") != "completed" and r.get("head_branch") == ref
+                and (r.get("triggering_actor") or {}).get("login") in QUEUE_ACTORS
+                and (r.get("display_title") or "").endswith(f"queue/base {base}")}
+
     def dispatch(self, sha, ref, base, wfs=GATES):
         ids = {}
+        going = self.going(sha, ref, base)
         for wf in wfs:
+            if wf in going:
+                # looked at again once it is over (result, lost)
+                log(f"{wf} on {ref} ({sha[:12]}) is already queued or running; not dispatched again")
+                self.dispatched[(sha, wf)] = time.time()
+                continue
             log(f"dispatch {wf} on {ref} ({sha[:12]}, base {base[:12]})")
             out = api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST",
                       {"ref": ref, "inputs": {"base": base}, "return_run_details": True})
@@ -262,6 +279,8 @@ class Queue:
     def record(self, sha, n, wfs):
         base = holds(sha)["Queue-Base"]
         ids = self.dispatch(sha, f"queue/{n}", base, wfs)
+        if not ids:
+            return
         mine = self.mine.setdefault(sha, {})
         for wf, i in ids.items():
             mine.setdefault(wf, set()).add(i)
@@ -567,6 +586,11 @@ class Queue:
             print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
 
 
+def driver_waiting():
+    runs = api(f"repos/{REPO}/actions/workflows/queue.yml/runs?branch={BASE}&per_page=20")["workflow_runs"]
+    return any(r.get("status") in ("queued", "pending", "waiting", "requested") for r in runs)
+
+
 def token_check():
     # what GitHub says of QUEUE_TOKEN, as statuses only (never the token):
     # its API answer for this repository, and whether git may push with it.
@@ -612,8 +636,10 @@ def main():
     while q.once():
         if time.time() > end:
             # a new driver takes over; it waits for this one (queue.yml's
-            # concurrency group)
-            api(f"repos/{REPO}/actions/workflows/queue.yml/dispatches", "POST", {"ref": BASE})
+            # concurrency group). One already waiting (started by a label)
+            # does the same: GitHub would only cancel it for a second
+            if not driver_waiting():
+                api(f"repos/{REPO}/actions/workflows/queue.yml/dispatches", "POST", {"ref": BASE})
             return
         time.sleep(POLL)
 

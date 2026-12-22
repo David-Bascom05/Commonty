@@ -55,20 +55,14 @@ jobs:
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
   os-required:
-    if: always()
+    # a draft starts no job at all, this gate included (no runner waits for
+    # it): it reports nothing, and marking the pull request ready starts
+    # the full run. Only queue-tested is required on main, and GitHub
+    # merges no draft (docs/design/ci.md, Drafts)
+    if: always() && github.event.pull_request.draft != true
     needs: [changes, boxes, cargo-nix]
     runs-on: ubuntu-24.04
     steps:
-      # a draft is never checked, so its gate never passes: drafts run
-      # nothing, and marking one ready starts the full run
-      - name: Not a draft
-        env:
-          DRAFT: ${{ github.event.pull_request.draft == true }}
-        run: |
-          if [ "$DRAFT" = true ]; then
-            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
-            exit 1
-          fi
       # a skipped job passes on a pull request (changes.py found nothing for
       # it), never on main, which runs everything
       - env:

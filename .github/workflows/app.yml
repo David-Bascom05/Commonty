@@ -178,20 +178,14 @@ jobs:
   # main, where every job is needed). Failed, cancelled, or needed and
   # skipped fails the run, on main as on a pull request
   app-required:
-    if: always()
+    # a draft starts no job at all, this gate included (no runner waits for
+    # it): it reports nothing, and marking the pull request ready starts
+    # the full run. Only queue-tested is required on main, and GitHub
+    # merges no draft (docs/design/ci.md, Drafts)
+    if: always() && github.event.pull_request.draft != true
     needs: [changes, linux, walk, platforms, android, bundle, linux-clean]
     runs-on: ubuntu-24.04
     steps:
-      # a draft is never checked, so its gate never passes: drafts run
-      # nothing, and marking one ready starts the full run
-      - name: Not a draft
-        env:
-          DRAFT: ${{ github.event.pull_request.draft == true }}
-        run: |
-          if [ "$DRAFT" = true ]; then
-            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
-            exit 1
-          fi
       - env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
@@ -459,7 +453,7 @@ jobs:
   platforms:
     needs: [changes, linux, walk, android]
     if: >-
-      !cancelled() && needs.changes.outputs.run_platforms == 'true' &&
+      github.event.pull_request.draft != true && !cancelled() && needs.changes.outputs.run_platforms == 'true' &&
       (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
       (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
@@ -577,7 +571,7 @@ jobs:
   # linux-clean
   bundle:
     if: >-
-      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_bundle == 'true' &&
+      github.event.pull_request.draft != true && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_bundle == 'true' &&
       (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
       (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
       (needs.platforms.result == 'success' || (needs.platforms.result == 'skipped' && needs.changes.outputs.run_platforms != 'true')) &&
