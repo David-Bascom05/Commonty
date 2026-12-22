@@ -921,7 +921,12 @@ Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
     the Bitwarden apps turned into Commonty links.
 15. Emergency access: escrow shares, requests and refusals, signed-time
     release, the Lean model.
-16. The daily newest-client run, the server model diff and the issue.
+16. The daily newest-client run, the server model diff and the issue. Built
+    so far: `.github/workflows/passwords-clients.yml` runs the contract test
+    against the newest released command line client each day and opens (or
+    adds to) an issue when it fails. The model diff (the paths the newest
+    clients call against the ones we answer) and the browser and Android
+    clients' runs come with their driven tests.
 
 ## Open questions
 
