@@ -1354,6 +1354,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
+ "commonty-app-backup",
  "commonty-app-core",
  "commonty-app-keystore",
  "commonty-ci-client",
@@ -1428,6 +1429,18 @@ dependencies = [
  "sha2 0.10.9",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-backup"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
+ "commonty-storage",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

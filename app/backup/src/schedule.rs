@@ -139,7 +139,7 @@ mod tests {
         let slot = due(&s, 0, now).expect("due");
         assert_eq!(due(&s, slot, now), None, "ran already");
         // the machine was off more than a day past the slot: wait for the next
-        let s3 = Schedule { hour: 13, freq: Freq::Weekly, day: 5, ..s };
+        let s3 = Schedule { hour: 11, freq: Freq::Weekly, day: 5, ..s };
         assert_eq!(due(&s3, 0, now), None);
         assert_eq!(due(&Schedule { on: false, ..s }, 0, now), None);
         // every slot is in the past, and at most a period back
