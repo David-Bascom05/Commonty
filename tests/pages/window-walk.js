@@ -20,6 +20,7 @@ srv.listen(0, async () => {
         if (a.do==='prefs_read') return { resume:true };
         if (a.do==='search') return { hits: [{ id:'a', title:'Welcome', section:'private', snippet:'…hello…' }] };
         if (a.do==='db_read') return { title:'Costs', icon:'', columns:[{id:'name',name:'Name',type:'text'},{id:'c1',name:'Cost',type:'number'},{id:'c2',name:'Double',type:'formula'},{id:'s',name:'Status',type:'select',options:['todo','done']}], groups: a.group ? [{key:'todo',rows:['r1']},{key:'done',rows:['r2']}] : [], rows:[{id:'r1',cells:{name:'Tiles',c1:300,c2:600}},{id:'r2',cells:{name:'Paint',c1:40,c2:80}}] };
+        if (a.do==='comment_list') return { threads: [{ id:'t1', block:null, resolved:false, replies:[{ device:'abcd', at: 1700000000000, text:'Looks good', mine:false }] }] };
         if (a.do==='export') return { name:'Welcome.md', text:'# Welcome\n' };
         return {}; }
       return {}; } }, event: { listen: async () => () => {} } };
@@ -49,6 +50,10 @@ srv.listen(0, async () => {
   if ((await pg.locator('.lane').count()) !== 3 || (await pg.locator('.card-b').count()) !== 2) { console.log('FAIL board', await pg.locator('.lane').count()); process.exitCode = 1; }
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-board.png' });
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
+  await pg.click('text=Comments'); await pg.waitForSelector('.cthread');
+  if (!(await pg.locator('.cthread:has-text("Looks good")').count())) { console.log('FAIL comments'); process.exitCode = 1; }
+  await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-comments.png' });
+  await pg.click('.cpanel .dbx');
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }

@@ -1,0 +1,170 @@
+// Comments on a page (docs/design/pages.md, Comments, mentions and
+// assigning): threads kept in a document of their own beside the page, so a
+// person who may only comment can write there and nowhere else. A thread is
+// anchored to a block (or the page), holds its replies, and is resolved or
+// reopened. Names are not kept here: a comment carries the writing device's
+// key and the window shows who that is
+use super::*;
+
+pub const MAX_COMMENT: usize = 10_000;
+const MAX_REPLIES: usize = 500;
+const MAX_THREADS: usize = 5_000;
+
+/// A page's comments document: named from the page, the same on every device
+pub fn comments_id(page: &DocId) -> DocId {
+    let h = Sha256::digest([b"commonty pages comments v1/".as_slice(), page].concat());
+    h[..16].try_into().unwrap()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
+}
+
+impl Pages {
+    /// The page a comments document belongs to, from this device's own sidebar
+    pub(super) fn comments_of(&self, doc: &DocId) -> Option<String> {
+        self.all_nodes().into_iter().map(|(_, n, _)| n.page).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
+    }
+
+    fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
+        let pid = unhex(page).ok_or("not a page")?;
+        if self.find(page).is_none() { return Err("no such page".into()); }
+        let cid = comments_id(&pid);
+        if !self.pages.contains_key(&cid) {
+            self.pages.insert(cid, Doc::new(cid, &self.device).map_err(err)?);
+        }
+        Ok(self.pages.get_mut(&cid).unwrap())
+    }
+
+    pub(super) fn comment(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?.to_string();
+        let pid = unhex(&page).ok_or("not a page")?;
+        let device = hex_short(&self.device);
+        let d = self.comments_doc(&page)?;
+        let mut threads = d.entries("threads");
+        let text = |a: &Value| -> Result<String, String> {
+            let t = a["text"].as_str().ok_or("no text")?.trim().to_string();
+            if t.is_empty() || t.len() > MAX_COMMENT { return Err("a comment is 1 to 10,000 characters".into()); }
+            Ok(t)
+        };
+        let out = match a["do"].as_str() {
+            Some("comment_add") => {
+                if threads.len() >= MAX_THREADS { return Err("too many threads".into()); }
+                let mut id = [0u8; 8];
+                getrandom::getrandom(&mut id).map_err(err)?;
+                let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+                let block = a["block"].as_str().map(str::to_string);
+                let t = json!({ "id": id, "block": block, "resolved": false,
+                    "replies": [{ "device": device, "at": now_ms(), "text": text(a)? }] });
+                d.put_entry("threads", &id, &t).map_err(err)?;
+                json!({ "id": id })
+            }
+            Some("comment_reply") => {
+                let id = a["thread"].as_str().ok_or("no thread")?;
+                let mut t = threads.remove(id).ok_or("no such thread")?;
+                let replies = t["replies"].as_array_mut().ok_or("a thread has replies")?;
+                if replies.len() >= MAX_REPLIES { return Err("that thread is full".into()); }
+                replies.push(json!({ "device": device, "at": now_ms(), "text": text(a)? }));
+                d.put_entry("threads", id, &t).map_err(err)?;
+                json!({ "ok": true })
+            }
+            Some("comment_resolve") => {
+                let id = a["thread"].as_str().ok_or("no thread")?;
+                let mut t = threads.remove(id).ok_or("no such thread")?;
+                t["resolved"] = json!(a["resolved"].as_bool().unwrap_or(true));
+                d.put_entry("threads", id, &t).map_err(err)?;
+                json!({ "ok": true })
+            }
+            _ => return Err("unknown comment action".into()),
+        };
+        self.touched.push(comments_id(&pid));
+        Ok(out)
+    }
+
+    pub(super) fn comment_list(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?.to_string();
+        let mine = hex_short(&self.device);
+        let d = self.comments_doc(&page)?;
+        let mut threads: Vec<Value> = d.entries("threads").into_values().collect();
+        // oldest thread first
+        threads.sort_by_key(|t| t["replies"][0]["at"].as_u64().unwrap_or(0));
+        for t in threads.iter_mut() {
+            if let Some(rs) = t["replies"].as_array_mut() {
+                for r in rs { let me = r["device"] == mine; r["mine"] = json!(me); }
+            }
+        }
+        Ok(json!({ "threads": threads }))
+    }
+}
+
+fn hex_short(d: &DeviceKey) -> String {
+    d.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page() -> (Pages, String) {
+        let mut p = Pages::new([7; 32]);
+        let page = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        (p, page)
+    }
+
+    #[test]
+    fn threads_replies_and_resolving() {
+        let (mut p, page) = page();
+        let t = p.handle(&json!({ "do": "comment_add", "page": page, "block": "b1", "text": " first " })).unwrap()["id"].as_str().unwrap().to_string();
+        p.handle(&json!({ "do": "comment_reply", "page": page, "thread": t, "text": "second" })).unwrap();
+        let l = p.handle(&json!({ "do": "comment_list", "page": page })).unwrap();
+        let th = &l["threads"][0];
+        assert_eq!((th["block"].as_str(), th["resolved"].as_bool()), (Some("b1"), Some(false)));
+        assert_eq!(th["replies"].as_array().unwrap().len(), 2);
+        assert_eq!(th["replies"][0]["text"], "first");
+        assert_eq!(th["replies"][1]["mine"], true);
+        p.handle(&json!({ "do": "comment_resolve", "page": page, "thread": t })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], true);
+        p.handle(&json!({ "do": "comment_resolve", "page": page, "thread": t, "resolved": false })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"][0]["resolved"], false);
+    }
+
+    #[test]
+    fn what_comments_refuse() {
+        let (mut p, page) = page();
+        for bad in [json!({ "do": "comment_add", "page": page, "text": "" }), json!({ "do": "comment_add", "page": page, "text": "   " }),
+            json!({ "do": "comment_add", "page": page, "text": "x".repeat(MAX_COMMENT + 1) }),
+            json!({ "do": "comment_add", "page": "0".repeat(32), "text": "x" }),
+            json!({ "do": "comment_reply", "page": page, "thread": "nope", "text": "x" }),
+            json!({ "do": "comment_resolve", "page": page, "thread": "nope" })] {
+            assert!(p.handle(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn comments_travel_as_comments() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct Mem(Rc<RefCell<BTreeMap<String, Vec<u8>>>>, ed25519_dalek::SigningKey);
+        impl Objects for Mem {
+            fn list(&self, prefix: &str) -> Vec<String> { self.0.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect() }
+            fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.0.borrow().get(path).cloned().ok_or("none".into()) }
+            fn put(&mut self, path: &str, b: &[u8]) -> Result<(), String> { self.0.borrow_mut().insert(path.into(), b.to_vec()); Ok(()) }
+            fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.1, m).to_bytes() }
+            fn device(&self) -> DeviceKey { self.1.verifying_key().to_bytes() }
+            fn member(&self, _: &DeviceKey) -> bool { true }
+        }
+        let files: Rc<RefCell<BTreeMap<String, Vec<u8>>>> = Default::default();
+        let (mut ma, mb) = (Mem(files.clone(), ed25519_dalek::SigningKey::from_bytes(&[1; 32])), Mem(files.clone(), ed25519_dalek::SigningKey::from_bytes(&[2; 32])));
+        let mut a = Pages::new(ma.device());
+        let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        a.handle(&json!({ "do": "comment_add", "page": page, "text": "hello" })).unwrap();
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert_eq!(b.refused(), 0, "the comments' updates pass the check as comments");
+        let l = b.handle(&json!({ "do": "comment_list", "page": page })).unwrap();
+        assert_eq!(l["threads"][0]["replies"][0]["text"], "hello");
+        // written by the other device, not this one
+        assert_eq!(l["threads"][0]["replies"][0]["mine"], false);
+    }
+}

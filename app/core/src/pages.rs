@@ -218,7 +218,9 @@ impl Pages {
         // from this device's own copy of the sidebar, never from the update
         match self.find(&hex(id)) {
             Some((_, n)) if n.kind == "database" => DocKind::Database,
-            _ => DocKind::Page,
+            Some(_) => DocKind::Page,
+            None if self.comments_of(id).is_some() => DocKind::Comments,
+            None => DocKind::Page,
         }
     }
 
@@ -340,6 +342,8 @@ impl Pages {
             Some("export") => self.export(action),
             Some("import") => self.import(action),
             Some("duplicate") => self.duplicate(action),
+            Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
+            Some("comment_list") => self.comment_list(action),
             Some("db_read") => self.db_read(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
@@ -653,6 +657,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 
 #[path = "pages_db.rs"]
 mod db;
+#[path = "pages_comments.rs"]
+mod comments;
 
 /// The block kinds the window draws
 pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider"];

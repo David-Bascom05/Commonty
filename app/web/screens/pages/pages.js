@@ -264,6 +264,39 @@ function iconPicker(page, current) {
   return field;
 }
 
+// the page's comment threads, in a panel beside the page
+async function commentsPanel(page) {
+  document.querySelector(".cpanel")?.remove();
+  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments" });
+  const draw = async () => {
+    let l;
+    try { l = await ask({ do: "comment_list", page }); } catch (e) { fail(e); return; }
+    const reply = (t) => {
+      const box = el("textarea", { rows: 2, ariaLabel: "Reply", placeholder: "Reply…", maxLength: 10000 });
+      return el("div", { className: "creply" }, box, el("button", { type: "button", className: "plain-btn", onclick: async () => {
+        if (!box.value.trim()) return;
+        try { await ask({ do: "comment_reply", page, thread: t.id, text: box.value }); draw(); } catch (e) { fail(e); }
+      } }, "Reply"));
+    };
+    const fresh = el("textarea", { rows: 3, ariaLabel: "New comment", placeholder: "Add a comment…", maxLength: 10000 });
+    panel.replaceChildren(
+      el("div", { className: "chead" }, el("h2", { text: "Comments" }),
+        el("button", { type: "button", className: "dbx", ariaLabel: "Close comments", onclick: () => panel.remove() }, icon("x", 14))),
+      el("div", { className: "cnew" }, fresh, el("button", { type: "button", className: "plain-btn", onclick: async () => {
+        if (!fresh.value.trim()) return;
+        try { await ask({ do: "comment_add", page, text: fresh.value }); draw(); } catch (e) { fail(e); }
+      } }, "Comment")),
+      ...l.threads.map((t) => el("section", { className: `cthread${t.resolved ? " resolved" : ""}` },
+        ...t.replies.map((r) => el("p", { className: "cmsg" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
+          el("span", { className: "cat", text: new Date(r.at).toLocaleString() }), el("span", { className: "ctext", text: r.text }))),
+        t.resolved ? null : reply(t),
+        el("button", { type: "button", className: "plain-btn", onclick: async () => { try { await ask({ do: "comment_resolve", page, thread: t.id, resolved: !t.resolved }); draw(); } catch (e) { fail(e); } } },
+          icon("check", 14), t.resolved ? "Reopen" : "Resolve"))));
+  };
+  document.querySelector(".pages").append(panel);
+  draw();
+}
+
 // a page and what is under it, after asking
 function deletePage(page) {
   const n = tree.find((x) => x.id === page);
@@ -483,6 +516,7 @@ function pageView(page, data, spaces) {
     el("div", { className: "crumbs" }, el("span", { text: where }),
       el("span", { className: "crumb-acts" },
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
     iconPicker(page, data.icon ?? ""), title, body, tail);
