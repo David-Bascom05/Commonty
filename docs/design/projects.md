@@ -901,6 +901,34 @@ feed's quiet follows and wakes by tag with Projects previews (P13),
 attachments as Pages' embeds, the Pages database source, and Android's
 views.
 
+## Onto Pages' engine (what is asked of Pages)
+
+Read from `core/pages` as `pages-design` has it (2026-12-22). Pages' `Doc`
+(Loro) has keyed maps (`put_entry`/`entries`) and the signed update header;
+its `DocKind` and map names are closed lists. For the store to sit on it:
+
+- **One document per team**, in the team's boundary, holding every register
+  of the team's issues, labels, relations, comments, cycles, projects,
+  templates and links as one keyed map: key `entity/id/field`, value the
+  register's JSON. Loro's own last-writer rule for a map key (Lamport
+  time, then peer) is the rule the store applies now, so the register
+  merge moves into the engine and `store.rs` keeps only the judging.
+- **Asked of Pages:** `DocKind::Projects` (an Edit-level kind, like Page) and
+  one more map name, `registers`, in `put_entry`/`entries`. Nothing else.
+- **Kept here, on every device:** the per-change judgement (the signer's rung
+  at the change's access position, the device's own peer, team roles with
+  their limits, ids made from their creator, guests into triage). Pages'
+  update check says only that the signer may Edit the document; a Comment
+  rung's change (a comment, a guest's triage issue) is judged by Projects,
+  as it is now, and `pages_access.rs` holds the two ladders together.
+- **Peers:** Pages' `peer_id(device key, doc)` replaces `peer_of` (device
+  names become device keys at the same step).
+- **Money** stays its own document in its own boundary with its own grant
+  (P4), as the extras' design says; guests' project boundaries are Pages'
+  sidebar boundaries.
+- **Migration:** none for users (nothing has shipped); the in-memory store
+  stays for the tests behind the same trait.
+
 ## Where integrations and notifications differ
 
 Built in the third pull request (2026-12-20); where it differs from the
