@@ -1,8 +1,8 @@
 //! Failures the simulator found, each cut down to its shortest script and
 //! kept by name. All are in the Files drive as it stands on files-drive (the
 //! stage, its space store, or the client's calls made for it), none of which
-//! a release has. Each test says the failure still shows; when a fix lands
-//! it fails, and becomes the test that the story passes.
+//! a release has. A test of a standing bug (`still`) says the failure shows;
+//! when a fix lands it fails, and becomes the story passing (`mended`).
 use commonty_storage_sim::script::Trouble::{Down, Lost};
 use commonty_sim::run_script;
 use commonty_storage_sim::script::{Step, Step::*};
@@ -21,10 +21,18 @@ fn settle(secs: u8) -> Step {
     Settle { dev: 0, secs }
 }
 
+fn mended(seed: u64, devices: u8, names: u32, dirs: u32, steps: Vec<Step>) {
+    replay(None, seed, devices, names, dirs, steps);
+}
+
 fn still(kind: Kind, seed: u64, devices: u8, names: u32, dirs: u32, steps: Vec<Step>) {
+    replay(Some(kind), seed, devices, names, dirs, steps);
+}
+
+fn replay(kind: Option<Kind>, seed: u64, devices: u8, names: u32, dirs: u32, steps: Vec<Step>) {
     let model = Storage { shape: Some(Shape { devices, names, dirs }), ..Default::default() };
     let o = run_script(&model, seed, &steps, true);
-    assert_eq!(o.kind(), Some(kind), "no longer as found: make this a passing test\n{}", o.story.join("\n"));
+    assert_eq!(o.kind(), kind, "no longer as expected (a fixed bug becomes `mended`)\n{}", o.story.join("\n"));
 }
 
 #[test]
@@ -44,7 +52,7 @@ fn a_folder_renamed_onto_a_name_another_folder_left_waits_for_ever() {
 
 #[test]
 fn a_file_made_where_another_was_renamed_away_is_dropped_while_open() {
-    still(Kind::Differs, 1493, 1, 5, 1, vec![
+    mended(1493, 1, 5, 1, vec![
         save(970084484, DOWN),
         rename(2566613415, 1088698656, DOWN),
         settle(3),
@@ -57,7 +65,7 @@ fn a_file_made_where_another_was_renamed_away_is_dropped_while_open() {
 
 #[test]
 fn a_save_is_dropped_when_its_rename_lands_and_the_next_call_fails() {
-    still(Kind::Lost, 40, 1, 2, 3, vec![
+    mended(40, 1, 2, 3, vec![
         MakeDir { dev: 0, dir: 1513262993, space: DOWN },
         save(2279045279, DOWN),
         rename(1047999859, 1938893643, DOWN),
