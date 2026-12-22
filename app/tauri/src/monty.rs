@@ -8,6 +8,7 @@ use commonty_monty::actions::Choice;
 use commonty_monty::decide::Settings;
 use commonty_monty::face::{hat_for, Clock, Ctx as FaceCtx, Face, HATS};
 use commonty_monty::extras::NoReference;
+use commonty_monty::persist::{load_corrections, load_memory, save_corrections, save_memory, Store};
 use commonty_monty::route::Route;
 use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
 use commonty_monty::types::{AppState, Registry};
@@ -52,9 +53,27 @@ enum Req {
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
     Close,
+    /// Settings, Monty: what he remembers, visible and editable
+    MemoryList,
+    MemoryEdit { id: u64, text: String },
+    MemoryDelete { id: u64 },
+    MemoryDeleteAll,
+    MemorySwitch { on: bool },
     Face(FaceReq),
     Tuck,
     Untuck,
+}
+
+/// The member's own sealed files, through the device: nothing else is written.
+pub struct DeviceStore<'a>(pub &'a crate::device::Device);
+
+impl Store for DeviceStore<'_> {
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.get_file(name).ok()
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.save_file(name, bytes)
+    }
 }
 
 fn now() -> u64 {
@@ -81,7 +100,7 @@ fn env<'a>(settings: &'a Settings, registry: &'a Registry, state: &'a AppState, 
     }
 }
 
-pub fn command(m: &Monty, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String> {
     let req: Req = serde_json::from_value(action.clone()).map_err(|e| format!("not a monty request: {e}"))?;
     let mut guard = m.0.lock().map_err(|_| "monty is busy".to_string())?;
     let inner = &mut *guard;
@@ -106,9 +125,29 @@ pub fn command(m: &Monty, action: &serde_json::Value) -> Result<serde_json::Valu
         }
         _ => {}
     }
+    if let Req::MemoryList | Req::MemoryEdit { .. } | Req::MemoryDelete { .. } | Req::MemoryDeleteAll | Req::MemorySwitch { .. } = &req {
+        let s = slot.get_or_insert_with(|| open(store, &AppState::default(), t));
+        match &req {
+            Req::MemoryEdit { id, text } => s.memory.edit(*id, text).map_err(|e| format!("{e:?}"))?,
+            Req::MemoryDelete { id } => s.memory.delete(*id),
+            Req::MemoryDeleteAll => s.memory.delete_all(),
+            Req::MemorySwitch { on } => s.memory.on = *on,
+            _ => s.memory.mark_seen(),
+        }
+        let notes: Vec<_> = s
+            .memory
+            .notes()
+            .iter()
+            .map(|n| serde_json::json!({ "id": n.id, "text": n.text, "created": n.created, "new": n.new, "why": n.from.as_ref().map(|f| f.0.clone()) }))
+            .collect();
+        if !matches!(req, Req::MemoryList) {
+            save_memory(store, &s.memory)?;
+        }
+        return Ok(serde_json::json!({ "on": s.memory.on, "notes": notes }));
+    }
     let events = match req {
         Req::Send { text, state } => {
-            let s = slot.get_or_insert_with(|| Session::new("monty", &state.app, &state.place, t));
+            let s = slot.get_or_insert_with(|| open(store, &state, t));
             s.send(&text, &env(&settings, &registry, &state, t))
         }
         Req::Press { id } => match slot.as_mut() {
@@ -126,37 +165,72 @@ pub fn command(m: &Monty, action: &serde_json::Value) -> Result<serde_json::Valu
                 None => vec![],
             }
         }
-        Req::Face(_) | Req::Tuck | Req::Untuck => vec![],
         Req::Close => {
             if let Some(s) = slot.as_mut() {
                 s.close();
             }
             vec![]
         }
+        _ => vec![],
     };
-    Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>() }))
+    if let Some(s) = slot.as_ref() {
+        // what the member corrected stays on this device, sealed with their files
+        save_corrections(store, &s.corrections)?;
+        save_memory(store, &s.memory)?;
+    }
+    Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": slot.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
+}
+
+/// A session from what is kept: memory (on by default) and corrections.
+fn open(store: &dyn Store, state: &AppState, t: u64) -> Session {
+    let mut s = Session::new("monty", &state.app, &state.place, t);
+    s.memory = load_memory(store);
+    s.corrections = load_corrections(store);
+    s
 }
 
 #[cfg(test)]
 mod t {
-    #[test]
-    fn works() {
-        let m = super::Monty::default();
-        let r = super::command(&m, &serde_json::json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
-        assert_eq!(r["events"][1]["t"], "no-model");
-        let r = super::command(&m, &serde_json::json!({"do":"send","text":"what's your favourite programming language"})).unwrap();
-        assert!(r.to_string().contains("Python, naturally."));
-        assert!(super::command(&m, &serde_json::json!({"do":"nope"})).is_err());
-    }
-}
+    use commonty_monty::persist::MemStore;
+    use serde_json::json;
 
-#[cfg(test)]
-mod t2 {
     #[test]
-    fn face() {
+    fn a_message_without_a_model_and_the_fixed_answer() {
         let m = super::Monty::default();
-        let r = super::command(&m, &serde_json::json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
+        let st = MemStore::default();
+        let r = super::command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
+        assert_eq!(r["events"][1]["t"], "no-model");
+        let r = super::command(&m, &st, &json!({"do":"send","text":"what's your favourite programming language"})).unwrap();
+        assert!(r.to_string().contains("Python, naturally."));
+        assert!(super::command(&m, &st, &json!({"do":"nope"})).is_err());
+    }
+
+    #[test]
+    fn memory_is_listed_edited_switched_and_kept() {
+        use commonty_monty::memory::Kind;
+        use commonty_monty::persist::{save_memory, load_memory};
+        let st = MemStore::default();
+        let mut mem = commonty_monty::memory::Memory::default();
+        let id = mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap();
+        save_memory(&st, &mem).unwrap();
+        let m = super::Monty::default();
+        let r = super::command(&m, &st, &json!({"do":"memory_list"})).unwrap();
+        assert_eq!(r["on"], true);
+        assert_eq!(r["notes"][0]["text"], "Anna is my sister");
+        super::command(&m, &st, &json!({"do":"memory_edit","id":id,"text":"Anna is my cousin"})).unwrap();
+        assert_eq!(load_memory(&st).notes()[0].text, "Anna is my cousin");
+        super::command(&m, &st, &json!({"do":"memory_switch","on":false})).unwrap();
+        assert!(!load_memory(&st).on);
+        super::command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
+        assert!(load_memory(&st).notes().is_empty());
+    }
+
+    #[test]
+    fn the_face_and_the_tuck() {
+        let m = super::Monty::default();
+        let st = MemStore::default();
+        let r = super::command(&m, &st, &json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
         assert_eq!(r["hat"], "santa");
-        assert_eq!(super::command(&m, &serde_json::json!({"do":"tuck"})).unwrap()["tucked"], true);
+        assert_eq!(super::command(&m, &st, &json!({"do":"tuck"})).unwrap()["tucked"], true);
     }
 }

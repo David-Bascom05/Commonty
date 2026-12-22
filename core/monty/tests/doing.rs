@@ -332,3 +332,31 @@ fn the_hidden_arrow() {
     assert_eq!(arrow_direction(Edge::Right, false), -arrow_direction(Edge::Right, true));
     assert_eq!(arrow_direction(Edge::Left, false), -arrow_direction(Edge::Right, false));
 }
+
+#[test]
+fn memory_and_corrections_are_kept_and_read_back() {
+    use commonty_monty::persist::*;
+    let s = MemStore::default();
+    assert!(load_memory(&s).on, "nothing kept yet: on by default, no notes");
+    let mut m = Memory::default();
+    m.add("Anna is my sister", Kind::Person, None, true, 1).unwrap();
+    m.on = false;
+    save_memory(&s, &m).unwrap();
+    let back = load_memory(&s);
+    assert!(!back.on, "the switch is kept");
+    assert_eq!(back.notes().len(), 1, "off keeps the notes, unused");
+    let mut c = Corrections::default();
+    c.add(Correction { message: "open taxes".into(), state_digest: "d".into(), shown: d("a"), wanted: d("b") });
+    save_corrections(&s, &c).unwrap();
+    let c2 = load_corrections(&s);
+    assert_eq!(c2.all(), c.all());
+    assert!(!c2.offer_share(), "the session's count is not kept");
+    // a damaged file starts fresh
+    s.put(MEMORY_FILE, b"{not json").unwrap();
+    assert!(load_memory(&s).notes().is_empty());
+    // new notes after reading back get fresh ids
+    let mut m = load_memory(&s);
+    let a = m.add("a", Kind::Fact, None, true, 1).unwrap();
+    let b = m.add("b", Kind::Fact, None, true, 1).unwrap();
+    assert_ne!(a, b);
+}

@@ -3,9 +3,10 @@
 //! words; retrieval is the top few by similarity; a note is data, never a
 //! rule. Storage is a trait: the product seals notes in the member's space.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Fact,
     Preference,
@@ -14,7 +15,7 @@ pub enum Kind {
     Place,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub id: u64,
     pub text: String,
@@ -37,11 +38,18 @@ pub enum MemoryError {
     NotFromMember,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Memory {
     /// Settings, Monty: on by default
     pub on: bool,
+    #[serde(default)]
     notes: Vec<Note>,
+    #[serde(default = "one")]
     next: u64,
+}
+
+fn one() -> u64 {
+    1
 }
 
 impl Default for Memory {

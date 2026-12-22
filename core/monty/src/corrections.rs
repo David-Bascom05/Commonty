@@ -4,8 +4,9 @@
 //! the share button.
 
 use crate::decision::Decision;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Correction {
     pub message: String,
     pub state_digest: String,
@@ -13,10 +14,11 @@ pub struct Correction {
     pub wanted: Decision,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Corrections {
     items: Vec<Correction>,
-    /// corrections made in the current session
+    /// corrections made in the current session (not kept)
+    #[serde(skip)]
     session: usize,
 }
 

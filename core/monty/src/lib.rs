@@ -15,6 +15,7 @@ pub mod handoff;
 pub mod margin;
 pub mod memory;
 pub mod org;
+pub mod persist;
 pub mod persona;
 pub mod prompt;
 pub mod route;

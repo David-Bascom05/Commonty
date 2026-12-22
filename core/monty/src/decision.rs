@@ -4,9 +4,10 @@
 
 use crate::codes::CodeTable;
 use crate::types::{ItemRef, Param, ParamType, Registry, FORBIDDEN_ACTION_PREFIXES};
+use serde::{Deserialize, Serialize};
 use serde_json::Value as J;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Str(String),
     Int(i64),
@@ -16,13 +17,13 @@ pub enum Value {
 
 pub type Args = Vec<(String, Value)>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Size {
     Mid,
     Big,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ctl {
     Continue,
     Stop,
@@ -30,13 +31,13 @@ pub enum Ctl {
     Back,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub place: String,
     pub item: Option<ItemRef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Say { text: String },
     Go { target: Target, alt: Option<Target> },
