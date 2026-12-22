@@ -8,19 +8,19 @@ eval/*.jsonl      the cases, one per line (the set only grows)
 eval/limits.json  the numbers the gate holds to (fleet settings, once Monty has a section)
 eval/line.json    the recorded line: raised by a pull request that raises it, never lowered
 fixtures/         frozen registries the cases name ("fixture:files+git+settings@v3")
-src/              commonty-monty-score: case format, scorer, gate, stand-ins
-bench/            commonty-monty-bench: `monty-bench`, the accuracy and latency tool
+src/              commonty-decision-eval: case format, scorer, gate, stand-ins
+bench/            commonty-decision-bench: `monty-bench`, the accuracy and latency tool
 tests/            the gate and the safety checks, as cargo tests
 ```
 
 ## Commands
 
 ```
-cargo run -p commonty-monty-score -- check                    # the set is sound (no model)
-cargo run -p commonty-monty-score -- run  [--decider D] [--misses]
-cargo run -p commonty-monty-score -- gate [--decider D]       # run, then hold to eval/line.json
-cargo run -p commonty-monty-score -- record --decider D       # write the line; refuses to lower it
-cargo test -p commonty-monty-score -p commonty-monty-bench    # what CI runs (nix build .#checks.<system>.monty-eval)
+cargo run -p commonty-decision-eval -- check                    # the set is sound (no model)
+cargo run -p commonty-decision-eval -- run  [--decider D] [--misses]
+cargo run -p commonty-decision-eval -- gate [--decider D]       # run, then hold to eval/line.json
+cargo run -p commonty-decision-eval -- record --decider D       # write the line; refuses to lower it
+cargo test -p commonty-decision-eval -p commonty-decision-bench    # what CI runs (nix build .#checks.<system>.monty-eval)
 ```
 
 `D` is `floor` (the default: a word-overlap decider with no model, the lowest
@@ -32,9 +32,9 @@ outputs, from `monty-bench accuracy --save FILE`).
 
 ```
 llama-server -m MODEL.gguf --port 8080 -c 4096 --parallel 1
-cargo run --release -p commonty-monty-bench -- accuracy --server http://127.0.0.1:8080 --save run.jsonl
-cargo run --release -p commonty-monty-bench -- latency  --server http://127.0.0.1:8080 --runs 10
-cargo run -p commonty-monty-score -- gate --decider scripted:run.jsonl
+cargo run --release -p commonty-decision-bench -- accuracy --server http://127.0.0.1:8080 --save run.jsonl
+cargo run --release -p commonty-decision-bench -- latency  --server http://127.0.0.1:8080 --runs 10
+cargo run -p commonty-decision-eval -- gate --decider scripted:run.jsonl
 ```
 
 The tool refuses any server that is not on this machine: the prompts hold a
