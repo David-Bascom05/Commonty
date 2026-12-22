@@ -5790,6 +5790,10 @@ rec {
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }

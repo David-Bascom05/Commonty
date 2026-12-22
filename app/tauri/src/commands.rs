@@ -2,11 +2,12 @@
 //! the device. Whatever the window sends is checked here
 #[allow(unused_imports)]
 use crate::services::prelude::*;
+use commonty_app_device::buckets;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
-use tauri::State;
+use tauri::{Manager, State};
 use zeroize::Zeroizing;
 
 #[tauri::command(async)]
@@ -380,6 +381,24 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.guests(&action)
+}
+
+/// The window's device, for what outlives one command (buckets.rs)
+#[derive(Clone)]
+pub struct Window(pub tauri::AppHandle);
+
+impl buckets::Holds for Window {
+    fn device(&self) -> &Device {
+        self.0.state::<Device>().inner()
+    }
+}
+
+/// Buckets and their keys (docs/design/buckets.md); a key's secret is in the
+/// answer only when it was just made
+#[tauri::command(async)]
+pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
+    app.state::<Device>().activity();
+    buckets::act(&Window(app.clone()), buckets::PORT, action)
 }
 
 /// Remote computers (docs/design/compute.md): made, listed, started,

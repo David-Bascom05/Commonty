@@ -32,7 +32,8 @@ struct State {
 }
 
 /// What a new key may do, as the person chooses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum May {
     Read,
     /// Read, and add new objects.
@@ -55,7 +56,7 @@ impl May {
 }
 
 /// A key as the lists show it: never its secret.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
     pub id: String,
     pub name: String,
@@ -66,7 +67,7 @@ pub struct Shown {
 }
 
 /// A key just made: the one time its secret is given.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Made {
     pub id: String,
     pub secret: String,
@@ -262,20 +263,36 @@ impl Local {
         Ok(())
     }
 
-    /// Serves on this computer's loopback only, at `port` (0: any free one).
-    /// The address, and what stops it when dropped.
-    pub fn serve(&self, port: u16) -> Result<(std::net::SocketAddr, tokio::runtime::Runtime), String> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_io()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let listener = runtime
-            .block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)))
-            .map_err(|e| format!("the buckets' address: {e}"))?;
-        let address = listener.local_addr().map_err(|e| e.to_string())?;
+    /// Serves on this computer's loopback only, at `port` (0: any free one),
+    /// until what is returned is dropped. It may be called, and that dropped,
+    /// inside a runtime.
+    pub fn serve(&self, port: u16) -> Result<Running, String> {
+        let said = |e: std::io::Error| format!("the buckets' address: {e}");
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).map_err(said)?;
+        listener.set_nonblocking(true).map_err(said)?;
+        let address = listener.local_addr().map_err(said)?;
         let app = crate::http::router(self.server.clone());
-        runtime.spawn(async move { axum::serve(listener, app).await });
-        Ok((address, runtime))
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_io().build().map_err(said)?;
+        runtime.spawn(async move {
+            if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
+                let _ = axum::serve(listener, app).await;
+            }
+        });
+        Ok(Running { address, runtime: Some(runtime) })
+    }
+}
+
+/// The address being served; dropping it stops.
+pub struct Running {
+    pub address: std::net::SocketAddr,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // never waits: a lock must not hang on a request under way
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
     }
 }

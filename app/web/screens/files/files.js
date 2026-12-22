@@ -72,7 +72,8 @@ export const files = {
       });
     } else crumbs.push("Files");
     return el("div", { className: "files-page" },
-      el("div", { className: "files-top" }, el("h1", {}, ...crumbs), el("label", { className: "find" }, icon("search"), find)),
+      el("div", { className: "files-top" }, el("h1", {}, ...crumbs), el("label", { className: "find" }, icon("search"), find),
+        ...(folder ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") })])),
       table);
   },
   back() { return false; },

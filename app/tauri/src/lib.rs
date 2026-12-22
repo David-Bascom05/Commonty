@@ -43,6 +43,7 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
+use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,6 +92,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::buckets,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -343,6 +345,18 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                });
+            }
+
+            // buckets' S3 address (buckets.rs): up while unlocked, so a
+            // program's key works with no screen open
+            #[cfg(desktop)]
+            if !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on() {
+                let window = commands::Window(app.handle().clone());
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(5));
+                    // locked, offline or the port taken: the screen says which
+                    let _ = buckets::serve(&window, buckets::PORT);
                 });
             }
 

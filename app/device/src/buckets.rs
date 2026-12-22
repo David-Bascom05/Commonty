@@ -7,70 +7,103 @@
 use crate::device::Device;
 use commonty_accounts_core::access::Kind;
 use commonty_accounts_keys::content::Content;
+use commonty_accounts_limited::rules::DEFAULT_LIFE;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
-use commonty_buckets::local::{Keep, Local};
+use commonty_buckets::local::{bucket_name_ok, Keep, Local, May, Running};
 use commonty_buckets::store::{Bucket, Failed};
 use commonty_buckets_files::{Files, Spaces};
 use commonty_storage::keys::seal_to;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use std::sync::Arc;
+
+/// Where the address is, unless the machine already uses that port.
+pub const PORT: u16 = 41731;
+
+/// The device, as what outlives one call holds it: the window hands one that
+/// reaches its own.
+pub trait Holds: Clone + Send + Sync + 'static {
+    fn device(&self) -> &Device;
+}
+
+impl Holds for Arc<Device> {
+    fn device(&self) -> &Device {
+        self
+    }
+}
+
+/// The address while it is served. Locking drops it, and with it every secret
+/// it held.
+pub struct Address {
+    local: Arc<Local>,
+    running: Running,
+}
+
+/// What the screens ask.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Action {
+    List {},
+    Make { name: String },
+    /// Stops serving a bucket and every key for it; its files stay.
+    Forget { name: String },
+    Key { bucket: String, name: String, under: String, may: May },
+    Replace { id: String },
+    Stop { id: String },
+}
 
 const STATE: &str = "buckets.sealed";
 const LIMIT: u64 = 4 << 20;
 
-struct Kept(Arc<Device>);
+struct Kept<H>(H);
 
-impl Keep for Kept {
+impl<H: Holds> Keep for Kept<H> {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
         use std::io::Read;
-        let file = match std::fs::File::open(self.0.dir.join(STATE)) {
+        let device = self.0.device();
+        let file = match std::fs::File::open(device.dir.join(STATE)) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
         let mut sealed = Vec::new();
         file.take(LIMIT).read_to_end(&mut sealed).map_err(|e| e.to_string())?;
-        let device = self.0.with_client(|c| Ok(c.device_key()))?;
-        Ok(Some(device.unseal(&sealed).map_err(|e| e.to_string())?))
+        let key = device.with_client(|c| Ok(c.device_key()))?;
+        Ok(Some(key.unseal(&sealed).map_err(|e| e.to_string())?))
     }
 
     fn save(&self, state: &[u8]) -> Result<(), String> {
-        let device = self.0.with_client(|c| Ok(c.device_key()))?;
-        let sealed = seal_to(&device.seal_public(), state).map_err(|e| e.to_string())?;
+        let device = self.0.device();
+        let key = device.with_client(|c| Ok(c.device_key()))?;
+        let sealed = seal_to(&key.seal_public(), state).map_err(|e| e.to_string())?;
         if sealed.len() as u64 >= LIMIT {
             return Err("too many buckets and keys for this device".into());
         }
-        commonty_storage::boxes::atomic_write(&self.0.dir, STATE, &sealed, None).map_err(|e| e.to_string())
+        commonty_storage::boxes::atomic_write(&device.dir, STATE, &sealed, None).map_err(|e| e.to_string())
     }
 }
 
-struct Own(Arc<Device>);
+struct Own<H>(H);
 
-impl Own {
-    fn record(&self) -> Result<String, String> {
-        let users = self.0.users()?;
-        Ok(hex::encode(record_id(&users.owner(), &self.0.account_key()?)))
-    }
-}
-
-impl Spaces for Own {
+impl<H: Holds> Spaces for Own<H> {
     fn buckets(&self) -> Vec<Bucket> {
         let held: Result<Vec<Bucket>, String> = (|| {
             let Some(bytes) = Kept(self.0.clone()).load()? else { return Ok(Vec::new()) };
-            let state: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let buckets = state["buckets"].clone();
+            let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let buckets: std::collections::BTreeMap<String, Bucket> =
-                serde_json::from_value(buckets).map_err(|e| e.to_string())?;
+                serde_json::from_value(state["buckets"].clone()).map_err(|e| e.to_string())?;
             Ok(buckets.into_values().collect())
         })();
         held.unwrap_or_default()
     }
 
     fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed> {
+        let device = self.0.device();
         // locked, offline, or the space gone: said as unreachable
-        let record = self.record().map_err(|_| Failed::Unavailable)?;
-        let namespace = Namespace { record, service: "files".into(), thing: hex::encode(bucket) };
-        self.0
+        let record = device.own_record().map_err(|_| Failed::Unavailable)?;
+        let namespace = Namespace { record: hex::encode(record), service: "files".into(), thing: hex::encode(bucket) };
+        device
             .with_shared(namespace, writing, |content| {
                 f(content);
                 Ok(())
@@ -79,15 +112,66 @@ impl Spaces for Own {
     }
 }
 
+/// Starts the address if it is not up: the app calls this while unlocked, so
+/// a program's key works without any screen open. Nothing to do without a
+/// bucket. Also writes down when keys were last used.
+pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
+    let device = held.device();
+    device.unlocked_here()?;
+    if !device.dir.join(STATE).exists() {
+        return Ok(());
+    }
+    address(held, port)?.0.keep_used()
+}
+
+/// One thing a screen asks, answered with what it then shows.
+pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String> {
+    let device = held.device();
+    device.unlocked_here()?;
+    let (local, at) = address(held, port)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+    // the one time a secret leaves: to the screen that asked for the key
+    let mut made = None;
+    match action {
+        Action::List {} => {}
+        Action::Make { name } => device.bucket_make(&local, &name)?,
+        Action::Forget { name } => local.remove_bucket(&name, now)?,
+        Action::Key { bucket, name, under, may } => {
+            made = Some(local.make_key(&name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
+        }
+        Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
+        Action::Stop { id } => local.stop_key(&id, now)?,
+    }
+    let buckets: Vec<String> = local.buckets().into_iter().map(|(name, _)| name).collect();
+    Ok(json!({
+        "address": format!("http://{at}"),
+        "buckets": buckets,
+        "keys": local.keys(),
+        "made": made,
+    }))
+}
+
+/// The one server, started if it is not.
+fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::SocketAddr), String> {
+    let device = held.device();
+    let mut slot = device.s3.lock().unwrap_or_else(|p| p.into_inner());
+    if slot.is_none() {
+        let local = Arc::new(Local::open(Arc::new(Files(Own(held.clone()))), Box::new(Kept(held.clone())))?);
+        let running = local.serve(port)?;
+        *slot = Some(Address { local, running });
+    }
+    let up = slot.as_ref().ok_or("the address did not start")?;
+    Ok((up.local.clone(), up.running.address))
+}
+
 impl Device {
-    /// This computer's S3 address: serve it while unlocked, and drop it on lock.
-    pub fn buckets_local(self: &Arc<Self>) -> Result<Local, String> {
-        Local::open(Arc::new(Files(Own(self.clone()))), Box::new(Kept(self.clone())))
+    fn own_record(&self) -> Result<[u8; 32], String> {
+        Ok(record_id(&self.users()?.owner(), &self.account_key()?))
     }
 
     /// Makes a new, empty, private bucket.
-    pub fn bucket_make(self: &Arc<Self>, local: &Local, name: &str) -> Result<(), String> {
-        if !commonty_buckets::local::bucket_name_ok(name) {
+    fn bucket_make(&self, local: &Local, name: &str) -> Result<(), String> {
+        if !bucket_name_ok(name) {
             return Err("a bucket's name is 3 to 63 small letters, digits and single hyphens".into());
         }
         if local.buckets().iter().any(|(n, _)| n == name) {
@@ -97,7 +181,7 @@ impl Device {
         let account = self.account_key()?;
         let device = self.with_client(|c| Ok(c.device_key()))?;
         let way = crate::signin::Speak(device.as_ref());
-        let record = record_id(&users.owner(), &account);
+        let record = self.own_record()?;
         if users.access_read(&record, &account, &way).is_err() {
             users.access_create(&account, &way, &account, Kind::Personal)?;
         }
@@ -107,5 +191,20 @@ impl Device {
         // the space exists once something is committed to it
         self.with_shared(namespace, true, |content| content.commit().map(|_| ()))?;
         local.add_bucket(name, thing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_asks_in_these_words_only() {
+        let read = |s: &str| serde_json::from_str::<Action>(s);
+        assert!(matches!(read(r#"{"do":"list"}"#), Ok(Action::List {})));
+        let key = r#"{"do":"key","bucket":"docs","name":"n","under":"","may":"add"}"#;
+        assert!(matches!(read(key), Ok(Action::Key { may: May::Add, .. })));
+        assert!(read(r#"{"do":"list","extra":1}"#).is_err());
+        assert!(read(r#"{"do":"secret","id":"x"}"#).is_err());
     }
 }

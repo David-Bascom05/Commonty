@@ -62,11 +62,14 @@ crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
 crate::background: #[cfg(desktop)] pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::commands: #[derive(Clone)] pub struct Window(pub tauri::AppHandle)
+crate::commands: impl buckets::Holds for Window
 crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>

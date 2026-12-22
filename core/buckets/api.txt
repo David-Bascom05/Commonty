@@ -10,21 +10,22 @@ crate: pub mod store
 crate: pub mod xml
 crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
-crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May
-crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Add
-crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Change
-crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Everything
-crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum May :: Read
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub actions: Vec<String>
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub bucket: Option<String>
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub ends: u64
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub id: String
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub last_used: Option<u64>
-crate::local: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown :: pub name: String
-crate::local: #[derive(Debug)] pub struct Made
-crate::local: #[derive(Debug)] pub struct Made :: pub id: String
-crate::local: #[derive(Debug)] pub struct Made :: pub secret: String
+crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May
+crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Add
+crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Change
+crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Everything
+crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Read
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub actions: Vec<String>
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub bucket: Option<String>
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub ends: u64
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub id: String
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub last_used: Option<u64>
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub name: String
+crate::local: #[derive(Debug, Serialize)] pub struct Made
+crate::local: #[derive(Debug, Serialize)] pub struct Made :: pub id: String
+crate::local: #[derive(Debug, Serialize)] pub struct Made :: pub secret: String
+crate::local: impl Drop for Running
 crate::local: impl Local
 crate::local: impl Local :: pub fn add_bucket(&self, name: &str, thing: Bucket) -> Result<(), String>
 crate::local: impl Local :: pub fn buckets(&self) -> Vec<(String, Bucket)>
@@ -34,12 +35,14 @@ crate::local: impl Local :: pub fn make_key(&self, name: &str, bucket: &str, und
 crate::local: impl Local :: pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String>
 crate::local: impl Local :: pub fn remove_bucket(&self, name: &str, now: u64) -> Result<(), String>
 crate::local: impl Local :: pub fn replace_key(&self, old: &str, now: u64) -> Result<Made, String>
-crate::local: impl Local :: pub fn serve(&self, port: u16) -> Result<(std::net::SocketAddr, tokio::runtime::Runtime), String>
+crate::local: impl Local :: pub fn serve(&self, port: u16) -> Result<Running, String>
 crate::local: impl Local :: pub fn stop_key(&self, id: &str, now: u64) -> Result<(), String>
 crate::local: impl May
 crate::local: pub fn bucket_name_ok(name: &str) -> bool
 crate::local: pub struct Local
 crate::local: pub struct Local :: pub server: Arc<Server>
+crate::local: pub struct Running
+crate::local: pub struct Running :: pub address: std::net::SocketAddr
 crate::local: pub trait Keep: Send + Sync
 crate::local: pub trait Keep: Send + Sync :: fn load(&self) -> Result<Option<Vec<u8>>, String>
 crate::local: pub trait Keep: Send + Sync :: fn save(&self, state: &[u8]) -> Result<(), String>

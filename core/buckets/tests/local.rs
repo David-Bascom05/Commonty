@@ -100,7 +100,8 @@ fn the_address_is_loopback_and_wants_a_signature() {
     use std::io::{Read, Write};
     let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
     local.add_bucket("docs", [1; 32]).unwrap();
-    let (address, _running) = local.serve(0).unwrap();
+    let running = local.serve(0).unwrap();
+    let address = running.address;
     assert!(address.ip().is_loopback());
     let mut s = std::net::TcpStream::connect(address).unwrap();
     write!(s, "GET /docs/a HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").unwrap();
@@ -115,4 +116,20 @@ fn bucket_names() {
     for bad in ["ab", "a--b", "-ab", "ab-", "Abc", "a_b"] {
         assert!(!bucket_name_ok(bad), "{bad}");
     }
+}
+
+// a window's command runs inside one already
+#[tokio::test]
+async fn it_starts_and_stops_inside_a_runtime() {
+    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let running = local.serve(0).unwrap();
+    let address = running.address;
+    drop(running);
+    for _ in 0..200 {
+        if std::net::TcpStream::connect(address).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("still listening");
 }

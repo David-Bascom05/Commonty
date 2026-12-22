@@ -106,12 +106,23 @@ crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), St
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
 crate::boxes: pub fn settle(c: &mut Client)
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: List {}
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Make { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
 crate::buckets: impl Device
-crate::buckets: impl Device :: pub fn bucket_make(self: &Arc<Self>, local: &Local, name: &str) -> Result<(), String>
-crate::buckets: impl Device :: pub fn buckets_local(self: &Arc<Self>) -> Result<Local, String>
-crate::buckets: impl Keep for Kept
-crate::buckets: impl Own
-crate::buckets: impl Spaces for Own
+crate::buckets: impl Holds for Arc<Device>
+crate::buckets: impl<H: Holds> Keep for Kept<H>
+crate::buckets: impl<H: Holds> Spaces for Own<H>
+crate::buckets: pub const PORT: u16
+crate::buckets: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
+crate::buckets: pub struct Address
+crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
+crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
 crate::control: #[derive(Serialize)] pub struct AdminBox
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String

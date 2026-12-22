@@ -416,6 +416,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
+            "actions": ["get", "head", "list", "put"] }] })),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
             let began = std::time::Instant::now();
