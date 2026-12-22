@@ -106,7 +106,11 @@ fn real() -> Result<ExitCode, String> {
     // a saved run of part of the set (monty-bench --every K) scores the cases it has
     if let Some(f) = spec.strip_prefix("scripted:") {
         let t = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-        let have = Scripted::from_jsonl(f, &t)?.outputs;
+        let sc = Scripted::from_jsonl(f, &t)?;
+        if sc.stable {
+            commonty_monty_score::prompt::STABLE_PREFIX.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let have = sc.outputs;
         if cmd != "gate" && cmd != "record" {
             suite.cases.retain(|c| have.contains_key(&c.id));
         }

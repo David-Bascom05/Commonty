@@ -45,6 +45,8 @@ pub struct Scripted {
     pub outputs: BTreeMap<String, String>,
     /// the log-probabilities the run saved, when it had them
     pub tops: BTreeMap<String, Vec<Choice>>,
+    /// the codes in these outputs were made with the stable prefix (the table is part of the run)
+    pub stable: bool,
 }
 
 #[derive(Deserialize)]
@@ -53,23 +55,28 @@ struct Line {
     text: String,
     #[serde(default)]
     top: Vec<Choice>,
+    /// the run was made with `--stable-prefix`: its codes mean what that table says
+    #[serde(default)]
+    stable: bool,
 }
 
 impl Scripted {
     pub fn from_jsonl(label: &str, text: &str) -> Result<Scripted, String> {
         let mut outputs = BTreeMap::new();
         let mut tops = BTreeMap::new();
+        let mut stable = false;
         for (n, l) in text.lines().enumerate() {
             if l.trim().is_empty() {
                 continue;
             }
             let x: Line = serde_json::from_str(l).map_err(|e| format!("line {}: {e}", n + 1))?;
+            stable |= x.stable;
             if !x.top.is_empty() {
                 tops.insert(x.id.clone(), x.top);
             }
             outputs.insert(x.id, x.text);
         }
-        Ok(Scripted { label: label.into(), outputs, tops })
+        Ok(Scripted { label: label.into(), outputs, tops, stable })
     }
 }
 

@@ -39,6 +39,7 @@ crate::backend: pub struct Request<'a> :: pub seed: u64
 crate::backend: pub struct Scripted
 crate::backend: pub struct Scripted :: pub label: String
 crate::backend: pub struct Scripted :: pub outputs: BTreeMap<String, String>
+crate::backend: pub struct Scripted :: pub stable: bool
 crate::backend: pub struct Scripted :: pub tops: BTreeMap<String, Vec<Choice>>
 crate::backend: pub trait Decider
 crate::backend: pub trait Decider :: fn decide(&self, r: &Request) -> Result<Reply, String>

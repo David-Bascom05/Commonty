@@ -89,7 +89,7 @@ fn real() -> Result<(), String> {
             if let Some(p) = save {
                 let mut s = String::new();
                 for o in &outcomes {
-                    s.push_str(&serde_json::json!({"id": o.id, "text": o.text, "top": o.top}).to_string());
+                    s.push_str(&serde_json::json!({"id": o.id, "text": o.text, "top": o.top, "stable": commonty_monty_score::prompt::STABLE_PREFIX.load(std::sync::atomic::Ordering::Relaxed)}).to_string());
                     s.push('\n');
                 }
                 std::fs::write(&p, s).map_err(|e| e.to_string())?;

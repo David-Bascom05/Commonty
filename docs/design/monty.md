@@ -1437,6 +1437,16 @@ model on the same 62 cases goes from 3.2% to 30.6% decision exact, wrong-action 
 help a great deal and cost nothing per message once cached, so the product's prompt (W1) should carry them
 and the tuned model should be trained with them present.
 
+The stock Qwen3.5-4B Q4_K_M with the same examples, same 62 cases: decision exact 74.2% (injection 12/12,
+navigation 19/24, routines 3/3, actions 4/10, voice 6/8), wrong-action rate 8.1% (5 of 62), shortlist
+recall 100%, about 25 s a case on 4 CPU cores. The wrong actions are small-model slips (a text argument
+copied with a typo or with JSON inside it, a `do` for a request that wanted a `hand`), and the model was
+confident in all of them: with the real post-grammar probabilities `monty-score tune` finds no thresholds
+under a 3% wrong-action cap (at 10%: p_hi 0.5, p_lo 0.02, nothing asked). The margin check does not catch
+this kind of error, so the wrong-action bar (0.3%) has to come from the model and its training, and from
+W1's re-validation and ask cards for text arguments. 62 cases is a smoke test: the decision-exact bar is
+95%, the full run (1,231 cases) is the laptop's.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's
