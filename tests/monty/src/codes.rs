@@ -53,7 +53,17 @@ pub struct CodeTable {
 
 impl CodeTable {
     pub fn build(reg: &Registry, shortlist: &[Item], seed: u64, key: &str, routine_paused: bool) -> CodeTable {
-        let mut rng = Rng(seed ^ hash_str(key));
+        Self::build_keyed(reg, shortlist, seed, key, key, routine_paused)
+    }
+
+    /// The places, actions and routines are shuffled by `list_key` and the
+    /// items by `item_key`. With one key per message (`build`) every list moves
+    /// for every message (monty.md, Threats 2). With a `list_key` that is the
+    /// same for a registry the lists, which are the cached prefix (What it
+    /// reads, parts 1 to 3), stay the same text from message to message, so
+    /// the engine's prompt cache hits; the items still move per message.
+    pub fn build_keyed(reg: &Registry, shortlist: &[Item], seed: u64, list_key: &str, item_key: &str, routine_paused: bool) -> CodeTable {
+        let mut rng = Rng(seed ^ hash_str(list_key));
         let mut ids: Vec<&String> = reg.places.iter().map(|p| &p.id).collect();
         rng.shuffle(&mut ids);
         let places = ids.iter().enumerate().map(|(n, id)| (format!("p{}", n + 1), (*id).clone())).collect();
@@ -63,6 +73,7 @@ impl CodeTable {
         let mut ids: Vec<&String> = reg.routines.iter().map(|p| &p.id).collect();
         rng.shuffle(&mut ids);
         let routines = ids.iter().enumerate().map(|(n, id)| (format!("r{}", n + 1), (*id).clone())).collect();
+        let mut rng = Rng(seed ^ hash_str(item_key));
         let mut its: Vec<&Item> = shortlist.iter().collect();
         rng.shuffle(&mut its);
         let items = its.iter().enumerate().map(|(n, i)| (format!("i{}", n + 1), (*i).clone())).collect();

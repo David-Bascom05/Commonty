@@ -1435,6 +1435,49 @@ worse than its base on each set) and `tests/monty/tuning/` (LoRA training with
 loss on the target only, teacher labelling, merge and GGUF conversion; Python,
 development-time, not run in CI).
 
+Also built, against W2's real crate (W3 follow-up, stacked on #378): the bridge from
+`commonty-monty-api`'s registry for a space (`needs` takes a place out of the
+lists, the grammar and the digest, which is how an organisation's admin
+restricting Monty reaches the decision), 160 spoken phrasings (lower case, no
+punctuation, fillers) for voice, and size measurements on W2's large registry:
+16 places 748 tokens of registry digest, 96 places 3,131, 240 places 7,561
+(grammar text 1.5 to 4.7 KB). The digest is the cached prefix, but at a few
+hundred places it is long enough that W1's cut to the current app plus the
+global places is needed, not optional. The bridge found a bug in the grammar
+builder (an integer parameter used by two actions wrote its rule twice), fixed.
+
+First real run (2026-12-22, cloud session, CPU only, 4 cores, llama.cpp from source, a stock
+Qwen3.5-0.8B Q4_K_M, every 10th case = 124 cases, grammar on, stable prefix): decision exact 7.3%,
+wrong-action rate 3.2%, shortlist recall 100%, 104 tokens read and 21 written on average (about 5 s a
+case on this CPU with the prefix cached). The model answered `say` for 60 of 124 messages and chose
+`p1` for most of the rest, so a stock model this small does not do the task at all (the floor, a word
+overlap with no model, scores 47%); it is a pipeline check, not a candidate result. The margin tuner found
+nothing to tune: the model is confidently wrong. It shows what the bar (95%) needs: a larger model, or
+tuning on this set's data, which is what `tests/monty/tuning/` is for.
+
+The stock Qwen3.5-2B Q4_K_M, the same way (every 20th case = 62 cases): decision exact 3.2%, wrong-action
+rate 61% (it wrote `hand` with a code or a title as the task, or `go` with a second `alt`, for almost
+everything), about 15 s a case on 4 cores. The prompt is a raw completion with no examples and no chat
+template; whether either helps a stock model is not tested here. Both runs say the same thing: the
+candidates are not usable stock on this task, so the 600-case set, the data recipe and the tuning
+scripts are on the critical path, and the first real fine-tune (a GPU) is the next measurement.
+
+With seven worked examples in the cached prefix (`monty-bench --few-shot`: three places, a routine, a
+`say`, a `hand`, written from the registry's own titles with this message's codes) the same stock 2B
+model on the same 62 cases goes from 3.2% to 30.6% decision exact, wrong-action rate 61% to 42%. Examples
+help a great deal and cost nothing per message once cached, so the product's prompt (W1) should carry them
+and the tuned model should be trained with them present.
+
+The stock Qwen3.5-4B Q4_K_M with the same examples, same 62 cases: decision exact 74.2% (injection 12/12,
+navigation 19/24, routines 3/3, actions 4/10, voice 6/8), wrong-action rate 8.1% (5 of 62), shortlist
+recall 100%, about 25 s a case on 4 CPU cores. The wrong actions are small-model slips (a text argument
+copied with a typo or with JSON inside it, a `do` for a request that wanted a `hand`), and the model was
+confident in all of them: with the real post-grammar probabilities `monty-score tune` finds no thresholds
+under a 3% wrong-action cap (at 10%: p_hi 0.5, p_lo 0.02, nothing asked). The margin check does not catch
+this kind of error, so the wrong-action bar (0.3%) has to come from the model and its training, and from
+W1's re-validation and ask cards for text arguments. 62 cases is a smoke test: the decision-exact bar is
+95%, the full run (1,231 cases) is the laptop's.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's

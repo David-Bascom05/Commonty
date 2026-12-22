@@ -263,3 +263,59 @@ fn an_alt_is_one_level_and_a_valid_two_fit_resolves() {
     let nested = format!("{{\"k\":\"do\",\"a\":\"{mv}\",\"x\":[\"{w}\",\"{a}\"],\"alt\":{{\"a\":\"{mv}\",\"x\":[\"{a}\",\"{w}\"],\"alt\":{{\"a\":\"{mv}\",\"x\":[\"{a}\",\"{w}\"]}}}}}}");
     assert!(t.resolve(&reg, &nested).unwrap_err().contains("extra key alt"));
 }
+
+#[test]
+fn a_stable_prefix_keeps_the_lists_and_still_moves_the_items() {
+    // the benchmark option: places, actions and routines shuffled once per
+    // registry, items per message (monty.md, Threats 2 against Latency)
+    let (reg, c) = setup("nav-001");
+    let (_, c2) = setup("nav-002");
+    let st = c.state(&reg).unwrap();
+    let list = shortlist(&reg, &st, "folder", SHORTLIST_LIMIT);
+    let a = CodeTable::build_keyed(&reg, &list, 1, &reg.name, &c.id, false);
+    let b = CodeTable::build_keyed(&reg, &list, 1, &reg.name, &c2.id, false);
+    assert_eq!(a.places, b.places);
+    assert_eq!(a.actions, b.actions);
+    assert_eq!(a.routines, b.routines);
+    assert_ne!(a.items.iter().map(|(c, i)| (c.clone(), i.id.clone())).collect::<Vec<_>>(), b.items.iter().map(|(c, i)| (c.clone(), i.id.clone())).collect::<Vec<_>>(), "the items are still shuffled for every message");
+    // the default is unchanged in kind: every list moves with the message
+    let d1 = CodeTable::build(&reg, &list, 1, &c.id, false);
+    let d2 = CodeTable::build(&reg, &list, 1, &c2.id, false);
+    assert_ne!(d1.places, d2.places);
+}
+
+#[test]
+fn every_grammar_is_in_the_syntax_llama_cpp_reads() {
+    // found against a real llama-server: rule names are letters, digits and
+    // dashes only, and escapes are \xNN, \uNNNN and \UNNNNNNNN
+    let s = load(&default_root()).unwrap();
+    for c in s.cases.iter().step_by(11) {
+        let reg = &s.registries[&c.registry];
+        let (_, g) = table_for(reg, c, 3);
+        for line in g.lines() {
+            let name = line.split("::=").next().unwrap().trim();
+            assert!(!name.is_empty() && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'), "rule name {name:?} in {}", c.id);
+            assert!(!line.contains("\\x{"), "{line}");
+        }
+        // the references are names of the same kind
+        for w in g.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')) {
+            assert!(!w.contains('_') || w.starts_with('"'), "underscore in {w:?}");
+        }
+    }
+}
+
+#[test]
+fn the_few_shot_examples_are_valid_in_their_own_message() {
+    let (reg, c) = setup("nav-001");
+    let (t, g) = table_for(&reg, &c, 2);
+    let text = commonty_monty_score::prompt::few_shot(&reg, &t);
+    let gr = Grammar::parse(&g).unwrap();
+    let mut n = 0;
+    for line in text.lines().filter(|l| l.starts_with("Decision: ")) {
+        let d = line.trim_start_matches("Decision: ");
+        assert!(gr.recognize(d), "{d}");
+        assert!(t.resolve(&reg, d).is_ok(), "{d}");
+        n += 1;
+    }
+    assert!(n >= 5, "{n}");
+}

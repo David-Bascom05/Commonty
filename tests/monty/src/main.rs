@@ -5,6 +5,8 @@
 //!   monty-score gate [--decider D]    run, then hold to the recorded line
 //!   monty-score record [--decider D]  write the line, only ever raised
 //!   monty-score accept --decider TUNED --base BASE   exit 0 only if TUNED is no worse than BASE on this set
+//!   monty-score entry --id I --class phone|cpu|gpu|box --licence L --repo R --commit C --file F --sha256 H --size N --quant Q
+//!                                     the `decision` list entry for the model that set eval/line.json (reads thresholds.json)
 //!   monty-score tune --decider scripted:F [--cap 0.3] [--write]
 //!                                     margin thresholds from a saved run with log-probabilities
 //!
@@ -51,6 +53,7 @@ fn real() -> Result<ExitCode, String> {
     let mut cap = 0.3f64;
     let mut base_spec: Option<String> = None;
     let mut write = false;
+    let mut kv: std::collections::BTreeMap<String, String> = Default::default();
     let mut seed = 0u64;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -58,11 +61,31 @@ fn real() -> Result<ExitCode, String> {
             "--root" => root = PathBuf::from(args.next().ok_or("--root needs a value")?),
             "--seed" => seed = args.next().ok_or("--seed needs a value")?.parse().map_err(|_| "bad seed")?,
             "--misses" => misses = true,
+            k if ["--id", "--class", "--licence", "--repo", "--commit", "--file", "--sha256", "--size", "--quant"].contains(&k) => {
+                kv.insert(k.trim_start_matches("--").to_string(), args.next().ok_or("option needs a value")?);
+            }
             "--cap" => cap = args.next().ok_or("--cap needs a value")?.parse().map_err(|_| "bad cap")?,
             "--write" => write = true,
             "--base" => base_spec = Some(args.next().ok_or("--base needs a value")?),
             o => return Err(format!("unknown option {o}")),
         }
+    }
+    if cmd == "entry" {
+        use commonty_monty_score::entry::{entry, Inputs};
+        let g = |k: &str| kv.get(k).map(String::as_str).ok_or(format!("--{k} is needed"));
+        let line: Line = serde_json::from_str(&std::fs::read_to_string(root.join("eval/line.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("eval/thresholds.json")).map_err(|e| format!("no thresholds.json: run `monty-score tune --write` first ({e})"))?).map_err(|e| e.to_string())?;
+        let th = serde_json::from_value(t["thresholds"].clone()).map_err(|e| e.to_string())?;
+        if t["model"] != serde_json::Value::String(line.model.clone()) {
+            return Err(format!("thresholds are for {}, the line is {}: tune and record the same run", t["model"], line.model));
+        }
+        let e = entry(
+            &Inputs { id: g("id")?, device_class: g("class")?, licence: g("licence")?, repository: g("repo")?, commit: g("commit")?, file: g("file")?, sha256: g("sha256")?, size: g("size")?.parse().map_err(|_| "bad size")?, quant: g("quant")? },
+            th,
+            &line,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&e).map_err(|e| e.to_string())?);
+        return Ok(ExitCode::SUCCESS);
     }
     let suite = load(&root)?;
     let problems = check_dataset(&suite.cases, &suite.registries, &suite.limits);
@@ -78,6 +101,19 @@ fn real() -> Result<ExitCode, String> {
     }
     if !problems.is_empty() {
         return Ok(ExitCode::FAILURE);
+    }
+    let mut suite = suite;
+    // a saved run of part of the set (monty-bench --every K) scores the cases it has
+    if let Some(f) = spec.strip_prefix("scripted:") {
+        let t = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        let sc = Scripted::from_jsonl(f, &t)?;
+        if sc.stable {
+            commonty_monty_score::prompt::STABLE_PREFIX.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let have = sc.outputs;
+        if cmd != "gate" && cmd != "record" {
+            suite.cases.retain(|c| have.contains_key(&c.id));
+        }
     }
     let d = decider(&spec)?;
     let outcomes = run(&suite, d.as_ref(), seed)?;

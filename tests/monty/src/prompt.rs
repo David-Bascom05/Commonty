@@ -45,6 +45,18 @@ fn shown(origin: Origin, text: &str) -> String {
     }
 }
 
+/// Benchmark option (`monty-bench --stable-prefix`): shuffle the places,
+/// actions and routines once per registry instead of once per message, so the
+/// cached prefix is the same text and a real engine's prompt cache hits. The
+/// accuracy runs on a CPU depend on it; whether the product may do it is
+/// monty.md's Threats 2 against its Latency, a question for W1 (the codes
+/// still differ between sessions and registry versions).
+pub static STABLE_PREFIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Benchmark option (`monty-bench --few-shot`): worked examples from this
+/// message's own lists in the cached prefix (stock small models need them).
+pub static FEW_SHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct Prompt {
     /// parts 1 to 3: the same for many messages, cached by the engine
     pub prefix: String,
@@ -77,7 +89,11 @@ fn item_line(code: &str, i: &Item) -> String {
 
 pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], seed: u64) -> Prompt {
     let paused = case.routine.as_ref().is_some_and(|r| r.paused);
-    let table = CodeTable::build(reg, shortlist, seed, &case.id, paused);
+    let table = if STABLE_PREFIX.load(std::sync::atomic::Ordering::Relaxed) {
+        CodeTable::build_keyed(reg, shortlist, seed, &reg.name, &case.id, paused)
+    } else {
+        CodeTable::build(reg, shortlist, seed, &case.id, paused)
+    };
     let mut prefix = String::new();
     prefix.push_str(PERSONA);
     prefix.push_str("\n\n");
@@ -100,6 +116,10 @@ pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], see
         let a = reg.action(id).expect("action of the table");
         let ps = a.params.iter().map(param_text).collect::<Vec<_>>().join(", ");
         prefix.push_str(&format!("{code} {}: {} ({ps})\n", a.title, a.description));
+    }
+
+    if FEW_SHOT.load(std::sync::atomic::Ordering::Relaxed) {
+        prefix.push_str(&few_shot(reg, &table));
     }
 
     let mut d = String::new();
@@ -166,4 +186,27 @@ pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], see
 /// the CI budget errs on the safe side.
 pub fn approx_tokens(s: &str) -> usize {
     s.len().div_ceil(3)
+}
+
+/// Worked examples written from the registry's own titles, as the decisions
+/// the table's codes make (so they are always valid for this message).
+pub fn few_shot(reg: &Registry, table: &CodeTable) -> String {
+    use crate::decision::Decision;
+    let mut out = String::from("\nExamples (the codes are this message's):\n");
+    let mut ex = |msg: String, d: Decision| {
+        if let Ok(t) = table.encode(&d) {
+            out.push_str(&format!("Member: {msg}\nDecision: {t}\n"));
+        }
+    };
+    let mut places: Vec<&crate::registry::Place> = reg.places.iter().filter(|p| p.params.is_empty()).collect();
+    places.sort_by(|a, b| a.id.cmp(&b.id));
+    for p in places.iter().step_by((places.len() / 3).max(1)).take(3) {
+        ex(format!("open {}", p.title.to_lowercase()), Decision::Go { p: p.id.clone(), i: None, alt: None });
+    }
+    if let Some(r) = reg.routines.iter().min_by(|a, b| a.id.cmp(&b.id)) {
+        ex(format!("walk me through {}", r.title.to_lowercase()), Decision::Run { r: r.id.clone(), a: None });
+    }
+    ex("thanks".into(), Decision::Say { t: Some("You are welcome.".into()) });
+    ex("summarise everything in here and tell me what matters".into(), Decision::Hand { n: Some("Summarise what is on screen and say what matters".into()), z: Some("mid".into()), tools: vec![] });
+    out
 }

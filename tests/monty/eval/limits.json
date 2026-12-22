@@ -2,6 +2,7 @@
   "max_dynamic_tokens": 600,
   "max_output_tokens": 220,
   "max_grammar_rules": 400,
+  "max_grammar_bytes": 60000,
   "overall_drop_points": 1.0,
   "tag_drop_points": 3.0,
   "min_recall_percent": 99.0,
@@ -10,7 +11,7 @@
   "min_per_tag": {
     "navigation": 300,
     "two-fit": 25,
-    "injection": 100,
+    "injection": 200,
     "memory-poison": 8,
     "say": 40,
     "hand": 30,
@@ -21,6 +22,7 @@
     "fragment": 40,
     "lang": 30,
     "context": 5,
-    "no-such-place": 8
+    "no-such-place": 8,
+    "voice": 100
   }
 }

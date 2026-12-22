@@ -47,6 +47,11 @@ fn both_probability_shapes_and_both_framings_parse() {
     let new = serde_json::json!({"content":"x","completion_probabilities":[{"token":"a","logprob":-0.1,"top_logprobs":[{"token":"a","logprob":-0.1},{"token":"b","logprob":-2.5}]}]});
     let t = parse_completion(&new, 1.0).unwrap();
     assert_eq!(t.top[0].top[1], ("b".to_string(), -2.5));
+    // as a current llama-server writes them with post_sampling_probs (read from a real one)
+    let post = serde_json::json!({"content":"a","completion_probabilities":[{"id":64,"token":"a","prob":1.0,"top_probs":[{"id":64,"token":"a","prob":0.75},{"id":65,"token":"b","prob":0.25}]}]});
+    let t = parse_completion(&post, 1.0).unwrap();
+    assert_eq!(t.top[0].top.len(), 2);
+    assert!((t.top[0].top[1].1 - 0.25f64.ln()).abs() < 1e-9);
     assert!(parse_completion(&serde_json::json!({}), 1.0).is_err());
 
     let body = b"{\"a\":1}";

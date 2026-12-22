@@ -1926,6 +1926,7 @@ dependencies = [
 name = "commonty-decision-eval"
 version = "0.1.0"
 dependencies = [
+ "commonty-monty-api",
  "serde",
  "serde_json",
 ]

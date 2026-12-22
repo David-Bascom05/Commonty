@@ -60,7 +60,9 @@ impl Server {
         let t = Instant::now();
         let mut body = json!({
             "prompt": prompt, "temperature": 0, "seed": seed, "n_predict": n_predict,
-            "cache_prompt": self.cache_prompt, "n_probs": self.n_probs, "stream": false
+            "cache_prompt": self.cache_prompt, "n_probs": self.n_probs, "stream": false,
+            // the probabilities after the grammar: among the choices that may be written, the margin the check reads
+            "post_sampling_probs": true
         });
         if self.grammar && !grammar.is_empty() {
             body["grammar"] = Value::String(grammar.to_string());
@@ -79,7 +81,8 @@ pub fn split_response(raw: &[u8]) -> Result<Vec<u8>, String> {
     let body = &raw[end + 4..];
     let status = head.lines().next().unwrap_or("");
     if !status.contains(" 200") {
-        return Err(format!("server said: {status}"));
+        let said: String = String::from_utf8_lossy(body).chars().take(300).collect();
+        return Err(format!("server said: {status} {said}"));
     }
     if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
         let mut out = Vec::new();
@@ -103,8 +106,9 @@ pub fn split_response(raw: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// llama.cpp has written the per-token probabilities in two shapes over its
-/// versions: `probs: [{tok_str, prob}]` and `top_logprobs: [{token, logprob}]`
+/// llama.cpp has written the per-token probabilities in three shapes over its
+/// versions: `probs: [{tok_str, prob}]`, `top_logprobs: [{token, logprob}]` and,
+/// with `post_sampling_probs`, `top_probs: [{token, prob}]`
 pub fn parse_completion(v: &Value, wall_ms: f64) -> Result<Timed, String> {
     let text = v["content"].as_str().ok_or("no content")?.to_string();
     let t = &v["timings"];
@@ -112,7 +116,7 @@ pub fn parse_completion(v: &Value, wall_ms: f64) -> Result<Timed, String> {
     for c in v["completion_probabilities"].as_array().cloned().unwrap_or_default() {
         let token = c["content"].as_str().or_else(|| c["token"].as_str()).unwrap_or("").to_string();
         let mut alts = Vec::new();
-        for p in c["probs"].as_array().into_iter().chain(c["top_logprobs"].as_array()).flatten() {
+        for p in c["probs"].as_array().into_iter().chain(c["top_logprobs"].as_array()).chain(c["top_probs"].as_array()).flatten() {
             let name = p["tok_str"].as_str().or_else(|| p["token"].as_str()).unwrap_or("").to_string();
             let lp = match (p["logprob"].as_f64(), p["prob"].as_f64()) {
                 (Some(l), _) => l,
