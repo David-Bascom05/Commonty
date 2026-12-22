@@ -303,9 +303,17 @@ engines).
   exists (`engines.windows`), and a Windows job on a box set to Cloud
   Hypervisor is refused, never run differently, until an image declares
   it.
-- Measured on the laptop (Ryzen, KVM, bare metal; 2026-12-22): see the
-  pull request that brought Cloud Hypervisor; summed up in Built and not
-  yet.
+- Measured on the laptop (Ryzen, KVM, bare metal, 2026-12-22; medians):
+  - a CI job's VM (the NixOS guest, 2 cores, 768 MiB, an outbound NIC):
+    launch to its CI unit run and the VM gone, QEMU 5.6 s, Cloud Hypervisor
+    6.0 s (5 runs each; UEFI firmware where QEMU boots SeaBIOS); the VMM's
+    peak memory, QEMU 430 MiB, Cloud Hypervisor 386 MiB and passt 16 MiB;
+  - a computer's VM (the NixOS computer image, 2 cores, 2 GiB, root and
+    home disks): launch to its login prompt, QEMU 14.4 s, Cloud Hypervisor
+    14.3 s (3 runs each); the VMM's memory 30 s after, QEMU 523 MiB, Cloud
+    Hypervisor 465 MiB plus passt's 16 MiB;
+  - nested in the VM test box, the `ci-vm` job reached its result in about
+    16 s on Cloud Hypervisor against 23 s on QEMU.
 
 ## Triggers
 
