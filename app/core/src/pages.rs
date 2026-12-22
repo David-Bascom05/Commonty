@@ -332,6 +332,7 @@ impl Pages {
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
             Some("import") => self.import(action),
+            Some("duplicate") => self.duplicate(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
@@ -435,6 +436,37 @@ impl Pages {
         }
         self.touched.push(id);
         Ok(json!({ "id": page }))
+    }
+
+    /// A copy of a page beside it (a template is a page that is copied)
+    fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let read = self.read(page)?;
+        let (section, node) = self.find(page).ok_or("no such page")?;
+        let parent = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).and_then(|(_, _, p)| p);
+        let made = self.add_page(&json!({ "section": section, "parent": parent }))?;
+        let copy = made["id"].as_str().ok_or("no page")?.to_string();
+        let title = format!("{} (copy)", node.title);
+        let (_, cn) = self.find(&copy).ok_or("no such page")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&cn.id, "title", title.trim()).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        let blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        let d = self.page_doc(&copy)?;
+        let first = d.blocks().first().map(|b| b.id.clone());
+        for (i, b) in blocks.iter().enumerate() {
+            let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
+            let bid = match (i, &first) {
+                (0, Some(f)) => { d.set_block_type(f, kind).map_err(err)?; f.clone() }
+                _ => d.add_block(None, usize::MAX, kind).map_err(err)?,
+            };
+            d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
+            if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
+        }
+        let cid = unhex(&copy).ok_or("not a page")?;
+        self.touched.push(cid);
+        Ok(json!({ "id": copy }))
     }
 
     /// Pages whose title or text holds every word of the query, titles first,
@@ -915,6 +947,27 @@ mod tests {
         assert!(p.handle(&json!({ "do": "search", "query": "x".repeat(201) })).is_err());
         let h = p.handle(&json!({ "do": "search", "query": "paint" })).unwrap();
         assert!(h["hits"][0]["snippet"].as_str().unwrap().to_lowercase().contains("paint"));
+    }
+
+    #[test]
+    fn a_page_is_copied_beside_itself() {
+        let mut p = pages();
+        let (a, ab) = first(&mut p);
+        let child = p.handle(&json!({ "do": "add_page", "section": "private", "parent": a })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &a, json!([{ "do": "set_title", "title": "Trip" }, { "do": "set_text", "block": ab, "text": "pack" },
+            { "do": "add_block", "after": ab, "new": "n1", "type": "todo" }, { "do": "set_text", "block": "n1", "text": "passport" }, { "do": "set_prop", "block": "n1", "key": "checked", "value": true }]));
+        let c = p.handle(&json!({ "do": "duplicate", "page": a })).unwrap()["id"].as_str().unwrap().to_string();
+        let r = p.handle(&json!({ "do": "read", "page": c })).unwrap();
+        assert_eq!(r["title"], "Trip (copy)");
+        assert_eq!(r["blocks"].as_array().unwrap().len(), 2);
+        assert_eq!((r["blocks"][1]["type"].as_str(), r["blocks"][1]["text"].as_str(), r["blocks"][1]["checked"].as_bool()), (Some("todo"), Some("passport"), Some(true)));
+        // beside it, and the original is as it was; its sub-pages are not copied
+        let o = p.handle(&json!({ "do": "open" })).unwrap();
+        let tree = o["tree"].as_array().unwrap();
+        assert!(tree.iter().find(|n| n["id"] == c.as_str()).unwrap()["parent"].is_null());
+        assert!(tree.iter().filter(|n| n["parent"] == c.as_str()).count() == 0);
+        assert!(tree.iter().any(|n| n["id"] == child.as_str()));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["title"], "Trip");
     }
 
     #[test]

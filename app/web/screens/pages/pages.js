@@ -129,6 +129,10 @@ async function exportPage(page) {
   } catch (e) { fail(e); }
 }
 
+async function copyPage(page) {
+  try { go("pages", { page: (await ask({ do: "duplicate", page })).id }); } catch (e) { fail(e); }
+}
+
 // a page and what is under it, after asking
 function deletePage(page) {
   const n = tree.find((x) => x.id === page);
@@ -348,6 +352,7 @@ function pageView(page, data, spaces) {
     el("div", { className: "crumbs" }, el("span", { text: where }),
       el("span", { className: "crumb-acts" },
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
     title, body, tail);
 }
