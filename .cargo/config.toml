@@ -1,0 +1,7 @@
+# audiopus_sys (under opus, core/music/play) can build libopus itself where no
+# system one is found (the Mac and Windows builds), from a CMakeLists older
+# than CMake 4 takes ("Compatibility with CMake < 3.5 has been removed"). This
+# lets it configure; it changes nothing where a system libopus is linked
+# (Linux, nix: core/rust.nix)
+[env]
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
