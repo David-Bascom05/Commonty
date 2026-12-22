@@ -1,0 +1,116 @@
+//! What the agent promises the app and its commands: only requests on the
+//! allow-list parse, every name checked, anything else is "do it in the app";
+//! frames round trip and hold their bounds; approvals last until lock or Stop,
+//! for the same file and bytes only, and asking is rate limited.
+use commonty_agent::frame::{self, Frame};
+use commonty_agent::gate::{Decision, Gate, MOST_ASKS_A_MINUTE, QUIET_SECS};
+use commonty_agent::peer::Program;
+use commonty_agent::proto::{self, Answer, Level, Request, Service, IN_THE_APP, MOST_DATA_FRAME, MOST_JSON};
+use serde_json::json;
+
+fn parse(v: serde_json::Value) -> Result<Request, String> {
+    proto::parse(v.to_string().as_bytes())
+}
+
+fn program(path: &str, digest: &str) -> Program {
+    Program { path: path.into(), digest: digest.into(), process: None }
+}
+
+#[test]
+fn anything_off_the_list_is_answered_do_it_in_the_app() {
+    for v in [json!({ "do": "revoke" }), json!({ "do": "setPassword" }), json!({ "do": "git.repos", "more": 1 }), json!([1, 2])] {
+        assert_eq!(parse(v.clone()).unwrap_err(), IN_THE_APP, "{v}");
+    }
+    assert!(proto::parse(b"\xff not json").is_err());
+    assert!(proto::parse(&vec![b' '; MOST_JSON + 1]).is_err(), "past 256 KB");
+}
+
+#[test]
+fn a_listed_request_round_trips_under_its_wire_name() {
+    let r = parse(json!({ "do": "files.get", "name": "photos/2026/a.jpg" })).unwrap();
+    assert_eq!(r.name(), "files.get");
+    assert_eq!(r.service(), Service::Files);
+    assert!(!r.writes());
+    let again = proto::parse(&serde_json::to_vec(&r).unwrap()).unwrap();
+    assert_eq!(again, r);
+}
+
+#[test]
+fn paths_and_hidden_characters_never_pass_the_edge() {
+    for name in ["../keys", "/etc/passwd", "a//b", "a\\b", "mail/inbox", "git/x", ".commonty/apps", "a\u{202e}b"] {
+        assert!(parse(json!({ "do": "files.get", "name": name })).is_err(), "{name:?}");
+    }
+    assert!(proto::hidden('\u{200b}') && !proto::hidden('a'));
+}
+
+#[test]
+fn changes_are_told_from_reads_and_deletes_carry_a_risk() {
+    let del = parse(json!({ "do": "files.delete", "name": "notes.txt" })).unwrap();
+    assert!(del.writes());
+    assert_eq!(del.risk().unwrap().words(), "delete notes.txt");
+    let list = parse(json!({ "do": "git.repos" })).unwrap();
+    assert!(!list.writes() && list.risk().is_none());
+    assert_eq!(Level::parse("read"), Some(Level::Read));
+    assert_eq!(Level::parse("root"), None);
+}
+
+#[test]
+fn frames_round_trip_and_oversize_or_unknown_frames_are_refused() {
+    let mut buf = Vec::new();
+    frame::answer(&mut buf, &Answer::Ok(json!({ "n": 1 }))).unwrap();
+    frame::send_data(&mut buf, &mut &b"bytes"[..]).unwrap();
+    let mut r = &buf[..];
+    assert_eq!(frame::read_answer(&mut r).unwrap(), Answer::Ok(json!({ "n": 1 })));
+    let mut out = Vec::new();
+    assert_eq!(frame::take_data(&mut r, &mut out, 5).unwrap(), 5);
+    assert_eq!(out, b"bytes");
+
+    let too_big = (MOST_DATA_FRAME as u32 + 1).to_be_bytes();
+    assert!(frame::read(&mut &[b'D', too_big[0], too_big[1], too_big[2], too_big[3]][..], 0).is_err());
+    assert!(frame::read(&mut &b"Z\0\0\0\0"[..], 10).is_err());
+    assert!(frame::read(&mut &b"J\0\0"[..], 10).is_err(), "cut short");
+    assert_eq!(frame::read(&mut &b"E\0\0\0\0"[..], 0).unwrap(), Frame::End);
+}
+
+#[test]
+fn an_allow_holds_for_the_same_bytes_until_the_lock() {
+    let mut g = Gate::default();
+    let tool = program("/usr/bin/tool", "aa");
+    let rebuilt = program("/usr/bin/tool", "bb");
+    assert_eq!(g.decide(&tool, Service::Git), Decision::Ask);
+    g.answer(&tool, Service::Git, true);
+    assert!(g.allowed(&tool, Service::Git));
+    assert!(!g.allowed(&tool, Service::Mail), "per service");
+    assert!(!g.allowed(&rebuilt, Service::Git), "other bytes are another program");
+    assert_ne!(tool.key(), rebuilt.key());
+    g.lock();
+    assert_eq!(g.decide(&tool, Service::Git), Decision::Ask);
+}
+
+#[test]
+fn stop_ends_a_programs_approvals_and_its_connections() {
+    let mut g = Gate::default();
+    let tool = program("/usr/bin/tool", "aa");
+    g.session(Some(7));
+    g.answer(&tool, Service::Files, true);
+    let rev = g.revision(&tool).unwrap();
+    assert!(g.current(&tool, 7, rev));
+    assert_eq!(g.stop(&tool.key()), Some(tool.clone()));
+    assert!(!g.allowed(&tool, Service::Files));
+    assert!(!g.current(&tool, 7, rev));
+}
+
+#[test]
+fn a_program_asks_one_question_at_a_time_and_a_few_a_minute() {
+    let mut g = Gate::default();
+    let tool = program("/usr/bin/tool", "aa");
+    g.begin_ask(&tool, 100).unwrap();
+    assert!(g.begin_ask(&tool, 100).is_err(), "one waiting");
+    g.end_ask(&tool, false);
+    for _ in 1..MOST_ASKS_A_MINUTE {
+        g.begin_ask(&tool, 101).unwrap();
+        g.end_ask(&tool, false);
+    }
+    assert!(g.begin_ask(&tool, 102).is_err(), "quiet now");
+    assert!(g.begin_ask(&tool, 102 + QUIET_SECS).is_ok());
+}
