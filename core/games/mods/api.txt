@@ -1,0 +1,39 @@
+# commonty-games-mods: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub file_name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub project: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub sha512: Option<String>
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub url: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub version: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub downloads: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub project: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub summary: String
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Answer(&'static str)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: HashMismatch
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Network(String)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoMatchingVersion
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotFromTheSource
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: TooLarge
+crate: impl std::fmt::Display for Error
+crate: pub const MAX_FILE: u64
+crate: pub const USER_AGENT: &str
+crate: pub fn allowed_url(url: &str) -> bool
+crate: pub fn check(file: &File, bytes: &[u8]) -> Result<(), Error>
+crate: pub fn fetch(url: &str) -> Result<Vec<u8>, Error>
+crate: pub fn file_name_of(url: &str) -> Option<String>
+crate: pub fn with_dependencies(first: &str, pick: &mut dyn FnMut(&str) -> Picked) -> Result<Vec<File>, Error>
+crate: pub mod modrinth
+crate: pub mod thunderstore
+crate: pub type Picked = Result<(File, Vec<String>), Error>
+crate::modrinth: pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error>
+crate::modrinth: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
+crate::modrinth: pub fn search_url(q: &str, loader: Option<&str>, game_version: Option<&str>, modpacks: bool) -> String
+crate::modrinth: pub fn versions_url(project: &str, loader: &str, game_version: &str) -> String
+crate::thunderstore: pub fn package_url(project: &str) -> Option<String>
+crate::thunderstore: pub fn pick(answer: &Value) -> Result<(File, Vec<String>), Error>
+crate::thunderstore: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
+crate::thunderstore: pub fn search_url(community: &str, q: &str) -> String

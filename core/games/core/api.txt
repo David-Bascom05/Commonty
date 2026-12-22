@@ -1,0 +1,254 @@
+# commonty-games-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod access
+crate: pub mod allowance
+crate: pub mod catalogue
+crate: pub mod idle
+crate: pub mod render
+crate: pub mod settings
+crate: pub mod spec
+crate: pub mod state
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Guest
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Organisation
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Person
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: ChipIn
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Console
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Delete
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Invite
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Join
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: KickBan
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Logs
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Mods
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Secrets
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: SeeChipIns
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Settings
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: StartStop
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Wake
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Worlds
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Guest
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Manager
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Nobody
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Player
+crate::access: pub fn may(place: Place, action: Action) -> bool
+crate::access: pub fn place(kind: AccountKind, is_owner: bool, manages: bool, invited: bool) -> Place
+crate::allowance: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub struct Share
+crate::allowance: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub struct Share :: pub cores: u32
+crate::allowance: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)] pub struct Share :: pub memory_mib: u32
+crate::allowance: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ChipIns
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum AfterTakeBack
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum AfterTakeBack :: Runs
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum AfterTakeBack :: WarnThenStop
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipRefused
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipRefused :: MoreThanTheyHave
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipRefused :: NotAllowed
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipRefused :: Nothing
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipView
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipView :: Everyone(Vec<(String, Share)>, Share)
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum ChipView :: Total(Share)
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum Fit
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum Fit :: Fits
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum Fit :: Own
+crate::allowance: #[derive(Debug, PartialEq, Eq)] pub enum Fit :: Short(Share)
+crate::allowance: impl ChipIns
+crate::allowance: impl ChipIns :: pub fn give(&mut self, who: &str, may: bool, share: Share, left: Share) -> Result<(), ChipRefused>
+crate::allowance: impl ChipIns :: pub fn take_back(&mut self, who: &str) -> Share
+crate::allowance: impl ChipIns :: pub fn total(&self) -> Share
+crate::allowance: impl ChipIns :: pub fn view(&self, is_owner: bool) -> ChipView
+crate::allowance: impl Share
+crate::allowance: impl Share :: pub fn covers(self, need: Share) -> bool
+crate::allowance: impl Share :: pub fn plus(self, o: Share) -> Share
+crate::allowance: pub fn after_take_back(need: Share, own_hardware: bool, owner_allowance: Share, chips: &ChipIns) -> AfterTakeBack
+crate::allowance: pub fn fit(need: Share, own_hardware: bool, owner_allowance: Share, chips: &ChipIns) -> Fit
+crate::allowance: pub fn may_start_elsewhere(running_elsewhere: u32, per_member: u32) -> bool
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Bool
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Number
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Password
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Text
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Files
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Modrinth
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Thunderstore
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Ours
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Ours :: Name
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Ours :: Password
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Ours :: Players
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Ours :: World
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub ban: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub kick: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub list: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub save: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub saved: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Commands :: pub say: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Catalogue
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Catalogue :: pub eggs: BTreeMap<String, EggSource>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Catalogue :: pub games: Vec<Game>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Catalogue :: pub version: u32
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct EggSource
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct EggSource :: pub commit: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct EggSource :: pub repo: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub auto_stop: AutoStop
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub backup_secs: u64
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub commands: Commands
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub cores: u32
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub cover: bool
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub description: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub disk_bytes: Option<u64>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub egg: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub id: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub implicit_ports: BTreeMap<String, u16>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub join: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub memory_mib: u32
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub mods: Option<Mods>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub name: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub ports: BTreeMap<String, u16>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub rcon: Option<Rcon>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub recipe: Recipe
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub settings: Vec<Setting>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub source: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub steam: Steam
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub whitelist: Option<Whitelist>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub wine: bool
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub world: Vec<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub community: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub folder: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub loader: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub source: ModSource
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub enable: Option<serde_json::Value>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub password_var: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub port: u16
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub set: BTreeMap<String, String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe :: pub files: serde_json::Value
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe :: pub install: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe :: pub ready: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe :: pub startup: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Recipe :: pub stop: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub choices: Option<Vec<String>>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub default: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub editable: bool
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub help: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub kind: Kind
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub label: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub max_len: Option<usize>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub ours: Option<Ours>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub required: bool
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Setting :: pub var: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Steam
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Steam :: pub app: Option<u32>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Steam :: pub game: Option<u32>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Whitelist
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Whitelist :: pub add: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Whitelist :: pub on: String
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Whitelist :: pub remove: String
+crate::catalogue: #[derive(Debug, PartialEq, Eq)] pub struct Invalid(pub String)
+crate::catalogue: impl Catalogue
+crate::catalogue: impl Catalogue :: pub fn game(&self, id: &str) -> Option<&Game>
+crate::catalogue: impl std::fmt::Display for Invalid
+crate::catalogue: pub const BUNDLED: &str
+crate::catalogue: pub fn bundled() -> Catalogue
+crate::catalogue: pub fn check_game(g: &Game) -> Result<(), Invalid>
+crate::catalogue: pub fn is_id(s: &str) -> bool
+crate::catalogue: pub fn is_inside(p: &str) -> bool
+crate::catalogue: pub fn is_var(s: &str) -> bool
+crate::catalogue: pub fn parse(json: &str) -> Result<Catalogue, Invalid>
+crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch
+crate::idle: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Watch :: pub since: u64
+crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop
+crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop :: pub after_secs: u64
+crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop :: pub enabled: bool
+crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision
+crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: BackUpAndStop
+crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: KeepRunning
+crate::idle: impl Default for AutoStop
+crate::idle: impl Watch
+crate::idle: impl Watch :: pub fn look(&mut self, now: u64, players: Option<u32>, rule: AutoStop) -> Decision
+crate::idle: impl Watch :: pub fn started(now: u64) -> Watch
+crate::render: pub fn startup(line: &str, env: &Env) -> (String, Vec<String>)
+crate::render: pub fn value(v: &str, env: &Env) -> String
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: ControlCharacter(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotAChoice(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotANumber(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotEditable(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotYesNo(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Required(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooCommon(String)
+crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooLong(String)
+crate::settings: impl std::fmt::Display for Refused
+crate::settings: pub fn apply(game: &Game, env: &mut Env, chosen: &BTreeMap<String, String>) -> Result<(), Refused>
+crate::settings: pub fn environment(game: &Game, chosen: &BTreeMap<String, String>, random: &mut dyn FnMut(&mut[u8])) -> Result<Env, Refused>
+crate::settings: pub fn form(game: &Game) -> Form<'_>
+crate::settings: pub fn is_common(v: &str) -> bool
+crate::settings: pub fn is_credential(s: &Setting) -> bool
+crate::settings: pub fn is_user_secret(s: &Setting) -> bool
+crate::settings: pub fn ours<'a>(game: &Game, env: &'a Env, which: Ours) -> Option<&'a str>
+crate::settings: pub fn password(random: &mut dyn FnMut(&mut[u8])) -> String
+crate::settings: pub fn secrets<'a>(game: &'a Game, env: &'a Env) -> Vec<(&'a str, &'a str)>
+crate::settings: pub struct Form<'a>
+crate::settings: pub struct Form<'a> :: pub more: Vec<&'a Setting>
+crate::settings: pub struct Form<'a> :: pub ours: Vec<&'a Setting>
+crate::settings: pub type Env = BTreeMap<String, String>
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Catalogue(String)
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Choice :: Custom(Box<Game>)
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Kept
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Kept :: pub env: Env
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Kept :: pub settings: Settings
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub auto_stop: Option<bool>
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub auto_stop_after_secs: Option<u64>
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub backup_every_secs: Option<u64>
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub game: Choice
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub settings: BTreeMap<String, String>
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Settings :: pub update_on_start: bool
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub auto_stop: AutoStop
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub backup_every_secs: u64
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub env: Env
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub game: Game
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub memory_mib: u32
+crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub update_on_start: bool
+crate::spec: pub const AUTO_STOP_MAX: u64
+crate::spec: pub const AUTO_STOP_MIN: u64
+crate::spec: pub const BACKUP_EVERY: u64
+crate::spec: pub const BACKUP_MAX: u64
+crate::spec: pub const BACKUP_MIN: u64
+crate::spec: pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, random: &mut dyn FnMut(&mut[u8])) -> Result<Kept, String>
+crate::spec: pub fn defaults(game: &Game) -> (AutoStop, u64)
+crate::spec: pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String>
+crate::spec: pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String>
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Broken
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Off
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Ok
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone :: Working
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Asleep
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Failed
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Installing
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Running
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Starting
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Stopped
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Stopping
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: BackingUp
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Failed { why: String }
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Installing
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Retrying { why: String, tries: u32 }
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Running
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Starting
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Stopped
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Stopping
+crate::state: impl Word
+crate::state: impl Word :: pub fn label(self) -> &'static str
+crate::state: impl Word :: pub fn tone(self) -> Tone
+crate::state: pub fn word(want_running: bool, vm_up: bool, status: Option<&Status>, asleep: bool) -> Word
