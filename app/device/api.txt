@@ -22,6 +22,7 @@ crate: pub mod plans
 crate: pub mod played
 crate: pub mod privnet
 crate: pub mod reads
+crate: pub mod send
 crate: pub mod shared
 crate: pub mod signin
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
@@ -200,8 +201,6 @@ crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
 crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_here(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
-crate::device: impl Device :: pub fn upload_loop(&self)
-crate::device: impl Device :: pub fn uploading() -> bool
 crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
 crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
@@ -239,6 +238,7 @@ crate::device: pub struct Device :: pub privnet: crate::privnet::Privnet
 crate::device: pub struct Device :: pub replacing: Mutex<Option<Replacing>>
 crate::device: pub struct Device :: pub security: Option<Box<dyn Authenticator>>
 crate::device: pub struct Device :: pub seen: Mutex<Option<State>>
+crate::device: pub struct Device :: pub sender: crate::send::Sender
 crate::device: pub struct Device :: pub set_up_seen: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub store: Box<dyn KeyStore>
 crate::device: pub struct Device :: pub users: Mutex<Option<Arc<Users>>>
@@ -321,6 +321,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
 crate::net: #[derive(Default)] pub struct Net
+crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net
 crate::net: impl Net :: pub fn answering(&self, place: u64) -> bool
 crate::net: impl Net :: pub fn box_dial(&self, c: &Client, place: u64) -> Option<(commonty_transport::NodeAddr, Key, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
@@ -335,6 +336,7 @@ crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
+crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
 crate::net: impl PieceStore for Reach
 crate::net: impl Reach
 crate::net: impl Reach :: pub fn is_away(&self) -> bool
@@ -449,6 +451,16 @@ crate::reads: pub const WRITE_WAIT: Duration
 crate::reads: pub fn deferrable(name: &str) -> bool
 crate::reads: pub fn services_of(name: &str) -> Vec<&'static str>
 crate::reads: pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String>
+crate::send: #[derive(Default)] pub struct Sender
+crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
+crate::send: impl Device
+crate::send: impl Device :: pub fn send_before_close(&self, most: Duration) -> bool
+crate::send: impl Device :: pub fn upload_loop(&self)
+crate::send: impl Device :: pub fn uploading(&self) -> bool
+crate::send: impl Drop for Off<'_>
+crate::send: impl Sender
+crate::send: impl Sender :: pub fn status(&self) -> Uploads
+crate::send: pub const BEFORE_CLOSE: Duration
 crate::shared: impl Device
 crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>

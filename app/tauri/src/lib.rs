@@ -451,7 +451,7 @@ pub fn run() {
                 let device = handle.state::<Device>();
                 device.tick();
                 // the uploader, after a sign-in too (one runs at a time)
-                if device.with_client(|_| Ok(())).is_ok() && !Device::uploading() {
+                if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
                     let h = handle.clone();
                     std::thread::spawn(move || h.state::<Device>().upload_loop());
                 }

@@ -10,6 +10,7 @@ crate: #[derive(Debug)] pub enum Error :: NoRoom { pieces: u64 }
 crate: #[derive(Debug)] pub enum Error :: NotEnoughPieces { have: usize, need: usize }
 crate: #[derive(Debug)] pub enum Error :: NotFound(String)
 crate: #[derive(Debug)] pub enum Error :: NotUploaded(String)
+crate: #[derive(Debug)] pub enum Error :: OnItsWay(String)
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: #[derive(Debug)] pub enum Error :: Tampered(&'static str)
 crate: impl From<std::io::Error> for Error
@@ -54,6 +55,7 @@ crate: pub mod shared_recovery
 crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
+crate: pub mod writes
 crate: pub use client::Client
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub archive: Vec<u8>
@@ -540,6 +542,8 @@ crate::client: impl Client :: pub fn retire(&mut self, name: &str) -> Result<u64
 crate::client: impl Client :: pub fn revoke(&mut self, name: &str) -> Result<RevokeReport, Error>
 crate::client: impl Client :: pub fn ring(&self) -> &Ring
 crate::client: impl Client :: pub fn save(&mut self) -> Result<(), Error>
+crate::client: impl Client :: pub fn seal_open(&mut self) -> Result<(), Error>
+crate::client: impl Client :: pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error>
 crate::client: impl Client :: pub fn set_drained(&mut self, places: BTreeMap<u64, u64>) -> Result<(), Error>
 crate::client: impl Client :: pub fn set_keep(&mut self, folder: &str, policy: Policy) -> Result<(), Error>
 crate::client: impl Client :: pub fn set_mine_kept(&self, text: &str) -> Result<(), Error>
@@ -556,6 +560,7 @@ crate::client: impl Client :: pub fn sign_keeps(&mut self) -> usize
 crate::client: impl Client :: pub fn signers(&self) -> Signers
 crate::client: impl Client :: pub fn status(&self) -> Status
 crate::client: impl Client :: pub fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>
+crate::client: impl Client :: pub fn stored_any(&self) -> bool
 crate::client: impl Client :: pub fn stored_bytes(&self) -> u64
 crate::client: impl Client :: pub fn stores(&self) -> HashMap<u64, Arc<dyn PieceStore>>
 crate::client: impl Client :: pub fn sync(&mut self) -> Result<SyncReport, Error>
@@ -566,7 +571,9 @@ crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Erro
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
+crate::client: impl Client :: pub fn unsent(&self) -> bool
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
+crate::client: impl Client :: pub fn writes(&self) -> Arc<crate::writes::Writes>
 crate::client: impl DeviceKey for RevokedKey
 crate::client: impl JoinRequest
 crate::client: impl KeySigner for RevokedKey
@@ -627,6 +634,7 @@ crate::client: pub trait AccountService: Send + Sync :: fn tell(&self, account: 
 crate::client: pub trait Ranker: Send + Sync
 crate::client: pub trait Ranker: Send + Sync :: fn distance(&self, place: u64) -> u64
 crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a
+crate::client: pub use arrival::Read as FileRead
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
 crate::client: pub use plan::
@@ -1902,3 +1910,11 @@ crate::usage_index: impl Cache
 crate::usage_index: impl Drop for Cache
 crate::usage_index: impl Drop for Index
 crate::usage_index: impl Index
+crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written
+crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub count: u64
+crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub first: Option<Instant>
+crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub last: Option<Instant>
+crate::writes: #[derive(Default)] pub struct Writes
+crate::writes: impl Writes
+crate::writes: impl Writes :: pub fn now(&self) -> Written
+crate::writes: impl Writes :: pub fn wait(&self, count: u64, most: Duration) -> Written

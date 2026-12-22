@@ -119,13 +119,30 @@ impl PieceStore for Reach {
     }
 }
 
+// a Worker being told of the account: done only once it took it
+struct Telling {
+    took: bool,
+    wait: Duration,
+    next: Instant,
+}
+
+// a Worker that refused or did not answer is asked again after this long,
+// twice as long each time, up to TELL_MOST (someone who just signed up is
+// known to it within seconds)
+const TELL_FIRST: Duration = Duration::from_secs(2);
+const TELL_MOST: Duration = Duration::from_secs(300);
+
 type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
 
 #[derive(Default)]
 pub struct Net {
     nearest: Arc<Nearest>,
-    // relays whose Worker has been given the account this run
-    told: Mutex<BTreeSet<String>>,
+    // each relay's Worker the account is given to this run, and whether it
+    // took it yet
+    told: Mutex<BTreeMap<String, Telling>>,
+    /// the first wait before a Worker is told again, in ms (0: TELL_FIRST);
+    /// tests shorten it
+    pub tell_first_ms: std::sync::atomic::AtomicU64,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
@@ -480,12 +497,54 @@ impl Net {
             .map(|t| (t.link.clone(), t.boxes.clone()))
     }
 
+    /// The storage Workers of the catalog's boxes given the account, those
+    /// that have not taken it yet and are due. True when one took it now
+    pub fn tell(&self, c: &Client) -> bool {
+        let access = c.access();
+        let Some(account) = &access.account else { return false };
+        let bases: BTreeSet<String> = c
+            .cat
+            .boxes
+            .iter()
+            .filter_map(|b| parse_spec(&b.path).filter(|(key, _)| place_id(key) == b.place))
+            .flat_map(|(_, routes)| routes.into_iter().filter_map(|r| match r { Route::Relay(base) => Some(base), _ => None }))
+            .collect();
+        let first = match self.tell_first_ms.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => TELL_FIRST,
+            ms => Duration::from_millis(ms),
+        };
+        let mut now_taken = false;
+        for base in bases {
+            {
+                let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+                let t = told.entry(base.clone()).or_insert(Telling { took: false, wait: Duration::ZERO, next: Instant::now() });
+                if t.took || Instant::now() < t.next {
+                    continue;
+                }
+                // not asked twice while this request is out
+                t.wait = (t.wait * 2).clamp(first, TELL_MOST);
+                t.next = Instant::now() + t.wait;
+            }
+            match Worker::new(&base, access.signer.clone()).account(account) {
+                Ok(()) => {
+                    if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base) {
+                        t.took = true;
+                        now_taken = true;
+                    }
+                }
+                Err(e) => eprintln!("the Worker did not take the account: {e}"),
+            }
+        }
+        now_taken
+    }
+
     /// Every box in the catalog named by a network address, reached as this
     /// device reaches it now (its key, or the recovery key while the account
     /// does not list it yet). Called again after a sync: boxes another device
     /// added, and every box again once the device signs with its own key.
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
+        self.tell(c);
         let access = c.access();
         self.show_chain(access.account.as_deref());
         let me = access.signer.public();
@@ -517,22 +576,6 @@ impl Net {
                     c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
                 }
                 continue;
-            }
-            if let Some(account) = &access.account {
-                for r in &routes {
-                    if let Route::Relay(base) = r {
-                        let new = self
-                            .told
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(base.clone());
-                        if new {
-                            if let Err(e) = Worker::new(base, access.signer.clone()).account(account) {
-                                eprintln!("the Worker did not take the account: {e}");
-                            }
-                        }
-                    }
-                }
             }
             let mut routes = routes;
             if let Some(via) = self.via() {
