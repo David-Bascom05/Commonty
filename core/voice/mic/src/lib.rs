@@ -127,18 +127,22 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    type Heard = Arc<Mutex<Vec<f32>>>;
+    struct Rig<F: FnMut(&[f32])> {
+        feed: Feed<F>,
+        got: Arc<Mutex<Vec<f32>>>,
+        level: Arc<AtomicU32>,
+    }
 
-    fn collect(rate: u32, channels: usize) -> (Feed<impl FnMut(&[f32])>, Heard, Arc<AtomicU32>) {
+    fn collect(rate: u32, channels: usize) -> Rig<impl FnMut(&[f32])> {
         let got = Arc::new(Mutex::new(Vec::new()));
         let level = Arc::new(AtomicU32::new(0));
         let g = got.clone();
-        (Feed::new(rate, channels, level.clone(), move |s: &[f32]| g.lock().unwrap().extend_from_slice(s)), got, level)
+        Rig { feed: Feed::new(rate, channels, level.clone(), move |s: &[f32]| g.lock().unwrap().extend_from_slice(s)), got, level }
     }
 
     #[test]
     fn forty_eight_khz_stereo_i16_arrives_as_sixteen_khz_mono() {
-        let (mut f, got, level) = collect(48_000, 2);
+        let Rig { feed: mut f, got, level } = collect(48_000, 2);
         let frame: Vec<i16> = (0..9600).flat_map(|i| { let s = ((i as f32 / 20.0).sin() * 16000.0) as i16; [s, s] }).collect();
         for chunk in frame.chunks(960) {
             f.convert(chunk);
@@ -152,7 +156,7 @@ mod tests {
 
     #[test]
     fn silence_has_level_zero_and_loud_input_is_clamped() {
-        let (mut f, got, level) = collect(16_000, 1);
+        let Rig { feed: mut f, got, level } = collect(16_000, 1);
         f.f32(&[0.0; 1600]);
         assert_eq!(f32::from_bits(level.load(Ordering::Relaxed)), 0.0);
         f.f32(&[3.0, -3.0, 3.0, -3.0]);
@@ -162,7 +166,7 @@ mod tests {
 
     #[test]
     fn unsigned_and_wide_formats_are_centred() {
-        let (mut f, got, _) = collect(16_000, 1);
+        let Rig { feed: mut f, got, .. } = collect(16_000, 1);
         f.convert(&[32768u16; 1600]);
         assert!(got.lock().unwrap().iter().all(|s| s.abs() < 0.01));
         f.convert(&[i32::MAX / 2; 1600]);
