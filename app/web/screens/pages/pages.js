@@ -148,14 +148,14 @@ async function databaseView(page, spaces) {
     oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
-  return el("article", { className: "pbody wide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
+  return el("article", { className: "pbody pwide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
     el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
   iconPicker(page, d.icon ?? ""), title, holder);
 }
 
 const openRow = (page, d, r, redraw) => {
   const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, { options: d.options }))));
-  const p = popup({ title: r.cells.name || "Untitled", body, onclose: redraw });
+  const p = popup({ title: r.cells.name || "Untitled", className: "pages-pop", body, onclose: redraw });
   return p;
 };
 
@@ -280,7 +280,7 @@ function addColumn(page, columns, redraw) {
     try { await ask({ do: "db_edit", page, edits: [{ do: "add_column", column: `c${newId()}`, def }] }); p.close(); redraw(); }
     catch (e) { problem.text = String(e); problem.hidden = false; }
   } });
-  const p = popup({ title: "New column", className: "small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
+  const p = popup({ title: "New column", className: "pages-pop small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
 }
 
@@ -418,7 +418,7 @@ async function historyPopup(page) {
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "wide", body: el("div", { className: "hwrap" }, list, preview),
+  const p = popup({ title: "Page history", className: "pages-pop", body: el("div", { className: "hwrap" }, list, preview),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
 }
 
@@ -451,7 +451,7 @@ async function commentsPanel(page) {
         el("button", { type: "button", className: "plain-btn", onclick: async () => { try { await ask({ do: "comment_resolve", page, thread: t.id, resolved: !t.resolved }); draw(); } catch (e) { fail(e); } } },
           icon("check", 14), t.resolved ? "Reopen" : "Resolve"))));
   };
-  document.querySelector(".pages").append(panel);
+  document.querySelector(".pages-screen").append(panel);
   draw();
 }
 
@@ -711,7 +711,7 @@ async function pickFile(b, mirror) {
     } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
   };
   find.oninput = draw;
-  const p = popup({ title: "Choose a file", body: el("div", { className: "dbform" }, find, list) });
+  const p = popup({ title: "Choose a file", className: "pages-pop", body: el("div", { className: "dbform" }, find, list) });
   draw();
 }
 
@@ -726,7 +726,7 @@ async function pickPhoto(b, mirror) {
     p.close();
     redrawBlocks(mirror, null, 0);
   } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
-  const p = popup({ title: "Choose a photo", className: "wide", body: grid });
+  const p = popup({ title: "Choose a photo", className: "pages-pop", body: grid });
 }
 
 // ---- the slash menu ----
@@ -847,7 +847,7 @@ export const pages = {
   service: "Pages",
   placeholder: "Search pages",
   render(p) {
-    const wrap = el("div", { className: "pages" }, el("nav", { className: "side pages-side" }),
+    const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" })));
     ask({ do: "open" }).then(async (o) => {
       tree = o.tree;
