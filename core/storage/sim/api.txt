@@ -1,6 +1,7 @@
 # commonty-storage-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub const OPS_PER_YEAR: u64
 crate: pub fn run_seed(seed: u64, cfg: &Config) -> Outcome
+crate: pub mod boxes
 crate: pub mod content
 crate: pub mod durable
 crate: pub mod real
@@ -11,6 +12,24 @@ crate: pub mod world
 crate: pub type Outcome = commonty_sim::Outcome<Kind>
 crate: pub use script::
 crate: pub use world::
+crate::boxes: #[derive(Clone, Copy, Debug)] pub struct Boxes
+crate::boxes: #[derive(Clone, Copy, Debug)] pub struct Boxes :: pub steps: u32
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Panic
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Repair
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unreadable
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Wrong
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Cut { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Lose { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Put { name: u8, size: u32 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Repair
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restart
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rot { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Wipe { on: u8 }
+crate::boxes: impl Default for Boxes
+crate::boxes: impl Model for Boxes
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub id: u64
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub len: u64

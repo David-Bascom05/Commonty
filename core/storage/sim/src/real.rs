@@ -95,7 +95,7 @@ impl Files for Real {
         // now and then, everything saved sealed, erasure coded and put on the
         // boxes: an upload costs many times a save and grows with history
         // (tests/years.rs), and nothing held here waits on one
-        if self.gen.is_multiple_of(UPLOAD_EVERY) {
+        if self.gen % UPLOAD_EVERY == 0 {
             self.client.flush().expect("three boxes in memory take every upload");
         }
     }

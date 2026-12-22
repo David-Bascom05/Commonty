@@ -2,6 +2,7 @@
 //! failure; fails, with the smallest story and its seed, on one that must
 //! not happen (the gate's list, docs/design/storage-sim.md).
 use commonty_sim::{run_many, shrink, story};
+use commonty_storage_sim::boxes::Boxes;
 use commonty_storage_sim::durable::{self, Durable};
 use commonty_storage_sim::{Config, Faults, Kind, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
@@ -73,6 +74,22 @@ fn nightly() {
                 let (steps, o) = shrink(&model, seed).expect("it failed once");
                 panic!("the client on a failing disk: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
             }
+        }
+        // and against boxes that rot, lose pieces and are wiped
+        let boxes = Boxes::default();
+        let tally = Mutex::new((0u64, None::<u64>));
+        run_many(&boxes, next..next + 300, |seed, o| {
+            let mut t = tally.lock().unwrap_or_else(|e| e.into_inner());
+            t.0 += o.ops;
+            if o.kind().is_some() && t.1.is_none_or(|s| seed < s) {
+                t.1 = Some(seed);
+            }
+        });
+        let (n, bad) = tally.into_inner().unwrap_or_else(|e| e.into_inner());
+        ops += n;
+        if let Some(seed) = bad {
+            let (steps, o) = shrink(&boxes, seed).expect("it failed once");
+            panic!("the client and harmed boxes: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
         }
         next += 5000;
     }

@@ -311,6 +311,18 @@ gap needs signing and checking switched off inside the shipped client, a
 switch this design does not add without a decision: a build that left it on
 would accept anything.
 
+## Harmed boxes
+
+`src/boxes.rs` runs the real client against three directory boxes (two data
+pieces and a spare) while pieces rot, are cut short or go missing and whole
+boxes are wiped, with repairs and restarts between. While only one box has
+been harmed since the last full repair, everything uploaded reads back with
+the device's own copy gone. It holds: 200 runs and the gate and nightly runs
+found nothing. Appending is, to the client and the drive, a save of the longer
+file. Not covered: a box that answers falsely over the network, slow disks,
+space used returning after deletion (retention keeps it, and expiry needs
+signed time evidence), and who may read what beyond the drive's side.
+
 ## Status
 
 Still to do, in order: full disks, torn and lost writes and an old client beside
