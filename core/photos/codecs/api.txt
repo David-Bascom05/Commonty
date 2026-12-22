@@ -1,0 +1,5 @@
+# commonty-photos-codecs: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod lepton
+crate::lepton: impl Codec for Lepton
+crate::lepton: pub const ID: u8
+crate::lepton: pub struct Lepton
