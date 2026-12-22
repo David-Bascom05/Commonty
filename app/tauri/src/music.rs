@@ -28,8 +28,11 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 /// The person's own library's space.
 const ME: &str = "me";
 /// Most files one Import takes, and how deep a folder is walked.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const MOST_FILES: usize = 20_000;
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const MOST_DEPTH: usize = 8;
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif", "aiff"];
 
 #[derive(Clone)]
@@ -250,7 +253,9 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
 
 // ---- Import --------------------------------------------------------------
 
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 struct FileSource(Mutex<std::fs::File>, u64);
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 impl FileSource {
     fn new(p: &Path) -> std::io::Result<FileSource> {
         let f = std::fs::File::open(p)?;
@@ -279,12 +284,14 @@ impl RangeSource for FileSource {
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 fn is_audio(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// The audio files under what the person picked (folders walked, at most
 /// `MOST_DEPTH` deep and `MOST_FILES` found, links not followed).
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         if out.len() >= MOST_FILES { return; }
@@ -304,6 +311,7 @@ pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// What Import did: the tracks added and each file it could not take, with why.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 #[derive(Default, Debug)]
 pub(crate) struct Imported {
     pub added: Vec<String>,
@@ -312,6 +320,7 @@ pub(crate) struct Imported {
 
 /// Add each file to `lib`: tags and cover read, the original streamed in,
 /// the small Opus copy made here when the library wants one.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     for (i, path) in files.iter().enumerate() {
@@ -373,6 +382,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
 fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, rights: Default::default() } }
 
 impl Device {
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
     pub(crate) fn music_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
 
     /// What the window asks of Music. Never waits for a client out on the
@@ -454,6 +464,7 @@ impl Device {
 
     /// The person picked files or folders in the system's dialog: Import
     /// runs on a thread of its own and `importState` says how far it is.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
     pub(crate) fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
