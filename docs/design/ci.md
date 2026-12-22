@@ -874,6 +874,21 @@ reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
 for both; no app crate has code for one Mac's processor
 (`.github/tests/test_units.py`). Linux lints in its own job.
 
+### Debug information and optimisation
+
+`Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
+build` and `cargo test` on our own computers get the same (release, app,
+quick and worker profiles are unchanged):
+
+- Our crates keep line tables only: a panic and a backtrace name the file and
+  line; a debugger shows no variables. Dependencies and build scripts carry no
+  debug information.
+- Dependencies are built at opt-level 1, not 3, except ciphers, hashes, key
+  derivation, signatures, compression, pictures and video, listed there one
+  by one. Measured on four cores (2026-12-22), building the app's crates and
+  their tests: 856 s against 1,004 s, 9.5 GB of `target` against 10.0, and the
+  app's tests took the same time.
+
 ## Merge queue of this repository
 
 Decided 2026-12-17 (David). GitHub's own merge queue is for organisations;
