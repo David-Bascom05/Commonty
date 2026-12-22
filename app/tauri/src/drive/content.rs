@@ -6,6 +6,7 @@
 use commonty_app_device::device::Device;
 use commonty_accounts_worker::content::Namespace;
 use commonty_drive::space::{SharedFiles, Spaces as SpacesOpen, NO_FILE};
+use commonty_drive::store::StoreError;
 use commonty_drive::VersionId;
 
 // a shared namespace opened, as the drive's space store asks it
@@ -45,14 +46,15 @@ impl SpacesOpen for DeviceSpaces<'_> {
     fn new_thing(&self) -> Result<String, String> {
         Ok(hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?))
     }
-    fn own_get(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.0.with_client(|c| c.get(path).map_err(|e| e.to_string()))
+    fn own_get(&self, path: &str, base: Option<VersionId>) -> Result<Vec<u8>, StoreError> {
+        let got = self.0.with_client(|c| Ok(c.get_if(path, base).map_err(commonty_drive::client::err)));
+        got.map_err(StoreError::Later)??.ok_or_else(|| StoreError::Changed(path.into()))
     }
-    fn own_put(&self, path: &str, bytes: &[u8]) -> Result<VersionId, String> {
-        self.0.with_client_mut(|c| c.put_on(path, bytes, None).map_err(|e| e.to_string()))
+    fn own_put(&self, path: &str, bytes: &[u8], over: Option<VersionId>) -> Result<VersionId, String> {
+        self.0.with_client_mut(|c| c.put_on(path, bytes, over).map_err(|e| e.to_string()))
     }
-    fn own_delete(&self, path: &str, folder: bool) -> Result<(), String> {
-        self.0.with_client_mut(|c| if folder { c.delete_folder(path).map(|_| ()) } else { c.delete(path) }.map_err(|e| e.to_string()))
+    fn own_delete(&self, path: &str, base: Option<VersionId>) -> Result<bool, String> {
+        self.0.with_client_mut(|c| c.delete_if(path, base).map_err(|e| e.to_string()))
     }
     fn now(&self) -> u64 {
         commonty_app_device::device::now()

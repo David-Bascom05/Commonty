@@ -16,6 +16,9 @@ use crate::staging;
 pub(super) enum Base {
     Head,
     On(Option<VersionId>),
+    /// a staged save taken in after a quit, maybe the second time: the same
+    /// bytes this device saved on the same base are that save
+    Again(Option<VersionId>),
 }
 
 // a folder's own entry: its path with a slash after it, so it never shares
@@ -43,28 +46,40 @@ fn drive_name(name: &str) -> Result<String, Error> {
     }
 }
 
+/// A file a folder's rename moved, by the names it was and is listed under,
+/// and its versions before and after
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderMove {
+    pub from: String,
+    pub was: VersionId,
+    pub to: String,
+    pub now: VersionId,
+}
+
 impl Client {
     pub(super) fn parent_for(&self, path: &str, base: Base) -> Option<VersionId> {
         match base {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) => self.cat.index.versions[self.path_range(path)]
+            Base::On(Some(b)) | Base::Again(Some(b)) => self.cat.index.versions[self.path_range(path)]
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) => None,
+            Base::On(None) | Base::Again(None) => None,
         }
     }
 
     // a version of `path` on the same base with the same bytes, already saved
+    // by this device and still there: one deleted or replaced since, or
+    // another device's, is no answer to a save
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
-        if matches!(base, Base::Head) {
+        if !matches!(base, Base::Again(_)) {
             return None;
         }
         self.cat.index.versions[self.path_range(path)]
             .iter()
-            .find(|v| !v.deleted && v.content == content && v.parent == parent)
+            .find(|v| !v.deleted && v.content == content && v.parent == parent && v.id.device == self.cat.device && !self.parents.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| v.id)
     }
 
@@ -73,12 +88,16 @@ impl Client {
     /// second head beside it, shown under its conflict name: nothing is
     /// overwritten unseen.
     pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_at(drive_name(path)?, data, Base::On(base))
+        let path = drive_name(path)?;
+        let base = self.copy_named(&path, Base::On(base))?;
+        self.put_at(path, data, base)
     }
 
     /// The same, read in segments
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_reader_at(drive_name(path)?, reader, Base::On(base))
+        let path = drive_name(path)?;
+        let base = self.copy_named(&path, Base::On(base))?;
+        self.put_reader_at(path, reader, base)
     }
 
     // the empty manifest, as a deletion or a folder names it
@@ -94,19 +113,46 @@ impl Client {
     // a version among the pending changes; `commit_log` writes them as one record
     fn add_version(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
         let id = self.cat.next_id();
+        let time = if deleted { self.now() } else { self.time_on(&path, parent) };
         let v = Version {
             id,
             path,
             parent,
             content,
             size,
-            time: self.now(),
+            time,
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(v);
         id
+    }
+
+    // The time a new version is given: now, or just after every other file
+    // of its name here where this device's clock is behind theirs, so the
+    // save made last has the name
+    pub(super) fn time_on(&self, path: &[u8], parent: Option<VersionId>) -> u64 {
+        self.live_at(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time.saturating_add(1)).fold(self.now(), u64::max)
+    }
+
+    // The file a call means: the version it was planned on, while that is
+    // still there, whatever name it is listed under by now (a conflict copy
+    // gets the plain name as the file beside it leaves, a file becomes the
+    // copy as another device's save arrives). None when it moved on
+    fn meant(&self, name: &str, base: Option<VersionId>) -> Result<Option<Version>, Error> {
+        let here = self.resolve(name);
+        let Some(b) = base else { return here.map(|v| Some(v.clone())) };
+        if let Ok(v) = &here {
+            if v.id == b {
+                return Ok(Some((*v).clone()));
+            }
+        }
+        let live = |v: &&Version| v.id == b && !v.deleted && !self.parents.contains(&b) && !contains_id(&self.cat.index.forgotten, &b);
+        match self.cat.index.versions.iter().find(live) {
+            Some(v) => Ok(Some(v.clone())),
+            None => here.map(|_| None),
+        }
     }
 
     // the live head holding a path's name, if any
@@ -128,15 +174,63 @@ impl Client {
     /// file there as far as the caller knew); if `to` moved on since, the
     /// renamed file is a second head beside it, a conflict
     pub fn rename_on(&mut self, from: &str, to: &str, base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.rename_file(from, to, Base::On(base))
+        let base = if from == to { Base::On(base) } else { self.copy_named(to, Base::On(base))? };
+        self.rename_file(from, to, base)
+    }
+
+    /// The version a listed name holds now, a conflict copy's too
+    pub fn version_at(&self, name: &str) -> Option<VersionId> {
+        self.resolve(name).ok().map(|v| v.id)
+    }
+
+    /// `get`, only while the name is still at `base` (None: whatever it
+    /// holds). None when it moved on
+    pub fn get_if(&self, name: &str, base: Option<VersionId>) -> Result<Option<Vec<u8>>, Error> {
+        self.meant(name, base)?.map(|v| self.read_version(&v)).transpose()
+    }
+
+    /// `rename_on`, only while `from` is still at `base` (None: whatever it
+    /// holds). None when it moved on: nothing is changed
+    pub fn rename_if(&mut self, from: &str, to: &str, over: Option<VersionId>, base: Option<VersionId>) -> Result<Option<VersionId>, Error> {
+        let Some(src) = self.meant(from, base)? else { return Ok(None) };
+        let over = if from == to { Base::On(over) } else { self.copy_named(to, Base::On(over))? };
+        self.rename_version(src, to, over).map(Some)
+    }
+
+    /// `delete`, only while the name is still at `base` (None: whatever it
+    /// holds). Whether it was
+    pub fn delete_if(&mut self, name: &str, base: Option<VersionId>) -> Result<bool, Error> {
+        let Some(v) = self.meant(name, base)? else { return Ok(false) };
+        let gone = self.empty_content();
+        self.add_version(v.path, gone, 0, true, Some(v.id));
+        self.commit_log()?;
+        Ok(true)
+    }
+
+    /// `restore`, never over a file there now: that one stays, and the one
+    /// restored is a conflict beside it
+    pub fn restore_beside(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
+        if self.live_head(&path).is_none() {
+            return self.restore(&path, version);
+        }
+        let old = self.cat.index.versions.iter().find(|v| v.id == version && !contains_id(&self.cat.index.forgotten, &v.id));
+        let old = old.ok_or_else(|| Error::NotFound(format!("version {}:{}", version.device, version.seq)))?;
+        let (size, content) = (old.size, old.content);
+        let refs = self.cat.manifests.get(&content).cloned().ok_or(Error::Corrupt("manifest"))?;
+        self.commit_on(&path, refs, size, false, Base::On(None))
     }
 
     fn rename_file(&mut self, from: &str, to: &str, base: Base) -> Result<VersionId, Error> {
-        let to = drive_name(to)?;
         let src = self.resolve(from)?.clone();
+        self.rename_version(src, to, base)
+    }
+
+    fn rename_version(&mut self, src: Version, to: &str, base: Base) -> Result<VersionId, Error> {
+        let to = drive_name(to)?;
         let target = match base {
             Base::Head => self.live_head(&to),
-            Base::On(_) => self.parent_for(&to, base),
+            _ => self.parent_for(&to, base),
         };
         if to.as_bytes() == src.path && target == Some(src.id) {
             return Ok(src.id);
@@ -151,52 +245,132 @@ impl Client {
 
     /// A folder renamed or moved with everything in it, as one commit: each
     /// file and folder entry under it renamed as `rename` does, conflict
-    /// copies kept as conflicts. How many entries moved.
+    /// copies kept as conflicts. Onto a folder there is, the two are one: a
+    /// file of a name both have is kept beside the other, a conflict, never
+    /// over it. How many entries moved.
     pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<usize, Error> {
+        self.move_folder(from, to, None).map(|m| m.map_or(0, |(n, _)| n))
+    }
+
+    /// The same, only while the folder's files are exactly the versions in
+    /// `holds`. None when one came, went or changed: nothing is moved
+    pub fn rename_folder_if(&mut self, from: &str, to: &str, holds: &[VersionId]) -> Result<Option<Vec<FolderMove>>, Error> {
+        self.move_folder(from, to, Some(holds)).map(|m| m.map(|(_, files)| files))
+    }
+
+    fn move_folder(&mut self, from: &str, to: &str, holds: Option<&[VersionId]>) -> Result<Option<(usize, Vec<FolderMove>)>, Error> {
         let from = clean_path(from)?;
         let to = drive_name(to)?;
         if to == from || to.starts_with(&format!("{from}/")) {
             return Err(Error::Refused(format!("{from:?} cannot move into itself")));
         }
         let moving = self.under(&from);
+        if let Some(holds) = holds {
+            let mut want = holds.to_vec();
+            want.sort_unstable();
+            let mut now: Vec<VersionId> = moving.iter().filter(|(v, _)| !is_folder_entry(&v.path)).map(|(v, _)| v.id).collect();
+            now.sort_unstable();
+            if now != want {
+                return Ok(None);
+            }
+        }
         if moving.is_empty() {
             return Err(Error::NotFound(from));
         }
-        let mut plan = Vec::with_capacity(moving.len());
-        for (v, conflict) in moving {
-            let new = [to.as_bytes(), &v.path[from.len()..]].concat();
-            let over = if conflict {
-                None
-            } else {
-                self.live_head(&String::from_utf8_lossy(&new))
-            };
-            plan.push((v, new, over));
-        }
         let gone = self.empty_content();
-        let n = plan.len();
-        for (v, new, over) in plan {
+        let n = moving.len();
+        let mut files = Vec::new();
+        // the names they were listed under, before any moves
+        let moving: Vec<(Version, bool, String)> = moving.into_iter().map(|(v, c)| { let n = self.listed_name(&v, c); (v, c, n) }).collect();
+        // the one holding a name last, so it holds the new name too
+        for (v, conflict, was) in moving.into_iter().rev() {
+            let new = [to.as_bytes(), &v.path[from.len()..]].concat();
+            let entry = is_folder_entry(&new);
+            let name = String::from_utf8_lossy(&new).into_owned();
+            // a folder's entry goes on from the one there; a file never
+            // replaces one: it is a second head beside it
+            let there = self.live_head(&name);
+            let parent = if entry && !conflict { there.unwrap_or(v.id) } else { v.id };
             self.add_version(v.path.clone(), gone, 0, true, Some(v.id));
-            self.add_version(new, v.content, v.size, false, over.or(Some(v.id)));
+            let now = self.add_version(new, v.content, v.size, false, Some(parent));
+            if !entry {
+                files.push((was, v.id, name, now));
+            }
         }
         self.commit_log()?;
-        Ok(n)
+        // the names they are listed under now
+        let named: BTreeMap<VersionId, String> = self.under(&to).iter().map(|(v, c)| (v.id, self.listed_name(v, *c))).collect();
+        let files = files.into_iter().map(|(from, was, to, now)| FolderMove { from, was, to: named.get(&now).cloned().unwrap_or(to), now }).collect();
+        Ok(Some((n, files)))
+    }
+
+    // The name a live head is listed under. Two conflict copies of one file
+    // from one device, or one beside a file of that very name, are told
+    // apart: "a (conflict from laptop 2).txt"
+    pub(super) fn listed_name(&self, v: &Version, conflict: bool) -> String {
+        let path = String::from_utf8_lossy(&v.path).into_owned();
+        if !conflict {
+            return path;
+        }
+        let label = |v: &Version| self.cat.devices.get(&v.id.device).cloned().unwrap_or_else(|| format!("{:x}", v.id.device));
+        let mine = label(v);
+        let before = self
+            .live_at(&v.path)
+            .into_iter()
+            .skip(1)
+            .take_while(|x| x.id != v.id)
+            .filter(|x| label(x) == mine)
+            .count();
+        (1..)
+            .map(|n| if n == 1 { mine.clone() } else { format!("{mine} {n}") })
+            .map(|label| String::from_utf8_lossy(&conflict_name(&v.path, label.as_bytes())).into_owned())
+            .filter(|name| self.live_head(name).is_none())
+            .nth(before)
+            .unwrap_or(path)
+    }
+
+    // every live head at a path, the one holding the name first
+    fn live_at(&self, path: &[u8]) -> Vec<&Version> {
+        let vs = &self.cat.index.versions;
+        let start = vs.partition_point(|x| compare_bytes(&x.path, path) == Ordering::Less);
+        let mut live: Vec<&Version> = vs[start..]
+            .iter()
+            .take_while(|v| v.path == path)
+            .filter(|v| !v.deleted && !self.parents.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id))
+            .collect();
+        if let Some(w) = (0..live.len()).max_by_key(|i| (live[*i].time, live[*i].id)) {
+            live[..=w].rotate_right(1);
+        }
+        live
+    }
+
+    // A change on a conflict copy under the name it is listed by: first it
+    // becomes a file of that name, so the change goes on it and no copy is
+    // left beside. The version to go on
+    pub(super) fn copy_named(&mut self, path: &str, base: Base) -> Result<Base, Error> {
+        let Base::On(Some(b)) = base else { return Ok(base) };
+        if self.live_head(path).is_some() {
+            return Ok(base);
+        }
+        match self.meant(path, Some(b)) {
+            Ok(Some(v)) if v.path != path.as_bytes() => Ok(Base::On(Some(self.rename_version(v, path, Base::On(None))?))),
+            _ => Ok(base),
+        }
     }
 
     // every live head under a folder (its own entry too), and whether it is
-    // a conflict copy
+    // a conflict copy: as `listing` gives them, looking at that folder only
     fn under(&self, folder: &str) -> Vec<(Version, bool)> {
         let prefix = format!("{folder}/");
-        let idx = &self.cat.index;
-        let start = idx
-            .versions
-            .partition_point(|v| compare_bytes(&v.path, prefix.as_bytes()) == Ordering::Less);
-        listing(idx)
-            .into_iter()
-            .filter(|e| e.at as usize >= start)
-            .map(|e| (&idx.versions[e.at as usize], e.conflict))
-            .take_while(|(v, _)| v.path.starts_with(prefix.as_bytes()))
-            .map(|(v, c)| (v.clone(), c))
-            .collect()
+        let vs = &self.cat.index.versions;
+        let mut at = vs.partition_point(|v| compare_bytes(&v.path, prefix.as_bytes()) == Ordering::Less);
+        let mut out = Vec::new();
+        while at < vs.len() && vs[at].path.starts_with(prefix.as_bytes()) {
+            let live = self.live_at(&vs[at].path);
+            out.extend(live.into_iter().enumerate().map(|(i, v)| (v.clone(), i > 0)));
+            at += vs[at..].partition_point(|v| v.path == vs[at].path);
+        }
+        out
     }
 
     /// An empty folder, kept as its own entry so it exists on every device
@@ -276,6 +450,22 @@ impl Client {
         Ok(going.len())
     }
 
+    /// A folder's own entry deleted, and nothing in it: a folder that holds
+    /// files still shows by their paths. Whether there was one
+    pub fn delete_folder_entry(&mut self, path: &str) -> Result<bool, Error> {
+        let entry = format!("{}/", clean_path(path)?);
+        let live: Vec<Version> = self.under(entry.trim_end_matches('/')).into_iter().map(|(v, _)| v).filter(|v| v.path == entry.as_bytes()).collect();
+        if live.is_empty() {
+            return Ok(false);
+        }
+        let gone = self.empty_content();
+        for v in live {
+            self.add_version(v.path, gone, 0, true, Some(v.id));
+        }
+        self.commit_log()?;
+        Ok(true)
+    }
+
     // the earlier versions of files renamed into these: each version whose
     // parent is at another path, and that parent's own line, followed back
     pub(super) fn renamed_from<'a>(&'a self, here: &'a [Version]) -> Vec<&'a Version> {
@@ -307,6 +497,14 @@ impl Client {
         self.take_staged_named(&names)
     }
 
+    /// A staged save opened, if it is for a space (`staging::space_name`):
+    /// the space's record, the path, the version it goes on, and its bytes
+    #[allow(clippy::type_complexity)]
+    pub fn staged_for_space(&self, name: &str) -> Result<Option<(String, String, Option<VersionId>, staging::StagedReader<File>)>, Error> {
+        let (named, base, reader) = staging::open(&self.ring, File::open(self.dir.join(staging::STAGING).join(name))?)?;
+        Ok(staging::of_space(&named).map(|(record, path)| (record.to_string(), path.to_string(), base, reader)))
+    }
+
     /// The same for the staged saves named only (the drive's left from
     /// before a quit, not those its worker commits itself); names no longer
     /// there are passed over
@@ -315,8 +513,12 @@ impl Client {
         let here = staging::items(&self.dir)?;
         for name in names.iter().filter(|n| here.contains(n)) {
             let at = self.dir.join(staging::STAGING).join(name);
-            let taken = staging::open(&self.ring, File::open(&at)?)
-                .and_then(|(path, base, reader)| self.put_reader_at(drive_name(&path)?, reader, Base::On(base)));
+            let opened = staging::open(&self.ring, File::open(&at)?);
+            // one for a space waits for the space's own storage
+            if matches!(&opened, Ok((path, ..)) if staging::of_space(path).is_some()) {
+                continue;
+            }
+            let taken = opened.and_then(|(path, base, reader)| self.put_reader_at(drive_name(&path)?, reader, Base::Again(base)));
             match taken {
                 Ok(_) => {
                     self.save()?;

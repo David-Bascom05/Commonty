@@ -149,3 +149,48 @@ fn listing_and_spaces() {
     assert_eq!((l.files.len(), l.folders), (1, vec![b"e".to_vec()]));
     assert!(matches!(store.list(&Root::Space("ab".repeat(32))), Err(commonty_drive::store::StoreError::Later(_))));
 }
+
+fn bodies(c: &Client) -> Vec<String> {
+    let mut b: Vec<String> = c.list().iter().map(|l| String::from_utf8(c.get(&l.name).unwrap()).unwrap()).collect();
+    b.sort();
+    b
+}
+
+// A folder deleted here into which another device put a file since: only
+// what it held when it was deleted goes
+#[test]
+fn threat_a_folder_deletion_takes_only_what_it_held() {
+    let (_d, mut c) = client();
+    c.make_folder("f").unwrap();
+    c.put("f/a.txt", b"a").unwrap();
+    let mut t = tree(&c);
+    let staged = Staged::default();
+    let mut s = Stage::new();
+    s.record(&t, Event::Deleted { at: own("f") }, "files", T0).unwrap();
+    c.put("f/new.txt", b"theirs").unwrap();
+    for i in 1..4 {
+        commit(&mut s, &t, &mut c, &staged, T0 + SETTLE_DELETE * i);
+        t = tree(&c);
+    }
+    assert_eq!(bodies(&c), ["theirs"]);
+    assert!(s.is_empty());
+}
+
+// A folder renamed onto a name another device made since: its files are
+// kept, each of one name beside the other
+#[test]
+fn threat_a_folder_rename_never_replaces_what_arrived() {
+    let (_d, mut c) = client();
+    c.put("Docs/x.txt", b"mine").unwrap();
+    let mut t = tree(&c);
+    let staged = Staged::default();
+    let mut s = Stage::new();
+    s.record(&t, Event::Renamed { from: own("Docs"), to: own("Papers") }, "files", T0).unwrap();
+    c.put("Papers/x.txt", b"theirs").unwrap();
+    for i in 1..4 {
+        commit(&mut s, &t, &mut c, &staged, T0 + SETTLE_DELETE * i);
+        t = tree(&c);
+    }
+    assert_eq!(bodies(&c), ["mine", "theirs"]);
+    assert!(c.list().iter().all(|l| l.path.starts_with("Papers/")));
+}
