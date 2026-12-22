@@ -31,6 +31,7 @@ crate::account: impl Device :: pub fn admin(&self, a: &Admin) -> Result<serde_js
 crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String>
 crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
 crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
+crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool
 crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
@@ -58,6 +59,7 @@ crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key
 crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
 crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
+crate::account: impl Device :: pub fn users_answered(&self) -> u64
 crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
 crate::account: impl Device :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::account: impl Device :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
@@ -509,6 +511,7 @@ crate::signin: pub use commonty_accounts::Users
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
+crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: pub const PIN: &str
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String

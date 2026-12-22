@@ -25,6 +25,14 @@ pub fn online(app: &tauri::AppHandle, offline: bool) {
     }
 }
 
+/// The users service answered after an unlock it had not: the window reads
+/// the account again (app.js, `commonty-account`)
+pub fn account(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-account'));");
+    }
+}
+
 /// The window told which services changed (app.js, `commonty-changed`)
 pub fn changed(app: &tauri::AppHandle, services: &[&str]) {
     if let Some(w) = app.get_webview_window("main") {

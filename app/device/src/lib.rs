@@ -37,6 +37,8 @@ pub mod thread_cpu;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_unlock;
+#[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
