@@ -91,10 +91,10 @@ function cellInput(page, col, row, state) {
 }
 
 async function databaseView(page, spaces) {
-  const state = { sort: null, find: "" };
+  const state = { sort: null, find: "", mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const draw = async () => {
-    const d = await ask({ do: "db_read", page, sort: state.sort, find: state.find });
+    const d = await ask({ do: "db_read", page, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
     shown = page;
     const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col" },
       el("button", { type: "button", className: "dbsort", title: "Sort",
@@ -104,12 +104,19 @@ async function databaseView(page, spaces) {
     el("th", {}, el("button", { type: "button", className: "plain-btn", onclick: () => addColumn(page, draw) }, icon("plus", 14), "Column")));
     const body = d.rows.map((r) => el("tr", {}, ...d.columns.map((c) => el("td", {}, cellInput(page, c, r, state))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
+    const selects = d.columns.filter((c) => c.type === "select");
+    if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) return draw(); state.mode = "table"; }
+    const board = state.mode === "board" ? boardView(page, d, state, draw) : null;
     holder.replaceChildren(
       el("div", { className: "dbbar" },
+        el("span", { className: "dbmodes", role: "group", ariaLabel: "View" },
+          ...[["table", "Table"], ["board", "Board"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
+            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : t, disabled: m === "board" && !selects.length,
+            onclick: () => { state.mode = m; draw(); } }, t))),
         el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows", value: state.find,
           oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
         el("button", { type: "button", className: "plain-btn", onclick: async () => { await dbEdit(page, [{ do: "add_row", row: newId() }]); draw(); } }, icon("plus", 14), "New row")),
-      el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
+      board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
       ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]));
     return d;
   };
@@ -121,6 +128,32 @@ async function databaseView(page, spaces) {
   return el("article", { className: "pbody wide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
     el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
   iconPicker(page, d.icon ?? ""), title, holder);
+}
+
+// the board: a column for each value of the Select column, a card for each row; a card moves by its own menu
+function boardView(page, d, state, redraw) {
+  const col = d.columns.find((c) => c.id === state.group);
+  const byId = new Map(d.rows.map((r) => [r.id, r]));
+  const keys = [...(col.options ?? []), null];
+  const lanes = keys.map((k) => ({ key: k, rows: (d.groups.find((g) => (g.key ?? null) === k)?.rows ?? []) }));
+  const move = async (row, value) => { await dbEdit(page, [{ do: "set_cell", row, prop: col.id, value }]); redraw(); };
+  return el("div", { className: "board" },
+    el("label", { className: "boardby" }, "Group by ", el("select", { ariaLabel: "Group by", onchange: (e) => { state.group = e.target.value; redraw(); } },
+      ...d.columns.filter((c) => c.type === "select").map((c) => el("option", { value: c.id, text: c.name, selected: c.id === state.group })))),
+    el("div", { className: "lanes" }, ...lanes.map((l) => el("section", { className: "lane", ariaLabel: l.key ?? "No value" },
+      el("h3", { text: l.key ?? "No value" }),
+      ...l.rows.map((id) => {
+        const r = byId.get(id);
+        const s = el("select", { ariaLabel: "Move card", onchange: () => move(id, s.value || null) }, el("option", { value: "", text: "No value" }),
+          ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
+        s.value = r.cells[col.id] ?? "";
+        return el("div", { className: "card-b" }, el("b", { text: r.cells.name || "Untitled" }), s);
+      }),
+      el("button", { type: "button", className: "plain-btn", onclick: async () => {
+        const id = newId();
+        await dbEdit(page, [{ do: "add_row", row: id }, ...(l.key ? [{ do: "set_cell", row: id, prop: col.id, value: l.key }] : [])]);
+        redraw();
+      } }, icon("plus", 14), "New")))));
 }
 
 function addColumn(page, redraw) {

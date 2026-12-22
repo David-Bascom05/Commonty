@@ -80,3 +80,14 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
 .dbx:hover { background: var(--edge); color: var(--navy); }
 .dbform { display: flex; flex-direction: column; gap: 10px; }
 .dbform input, .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
+.dbmodes { display: inline-flex; gap: 2px; padding: 2px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-sm); }
+.dbmodes .plain-btn[aria-pressed="true"] { background: var(--navy); color: #fff; }
+.dbmodes .plain-btn:disabled { opacity: .5; cursor: default; }
+.board { display: flex; flex-direction: column; gap: 12px; }
+.boardby { font-size: 13px; color: var(--ink-3); }
+.boardby select { margin-left: 6px; height: 30px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 13px var(--sans); }
+.lanes { display: flex; gap: 14px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
+.lane { flex: 0 0 260px; padding: 10px; background: var(--panel); border-radius: var(--r); display: flex; flex-direction: column; gap: 8px; }
+.lane h3 { font-size: 13px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
+.card-b { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
+.card-b select { height: 28px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: transparent; font: 12px var(--sans); color: var(--ink-3); }

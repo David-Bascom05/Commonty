@@ -110,7 +110,14 @@ impl Pages {
             if text.chars().count() > 200 { return Err("that search is too long".into()); }
             v.filter = Some(view::Filter::Any { of: schema.keys().map(|k| view::Filter::Contains { prop: k.clone(), text: text.to_string() }).collect() });
         }
+        if let Some(g) = a["group"].as_str() {
+            if !schema.contains_key(g) { return Err("no such column".into()); }
+            v.group_by = Some(g.to_string());
+        }
         let groups = view::compute(&values, &order, &v);
+        let grouped: Vec<Value> = if v.group_by.is_some() {
+            groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
+        } else { vec![] };
         let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
         let rows: Vec<Value> = ids.iter().map(|id| json!({
             "id": id,
@@ -123,7 +130,7 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows }))
+        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
@@ -213,6 +220,24 @@ mod tests {
         assert_eq!(r["columns"][0]["id"], "name");
         edit(&mut p, &page, json!([{ "do": "delete_row", "row": "r2" }])).unwrap();
         assert_eq!(names(&mut p, &page, json!({})), ["Tiles", "Sink"]);
+    }
+
+    #[test]
+    fn a_board_groups_by_a_column() {
+        let (mut p, page) = db();
+        edit(&mut p, &page, json!([
+            { "do": "add_column", "column": "s", "def": { "name": "Status", "type": "select", "options": ["todo", "done"] } },
+            { "do": "add_row", "row": "r1" }, { "do": "add_row", "row": "r2" }, { "do": "add_row", "row": "r3" },
+            { "do": "set_cell", "row": "r1", "prop": "s", "value": "todo" }, { "do": "set_cell", "row": "r2", "prop": "s", "value": "done" },
+            { "do": "set_cell", "row": "r3", "prop": "s", "value": "todo" },
+        ])).unwrap();
+        let r = p.handle(&json!({ "do": "db_read", "page": page, "group": "s" })).unwrap();
+        let g = r["groups"].as_array().unwrap();
+        let rows = |k: &str| g.iter().find(|x| x["key"] == k).unwrap()["rows"].clone();
+        assert_eq!(rows("todo"), json!(["r1", "r3"]));
+        assert_eq!(rows("done"), json!(["r2"]));
+        assert!(p.handle(&json!({ "do": "db_read", "page": page, "group": "nope" })).is_err());
+        assert!(p.handle(&json!({ "do": "db_read", "page": page })).unwrap()["groups"].as_array().unwrap().is_empty());
     }
 
     #[test]
