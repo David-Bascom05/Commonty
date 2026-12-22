@@ -19,6 +19,20 @@ pub const REQUIRED: &[&str] = &[
     ".github/workflows/storage.yml",
 ];
 
+/// The floor workflows' gate jobs, required in main's runs whatever the
+/// protection names
+pub const FLOOR_CHECKS: &[&str] = &[
+    "app-required",
+    "os-required",
+    "proofs-required",
+    "storage-required",
+];
+
+/// The merge queue's check: main's protection requires it on pull requests'
+/// heads, and it is never on main's own commits (docs/design/ci.md, How a
+/// merge is allowed), so it is not asked of them
+pub const QUEUE_CHECKS: &[&str] = &["queue-tested"];
+
 /// Jobs of a floor workflow that must have run and passed in main's run, not
 /// been skipped: a gate passes over a skipped job (a pull request that does
 /// not touch it), and its success says nothing about the released tree then
@@ -96,7 +110,9 @@ pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
         bail!("a tag named main exists: main is ambiguous. Nothing is signed");
     }
     on_main(&facts.compared, rev)?;
-    let contexts = required_contexts(&facts.protection)?;
+    let mut contexts = required_contexts(&facts.protection)?;
+    contexts.retain(|c| !QUEUE_CHECKS.contains(&c.as_str()));
+    contexts.extend(FLOOR_CHECKS.iter().map(|c| c.to_string()));
     let suites = verdict(&facts.runs, rev)?;
     ran(&facts.check_runs, &suites, rev)?;
     let all = suites.values().copied().collect();
@@ -299,6 +315,7 @@ mod tests {
             runs: green(),
             check_runs: (1..=4)
                 .map(|i| check(i * 10, "completed", Some("success")))
+                .chain(FLOOR_CHECKS.iter().zip(1..).map(|(n, i)| job(n, i * 10, "completed", Some("success"))))
                 .chain([job("tests", 40, "completed", Some("success"))])
                 .collect(),
         }
@@ -398,6 +415,7 @@ mod tests {
         f.runs
             .push(run(REQUIRED[0], 9, "completed", Some("success")));
         f.check_runs.push(check(90, "completed", Some("success")));
+        f.check_runs.push(job("app-required", 90, "completed", Some("success")));
         judge(&f, REV).unwrap();
     }
 
@@ -450,6 +468,26 @@ mod tests {
         f.protection =
             json!({ "required_status_checks": { "checks": [{ "context": "required" }] } });
         judge(&f, REV).unwrap();
+    }
+
+    #[test]
+    fn with_only_the_queues_check_required_the_gate_jobs_decide() {
+        let mut f = facts();
+        f.protection = json!({ "required_status_checks": {
+            "contexts": ["queue-tested"], "checks": [{ "context": "queue-tested", "app_id": 15368 }] } });
+        judge(&f, REV).unwrap();
+        for gone in FLOOR_CHECKS {
+            let mut g = facts();
+            g.protection = f.protection.clone();
+            g.check_runs.retain(|c| c["name"].as_str() != Some(gone));
+            let e = judge(&g, REV).unwrap_err().to_string();
+            assert!(e.contains(&format!("{gone}: no run")), "{e}");
+        }
+        let mut g = facts();
+        g.protection = f.protection.clone();
+        let at = g.check_runs.iter().position(|c| c["name"] == "storage-required").unwrap();
+        g.check_runs[at] = job("storage-required", 40, "completed", Some("failure"));
+        assert!(judge(&g, REV).is_err());
     }
 
     #[test]

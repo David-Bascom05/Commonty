@@ -27,11 +27,12 @@ import urllib.request
 REPO = "David-Bascom05/Commonty"
 API = "https://api.github.com"
 # workflows that must have passed on the push to main whatever the protection names
-FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml"]
+FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
+         ".github/workflows/storage.yml"]
 # their gate jobs, which must have passed in those runs whatever the protection
 # names: main's protection now requires only the merge queue's check
 QUEUE_CHECKS = {"queue-tested"}
-FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny"}
+FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"}
 FULL = re.compile(r"^[0-9a-f]{40}$")
 
 

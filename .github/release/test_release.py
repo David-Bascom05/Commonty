@@ -37,7 +37,7 @@ def check_run(name, suite, status="completed", conclusion="success"):
 
 
 def facts():
-    names = ["app-required", "os-required", "proofs-required", "cargo-deny"]
+    names = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]
     return {
         "branch": {"protected": True, "protection": {"required_status_checks": {
             "contexts": names, "checks": [{"context": n, "app_id": 15368} for n in names]}}},
@@ -63,7 +63,7 @@ class Gate(unittest.TestCase):
             self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
         f = facts()
         f["check_runs"].pop()
-        self.assertIn("cargo-deny: no run", gate.judge(f, REV))
+        self.assertIn("storage-required: no run", gate.judge(f, REV))
 
     def test_a_pull_requests_or_a_forks_run_does_not_count(self):
         for over in [{"event": "pull_request"}, {"head_branch": "other"}, {"event": "workflow_dispatch"},
@@ -103,7 +103,7 @@ class Gate(unittest.TestCase):
         f["branch"]["protection"]["required_status_checks"] = {
             "contexts": ["queue-tested"], "checks": [{"context": "queue-tested", "app_id": 15368}]}
         self.assertIsNone(gate.judge(f, REV))
-        for gone in ["app-required", "os-required", "proofs-required", "cargo-deny"]:
+        for gone in ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]:
             f = facts()
             f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
             f["check_runs"] = [c for c in f["check_runs"] if c["name"] != gone]
