@@ -3416,7 +3416,7 @@ impl Client {
 
     pub fn list(&self) -> Vec<Listed> {
         let idx = &self.cat.index;
-        listing(idx)
+        let mut listed: Vec<Listed> = listing(idx)
             .into_iter()
             .filter(|e| !is_folder_entry(&idx.versions[e.at as usize].path))
             .map(|e| {
@@ -3442,7 +3442,30 @@ impl Client {
                     conflict: e.conflict,
                 }
             })
-            .collect()
+            .collect();
+        self.number_conflicts(&mut listed);
+        listed
+    }
+
+    // Two copies from one device would share a name, and only one of them
+    // would open by it: the oldest keeps it, and later ones are numbered,
+    // never onto a name already listed
+    fn number_conflicts(&self, listed: &mut [Listed]) {
+        let mut order: Vec<usize> = (0..listed.len()).filter(|&i| listed[i].conflict).collect();
+        if order.len() < 2 {
+            return;
+        }
+        order.sort_by_key(|&i| (listed[i].version.device, listed[i].version.seq));
+        let mut taken: BTreeSet<String> = listed.iter().filter(|l| !l.conflict).map(|l| l.name.clone()).collect();
+        for i in order {
+            let l = &mut listed[i];
+            let mut n = 1;
+            while !taken.insert(l.name.clone()) {
+                n += 1;
+                let device = self.cat.devices.get(&l.version.device).cloned().unwrap_or_else(|| format!("{:x}", l.version.device));
+                l.name = String::from_utf8_lossy(&conflict_name(l.path.as_bytes(), format!("{device} {n}").as_bytes())).into_owned();
+            }
+        }
     }
 
     // whether every file under `prefix` is on the boxes: each of its chunks in
