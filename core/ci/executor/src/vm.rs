@@ -58,6 +58,10 @@ pub struct Installed {
     /// Windows 11 requires (none: the box runs no Windows)
     #[serde(default)]
     pub windows: Option<WindowsFirmware>,
+    /// whether the box's owner's own Linux jobs may run virtual machines
+    /// (docs/design/ci.md, Nested virtualization). Never a stranger's
+    #[serde(default = "allowed")]
+    pub nested_virtualization: bool,
     /// none: QEMU runs every job
     #[serde(default)]
     pub cloud_hypervisor: Option<CloudHypervisor>,
@@ -74,6 +78,10 @@ pub struct WindowsFirmware {
     /// its variables with Microsoft's keys enrolled: copied for each job
     pub vars: PathBuf,
     pub swtpm: PathBuf,
+}
+
+fn allowed() -> bool {
+    true
 }
 
 /// What a Windows guest's QEMU, swtpm and page cache take of the job's
@@ -239,6 +247,10 @@ impl Installed {
             Os::MacOs => "hvf",
             Os::Windows => "whpx",
         };
+        // QEMU's default CPU has no VMX or SVM
+        if self.host_os == Os::Linux && self.nested(input, image) {
+            command.args(["-cpu", "host"]);
+        }
         command
             .args(["-accel", accelerator, "-smp"])
             .arg(input.requirements.cpu_millis.div_ceil(1000).to_string())
@@ -305,6 +317,13 @@ pub struct ChLaunch {
 }
 
 impl Installed {
+    /// A private job is the box owner's own (start.rs admits no other's):
+    /// only theirs gets the CPU's virtualization, which lays the host
+    /// kernel's nested KVM open to the guest
+    fn nested(&self, input: &Input, image: &Image) -> bool {
+        self.nested_virtualization && input.private && !input.fork && image.os == Os::Linux
+    }
+
     /// A Linux job's VM on Cloud Hypervisor: seccomp and Landlock on, no
     /// console, no API socket (nothing talks to it; it runs and is killed),
     /// the serial port discarded; its disks (the overlay, the source and the
@@ -330,7 +349,7 @@ impl Installed {
         let machine = ch::Machine {
             firmware: &installed.firmware,
             cpus: input.requirements.cpu_millis.div_ceil(1000),
-            nested: false,
+            nested: self.nested(input, chosen),
             // the same 256 MiB of the admitted memory left to the VMM as QEMU's
             memory_mib: input.requirements.memory_bytes / (1024 * 1024) - 256,
             disks: vec![
@@ -484,6 +503,7 @@ mod tests {
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
             apple_hardware: false,
+            nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
@@ -496,6 +516,20 @@ mod tests {
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
         assert!(args.windows(2).any(|w| w[0] == "-nodefaults"));
+        // nested virtualization: the owner's own job only, and only if the
+        // box's owner leaves it on
+        let cpu = |installed: &Installed, private: bool, fork: bool| {
+            let mut input = input.clone();
+            (input.private, input.fork) = (private, fork);
+            let command = installed
+                .launch(&input, &"e".repeat(64), &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"))
+                .unwrap();
+            command.get_args().any(|a| a == "-cpu")
+        };
+        assert!(cpu(&installed, true, false));
+        assert!(!cpu(&installed, false, false) && !cpu(&installed, true, true));
+        let off = Installed { nested_virtualization: false, ..installed.clone() };
+        assert!(!cpu(&off, true, false));
     }
 
     // a Windows job's machine likewise: no monitor (a socket into a guest's
@@ -533,6 +567,7 @@ mod tests {
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
             apple_hardware: false,
+            nested_virtualization: true,
             maximum_cpu_millis: 2000,
             maximum_memory_bytes: 4 << 30,
             maximum_scratch_bytes: 1 << 30,
@@ -591,6 +626,7 @@ mod tests {
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
             apple_hardware: false,
+            nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
@@ -632,6 +668,7 @@ mod tests {
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
             apple_hardware: false,
+            nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,

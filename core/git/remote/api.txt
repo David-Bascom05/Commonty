@@ -323,6 +323,7 @@ crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] 
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub image: Option<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub job: String
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub job_name: String
+crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub kvm: bool
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub name: Option<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub needs: Vec<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub oidc: bool

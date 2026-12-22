@@ -343,6 +343,7 @@ crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub scratch_gib: u64
 crate::images: pub fn allowed(image: &Image, job_owner_is_box_owner: bool, member_licensed: bool, box_licensed: bool, windows_busy: bool) -> bool
 crate::images: pub fn builtin() -> Vec<Image>
+crate::images: pub fn needs_kvm(source: &[u8], job: &str) -> bool
 crate::images: pub fn pick<'a>(images: &'a[Image], runs_on: &[String]) -> Option<&'a Image>
 crate::images: pub fn scratch_bytes(image: &Image, default: u64) -> u64
 crate::images: pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size

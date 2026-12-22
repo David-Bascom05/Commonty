@@ -104,7 +104,7 @@ fn a_public_job_takes_the_box_bundle_of_its_commit_before_it_runs() {
                 path: "/installed".into(), os: Os::Linux, architecture: Architecture::X86_64, firmware: None,
                 virtual_size: 512, name: None, previous: false, engines: commonty_vmm::qemu_only(),
             })]),
-            host_os: Os::Linux, host_architecture: Architecture::X86_64, apple_hardware: false,
+            host_os: Os::Linux, host_architecture: Architecture::X86_64, apple_hardware: false, nested_virtualization: true,
             maximum_cpu_millis: 1000, maximum_memory_bytes: 1 << 30, maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/not-invoked".into(), systemctl: "/not-invoked".into(), executable: "/not-invoked".into(),

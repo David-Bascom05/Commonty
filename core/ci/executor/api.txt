@@ -59,6 +59,7 @@ crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Confi
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub zfs: Option<PathBuf>
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub architecture: commonty_ci_client::Architecture
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub engines: Vec<commonty_vmm::Engine>
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub guest_protocol: u32
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub name: String
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub os: commonty_ci_client::Os
@@ -122,6 +123,7 @@ crate::engine: pub fn oidc_env(executable: &mut yaml_serde::Value, job: &str, se
 crate::engine: pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String>
 crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path) -> Result<Verdict, String>
 crate::engine: pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String>
+crate::guest: #[cfg(target_os = "linux")] pub mod cloud_hypervisor
 crate::guest: #[cfg(windows)] pub mod windows
 crate::guest: #[derive(Serialize, Deserialize)] pub struct Request
 crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub assignment: JobAssignment
@@ -143,6 +145,10 @@ crate::guest: pub fn receive(mut wire: impl Read, directory: &Path, capacity: u6
 crate::guest: pub fn seed_home(from: &Path, to: &Path) -> Result<(), String>
 crate::guest: pub fn stream_hash(mut reader: impl Read) -> Result<String, String>
 crate::guest: pub fn system_env() -> Vec<(String, String)>
+crate::guest::cloud_hypervisor: pub fn read_request(from: impl Read, cap: u64) -> Result<Vec<u8>, String>
+crate::guest::cloud_hypervisor: pub fn request_disk() -> PathBuf
+crate::guest::cloud_hypervisor: pub fn result_channel() -> Result<File, String>
+crate::guest::cloud_hypervisor: pub fn source_disk() -> PathBuf
 crate::guest::windows: impl Disk
 crate::guest::windows: impl Disk :: pub fn copy_into(&self, path: &Path) -> Result<(), String>
 crate::guest::windows: impl Disk :: pub fn copy_to(&self, mut to: impl Write) -> Result<(), String>
@@ -222,8 +228,13 @@ crate::transport: pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> 
 crate::transport: pub fn staged_owner(config: &Config, id: &str) -> Option<String>
 crate::transport: pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
 crate::transport: pub fn store_local(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CloudHypervisor
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CloudHypervisor :: pub binary: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CloudHypervisor :: pub firmware: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CloudHypervisor :: pub passt: PathBuf
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub architecture: Architecture
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub engines: Vec<Engine>
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub firmware: Option<PathBuf>
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub name: Option<String>
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub os: Os
@@ -232,12 +243,15 @@ crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: p
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub virtual_size: u64
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub apple_hardware: bool
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub cloud_hypervisor: Option<CloudHypervisor>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub engines: Engines
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub host_architecture: Architecture
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub host_os: Os
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub images: BTreeMap<String, Image>
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_cpu_millis: u64
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_memory_bytes: u64
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_scratch_bytes: u64
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub nested_virtualization: bool
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub qemu: PathBuf
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub qemu_img: PathBuf
 crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub windows: Option<WindowsFirmware>
@@ -248,12 +262,21 @@ crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct WindowsFir
 crate::vm: impl Installed
 crate::vm: impl Installed :: pub fn chosen(&self, input: &Input, hash: &str) -> Result<&Image, String>
 crate::vm: impl Installed :: pub fn create_disk(&self, input: &Input, image: &str, disk: &Path, key: &Path, virtual_size: u64) -> Result<Command, String>
+crate::vm: impl Installed :: pub fn engine(&self, input: &Input, image: &str) -> Result<Engine, String>
 crate::vm: impl Installed :: pub fn image(&self, input: &Input) -> Result<(&String, &Image), String>
 crate::vm: impl Installed :: pub fn launch(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path) -> Result<Command, String>
+crate::vm: impl Installed :: pub fn launch_ch(&self, input: &Input, image: &str, disk: &Path, request: &Path, source: &Path, vsock: &Path, net: &Path) -> Result<ChLaunch, String>
 crate::vm: impl Installed :: pub fn launch_windows(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path, vars: &Path, tpm: &Path) -> Result<Command, String>
+crate::vm: pub const GUEST_CID: u32
+crate::vm: pub const REQUEST_SERIAL: &str
+crate::vm: pub const RESULT_PORT: u32
 crate::vm: pub const SECTOR: u64
+crate::vm: pub const SOURCE_SERIAL: &str
 crate::vm: pub const WINDOWS_CPU: &str
 crate::vm: pub const WINDOWS_OUTPUT: &[u8; 8]
 crate::vm: pub const WINDOWS_OVERHEAD_MIB: u64
 crate::vm: pub const WINDOWS_REQUEST: &[u8; 8]
 crate::vm: pub const WINDOWS_SOURCE: &[u8; 8]
+crate::vm: pub struct ChLaunch
+crate::vm: pub struct ChLaunch :: pub passt: Option<(Command, PathBuf)>
+crate::vm: pub struct ChLaunch :: pub vm: Command

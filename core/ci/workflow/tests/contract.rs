@@ -216,3 +216,10 @@ fn a_job_is_offered_only_the_secrets_it_names() {
     assert_eq!(names.into_iter().collect::<Vec<_>>(), ["ONE"]);
     assert!(commonty_ci_workflow::secrets::referenced(yaml, "b").unwrap().is_empty());
 }
+
+#[test]
+fn a_job_that_names_kvm_needs_virtualization() {
+    let yaml = b"jobs: {vm: {runs-on: ubuntu-24.04, steps: [{run: 'ls -l /dev/kvm'}]}, plain: {steps: [{run: make}]}}";
+    assert!(commonty_ci_workflow::images::needs_kvm(yaml, "vm"));
+    assert!(!commonty_ci_workflow::images::needs_kvm(yaml, "plain"));
+}

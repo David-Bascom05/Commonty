@@ -442,6 +442,24 @@ Decided 2026-12-07 (David):
   `owner_mode_home`; that every decision passes
   the executor's placement check is tested over every request).
 
+## Nested virtualization
+
+A Linux job can run virtual machines of its own (this repository's VM tests
+do) only on the box of the owner whose job it is: the executor gives the
+guest the CPU's VMX or SVM when the job is private (which start.rs admits
+only under the box owner's own permit), is not a fork's, and the box's
+installed configuration leaves `nested_virtualization` on (the default).
+QEMU gets `-cpu host`; Cloud Hypervisor `nested=on`. The sender never
+carries a job whose text names KVM as a public job. A job that needs
+virtualization without saying so is not found by that, and runs elsewhere
+without it.
+
+Threats: a stranger's job attacks the host kernel's nested KVM code, the
+largest surface nesting opens: it gets no virtualization
+(`launch_has_no_console`, which also checks the CPU given per job and
+owner's switch). The owner's own workflow can, as their own code on their
+own box.
+
 ## Secrets
 
 - Secrets per repository and per environment, as GitHub has. Environments

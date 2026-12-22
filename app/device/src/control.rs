@@ -1305,6 +1305,8 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
 fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
     use commonty_ci_workflow::images::{builtin, Os};
     spec.public && spec.runs == "any-box" && spec.secrets == "none" && !spec.oidc && spec.environment.is_none()
+        // only the owner's own box runs a job's virtual machines
+        && !spec.kvm
         // a box building from the public repository has no earlier job's files
         && spec.resolved.as_ref().is_none_or(|r| r.artifacts.is_none())
         && builtin().iter().any(|i| Some(&i.name) == spec.image.as_ref() && i.os == Os::Linux)
@@ -1648,6 +1650,10 @@ mod sender_tests {
         let mut secret = spec(&["ubuntu-24.04"]);
         secret.secrets = "broker".into();
         assert!(!goes_public(&secret) && goes_home(&secret));
+        // nor does one that runs virtual machines
+        let mut vm = spec(&["ubuntu-24.04"]);
+        vm.kvm = true;
+        assert!(!goes_public(&vm) && goes_home(&vm));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
         for hold in ["wait", "oidc", "environment", "macos"] {

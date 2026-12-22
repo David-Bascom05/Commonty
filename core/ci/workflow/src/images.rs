@@ -95,6 +95,16 @@ fn size_label(label: &str) -> Option<(bool, u64)> {
 
 /// The size a job asks for: what its labels say, else `standard`; a disk as
 /// large as its image needs; each held to `most` (the box's limits)
+/// Whether a job runs virtual machines of its own (a VM test): its text, or
+/// the workflow's `env`, names KVM. Such a job goes to the owner's own box,
+/// which alone gives nested virtualization; one that does not say so there
+/// is not found
+pub fn needs_kvm(source: &[u8], job: &str) -> bool {
+    let Ok(document) = yaml_serde::from_slice::<yaml_serde::Value>(source) else { return false };
+    let text = |v: Option<&yaml_serde::Value>| v.and_then(|v| yaml_serde::to_string(v).ok()).is_some_and(|t| t.to_ascii_lowercase().contains("kvm"));
+    text(document.get("jobs").and_then(|j| j.get(job))) || text(document.get("env"))
+}
+
 pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size {
     let mut size = standard;
     for (cpu, n) in runs_on.iter().filter_map(|l| size_label(l)) {

@@ -40,6 +40,9 @@ pub struct JobSpec {
     pub environment: Option<String>,
     pub oidc: bool,
     pub audiences: Vec<String>,
+    /// the job runs virtual machines of its own (images::needs_kvm)
+    #[serde(default)]
+    pub kvm: bool,
     pub event: String,
     pub branch: String,
     /// "owner-hardware" or "any-box"; "wait" for a stranger's pull request
@@ -317,7 +320,7 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
     let mut specs = Vec::new();
     let mut invalid = p.invalid;
     for (path, bytes) in files {
-        let jobs: Vec<JobSpec> = p
+        let mut jobs: Vec<JobSpec> = p
             .jobs
             .iter()
             .filter(|j| &j.workflow == path)
@@ -325,6 +328,9 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
             .collect();
         if jobs.is_empty() {
             continue;
+        }
+        for spec in &mut jobs {
+            spec.kvm = commonty_ci_workflow::images::needs_kvm(bytes, &spec.job_name);
         }
         // a stranger's jobs are only listed until approved: the approval
         // dispatches them again, as a run
@@ -360,6 +366,7 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         environment: j.environment.clone(),
         oidc: j.oidc,
         audiences: j.audiences.clone(),
+        kvm: false,
         event: event.name.clone(),
         branch: event.ref_name(),
         runs,
