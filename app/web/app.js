@@ -31,6 +31,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 
 export const invoke = window.__TAURI__.core.invoke;
@@ -102,6 +103,9 @@ export function here() { return current?.name; }
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
+
+// Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
+installMontyW9(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)

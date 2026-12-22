@@ -9,7 +9,8 @@ import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
 import { networkTab } from "./network.js";
-import { mineOn } from "../../apps.js";
+import { mineOn, catalog } from "../../apps.js";
+import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -600,6 +601,9 @@ function developer() {
 let devRedraw = null;
 window.addEventListener("commonty-agent", () => { if (here() === "settings" && document.querySelector(".tab.developer")) devRedraw?.(); });
 
+let unshare = null;
+const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Settings";
+
 export const settings = {
   frame: "app",
   service: "Settings",
@@ -618,6 +622,9 @@ export const settings = {
     if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware", "storage"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
+    // what Monty may know of this page: which one, and the apps that are off
+    unshare?.();
+    unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
     const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
     bar.addEventListener("change", (e) => {
@@ -630,6 +637,7 @@ export const settings = {
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
   },
   sub: (p) => p.tab !== undefined,
+  leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
     go("settings");

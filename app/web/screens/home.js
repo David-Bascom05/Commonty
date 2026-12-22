@@ -7,17 +7,24 @@ import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder } from "../apps.js";
 import { arrange } from "./arrange.js";
+import { shareState } from "./monty-w9.js";
 
 function greeting() {
   const h = new Date().getHours();
   return h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
+let unshare = null;
+
 export const home = {
   frame: "app",
   service: "Commonty",
   search: false,
+  leave() { unshare?.(); unshare = null; },
   render() {
+    // what Monty may know of this page: Home, and the apps that are off
+    unshare?.();
+    unshare = shareState("home", "home.start", "Home", () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
     // in an organisation's space: its services only (docs/design/app.md, Spaces)
     const org = inOrg();
     const words = "Search";

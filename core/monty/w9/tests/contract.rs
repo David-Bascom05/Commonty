@@ -168,3 +168,37 @@ fn the_written_evaluation_cases_are_the_phrasings() {
         assert!(line.starts_with('{') && line.ends_with('}') && line.contains("\"expect\":"), "{line}");
     }
 }
+
+/// the window's table of places (app/web/screens/monty-w9.js) is the manifests'
+/// routes: the same places, the same screens and tabs
+#[test]
+fn the_windows_table_of_places_is_the_manifests() {
+    let path = std::env::var("COMMONTY_WINDOW")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"))
+        .join("screens/monty-w9.js");
+    let js = std::fs::read_to_string(path).unwrap();
+    let mut table = std::collections::BTreeMap::new();
+    for line in js.lines() {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix('"') {
+            if let Some((id, tail)) = rest.split_once("\": [\"") {
+                let (screen, tab) = tail.split_once("\", ").unwrap();
+                let tab = tab.trim_end_matches("],").trim_end_matches(']').trim_matches('"');
+                table.insert(id.to_string(), (screen.to_string(), tab.to_string()));
+            }
+        }
+    }
+    let mut want = std::collections::BTreeMap::new();
+    for app in all() {
+        for p in app.manifest().places {
+            let screen = window_screen(&p.route.screen);
+            if PENDING_SCREENS.contains(&screen.as_str()) {
+                continue;
+            }
+            let tab = settings_tab(&p.id).map(str::to_string).unwrap_or_else(|| "null".into());
+            want.insert(p.id.clone(), (screen, tab));
+        }
+    }
+    assert_eq!(table, want);
+}
