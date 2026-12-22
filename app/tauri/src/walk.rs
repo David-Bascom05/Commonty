@@ -862,6 +862,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         crate::walk_movies::set(&value);
         crate::walk_crash::world(&value);
+        crate::walk_backups::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -1592,6 +1593,11 @@ fn desktop() -> Vec<Step> {
         s("BackupsSizeFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
         s("BackupsRecentlyDeleted", "__w.click('.bk-list .dev.small')", "=document.querySelector('.bk-list .dev.small.on')"),
         s("BackupsBack", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
+        // first use: no folder chosen means nothing is backed up and "Back up now" only asks which
+        s("BackupsNoFolders", "__w.world({ backupsFolders: [] }).then(() => __w.menu('Backups'))", "=document.querySelector('.bk-list .dev.on') && !!document.querySelector('.bk-main')"),
+        s("BackupsAsksFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Which folders should be backed up?' && document.querySelectorAll('.panel input[type=checkbox]').length === 3 && !document.querySelector('.panel .figs')"),
+        s("BackupsChosen", "document.querySelector('.panel input[type=checkbox]').click(); setTimeout(() => __w.click('.panel c-button button', 'Continue'), 200)", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        s("BackupsBackAgain", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)

@@ -192,11 +192,52 @@ function sizePanel() {
 
 function closePanel() { S.panel = null; S.starting = null; draw(); }
 
+// nothing is taken before the member has seen and confirmed which folders:
+// with none chosen, "Back up now" asks first and starts nothing
 async function sizeFirst() {
+  const d = device(S.dev);
+  if (d?.here && !(d.folders?.length)) return chooseFirst();
   Object.assign(S, { panel: "size", tab: "backups", est: null, starting: null });
   draw();
   try { S.est = await ask({ do: "estimate" }); } catch (e) { S.panel = null; fail(e); }
   draw();
+}
+
+async function chooseFirst() {
+  Object.assign(S, { panel: "choose", tab: "backups", est: null, starting: null, pick: new Set(), suggest: null });
+  draw();
+  try { S.suggest = (await ask({ do: "suggest" })).folders; } catch (e) { S.panel = null; fail(e); }
+  draw();
+}
+
+async function useChosen() {
+  try {
+    V = await ask({ do: "chooseFolders", paths: [...S.pick] });
+    S.panel = null;
+    await sizeFirst();
+  } catch (e) { fail(e); }
+}
+
+async function otherFolders() {
+  await addFolders();
+  const d = device(S.dev);
+  if (d?.folders?.length) { S.panel = null; await sizeFirst(); }
+}
+
+function choosePanel() {
+  const list = S.suggest;
+  const rows = (list ?? []).map((f) => {
+    const box = el("input", { type: "checkbox", ariaLabel: f.path, checked: S.pick.has(f.path),
+      onchange: (e) => { if (e.target.checked) S.pick.add(f.path); else S.pick.delete(f.path); draw(); } });
+    return el("label", { className: "d" }, box, icon("folder"), el("span", { className: "nm", text: f.path }), el("span", { className: "what", text: fmt(f.size) }));
+  });
+  return el("div", { className: "panel" }, el("h2", { text: "Which folders should be backed up?" }),
+    el("p", { className: "sub", text: "Nothing is backed up until you choose. You will see the size before anything starts." }),
+    !list ? el("p", { className: "est", text: "Looking at your folders" }) : el("div", { className: "disks" }, ...rows),
+    el("div", { className: "row" }, el("span", { className: "grow" }),
+      btn("Cancel", closePanel, { variant: "secondary" }),
+      btn("Other folders", otherFolders, { variant: "secondary", icon: "plus" }),
+      btn("Continue", useChosen, { disabled: !S.pick.size })));
 }
 
 async function start(confirm) {
@@ -262,6 +303,7 @@ function statePanel(d) {
   if (!d.here) return null;
   if (V?.job) return jobPanel();
   if (S.panel === "size") return sizePanel();
+  if (S.panel === "choose") return choosePanel();
   return null;
 }
 
@@ -274,7 +316,7 @@ function foldersTab(d) {
       d.here ? el("span", { className: "buttons" }, btn("Add folders", addFolders, { variant: "secondary", icon: "plus" }), btn("Back up now", sizeFirst, { disabled: running() })) : null),
     el("div", { className: "card" }, ...list.map((p) => el("div", { className: "frow" }, icon("folder"), el("span", { className: "p", text: p }), el("span", { className: "sz", text: sizes.get(p) ?? "" }),
       d.here ? act("Remove", () => setting(d, { removeFolder: p })) : null)),
-    list.length ? null : el("p", { className: "empty", text: d.here ? "No folders yet: your home folder is backed up until you add some." : "No folders yet." })),
+    list.length ? null : el("p", { className: "empty", text: d.here ? "No folders yet: nothing is backed up until you choose which folders." : "No folders yet." })),
   ];
 }
 

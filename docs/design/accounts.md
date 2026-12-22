@@ -828,6 +828,7 @@ Decided with David 2026-12-06.
 - Usage counts every piece stored, spares included: at 2+1 a 1 GB file uses
   1.5 GB. A member who gives 4 TB can keep about 2.7 TB of files. The account
   page says both.
+- Every account is granted 50 GB with or without a box (`GRANTED`, app/device `boxes.rs`); its limit is the larger of that and what its own boxes give, never less.
 - Compression counts: what is stored is what is used.
 - All stored data attributable to the user counts, including retained
   history, deleted recovery data, catalogs, manifests, encrypted key

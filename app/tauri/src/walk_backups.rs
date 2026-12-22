@@ -121,6 +121,15 @@ fn names(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
+/// `walk-world`'s `backupsFolders`: the folders chosen on this computer
+pub(crate) fn world(v: &Value) {
+    if let Some(list) = v["backupsFolders"].as_array() {
+        if let Some(w) = seeded().as_mut() {
+            w.folders = list.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+        }
+    }
+}
+
 pub(crate) fn backups(action: &Value) -> Result<Value, String> {
     let mut g = seeded();
     let w = g.as_mut().ok_or("no world")?;
@@ -128,6 +137,19 @@ pub(crate) fn backups(action: &Value) -> Result<Value, String> {
         "view" | "dismiss" => {
             if action["do"] == "dismiss" {
                 w.job = None;
+            }
+            Ok(view(w))
+        }
+        "suggest" => Ok(json!({ "folders": [
+            { "path": "C:\\Users\\David\\Documents", "size": 31_000_000_000_u64 },
+            { "path": "C:\\Users\\David\\Pictures", "size": 12_400_000_000_u64 },
+            { "path": "C:\\Users\\David\\Downloads", "size": 2_200_000_000_u64 },
+        ] })),
+        "chooseFolders" => {
+            for f in names(&action["paths"]) {
+                if !w.folders.contains(&f) {
+                    w.folders.push(f);
+                }
             }
             Ok(view(w))
         }

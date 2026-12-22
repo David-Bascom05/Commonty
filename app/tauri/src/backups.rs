@@ -202,6 +202,25 @@ impl BackupsExt for Device {
                 Ok(self.backups_view())
             }
             #[cfg(desktop)]
+            // the first-use question: the usual folders of the home folder, each with its size,
+            // none chosen until the member says
+            "suggest" => {
+                let plan = Plan { folders: vec![], exclude: vec![self.dir.clone()], mac: system() == "macos", home: home() };
+                let found: Vec<PathBuf> = home()
+                    .map(|h| ["Documents", "Desktop", "Pictures", "Downloads", "Music", "Videos", "Movies"].iter().map(|n| h.join(n)).filter(|p| p.is_dir()).collect())
+                    .unwrap_or_default();
+                let sized = folders::sizes(&found, &plan);
+                Ok(json!({ "folders": sized.into_iter().map(|(p, b)| json!({ "path": p, "size": b })).collect::<Vec<_>>() }))
+            }
+            "chooseFolders" => {
+                let paths: Vec<PathBuf> = action["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
+                if paths.is_empty() || paths.iter().any(|p| !p.is_dir()) {
+                    return Err("pick folders on this computer".into());
+                }
+                let me = self.backup_me()?;
+                self.write_shared(|s| settings::add_folders(s, &me, &paths))?;
+                Ok(self.backups_view())
+            }
             "addFolders" => {
                 use tauri_plugin_dialog::DialogExt;
                 let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
@@ -280,7 +299,10 @@ impl BackupsExt for Device {
     fn folder_plan(&self) -> Result<Plan, String> {
         let me = self.backup_me()?;
         let folders: Vec<PathBuf> = lock(cache()).shared.devices.get(&me).map(|d| d.folders.iter().map(PathBuf::from).collect()).unwrap_or_default();
-        let folders = if folders.is_empty() { home().into_iter().collect() } else { folders };
+        // nothing is taken before the member has seen and confirmed which folders
+        if folders.is_empty() {
+            return Err("Choose which folders to back up first.".into());
+        }
         Ok(Plan { folders, exclude: vec![self.dir.clone()], mac: system() == "macos", home: home() })
     }
 
@@ -292,18 +314,18 @@ impl BackupsExt for Device {
         let pieces: Vec<&[u8]> = sample.chunks(commonty_app_backup::engine::estimate::SAMPLE_PIECE as usize).collect();
         let ratio = if pieces.is_empty() { 1.0 } else { commonty_app_backup::engine::estimate::compression_ratio(&pieces) };
         let factor = self.with_client_lent(|c| Ok(c.backup_estimate(1 << 20, &[], &Default::default())))?;
-        let usage = self.storage_usage().ok().map(|u| (u.used, u.limit));
-        if let Some(u) = usage {
-            lock(cache()).usage = Some(u);
-        }
-        let (used, limit) = usage.unwrap_or((0, 0));
         let likely = (scanned.bytes as f64 * ratio).ceil() as u64;
         let takes = (likely as u128 * factor.on_boxes.max(1) as u128 / factor.stored.max(1) as u128) as u64;
-        let free = limit.saturating_sub(used);
+        // the one room check every app shares (app/device boxes.rs, storage_room)
+        let room = self.storage_room(takes).ok();
+        if let Some(r) = &room {
+            lock(cache()).usage = Some((r.used, r.limit));
+        }
+        let (used, limit, short, left_after) = room.map_or((0, 0, 0, 0), |r| (r.used, r.limit, r.short, r.left_after));
         Ok(json!({
             "folders": plan.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>(),
             "files": scanned.files, "used": scanned.bytes, "likely": likely, "takes": takes,
-            "stored": used, "limit": limit, "short": takes.saturating_sub(free), "leftAfter": free.saturating_sub(takes),
+            "stored": used, "limit": limit, "short": short, "leftAfter": left_after,
             "unreadable": scanned.unreadable.len(),
             "fullDiskAccess": system() == "macos" && !scanned.unreadable.is_empty(),
         }))
