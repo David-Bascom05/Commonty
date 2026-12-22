@@ -9,6 +9,7 @@ pub mod api;
 pub mod cipher;
 pub mod crypto;
 pub mod hub;
+pub mod icons;
 pub mod keys;
 pub mod sso;
 pub mod tokens;

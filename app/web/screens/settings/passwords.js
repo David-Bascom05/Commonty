@@ -85,6 +85,13 @@ export function passwordsTab() {
         catch (e) { fail(e); }
       });
       list.push(el("c-row", { icon: "clock", title: "Stay open after unlock", end: stay }));
+      const icons = el("c-toggle", { label: "Show website icons", checked: s.icons !== false });
+      icons.addEventListener("change", async (e) => {
+        const on = e.detail;
+        try { await invoke("set_setting", { name: "passwordsIcons", value: on }); toast("Saved"); }
+        catch (err) { icons.checked = !on; fail(err); }
+      });
+      list.push(el("c-row", { icon: "globe", title: "Show website icons", meta: "Each site's own icon, fetched by this device", end: icons }));
       const n = s.signedIn.length;
       const apps = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: s.running ? (n ? `${n} signed in` : "None signed in") : s.problem ?? "Stopped", action: "Open" });
       apps.onaction = () => { page = "apps"; draw(last); };

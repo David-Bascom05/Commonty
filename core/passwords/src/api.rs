@@ -34,6 +34,18 @@ pub trait Host: Send + Sync {
     fn code(&self, code: &str);
     /// Passwords closed on its own (its time ran out)
     fn closed(&self) {}
+    /// "Show website icons" (Settings, Passwords): on unless the person turned it off
+    fn icons_on(&self) -> bool {
+        true
+    }
+    /// The device's own internet connection for icons (see `icons::Fetch`)
+    fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
+        None
+    }
+    /// The app's data folder, where icons are kept
+    fn data_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 struct Open {
@@ -745,6 +757,10 @@ impl Handler for Api {
             ("POST", "/identity/connect/token") => return self.token(req),
             _ => {}
         }
+        // the apps load icons as images, which carry no sign-in
+        if let ("GET", Some(rest)) = (m, path.strip_prefix("/icons/")) {
+            return self.icon(rest);
+        }
         let Some(session) = self.authed(req) else { return error(401, "Unauthorized") };
         match (m, path) {
             ("GET", "/key-connector/user-keys") => {
@@ -765,6 +781,41 @@ impl Handler for Api {
 }
 
 impl Api {
+    /// `<domain>/icon.png`: the cached icon, or the site's own, fetched once
+    /// by the device; 404 when icons are off, the name is not a public name,
+    /// or the site has none
+    fn icon(&self, rest: &str) -> Response {
+        use crate::icons::{self, Cache, Cached};
+        let none = || Response::bare(404);
+        if !self.host.icons_on() {
+            // what was kept goes when icons are turned off
+            if let Some(dir) = self.host.data_dir() {
+                Cache::new(&dir).clear();
+            }
+            return none();
+        }
+        let Some(domain) = rest.strip_suffix("/icon.png") else { return none() };
+        if !icons::domain_ok(domain) {
+            return none();
+        }
+        let (Some(dir), Some(fetcher)) = (self.host.data_dir(), self.host.icon_fetcher()) else { return none() };
+        let cache = Cache::new(&dir);
+        let now = now_ms();
+        let found = match cache.read(domain, now) {
+            Cached::Icon(b, k) => Some((b, k)),
+            Cached::Failed => None,
+            Cached::Nothing => {
+                let got = icons::fetch(fetcher.as_ref(), domain);
+                cache.write(domain, got.as_ref().map(|(b, _)| b.as_slice()), now);
+                got
+            }
+        };
+        match found {
+            Some((body, kind)) => Response::text(200, kind, body).with("x-content-type-options", "nosniff").with("cache-control", "private, max-age=86400"),
+            None => none(),
+        }
+    }
+
     fn user(&self) -> String {
         self.inner().open.as_ref().map(|o| o.keys.user.clone()).unwrap_or_default()
     }

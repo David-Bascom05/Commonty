@@ -1394,6 +1394,7 @@ impl Device {
             let mut v = serde_json::to_value(p.status()).map_err(|e| e.to_string())?;
             v["on"] = serde_json::json!(on);
             v["minutes"] = serde_json::json!(minutes);
+            v["icons"] = serde_json::json!(self.settings().passwords_icons);
             Ok(v)
         };
         let follow = |p: &commonty_passwords::Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };

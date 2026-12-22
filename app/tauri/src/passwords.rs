@@ -58,6 +58,18 @@ impl Host for PwHost {
     fn closed(&self) {
         tell(&self.0, "window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
     }
+
+    fn icons_on(&self) -> bool {
+        self.0.state::<Device>().settings().passwords_icons
+    }
+
+    fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
+        Some(Arc::new(crate::passwords_icons::Web))
+    }
+
+    fn data_dir(&self) -> Option<std::path::PathBuf> {
+        Some(self.0.state::<Device>().dir.clone())
+    }
 }
 
 /// The member's storage, as the server's records see it

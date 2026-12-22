@@ -50,6 +50,9 @@ pub struct Settings {
     /// Passwords' "Stay open for" (passwords.md, Keys and unlock): minutes
     /// from the PIN step, 0 until Commonty locks
     pub passwords_minutes: u32,
+    /// Passwords' "Show website icons" (passwords.md, Website icons): on
+    /// unless turned off; off, the server fetches and serves no icon
+    pub passwords_icons: bool,
 }
 
 /// "Stay open after unlock": 15 minutes, 1 hour, 4 hours, or until Commonty locks (0);
@@ -84,6 +87,7 @@ impl Default for Settings {
             crash_seen: false,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
+            passwords_icons: true,
         }
     }
 }
@@ -152,6 +156,7 @@ impl Settings {
                 }
                 self.passwords_minutes = m;
             }
+            "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
             // one service at a time: {"mail": false}
             "previews" => {
                 let m = value.as_object().filter(|m| m.len() == 1).ok_or("one service's previews, on or off")?;

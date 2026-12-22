@@ -34,6 +34,7 @@ mod photos_import;
 mod photos_backup;
 mod ownership;
 mod passwords;
+mod passwords_icons;
 mod shared;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]

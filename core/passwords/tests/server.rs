@@ -24,6 +24,34 @@ struct FakeHost {
     asked: Mutex<Vec<(String, App)>>,
     codes: Mutex<Vec<String>>,
     closed: Mutex<usize>,
+    icons: IconHost,
+    me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
+}
+
+/// The site's side of icons: what each address answers, what was asked
+#[derive(Default)]
+struct IconHost {
+    off: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<String>>,
+    dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+struct FakeFetch(Arc<FakeHost>);
+
+impl commonty_passwords::icons::Fetch for FakeFetch {
+    fn get(&self, url: &str, _max: usize) -> Result<commonty_passwords::icons::Fetched, String> {
+        use commonty_passwords::icons::Fetched;
+        self.0.icons.asked.lock().unwrap().push(url.to_string());
+        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        match url {
+            "https://shop.example.com/" => Ok(Fetched { status: 200, location: None, body: br#"<link rel="icon" href="/i.png">"#.to_vec() }),
+            "https://shop.example.com/i.png" => Ok(Fetched { status: 200, location: None, body: png }),
+            "https://evil.example.org/" => Ok(Fetched { status: 302, location: Some("https://127.0.0.1/secret".into()), body: vec![] }),
+            "https://page.example.net/" => Ok(Fetched { status: 200, location: None, body: br#"<link rel="icon" href="/x.svg">"#.to_vec() }),
+            "https://page.example.net/x.svg" => Ok(Fetched { status: 200, location: None, body: b"<svg onload=alert(1)/>".to_vec() }),
+            _ => Ok(Fetched { status: 404, location: None, body: vec![] }),
+        }
+    }
 }
 
 impl Host for FakeHost {
@@ -41,6 +69,15 @@ impl Host for FakeHost {
     }
     fn closed(&self) {
         *self.closed.lock().unwrap() += 1;
+    }
+    fn icons_on(&self) -> bool {
+        !self.icons.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
+        self.me.get()?.upgrade().map(|h| Arc::new(FakeFetch(h)) as Arc<dyn commonty_passwords::icons::Fetch>)
+    }
+    fn data_dir(&self) -> Option<std::path::PathBuf> {
+        self.icons.dir.lock().unwrap().clone()
     }
 }
 
@@ -60,6 +97,8 @@ fn device() -> Device {
     let cert = Arc::new(commonty_loopback::Certificate::new(dir.path(), None));
     let p = Passwords::new(dir.path(), cert.clone());
     let host = Arc::new(FakeHost::default());
+    let _ = host.me.set(Arc::downgrade(&host));
+    *host.icons.dir.lock().unwrap() = Some(dir.path().to_path_buf());
     p.attach(host.clone());
     p.set_up().unwrap();
     p.unlocked();
@@ -454,4 +493,42 @@ fn screen_reads_and_writes() {
     api.screen(&json!({ "do": "purge", "id": id })).unwrap();
     assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().is_empty());
     assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
+}
+
+// Website icons (passwords.md, Website icons; threats: a site that sends the
+// device to its own network, an image that is a script, asking again and
+// again): fetched once over the device's own connection, cached, refused for
+// names that are not public names, redirects into the machine, and SVG
+#[test]
+fn website_icons() {
+    let d = device();
+    let get = |path: &str| call(&d, "GET", path, None, None);
+    // no sign-in is carried by an image, and none is needed
+    let (st, _) = get("/icons/shop.example.com/icon.png");
+    assert_eq!(st, 200);
+    let n = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(n, 2, "the page, then its icon");
+    // cached: the second ask reaches no site
+    assert_eq!(get("/icons/shop.example.com/icon.png").0, 200);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), n);
+    // names that are not public names are never asked for
+    for bad in ["localhost", "127.0.0.1", "192.168.1.1", "printer.local", "169.254.169.254", "..%2f..%2fetc", "a.b.c%20d"] {
+        assert_eq!(get(&format!("/icons/{bad}/icon.png")).0, 404, "{bad}");
+    }
+    assert_eq!(get("/icons/shop.example.com/other.png").0, 404);
+    // a redirect into the machine ends there; the failure is cached too
+    assert_eq!(get("/icons/evil.example.org/icon.png").0, 404);
+    assert!(!d.host.icons.asked.lock().unwrap().iter().any(|u| u.contains("127.0.0.1")));
+    let before = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(get("/icons/evil.example.org/icon.png").0, 404);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), before, "a failure is remembered");
+    // SVG is never served
+    assert_eq!(get("/icons/page.example.net/icon.png").0, 404);
+    // off: nothing is fetched, nothing is served, even what is cached
+    d.host.icons.off.store(true, std::sync::atomic::Ordering::SeqCst);
+    let before = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(get("/icons/shop.example.com/icon.png").0, 404);
+    assert_eq!(get("/icons/new.example.com/icon.png").0, 404);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), before);
+    assert!(!d._dir.path().join("passwords-icons").exists(), "turned off, nothing stays kept");
 }
