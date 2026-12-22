@@ -9,6 +9,7 @@ use std::collections::HashMap;
 /// xorshift64*: deterministic, no dependency; the shuffle needs no secrecy
 /// beyond "not predictable by text in a title", and the seed is drawn per
 /// message by the caller from the OS.
+#[derive(Clone, Debug)]
 pub struct Rng(u64);
 impl Rng {
     pub fn new(seed: u64) -> Rng {
