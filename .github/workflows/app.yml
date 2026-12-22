@@ -61,6 +61,13 @@ jobs:
       platforms_proven: ${{ steps.proven.outputs.platforms_proven }}
       android_proven: ${{ steps.proven.outputs.android_proven }}
       run_linux: ${{ steps.plan.outputs.run_linux }}
+      # the units this change tests and the walk's sections it walks
+      # (.github/units.py); empty sections: the whole walk
+      units: ${{ steps.changes.outputs.units }}
+      app_units: ${{ steps.changes.outputs.app_units }}
+      sections: ${{ steps.changes.outputs.sections }}
+      full: ${{ steps.changes.outputs.full }}
+      full_walk: ${{ steps.changes.outputs.full_walk }}
       run_walk: ${{ steps.plan.outputs.run_walk }}
       run_platforms: ${{ steps.plan.outputs.run_platforms }}
       run_android: ${{ steps.plan.outputs.run_android }}
@@ -78,6 +85,13 @@ jobs:
         run: |
           python3 -B .github/tests/test_changes.py
           python3 -B .github/tests/test_cache.py
+          python3 -B .github/tests/test_units.py
+          python3 -B .github/tests/test_api.py
+          python3 -B .github/tests/test_build_scripts.py
+      # every crate's api.txt is its public API as the code has it
+      # (docs/design/ci.md, Units and their promises)
+      - name: Each unit's promised API
+        run: python3 -B .github/api.py --check
       # a merge queue run's changes against the main it is built on;
       # everything else (main, tags, other dispatches) runs
       # everything
@@ -125,6 +139,8 @@ jobs:
           PLATFORMS: ${{ steps.changes.outputs.platforms }}
           ANDROID: ${{ steps.changes.outputs.android }}
           PACKAGING: ${{ steps.changes.outputs.packaging }}
+          UNITS: ${{ steps.changes.outputs.units }}
+          WALK: ${{ steps.changes.outputs.walk }}
           LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven }}
           WALK_PROVEN: ${{ steps.proven.outputs.walk_proven }}
           PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
@@ -140,8 +156,10 @@ jobs:
           # job skips it; main runs it, in cache mode
           unproven() { [ "$OFF_MAIN" = true ] && [ "$1" = true ] && echo false || echo true; }
           {
-            echo "run_linux=$(both "$APP" "$(unproven "$LINUX_PROVEN")")"
-            echo "run_walk=$(both "$APP" "$(unproven "$WALK_PROVEN")")"
+            # Linux's tests when a unit is to be tested, the walk when a
+            # section is to be walked
+            echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
+            echo "run_walk=$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")"
             echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
             echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
             # a change to the packaging bundles Linux's for linux-clean in the
@@ -210,19 +228,21 @@ jobs:
       - env:
           TREE: ${{ needs.changes.outputs.tree }}
         run: echo "$TREE" > "$RUNNER_TEMP/tree"
-      - if: needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true'
+      # only a run that tested every unit proves a tree; one that tested
+      # the units a change touched proves nothing for the merge
+      - if: needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true' && needs.changes.outputs.full == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: proven-app-${{ needs.changes.outputs.tree }}-linux
           path: ${{ runner.temp }}/tree
           retention-days: 90
-      - if: needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true'
+      - if: needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true' && needs.changes.outputs.full_walk == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: proven-app-${{ needs.changes.outputs.tree }}-walk
           path: ${{ runner.temp }}/tree
           retention-days: 90
-      - if: needs.platforms.result == 'success' && needs.changes.outputs.platforms_proven != 'true'
+      - if: needs.platforms.result == 'success' && needs.changes.outputs.platforms_proven != 'true' && needs.changes.outputs.full == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: proven-app-${{ needs.changes.outputs.tree }}-platforms
@@ -305,11 +325,21 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
-      - timeout-minutes: 60
-        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app -p commonty-loopback --all-targets -- -D warnings
-      # the sign-in test runs the admin's command
-      - name: The admin's command, for the sign-in test
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools fuse3
+          # the Files drive's real mount (fs_tests, a_real_mount_serves_the_kernel)
+          test -c /dev/fuse
+          command -v fusermount3
+      # the units this change tests (.github/units.py): every one on main
+      - name: Clippy, the units tested
+        timeout-minutes: 60
+        shell: bash
+        env:
+          UNITS: ${{ needs.changes.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo clippy "${p[@]}" --all-targets -- -D warnings
+      # the sign-in tests run the admin's command
+      - name: The admin's command, for the sign-in tests
         timeout-minutes: 45
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
@@ -321,25 +351,36 @@ jobs:
           cargo build -p commonty-git -p commonty-agent --bins
           cargo build -p commonty-git-testing --bin commonty-test-agent
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
-      # Developer settings: the socket, the caller's identity from the kernel,
-      # another user refused (sudo -u nobody), choosing the program
-      - name: The agent
-        timeout-minutes: 30
+      # The units' tests. The key store's, and getting back in, against a
+      # software TPM and a private keyring (keystore/test-session.sh); the
+      # inbox and mail tests run the mail Worker under node; Developer
+      # settings' tests (commonty-agent) refuse another user with sudo
+      - name: Tests, the units tested
+        timeout-minutes: 90
         shell: bash
-        run: cargo test $NORUN -p commonty-agent
-      - name: Tests, the key store's and getting back in against a software TPM and a private keyring
-        timeout-minutes: 60
-        # the loopback servers' trust stores against NSS and a real Chrome,
-        # and their walls refusing another user (sudo -u nobody): required here
         env:
+          UNITS: ${{ needs.changes.outputs.units }}
+          # the loopback servers' trust stores against NSS and a real Chrome,
+          # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          # the Files drive mounted for real on the runner's kernel, a round
+          # trip through it and the unmount (files-drive.md, Tests)
+          COMMONTY_DRIVE_MOUNT: required
         run: |
-          cargo test $NORUN -p commonty-loopback
-          cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
-          sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore
+          export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
+          NODE=$(command -v node)
+          p=(); keystore=; device=
+          for u in $UNITS; do
+            case $u in
+              commonty-app-keystore) keystore=1 ;;
+              *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
+            esac
+          done
+          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own
-          sh keystore/test-session.sh cargo test $NORUN -p commonty-app e2e_recovery
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-device e2e_recovery; fi
       # the window without the tests' features, as the walk builds it, so the
       # cache main writes here holds the walk's build too
       - name: The window, for the walk's cache
@@ -408,9 +449,13 @@ jobs:
           cargo build -p commonty-git-testing --bin commonty-test-agent
           cargo build -p commonty-app
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # the sections this change walks (.github/units.py), the shell first;
+      # empty, the whole walk
       - name: The window, loaded and driven
         if: env.MODE == 'test'
         timeout-minutes: 30
+        env:
+          WALK_SECTIONS: ${{ needs.changes.outputs.sections }}
         run: ./check-native-ui.sh
       - name: Native window test logs
         if: env.MODE == 'test' && always()
@@ -467,8 +512,23 @@ jobs:
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
+      # the app's crates this change tests; every one when it tests none of
+      # them (a change these systems need beyond the app's own crates)
+      - name: The app's units
+        id: app-units
+        shell: bash
+        env:
+          APP_UNITS: ${{ needs.changes.outputs.app_units }}
+        run: |
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - timeout-minutes: 60
-        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
+        shell: bash
+        env:
+          UNITS: ${{ steps.app-units.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo clippy "${p[@]}" --all-targets -- -D warnings
       # the sign-in test runs the admin's command (the Macs)
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
@@ -484,14 +544,14 @@ jobs:
       # Developer settings on each system: the socket (Mac) or the pipe and
       # its ACL (Windows), the caller's identity from the kernel, another user
       # refused (sudo -u nobody, Mac), choosing the program
-      - name: The agent
-        timeout-minutes: 30
-        shell: bash
-        run: cargo test $NORUN -p commonty-agent
       - name: Tests
-        timeout-minutes: 60
+        timeout-minutes: 90
         shell: bash
-        run: cargo test $NORUN -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app -p commonty-loopback
+        env:
+          UNITS: ${{ steps.app-units.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo test $NORUN "${p[@]}"
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -535,7 +595,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           cargo clippy --no-deps --target aarch64-linux-android --lib \
-            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
+            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
+            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-mail \
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

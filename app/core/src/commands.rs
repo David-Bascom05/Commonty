@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "drive",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -268,6 +269,10 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
+    /// the other version kept beside a file, named "<name> (conflict from
+    /// <device>)" (storage, Conflicts)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflict: bool,
 }
 
 /// One thing, decrypted for the window to show and nothing else
@@ -583,9 +588,10 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 31);
+        assert_eq!(COMMANDS.len(), 32);
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
+        assert!(COMMANDS.contains(&"drive"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));

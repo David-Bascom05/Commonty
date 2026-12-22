@@ -13,7 +13,9 @@
 //! program allowed before it is not asked again after the unlock; each
 //! service's switch starts off and a level holds (cli.md); turning
 //! it off takes the commands away. Run by the app check (app/package.nix).
-use crate::device::Device;
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_device::device::Device;
 use commonty_agent::frame;
 use commonty_agent::proto::{Answer, Hello, Service, VERSION};
 use commonty_app_core::lock::Why;
@@ -63,7 +65,7 @@ fn fail(why: String) -> ! {
 pub fn device(dir: &Path) -> Device {
     use commonty_storage::client::Client;
     use commonty_storage::keys::Keys;
-    let storage = dir.join(crate::device::STORAGE);
+    let storage = dir.join(commonty_app_device::device::STORAGE);
     if !storage.join("catalog").exists() {
         let keys = Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
         let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
@@ -76,8 +78,8 @@ pub fn device(dir: &Path) -> Device {
             let _ = std::fs::remove_file(storage.join(f));
         }
         std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
-        let bound = crate::signin::Bound { username: "ann".into(), account: String::new(), joining: false, guest: false };
-        crate::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
+        let bound = commonty_app_device::signin::Bound { username: "ann".into(), account: String::new(), joining: false, guest: false };
+        commonty_app_device::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
     }
     let store = commonty_app_keystore::FileStore::new(dir.join("keys"));
     Device::with_store(dir, Box::new(store))
@@ -304,7 +306,7 @@ fn steps(t: &T) {
         fail("a command answered before Developer settings was on".into());
     }
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.typed("#again input", PIN);
     t.click(".flow c-button button", "Turn on");
@@ -510,7 +512,7 @@ fn steps(t: &T) {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
     t.wait("Stop in Developer settings", 60, || {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
@@ -580,7 +582,7 @@ fn steps(t: &T) {
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.wait("turned off; the commands taken away", 60, || !t.device().settings().developer && !bin.join("commonty").exists());
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {

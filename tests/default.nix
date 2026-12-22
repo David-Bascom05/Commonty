@@ -27,6 +27,12 @@ let
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
         imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
+        # a test's VMs have no hardware for firmware or microcode, and no one
+        # reads their manuals
+        defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.amd.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
@@ -696,6 +702,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the Files drive's core: the tree, names, pins, staged changes, Photos edits
+  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds

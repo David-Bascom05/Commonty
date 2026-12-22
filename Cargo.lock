@@ -1263,6 +1263,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-drive",
  "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-store",
@@ -1354,14 +1355,23 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
+ "commonty-app-computers",
  "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-games",
+ "commonty-app-git",
  "commonty-app-keystore",
+ "commonty-app-mail",
+ "commonty-app-movies",
+ "commonty-app-org",
+ "commonty-app-photos",
+ "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-drive",
  "commonty-feed",
  "commonty-games-core",
- "commonty-games-mods",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
@@ -1378,14 +1388,13 @@ dependencies = [
  "commonty-transport",
  "crypto_box",
  "ed25519-dalek 2.2.0",
+ "fuser",
  "futures-util",
  "getrandom 0.2.17",
  "hex",
  "image",
  "jni 0.21.1",
- "libc",
  "minisign",
- "ndk-context",
  "num-bigint 0.5.1",
  "objc2-app-kit",
  "objc2-foundation",
@@ -1431,6 +1440,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-computers"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-agent",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-control-worker",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-core"
 version = "0.1.0"
 dependencies = [
@@ -1448,6 +1480,106 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-device"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-agent",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-keystore",
+ "commonty-ci-client",
+ "commonty-ci-workflow",
+ "commonty-control-worker",
+ "commonty-drive",
+ "commonty-feed",
+ "commonty-git",
+ "commonty-mail",
+ "commonty-mail-box",
+ "commonty-network",
+ "commonty-photos-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "jni 0.21.1",
+ "libc",
+ "ndk-context",
+ "qrcode",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-games"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-app-computers",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-control-worker",
+ "commonty-games-core",
+ "commonty-games-mods",
+ "commonty-network",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-git"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-git",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1472,6 +1604,147 @@ dependencies = [
  "zbus",
  "zeroize",
  "zvariant",
+]
+
+[[package]]
+name = "commonty-app-mail"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-mail",
+ "commonty-mail-box",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-movies"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
+ "commonty-movies-convert",
+ "commonty-movies-core",
+ "commonty-movies-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "image",
+ "num-bigint 0.5.1",
+ "rcgen",
+ "ring",
+ "rsa",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-org"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-photos"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
+ "commonty-agent",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-movies",
+ "commonty-app-org",
+ "commonty-feed",
+ "commonty-movies-convert",
+ "commonty-photos-core",
+ "commonty-photos-import",
+ "commonty-photos-render",
+ "commonty-photos-store",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "image",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-updater"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-app-core",
+ "commonty-app-device",
+ "minisign",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -1643,6 +1916,22 @@ dependencies = [
  "ssh-key",
  "wasm-bindgen",
  "worker",
+]
+
+[[package]]
+name = "commonty-drive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-photos-core",
+ "commonty-storage",
+ "commonty-storage-core",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3520,6 +3809,21 @@ dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "fuser"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312abb68756e6f68014cc95c1399eb559fc3d737b86aa42932b816d08a47c7a8"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "log",
+ "nix 0.32.0",
+ "parking_lot 0.12.5",
+ "smallvec",
+ "zerocopy",
 ]
 
 [[package]]
@@ -6961,6 +7265,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+ "memoffset",
+]
+
+[[package]]
 name = "nom"
 version = "7.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7639,7 +7956,7 @@ checksum = "9cf20a545b305cf1da722b236b5155c9bb35f1d5ceb28c048bd96ca842f41b5b"
 dependencies = [
  "android_system_properties",
  "log",
- "nix",
+ "nix 0.31.4",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
@@ -12470,7 +12787,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix",
+ "nix 0.31.4",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

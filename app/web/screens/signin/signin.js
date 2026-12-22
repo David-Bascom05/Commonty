@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
+import { driveNotes, onDriveNotes, answer } from "../../drive.js";
 
 // the logo, a card, and what goes below it
 function gate(card, below = [], wide = false) {
@@ -337,9 +338,24 @@ export const locked = {
   render() {
     const who = status?.username ?? "";
     const problem = el("c-notice", { tone: "warn", hidden: true });
+    // the drive: a file opened while locked opens once unlocked; files still
+    // open in programs at the lock leave the disk when closed (files-drive.md, Locked)
+    const opening = el("div", { className: "opening", hidden: true });
+    const still = el("c-notice", { hidden: true });
+    const unlockB = el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() });
+    const drawDrive = (n) => {
+      opening.hidden = !n?.lockedOpen;
+      if (n?.lockedOpen) opening.replaceChildren(icon("file"), el("span", { text: n.lockedOpen }));
+      unlockB.label = n?.lockedOpen != null ? "Unlock and open" : "Unlock";
+      still.hidden = !n?.openAtLock?.length;
+      if (n?.openAtLock?.length) still.text = `Still open: ${n.openAtLock.join(", ")}. Removed when closed.`;
+    };
+    drawDrive(driveNotes());
+    const stop = onDriveNotes((n) => { if (opening.isConnected) drawDrive(n); else stop(); });
     const f = el("form", { noValidate: true },
+      opening,
       needsPin() ? el("c-pin", { id: "pin", label: "Device PIN", autofocus: true }) : null,
-      el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
+      unlockB,
       problem,
       needsPin() || status?.keyGone
         ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
@@ -352,6 +368,7 @@ export const locked = {
       const call = invoke("unlock", { pin: status.needsPin ? take("pin") : null });
       try {
         await call;
+        if (driveNotes()?.lockedOpen != null) answer("unlocked");
         await refresh();
       } catch (err) {
         problem.text = String(err);
@@ -365,6 +382,6 @@ export const locked = {
       el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
       el("div", { className: "who" }, el("h1", { text: who }),
         el("span", { className: "state" }, icon("lock"), "Locked")),
-      f));
+      f, still));
   },
 };

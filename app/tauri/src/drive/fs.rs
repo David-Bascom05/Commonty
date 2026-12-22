@@ -1,0 +1,1173 @@
+//! The drive's answers to the system on Linux (files-drive.md, Who serves
+//! it, Reading and writing without blocking): every call answered from
+//! what is in memory, the tree swapped in whole after each sync and the
+//! staged changes over it, never the client or the device's state. Reads
+//! go by each file's plan; writes go to a sealed scratch and are recorded
+//! with the drive core's stage, which the worker commits between the
+//! sync's steps. `fuse.rs` puts this on `/dev/fuse`, Android's provider
+//! (provider.rs) calls it as documents; the tests call it directly.
+// the calls only FUSE makes are not used on Android
+#![cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) use super::local::{Notice, Snap};
+use super::local::{lock, Host, Layer, Local};
+use super::read::{self, Env, Kept, ReadErr, Source};
+use super::scratch::{Below, Scratch};
+use commonty_drive::names;
+use commonty_drive::stage::{self, Event, Refused, Stage, Staged, Target};
+use commonty_drive::store::{Root, Spot, StageId};
+use commonty_drive::tree::{Home, Id, Kind, Node, Tree};
+use commonty_drive::VersionId;
+use super::posix::{Errno, FileAttr, FileType, INodeNo};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+pub(crate) type Res<T> = Result<T, Errno>;
+
+const O_ACCMODE: i32 = 0o3;
+const O_TRUNC: i32 = 0o1000;
+const O_EXCL: i32 = 0o200;
+pub(crate) const KEEP: &str = "user.commonty.keep";
+
+/// What the drive needs of the app on Linux and Android, besides what
+/// every layer does
+pub(crate) trait Backend: Host {
+    fn pinned(&self, id: &Id) -> bool;
+    /// "Keep on this device" on or off
+    fn pin(&self, tree: &Tree, id: &Id, on: bool) -> Res<()>;
+    fn opened(&self, id: &Id, kept: u64);
+    /// more of an open file kept here
+    fn fetched(&self, id: &Id, kept: u64);
+    fn closed(&self, id: &Id);
+}
+
+/// What an inode stands for: never what it is shown as
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    Root,
+    Photos,
+    Store(Spot),
+    Photo([u8; 32]),
+    /// a node with a stored name that is not UTF-8: shown, read only
+    Odd(Id),
+}
+
+impl Key {
+    fn files() -> Key {
+        Key::Store(Spot::own(""))
+    }
+    fn spot(&self) -> Option<&Spot> {
+        match self {
+            Key::Store(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Body {
+    None,
+    Stored(Spot),
+    Scratch(StageId),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub key: Key,
+    pub kind: Kind,
+    pub size: u64,
+    pub time: i64,
+    pub read_only: bool,
+    pub fixed: bool,
+    pub body: Body,
+    /// its node in the tree, for pins and the cache
+    pub id: Option<Id>,
+    /// the version a save from it goes on top of
+    pub version: Option<VersionId>,
+}
+
+#[derive(Default)]
+struct Inodes {
+    by_key: HashMap<Key, u64>,
+    by_ino: HashMap<u64, Key>,
+    next: u64,
+}
+
+impl Inodes {
+    fn ino(&mut self, k: &Key) -> u64 {
+        if *k == Key::Root {
+            return 1;
+        }
+        if let Some(i) = self.by_key.get(k) {
+            return *i;
+        }
+        self.next = self.next.max(1) + 1;
+        self.by_key.insert(k.clone(), self.next);
+        self.by_ino.insert(self.next, k.clone());
+        self.next
+    }
+    fn key(&self, ino: u64) -> Option<Key> {
+        if ino == 1 {
+            return Some(Key::Root);
+        }
+        self.by_ino.get(&ino).cloned()
+    }
+    fn known(&self, k: &Key) -> Option<u64> {
+        if *k == Key::Root {
+            return Some(1);
+        }
+        self.by_key.get(k).copied()
+    }
+    // a rename keeps the inode: the kernel's names follow it, a folder's
+    // with everything in it
+    fn moved(&mut self, from: &Spot, to: &Spot) {
+        let moving: Vec<(Key, u64)> = self
+            .by_key
+            .iter()
+            .filter(|(k, _)| matches!(k, Key::Store(s) if s == from || s.inside(from)))
+            .map(|(k, i)| (k.clone(), *i))
+            .collect();
+        for (k, _) in &moving {
+            self.by_key.remove(k);
+        }
+        for (k, i) in moving {
+            let Key::Store(s) = k else { continue };
+            let n = Key::Store(if s == *from { to.clone() } else { s.moved(from, to) });
+            // what the name held before is no longer that inode
+            if let Some(old) = self.by_key.insert(n.clone(), i) {
+                self.by_ino.remove(&old);
+            }
+            self.by_ino.insert(i, n);
+        }
+    }
+}
+
+enum HBody {
+    Empty,
+    // a stored file and the plan of the version it opened at (None while
+    // locked: plans and their keys leave at the lock)
+    Stored { spot: Spot, version: Option<VersionId>, src: Option<Arc<Source>> },
+    Scratch(Arc<Scratch>),
+}
+
+struct Handle {
+    key: Mutex<Key>,
+    id: Option<Id>,
+    write: bool,
+    body: Mutex<HBody>,
+    memo: read::Memo,
+    last_end: AtomicU64,
+    // its writes are recorded and hold the file from committing
+    wrote: AtomicBool,
+    program: String,
+}
+
+pub(crate) struct Fs {
+    local: Local,
+    inodes: Mutex<Inodes>,
+    handles: Mutex<HashMap<u64, Arc<Handle>>>,
+    backend: Arc<dyn Backend>,
+    uid: u32,
+    gid: u32,
+    // the caller a call came from, as the guard counts it: a process on
+    // Linux (`program`), the calling app's uid on Android
+    who: Box<dyn Fn(u32) -> String + Send + Sync>,
+    // the version each inode last opened at: the kernel's page cache is
+    // kept while it is unchanged
+    seen: Mutex<HashMap<u64, Option<VersionId>>>,
+    // "Free up space" on files open or with a change not committed: their
+    // kept chunks go when that ends
+    freeing: Mutex<std::collections::HashSet<Id>>,
+    // the documents' ids, as Android's provider hands them out (provider.rs)
+    docs: Mutex<super::provider::Docs>,
+}
+
+impl std::ops::Deref for Fs {
+    type Target = Local;
+    fn deref(&self) -> &Local {
+        &self.local
+    }
+}
+
+impl std::ops::DerefMut for Fs {
+    fn deref_mut(&mut self) -> &mut Local {
+        &mut self.local
+    }
+}
+
+impl Layer for Fs {
+    fn local(&self) -> &Local {
+        &self.local
+    }
+    fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id> {
+        Fs::freed_later(self, pinned)
+    }
+}
+
+fn tree_id(s: &Spot, folder: bool) -> Id {
+    match &s.root {
+        Root::Own if s.path.is_empty() => Id::files(),
+        Root::Own => Id::own(s.path.as_bytes(), folder),
+        Root::Space(r) => Id::space(r, s.path.as_bytes(), folder),
+    }
+}
+
+fn stored<'t>(tree: &'t Tree, s: &Spot) -> Option<&'t Node> {
+    tree.get(&tree_id(s, false)).or_else(|| tree.get(&tree_id(s, true)))
+}
+
+pub(crate) fn key_of(n: &Node) -> Key {
+    let utf8 = |p: &[u8]| String::from_utf8(p.to_vec()).ok();
+    let k = match &n.home {
+        Home::Root => Some(Key::Root),
+        Home::Files => Some(Key::files()),
+        Home::Photos => Some(Key::Photos),
+        Home::Own(p) => utf8(p).map(|p| Key::Store(Spot::own(&p))),
+        Home::Space { record, path } => utf8(path).map(|p| Key::Store(Spot::space(record, &p))),
+        Home::Photo(e) => Some(Key::Photo(*e)),
+    };
+    k.unwrap_or_else(|| Key::Odd(n.id.clone()))
+}
+
+pub(crate) fn errno(r: Refused) -> Errno {
+    match r {
+        Refused::ReadOnly | Refused::NotMedia(_) => Errno::EROFS,
+        Refused::Fixed | Refused::Top | Refused::Link => Errno::EPERM,
+        Refused::Name(_) => Errno::EINVAL,
+        Refused::NotFound => Errno::ENOENT,
+    }
+}
+
+fn read_errno(e: &ReadErr) -> Errno {
+    match e {
+        ReadErr::Locked => Errno::EACCES,
+        ReadErr::Offline | ReadErr::Late | ReadErr::Failed(_) => Errno::EIO,
+    }
+}
+
+/// The program behind a call, for the mass-change guard: its executable as
+/// the kernel resolves it, that file's device and inode (a binary replaced
+/// at the same path is another program) and the user it runs as. Never its
+/// `comm`, which a process sets itself: renaming itself after an allowed
+/// program, or a new name for each deletion, is still the same program
+pub(crate) fn program(pid: u32) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe"));
+    let file = std::fs::metadata(format!("/proc/{pid}/exe"));
+    let uid = std::fs::metadata(format!("/proc/{pid}")).map(|m| m.uid());
+    match (exe, file, uid) {
+        (Ok(exe), Ok(f), Ok(uid)) => format!("{} [{}:{} uid {uid}]", exe.display(), f.dev(), f.ino()),
+        // gone already, or not to be looked at: every such caller of one
+        // user counted together (a new process per batch starts no count
+        // afresh), and an answer settles only the deletions it was shown
+        _ => {
+            let uid = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                .ok()
+                .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Uid:").and_then(|u| u.split_whitespace().next().map(str::to_string))));
+            match uid {
+                Some(uid) => format!("{UNKNOWN} [uid {uid}]"),
+                None => UNKNOWN.to_string(),
+            }
+        }
+    }
+}
+
+pub(crate) use super::local::UNKNOWN;
+
+fn name_str(name: &OsStr) -> Res<&str> {
+    name.to_str().ok_or(Errno::EINVAL)
+}
+
+// a stored file read by its plan, under what a scratch was not written
+struct StoredBelow {
+    src: Arc<Source>,
+    kept: Arc<Kept>,
+    offline: Arc<dyn Fn() -> bool + Send + Sync>,
+    deadline: Duration,
+}
+
+impl Below for StoredBelow {
+    fn len(&self) -> u64 {
+        self.src.len()
+    }
+    fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, ReadErr> {
+        let env = Env { kept: &self.kept, offline: &*self.offline, deadline: Instant::now() + self.deadline };
+        read::range(&env, &self.src, offset, len, &Mutex::new(None))
+    }
+    fn remote(&self) -> bool {
+        true
+    }
+}
+
+impl Fs {
+    pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs {
+        use std::os::unix::fs::MetadataExt;
+        let me = std::fs::metadata("/proc/self").ok();
+        Fs {
+            local: Local::new(dir, backend.clone()),
+            inodes: Mutex::new(Inodes::default()),
+            handles: Mutex::new(HashMap::new()),
+            backend,
+            uid: me.as_ref().map_or(0, |m| m.uid()),
+            gid: me.as_ref().map_or(0, |m| m.gid()),
+            seen: Mutex::new(HashMap::new()),
+            freeing: Mutex::new(Default::default()),
+            docs: Mutex::new(Default::default()),
+            who: Box::new(program),
+        }
+    }
+
+    /// Callers named by `who` instead of by their process (Android)
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn callers(mut self, who: impl Fn(u32) -> String + Send + Sync + 'static) -> Fs {
+        self.who = Box::new(who);
+        self
+    }
+
+    fn program(&self, caller: u32) -> String {
+        (self.who)(caller)
+    }
+
+    pub fn backend(&self) -> &Arc<dyn Backend> {
+        &self.backend
+    }
+
+    /// The documents' ids the provider hands out
+    pub fn docs(&self) -> std::sync::MutexGuard<'_, super::provider::Docs> {
+        lock(&self.docs)
+    }
+
+    /// The device locked: the plans and their keys go, the tree stays
+    /// listed; no byte is read until the unlock
+    pub fn locked(&self) {
+        self.local.lock_snap();
+        for h in lock(&self.handles).values() {
+            *lock(&h.memo) = None;
+            if let HBody::Stored { src, .. } = &mut *lock(&h.body) {
+                *src = None;
+            }
+        }
+    }
+
+    // a change refused in a space the person may only view: the window told
+    fn view_only(&self, at: &Key) -> Errno {
+        if let Key::Store(s) = at {
+            if matches!(s.root, Root::Space(_)) {
+                self.backend.tell(Notice::ViewOnly(s.clone(), false));
+            }
+        }
+        Errno::EROFS
+    }
+
+    // unlocked now, or after the unlock window was shown and answered in time
+    fn wait_unlocked(&self) -> Res<Arc<Snap>> {
+        self.local.wait_unlocked().map_err(|e| read_errno(&e))
+    }
+
+    pub fn ino(&self, k: &Key) -> u64 {
+        lock(&self.inodes).ino(k)
+    }
+
+    pub fn known(&self, k: &Key) -> Option<u64> {
+        lock(&self.inodes).known(k)
+    }
+
+    fn key(&self, ino: u64) -> Res<Key> {
+        lock(&self.inodes).key(ino).ok_or(Errno::ENOENT)
+    }
+
+    pub(crate) fn entry_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Option<Entry> {
+        let tree = &snap.tree;
+        let node_entry = |n: &Node, key: Key, read_only: bool| Entry {
+            key,
+            kind: n.kind,
+            size: n.size,
+            time: n.modified,
+            read_only: read_only || n.read_only,
+            fixed: n.fixed,
+            body: Body::None,
+            id: Some(n.id.clone()),
+            version: n.version,
+        };
+        match key {
+            Key::Root => Some(Entry { key: Key::Root, kind: Kind::Folder, size: 0, time: 0, read_only: false, fixed: true, body: Body::None, id: Some(Id::root()), version: None }),
+            // the Photos folder's own edits and files come with step 6
+            Key::Photos => tree.get(&Id::photos()).map(|n| node_entry(n, key.clone(), true)),
+            Key::Photo(e) => tree.get(&Id::photo(e)).map(|n| node_entry(n, key.clone(), true)),
+            Key::Odd(id) => tree.get(id).map(|n| node_entry(n, key.clone(), true)),
+            Key::Store(s) => {
+                let ro = !stage::writable(tree, &s.root);
+                let file = |size, time, body, version| Entry { key: key.clone(), kind: Kind::File, size, time, read_only: ro, fixed: false, body, id: Some(tree_id(s, false)), version };
+                match stage.staged(s) {
+                    Some(Staged::Gone) => None,
+                    Some(Staged::Folder) => {
+                        let time = stored(tree, s).map_or(0, |n| n.modified);
+                        Some(Entry { key: key.clone(), kind: Kind::Folder, size: 0, time, read_only: ro, fixed: false, body: Body::None, id: Some(tree_id(s, true)), version: None })
+                    }
+                    Some(Staged::File { stage: Some(id), origin }) => {
+                        let size = lock(&self.scratches).get(&id).map_or(0, |x| x.size());
+                        Some(file(size, self.backend.now() as i64, Body::Scratch(id), origin.and_then(|o| o.1)))
+                    }
+                    Some(Staged::File { stage: None, origin: Some((o, v)) }) => {
+                        let n = stored(tree, &o);
+                        Some(file(n.map_or(0, |n| n.size), n.map_or(0, |n| n.modified), Body::Stored(o), v))
+                    }
+                    Some(Staged::File { stage: None, origin: None }) => Some(file(0, 0, Body::None, None)),
+                    None => {
+                        let n = stored(tree, s)?;
+                        let mut e = node_entry(n, key.clone(), false);
+                        if n.kind == Kind::File {
+                            e.body = Body::Stored(s.clone());
+                        }
+                        Some(e)
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn entry(&self, key: &Key) -> Option<Entry> {
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        self.entry_in(&snap, &stage, key)
+    }
+
+    pub(crate) fn children_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Vec<(String, Key)> {
+        let tree = &snap.tree;
+        let mut out: Vec<(String, Key)> = Vec::new();
+        let from_tree = |id: &Id, out: &mut Vec<(String, Key)>| {
+            for n in tree.list(id) {
+                let k = key_of(n);
+                if k.spot().is_some_and(|s| stage.staged(s) == Some(Staged::Gone)) {
+                    continue;
+                }
+                out.push((n.name.clone(), k));
+            }
+        };
+        match key {
+            Key::Root => from_tree(&Id::root(), &mut out),
+            Key::Photos => from_tree(&Id::photos(), &mut out),
+            Key::Store(s) => {
+                if stage.staged(s) == Some(Staged::Gone) {
+                    return out;
+                }
+                if let Some(n) = stored(tree, s).filter(|n| n.kind == Kind::Folder) {
+                    from_tree(&n.id, &mut out);
+                }
+                for (c, st) in stage.staged_in(s) {
+                    let k = Key::Store(c.clone());
+                    if st == Staged::Gone || out.iter().any(|(_, x)| *x == k) {
+                        continue;
+                    }
+                    out.push((c.name().to_string(), k));
+                }
+            }
+            Key::Photo(_) | Key::Odd(_) => {}
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// A folder's entries by name, as listed now (with the staged changes)
+    pub fn list(&self, key: &Key) -> Vec<(String, Entry)> {
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        self.children_in(&snap, &stage, key).into_iter().filter_map(|(n, k)| Some((n, self.entry_in(&snap, &stage, &k)?))).collect()
+    }
+
+    fn child_in(&self, snap: &Snap, stage: &Stage, parent: &Key, name: &str) -> Option<Key> {
+        match parent {
+            Key::Store(s) => {
+                if names::part_ok(name.as_bytes()) {
+                    let c = s.child(name);
+                    match stage.staged(&c) {
+                        Some(Staged::Gone) | None => {}
+                        Some(_) => return Some(Key::Store(c)),
+                    }
+                }
+                if stage.staged(s) == Some(Staged::Gone) {
+                    return None;
+                }
+                let n = stored(&snap.tree, s)?;
+                let k = key_of(snap.tree.child(&n.id, name)?);
+                if k.spot().is_some_and(|x| stage.staged(x) == Some(Staged::Gone)) {
+                    return None;
+                }
+                Some(k)
+            }
+            Key::Root | Key::Photos => {
+                let id = if *parent == Key::Root { Id::root() } else { Id::photos() };
+                snap.tree.child(&id, name).map(key_of)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn attr(&self, ino: u64, e: &Entry) -> FileAttr {
+        let t = UNIX_EPOCH + Duration::from_secs(e.time.max(0) as u64);
+        let (kind, perm) = match (e.kind, e.read_only) {
+            _ if ino == 1 => (FileType::Directory, 0o700),
+            (Kind::Folder, false) => (FileType::Directory, 0o755),
+            (Kind::Folder, true) => (FileType::Directory, 0o555),
+            (Kind::File, false) => (FileType::RegularFile, 0o644),
+            (Kind::File, true) => (FileType::RegularFile, 0o444),
+        };
+        FileAttr {
+            ino: INodeNo(ino),
+            size: e.size,
+            blocks: e.size.div_ceil(512),
+            atime: t,
+            mtime: t,
+            ctime: t,
+            crtime: t,
+            kind,
+            perm,
+            nlink: if kind == FileType::Directory { 2 } else { 1 },
+            uid: self.uid,
+            gid: self.gid,
+            rdev: 0,
+            blksize: 128 << 10,
+            flags: 0,
+        }
+    }
+
+    pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr> {
+        let name = name_str(name).map_err(|_| Errno::ENOENT)?;
+        let pk = self.key(parent)?;
+        let snap = self.snap();
+        let e = {
+            let stage = lock(&self.stage);
+            let k = self.child_in(&snap, &stage, &pk, name).ok_or(Errno::ENOENT)?;
+            self.entry_in(&snap, &stage, &k).ok_or(Errno::ENOENT)?
+        };
+        let ino = self.ino(&e.key);
+        Ok(self.attr(ino, &e))
+    }
+
+    pub fn getattr(&self, ino: u64) -> Res<FileAttr> {
+        let k = self.key(ino)?;
+        // a file being written: its size as written so far, from the scratch
+        // its last writer recorded (never another handle's older one)
+        let e = self.entry(&k).ok_or(Errno::ENOENT)?;
+        Ok(self.attr(ino, &e))
+    }
+
+    /// A folder's entries, `.` and `..` first
+    pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>> {
+        let k = self.key(ino)?;
+        let snap = self.snap();
+        let kids = {
+            let stage = lock(&self.stage);
+            let e = self.entry_in(&snap, &stage, &k).ok_or(Errno::ENOENT)?;
+            if e.kind != Kind::Folder {
+                return Err(Errno::ENOTDIR);
+            }
+            let kids = self.children_in(&snap, &stage, &k);
+            kids.into_iter().filter_map(|(name, k)| Some((name, self.entry_in(&snap, &stage, &k)?))).collect::<Vec<_>>()
+        };
+        let mut out = vec![(ino, FileType::Directory, ".".to_string()), (ino, FileType::Directory, "..".to_string())];
+        let mut inodes = lock(&self.inodes);
+        for (name, e) in kids {
+            let t = if e.kind == Kind::Folder { FileType::Directory } else { FileType::RegularFile };
+            out.push((inodes.ino(&e.key), t, name));
+        }
+        Ok(out)
+    }
+
+    fn stored_source(&self, snap: &Snap, spot: &Spot, id: Option<&Id>) -> Result<Arc<Source>, ReadErr> {
+        let id = id.cloned().unwrap_or_else(|| tree_id(spot, false));
+        if spot.root != Root::Own {
+            let r = snap.shared.get(spot).cloned().ok_or_else(|| ReadErr::Failed(format!("no reader for {}", spot.path)))?;
+            return Ok(Arc::new(Source::new(r, id)));
+        }
+        let plan = snap.plans.get(&spot.path).ok_or_else(|| ReadErr::Failed(format!("no plan for {}", spot.path)))?;
+        Ok(Arc::new(Source::new(plan, id)))
+    }
+
+    fn below(&self, body: &HBody) -> Result<Option<Arc<dyn Below>>, ReadErr> {
+        Ok(match body {
+            HBody::Empty => None,
+            HBody::Scratch(s) => Some(s.clone() as Arc<dyn Below>),
+            HBody::Stored { src: Some(src), .. } => Some(Arc::new(StoredBelow { src: src.clone(), kept: self.kept.clone(), offline: self.offline_fn(), deadline: self.deadline })),
+            HBody::Stored { src: None, .. } => return Err(ReadErr::Locked),
+        })
+    }
+
+    fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
+        self.local.new_scratch(below).map_err(|_| Errno::EIO)
+    }
+
+    // the handle's writes start: a scratch over what it reads, recorded as
+    // the file's new bytes, the file held from committing until it closes
+    fn start_writing(&self, h: &Handle, truncate: bool) -> Res<Arc<Scratch>> {
+        let mut body = lock(&h.body);
+        if let HBody::Scratch(s) = &*body {
+            if h.wrote.load(Ordering::SeqCst) {
+                return Ok(s.clone());
+            }
+        }
+        let key = lock(&h.key).clone();
+        let Key::Store(spot) = key.clone() else { return Err(Errno::EROFS) };
+        // the file as it is now: changed since this handle opened (another
+        // handle's write, a truncate the kernel sent apart), the writes go
+        // over that, never over what the handle saw at its open
+        let now = match self.entry(&key).map(|e| e.body) {
+            Some(Body::Scratch(id)) => self.scratch(id).map(HBody::Scratch),
+            _ => None,
+        };
+        let below = match (truncate, &now) {
+            (true, _) => None,
+            (false, Some(n)) => self.below(n).map_err(|e| read_errno(&e))?,
+            (false, None) => self.below(&body).map_err(|e| read_errno(&e))?,
+        };
+        // the version it was opened at, carried in the handle: a save on it
+        let base = match &*body {
+            HBody::Stored { version, .. } if now.is_none() => Some(*version),
+            _ => None,
+        };
+        let s = self.new_scratch(below)?;
+        let snap = self.snap();
+        {
+            let mut stage = lock(&self.stage);
+            let now = self.backend.now();
+            match base {
+                Some(base) => stage.wrote_on(&snap.tree, spot.clone(), s.id, base, &h.program, now),
+                None => stage.record(&snap.tree, Event::Wrote { at: Target::Store(spot.clone()), stage: s.id }, &h.program, now),
+            }
+            .map_err(errno)?;
+            stage.hold(&spot);
+        }
+        s.writing(true);
+        h.wrote.store(true, Ordering::SeqCst);
+        *body = HBody::Scratch(s.clone());
+        *lock(&h.memo) = None;
+        Ok(s)
+    }
+
+    fn handle(&self, fh: u64) -> Res<Arc<Handle>> {
+        lock(&self.handles).get(&fh).cloned().ok_or(Errno::EBADF)
+    }
+
+    fn add_handle(&self, h: Handle) -> u64 {
+        let fh = self.next.fetch_add(1, Ordering::SeqCst);
+        lock(&self.handles).insert(fh, Arc::new(h));
+        fh
+    }
+
+    /// A file opened: its handle, and whether the kernel keeps its cached
+    /// pages (the version is the one it last opened). Reading waits for
+    /// the unlock; a new file's bytes may be written while locked.
+    pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)> {
+        let k = self.key(ino)?;
+        let e = self.entry(&k).ok_or(Errno::ENOENT)?;
+        if e.kind == Kind::Folder {
+            return Err(Errno::EISDIR);
+        }
+        let write = flags & O_ACCMODE != 0;
+        let truncate = flags & O_TRUNC != 0 && write;
+        if (write || truncate) && e.read_only {
+            return Err(self.view_only(&k));
+        }
+        let body = match &e.body {
+            Body::None => HBody::Empty,
+            Body::Scratch(id) => lock(&self.scratches).get(id).cloned().map_or(HBody::Empty, HBody::Scratch),
+            Body::Stored(spot) if truncate => HBody::Stored { spot: spot.clone(), version: e.version, src: None },
+            Body::Stored(spot) => {
+                let snap = self.wait_unlocked()?;
+                let src = self.stored_source(&snap, spot, e.id.as_ref()).map_err(|_| Errno::EIO)?;
+                HBody::Stored { spot: spot.clone(), version: e.version, src: Some(src) }
+            }
+        };
+        if let (Some(id), HBody::Stored { src: Some(src), .. }) = (&e.id, &body) {
+            self.backend.opened(id, self.kept.bytes_of(&src.file));
+        }
+        let h = Handle {
+            key: Mutex::new(k),
+            id: e.id.clone(),
+            write,
+            body: Mutex::new(body),
+            memo: Mutex::new(None),
+            last_end: AtomicU64::new(u64::MAX),
+            wrote: AtomicBool::new(false),
+            program: self.program(pid),
+        };
+        if truncate {
+            self.start_writing(&h, true)?;
+        }
+        let keep = {
+            let mut seen = lock(&self.seen);
+            let same = seen.get(&ino) == Some(&e.version) && e.version.is_some();
+            seen.insert(ino, e.version);
+            same && !truncate
+        };
+        Ok((self.add_handle(h), keep))
+    }
+
+    /// [offset, offset+size) of an open file. May wait on the boxes, up to
+    /// the deadline: called off the session's thread
+    pub fn read(&self, fh: u64, offset: u64, size: u32) -> Res<Vec<u8>> {
+        let h = self.handle(fh)?;
+        let snap = self.wait_unlocked()?;
+        let src = {
+            let mut body = lock(&h.body);
+            match &mut *body {
+                HBody::Empty => return Ok(vec![]),
+                HBody::Scratch(s) => {
+                    let s = s.clone();
+                    drop(body);
+                    return s.read(offset, size as u64).map_err(|e| read_errno(&e));
+                }
+                HBody::Stored { spot, version, src } => {
+                    if src.is_none() {
+                        // locked since it opened: the plan again, if still that version
+                        let now = stored(&snap.tree, spot).and_then(|n| n.version);
+                        if now != *version {
+                            return Err(Errno::EIO);
+                        }
+                        *src = Some(self.stored_source(&snap, spot, h.id.as_ref()).map_err(|e| read_errno(&e))?);
+                    }
+                    src.clone().ok_or(Errno::EIO)?
+                }
+            }
+        };
+        let offline = self.offline_fn();
+        let env = Env { kept: &self.kept, offline: &*offline, deadline: Instant::now() + self.deadline };
+        let got = read::range(&env, &src, offset, size as u64, &h.memo);
+        match &got {
+            Err(ReadErr::Offline) => self.backend.tell(Notice::Offline(lock(&h.key).spot().map_or_else(String::new, |s| s.path.clone()))),
+            Ok(b) => {
+                let end = offset + b.len() as u64;
+                // in order: the next chunks fetched while the program reads on
+                if h.last_end.swap(end, Ordering::SeqCst) == offset && end < src.len() {
+                    read::ahead(self.kept.clone(), src.clone(), end, offline, self.deadline);
+                }
+                if let Some(id) = &h.id {
+                    self.backend.fetched(id, self.kept.bytes_of(&src.file));
+                }
+            }
+            Err(_) => {}
+        }
+        got.map_err(|e| read_errno(&e))
+    }
+
+    pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32> {
+        let h = self.handle(fh)?;
+        if !h.write {
+            return Err(Errno::EBADF);
+        }
+        let s = self.start_writing(&h, false)?;
+        s.write(offset, data).map_err(|e| read_errno(&e))?;
+        Ok(data.len() as u32)
+    }
+
+    fn create_at(&self, parent: u64, name: &OsStr) -> Res<(Spot, Entry)> {
+        let name = name_str(name)?;
+        let pk = self.key(parent)?;
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        let pe = self.entry_in(&snap, &stage, &pk).ok_or(Errno::ENOENT)?;
+        if pe.kind != Kind::Folder {
+            return Err(Errno::ENOTDIR);
+        }
+        if self.child_in(&snap, &stage, &pk, name).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        let Key::Store(dir) = pk else { return Err(if pk == Key::Root { Errno::EPERM } else { Errno::EROFS }) };
+        if pe.read_only {
+            return Err(self.view_only(&Key::Store(dir.child(name))));
+        }
+        let Target::Store(spot) = Target::Store(dir).child(name).map_err(errno)? else { return Err(Errno::EINVAL) };
+        Ok((spot, pe))
+    }
+
+    /// A new file: written to a scratch, recorded at once (it lists), held
+    /// from committing until it closes
+    pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)> {
+        let (spot, _) = self.create_at(parent, name)?;
+        let key = Key::Store(spot.clone());
+        let h = Handle {
+            key: Mutex::new(key.clone()),
+            id: Some(tree_id(&spot, false)),
+            write: true,
+            body: Mutex::new(HBody::Empty),
+            memo: Mutex::new(None),
+            last_end: AtomicU64::new(u64::MAX),
+            wrote: AtomicBool::new(false),
+            program: self.program(pid),
+        };
+        self.start_writing(&h, true)?;
+        let fh = self.add_handle(h);
+        let e = self.entry(&key).ok_or(Errno::EIO)?;
+        let ino = self.ino(&key);
+        Ok((self.attr(ino, &e), fh))
+    }
+
+    /// open(2) with O_CREAT: a new file, or without O_EXCL the one already
+    /// there, opened as asked (O_TRUNC truncates it)
+    pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)> {
+        match self.create(parent, name, pid) {
+            Err(e) if e == Errno::EEXIST && flags & O_EXCL == 0 => {
+                let a = self.lookup(parent, name)?;
+                let (fh, _) = self.open(a.ino.0, flags, pid)?;
+                Ok((self.getattr(a.ino.0)?, fh))
+            }
+            r => r,
+        }
+    }
+
+    pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr> {
+        let (spot, _) = self.create_at(parent, name)?;
+        let snap = self.snap();
+        lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
+        self.backend.kick();
+        let key = Key::Store(spot);
+        let e = self.entry(&key).ok_or(Errno::EIO)?;
+        Ok(self.attr(self.ino(&key), &e))
+    }
+
+    fn named(&self, parent: u64, name: &OsStr) -> Res<Entry> {
+        let name = name_str(name).map_err(|_| Errno::ENOENT)?;
+        let pk = self.key(parent)?;
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        let k = self.child_in(&snap, &stage, &pk, name).ok_or(Errno::ENOENT)?;
+        self.entry_in(&snap, &stage, &k).ok_or(Errno::ENOENT)
+    }
+
+    fn remove(&self, parent: u64, name: &OsStr, folder: bool, pid: u32) -> Res<()> {
+        let e = self.named(parent, name)?;
+        match (e.kind, folder) {
+            (Kind::Folder, false) => return Err(Errno::EISDIR),
+            (Kind::File, true) => return Err(Errno::ENOTDIR),
+            _ => {}
+        }
+        if e.fixed {
+            return Err(Errno::EPERM);
+        }
+        if e.read_only {
+            return Err(self.view_only(&e.key));
+        }
+        let Key::Store(spot) = e.key.clone() else { return Err(Errno::EROFS) };
+        let snap = self.snap();
+        {
+            let mut stage = lock(&self.stage);
+            if folder && !self.children_in(&snap, &stage, &e.key).is_empty() {
+                return Err(Errno::ENOTEMPTY);
+            }
+            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &self.program(pid), self.backend.now()).map_err(errno)?;
+        }
+        self.backend.kick();
+        Ok(())
+    }
+
+    pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()> {
+        self.remove(parent, name, false, pid)
+    }
+
+    pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()> {
+        self.remove(parent, name, true, pid)
+    }
+
+    /// Renamed or moved: one change, history following; onto an existing
+    /// file, a new version of it (an editor's save). `noreplace` and
+    /// `exchange` are rename(2)'s flags
+    #[allow(clippy::too_many_arguments)]
+    pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()> {
+        if exchange {
+            return Err(Errno::EINVAL);
+        }
+        let from = self.named(parent, name)?;
+        if from.fixed {
+            return Err(Errno::EPERM);
+        }
+        let Key::Store(a) = from.key.clone() else { return Err(Errno::EROFS) };
+        // nothing moves within a space the person may only view; out of it
+        // the move is a copy, and the space keeps its file
+        if from.read_only && self.entry(&self.key(newparent)?).is_none_or(|e| e.read_only) {
+            return Err(self.view_only(&from.key));
+        }
+        let over = self.named(newparent, newname).ok();
+        let b = match &over {
+            Some(o) => {
+                if noreplace {
+                    return Err(Errno::EEXIST);
+                }
+                if o.key == from.key {
+                    return Ok(());
+                }
+                match (from.kind, o.kind) {
+                    (Kind::File, Kind::Folder) => return Err(Errno::EISDIR),
+                    (Kind::Folder, Kind::File) => return Err(Errno::ENOTDIR),
+                    _ => {}
+                }
+                if o.fixed {
+                    return Err(Errno::EPERM);
+                }
+                if o.read_only {
+                    return Err(self.view_only(&o.key));
+                }
+                if o.kind == Kind::Folder && !self.children_in(&self.snap(), &lock(&self.stage), &o.key).is_empty() {
+                    return Err(Errno::ENOTEMPTY);
+                }
+                let Key::Store(b) = o.key.clone() else { return Err(Errno::EROFS) };
+                b
+            }
+            None => self.create_at(newparent, newname)?.0,
+        };
+        if from.kind == Kind::Folder && (b == a || b.inside(&a)) {
+            return Err(Errno::EINVAL);
+        }
+        let snap = self.snap();
+        {
+            let mut stage = lock(&self.stage);
+            // an empty folder replaced goes first
+            if over.as_ref().is_some_and(|o| o.kind == Kind::Folder) {
+                stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
+            }
+            stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
+        }
+        lock(&self.inodes).moved(&a, &b);
+        for h in lock(&self.handles).values() {
+            let mut k = lock(&h.key);
+            if let Key::Store(s) = &*k {
+                if *s == a || s.inside(&a) {
+                    *k = Key::Store(if *s == a { b.clone() } else { s.moved(&a, &b) });
+                }
+            }
+        }
+        self.backend.kick();
+        Ok(())
+    }
+
+    /// A size set (truncate), with the handle it came by or none
+    pub fn set_size(&self, ino: u64, size: u64, fh: Option<u64>, pid: u32) -> Res<FileAttr> {
+        let k = self.key(ino)?;
+        let e = self.entry(&k).ok_or(Errno::ENOENT)?;
+        if e.kind == Kind::Folder {
+            return Err(Errno::EISDIR);
+        }
+        if e.read_only {
+            return Err(self.view_only(&k));
+        }
+        let (fh, own) = match fh.filter(|f| self.handle(*f).is_ok_and(|h| h.write)) {
+            Some(f) => (f, false),
+            None => (self.open(ino, 1 | if size == 0 { O_TRUNC } else { 0 }, pid)?.0, true),
+        };
+        let h = self.handle(fh)?;
+        let r = self.start_writing(&h, size == 0).and_then(|s| s.truncate(size).map_err(|e| read_errno(&e)));
+        if own {
+            self.release(fh)?;
+        }
+        r?;
+        self.getattr(ino)
+    }
+
+    /// Bytes on the disk; the commit is the worker's
+    pub fn fsync(&self, fh: u64) -> Res<()> {
+        let h = self.handle(fh)?;
+        if let HBody::Scratch(s) = &*lock(&h.body) {
+            s.sync().map_err(|e| read_errno(&e))?;
+        }
+        Ok(())
+    }
+
+    /// Closed: a file written commits once the folder is quiet
+    pub fn release(&self, fh: u64) -> Res<()> {
+        let Some(h) = lock(&self.handles).remove(&fh) else { return Ok(()) };
+        if h.wrote.load(Ordering::SeqCst) {
+            if let HBody::Scratch(s) = &*lock(&h.body) {
+                s.writing(false);
+            }
+            if let Key::Store(spot) = &*lock(&h.key) {
+                lock(&self.stage).unhold(spot, self.backend.now());
+            }
+            self.backend.kick();
+        }
+        if let Some(id) = &h.id {
+            if matches!(&*lock(&h.body), HBody::Stored { .. }) {
+                self.backend.closed(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every byte an open file reads is on this device: written here, or
+    /// each chunk of its version kept (offline, any other fails at once)
+    pub fn here(&self, fh: u64) -> Res<bool> {
+        let h = self.handle(fh)?;
+        let body = lock(&h.body);
+        Ok(match &*body {
+            HBody::Empty | HBody::Scratch(_) => true,
+            HBody::Stored { src: Some(src), .. } => self.kept.whole(src),
+            HBody::Stored { src: None, .. } => false,
+        })
+    }
+
+    /// An open file's size now, its writes so far included
+    pub fn size(&self, fh: u64) -> Res<u64> {
+        let h = self.handle(fh)?;
+        let k = lock(&h.key).clone();
+        Ok(self.entry(&k).map_or(0, |e| e.size))
+    }
+
+    /// How many files are open now
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn open_handles(&self) -> usize {
+        lock(&self.handles).len()
+    }
+
+    /// Links, device files and pipes are not synced
+    pub fn refuse_link(&self) -> Errno {
+        Errno::EPERM
+    }
+
+    /// Whether the person may do `mask` (R 4, W 2, X 1) here
+    pub fn access(&self, ino: u64, mask: i32) -> Res<()> {
+        let e = self.entry(&self.key(ino)?).ok_or(Errno::ENOENT)?;
+        if mask & 2 != 0 && e.read_only {
+            return Err(Errno::EROFS);
+        }
+        Ok(())
+    }
+
+    fn xattrs(&self, e: &Entry) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        if let (Key::Store(_), Some(id)) = (&e.key, &e.id) {
+            out.push((KEEP.to_string(), if self.backend.pinned(id) { b"1".to_vec() } else { b"0".to_vec() }));
+        }
+        if let Some(n) = e.id.as_ref().and_then(|id| self.snap().tree.get(id).cloned()) {
+            if let Some(p) = &n.photo {
+                let taken = chrono_like(p.taken, p.offset_minutes);
+                out.push(("user.commonty.taken".into(), taken.into_bytes()));
+                if let Some((lat, lon)) = p.place {
+                    out.push(("user.commonty.place".into(), format!("{lat},{lon}").into_bytes()));
+                }
+                if let Some(c) = &p.camera {
+                    out.push(("user.commonty.camera".into(), c.clone().into_bytes()));
+                }
+                out.push(("user.commonty.width".into(), p.width.to_string().into_bytes()));
+                out.push(("user.commonty.height".into(), p.height.to_string().into_bytes()));
+                out.push(("user.commonty.kind".into(), p.kind.clone().into_bytes()));
+                if let Some(c) = &p.caption {
+                    out.push(("user.xdg.comment".into(), c.clone().into_bytes()));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn getxattr(&self, ino: u64, name: &OsStr) -> Res<Vec<u8>> {
+        let e = self.entry(&self.key(ino)?).ok_or(Errno::ENOENT)?;
+        let name = name.to_str().ok_or(Errno::NO_XATTR)?;
+        self.xattrs(&e).into_iter().find(|(n, _)| n == name).map(|(_, v)| v).ok_or(Errno::NO_XATTR)
+    }
+
+    /// The names, each ended by a NUL
+    pub fn listxattr(&self, ino: u64) -> Res<Vec<u8>> {
+        let e = self.entry(&self.key(ino)?).ok_or(Errno::ENOENT)?;
+        Ok(self.xattrs(&e).into_iter().flat_map(|(n, _)| n.into_bytes().into_iter().chain([0])).collect())
+    }
+
+    /// Only "Keep on this device" may be set (`user.commonty.keep`, 1 or 0)
+    pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()> {
+        if name != KEEP {
+            return Err(Errno::EPERM);
+        }
+        let on = match value.trim_ascii() {
+            b"1" | b"yes" | b"true" | b"on" => true,
+            b"0" | b"no" | b"false" | b"off" | b"" => false,
+            _ => return Err(Errno::EINVAL),
+        };
+        let e = self.entry(&self.key(ino)?).ok_or(Errno::ENOENT)?;
+        let id = e.id.filter(|id| self.snap().tree.get(id).is_some()).ok_or(Errno::EINVAL)?;
+        self.backend.pin(&self.snap().tree, &id, on)?;
+        self.backend.kick();
+        Ok(())
+    }
+
+    pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()> {
+        if name != KEEP {
+            return Err(Errno::EPERM);
+        }
+        self.setxattr(ino, name, b"0")
+    }
+
+    /// A file a program has open, or with a change not committed yet
+    pub fn busy(&self, id: &Id) -> bool {
+        if lock(&self.handles).values().any(|h| h.id.as_ref() == Some(id)) {
+            return true;
+        }
+        let tree = self.snap().tree.clone();
+        let Some(Key::Store(at)) = tree.get(id).map(key_of) else { return false };
+        matches!(lock(&self.stage).staged(&at), Some(Staged::File { .. }))
+    }
+
+    /// "Free up space": each file's kept chunks leave the disk now, but a
+    /// file open or with a change not committed keeps them until that ends
+    /// (`freed_later`). The files freed now
+    pub fn free_up(&self, ids: &[Id]) -> Vec<Id> {
+        let mut now = Vec::new();
+        for id in ids {
+            if self.busy(id) {
+                lock(&self.freeing).insert(id.clone());
+            } else {
+                lock(&self.freeing).remove(id);
+                self.kept.drop_file(id);
+                now.push(id.clone());
+            }
+        }
+        now
+    }
+
+    /// The files freed up while busy whose kept chunks go now: no longer
+    /// open or changing, and not kept again since (`pinned`)
+    pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id> {
+        let waiting: Vec<Id> = lock(&self.freeing).iter().cloned().collect();
+        let mut out = Vec::new();
+        for id in waiting {
+            if pinned(&id) {
+                lock(&self.freeing).remove(&id);
+            } else if !self.busy(&id) {
+                lock(&self.freeing).remove(&id);
+                self.kept.drop_file(&id);
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// The parent's inode and the name, for each key the kernel was told of
+    pub fn known_entry(&self, tree: &Tree, n: &Node) -> Option<(u64, String)> {
+        let parent = tree.get(n.parent.as_ref()?)?;
+        Some((self.known(&key_of(parent))?, n.name.clone()))
+    }
+
+    /// The inode of a tree node, if the kernel knows it
+    pub fn known_node(&self, n: &Node) -> Option<u64> {
+        self.known(&key_of(n))
+    }
+}
+
+// "2026-12-20T10:15:00+01:00" from seconds and the offset taken at
+pub(crate) fn chrono_like(taken: i64, offset_minutes: i16) -> String {
+    let local = taken + offset_minutes as i64 * 60;
+    let days = local.div_euclid(86_400);
+    let secs = local.rem_euclid(86_400);
+    // civil from days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    let sign = if offset_minutes < 0 { '-' } else { '+' };
+    let off = offset_minutes.unsigned_abs();
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{sign}{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60, off / 60, off % 60)
+}

@@ -1,0 +1,33 @@
+//! The app's Git (docs/design/git.md): the member's repositories mirrored
+//! from storage and read for the window; `gitworld` makes a world of them
+//! for the walk and the tests
+// the admin's command runs on Linux and Mac only
+#[cfg(all(test, unix))]
+mod e2e_git;
+pub mod git;
+pub mod gitworld;
+
+use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
+use prelude::*;
+
+/// What this crate adds to the device
+pub mod prelude {
+    pub use crate::git::GitExt;
+}
+
+struct Git;
+
+impl Service for Git {
+    fn held(&self, device: &Device) -> u64 {
+        git::held(device)
+    }
+    fn users_ready(&self, device: &Device) {
+        device.order_git();
+    }
+}
+
+/// Git, told what the device does (commonty_app_device::hooks)
+pub fn register() {
+    hooks::register("git", &Git);
+}

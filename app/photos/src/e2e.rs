@@ -1,0 +1,515 @@
+//! Photos from end to end, headless (commonty_app_device::testing): files only from the person's own pick, nothing while locked, upgrades, videos, imports and backup
+#![allow(unused_imports)]
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Config;
+use commonty_accounts::transport::Http;
+use commonty_accounts_core::log::Key;
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_authn::{Authenticator, Fake, Unlocked};
+use commonty_app_core::commands::{Admin, Manage, SignIn};
+use commonty_app_core::lock::Why;
+use commonty_app_keystore::FileStore;
+use commonty_storage::catalog::BoxRec;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+use commonty_app_device::testing::*;
+use crate::prelude::*;
+use commonty_app_movies::prelude::*;
+
+// Photos in the app (photos.rs): files come only from the person's own pick,
+// nothing answers while locked, and the hidden folder asks the device again
+// `region` run while a sync holds the client, the sync given back only
+// once `region` is done: nothing in it may wait for the client (counted
+// where every wait for it begins, `Device::client_inner`, so a wait that
+// gives up counts too), and one that waits on never finishes while it is
+// out (the sync gives it back after SYNC_HELD at most): both fail by
+// themselves, on any machine. And what `region` did, timed by
+// this thread's time on a CPU, which a busy machine does not stretch: the
+// wall clock also counted every moment the thread waited for a CPU, and an
+// Intel Mac runner, four tests at once beside git pushes, timed 4 ms of
+// work at 168 ms (2026-12-21, photos_an_older_library_upgrades_...)
+const SYNC_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration) {
+    std::thread::scope(|s| {
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            out_tx.send(()).unwrap();
+            done_rx.recv_timeout(SYNC_HELD).is_ok()
+        }));
+        out_rx.recv().unwrap();
+        let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
+        let (cpu, wall) = (commonty_app_device::thread_cpu::now(), std::time::Instant::now());
+        let out = region();
+        let (cpu, wall) = (commonty_app_device::thread_cpu::now() - cpu, wall.elapsed());
+        let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
+        let _ = done_tx.send(());
+        assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
+        assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
+        (out, cpu, wall)
+    })
+}
+
+#[test]
+fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
+    crate::register();
+    // Movies' hooks too, as the app has them: the lock forgets both
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+
+    // pictures the person picked (the dialog stands aside in a test)
+    let jpeg = |shade: u8| {
+        let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, shade]));
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
+        out
+    };
+    let added = laptop.photos_add(vec![("beach.jpg".into(), jpeg(60), 1_700_000_000), ("secret.jpg".into(), jpeg(200), 1_700_000_100)]).unwrap();
+    let (id, secret) = (added[0]["id"].as_str().unwrap().to_string(), added[1]["id"].as_str().unwrap().to_string());
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
+    assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
+    let (bytes, kind, keep) = pic("g", &id).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
+    // fitted to the viewer: asked ahead, then opened at that size
+    ask(serde_json::json!({ "do": "ahead", "ids": [id], "fit": "160x100" })).unwrap();
+    let (fitted, _, keep) = pic("v/160x100", &id).unwrap();
+    let f = image::load_from_memory(&fitted).unwrap();
+    assert!((f.width(), f.height()) == (133, 100) && keep);
+    for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
+    assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
+    // the window cannot name a file to read
+    assert!(ask(serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
+
+    // a sync holding the client (2026-12-10: it uploaded a 21 GB import
+    // inside one sync and Photos stayed blank throughout): Photos opens,
+    // for the first time since the unlock too, and shows from this
+    // device's copies without waiting for it
+    // as at a restart: locked, unlocked, Photos not opened yet
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::photos::close_library(&laptop);
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
+        let token = o["token"].as_str().unwrap().to_string();
+        assert_eq!(o["summary"][0]["count"], 2);
+        assert!(laptop.photo_bytes(&format!("/{token}/g/{id}")).is_ok());
+    });
+    assert!(took < std::time::Duration::from_millis(100), "Photos took {took:?} behind a sync ({wall:?} by the wall clock)");
+    // Movies the same (2026-12-11: an empty library stayed blank behind a
+    // sync): used here once, then after an unlock it opens from this
+    // device's copy, empty, without waiting for the client
+    let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
+    assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
+    laptop.lock(Why::Asked);
+    assert!(!commonty_app_movies::movies::keys_kept(&laptop.dir), "Movies' keys outlived the lock");
+    assert!(movies("open").is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !commonty_app_movies::movies::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    commonty_app_movies::movies::close_libraries(&laptop);
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
+        let home = movies("open").unwrap();
+        assert!(home["token"].is_string() && home["titles"] == serde_json::json!({}));
+    });
+    assert!(took < std::time::Duration::from_millis(100), "Movies took {took:?} behind a sync ({wall:?} by the wall clock)");
+    let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
+
+    // Hidden: with it closed, every action is walked and nothing of the
+    // hidden photo leaks: no id, no count, no byte
+    ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
+    ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [id, secret] })).unwrap();
+    ask(serde_json::json!({ "do": "hide", "id": secret, "on": true })).unwrap();
+    let leaks = |v: &serde_json::Value| v.to_string().contains(&secret);
+    for view in ["timeline", "favourites", "trash"] {
+        let s = ask(serde_json::json!({ "do": "summary", "view": view })).unwrap();
+        assert!(!leaks(&s));
+        for m in s.as_array().unwrap() {
+            assert!(!leaks(&ask(serde_json::json!({ "do": "month", "view": view, "month": m["month"] })).unwrap()));
+        }
+    }
+    assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
+    assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
+    let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
+    assert!(!leaks(&albums) && albums[0]["count"] == 1);
+    for action in ["details", "favourite", "hide", "trash", "restore", "caption"] {
+        assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
+    }
+    assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
+    assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
+    assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
+    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    // asked ahead while closed, it is never made for later
+    ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
+    // open: there, never kept by the window's cache; Empty Trash with it in
+    // Trash asks for Hidden too
+    assert!(laptop.photos_open_hidden(&Some(Zeroizing::new("000000".into()))).is_err());
+    laptop.photos_open_hidden(&pin()).unwrap();
+    let (_, _, keep) = pic("s", &secret).unwrap();
+    assert!(!keep, "a hidden picture is no-store");
+    let (_, _, keep) = pic("v/160x100", &secret).unwrap();
+    assert!(!keep, "a hidden fitted picture is no-store");
+    ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
+    laptop.lock(Why::Asked);
+    assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
+    assert!(pic("g", &id).is_err());
+    assert!(pic("v/160x100", &id).is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");
+    let fresh = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    assert_ne!(fresh, token, "a lock changes every picture's address");
+    assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());
+    // Photos' keys kept from the unlock (never the device key) go at a lock,
+    // and reads with them
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    laptop.lock(Why::Asked);
+    assert!(!crate::photos::keys_kept(&laptop.dir), "the keys outlived the lock");
+    assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err());
+    crate::photos::close_library(&laptop);
+    assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
+}
+
+// An older version's library, upgraded (2026-12-11: Photos went blank on
+// David's laptop): a library made before the device kept no copy (every
+// pack, screen and half kept here whole), its import interrupted with its
+// bundles only in this device's storage cache (no boxes took them), then
+// part of that copy gone as the version that trimmed it left it. The new
+// version opens, while a sync holds the client, and draws every tile at
+// once, from the storage cache, with no client; it deletes nothing before
+// it has opened (going back finds what was left), and after, nothing whose
+// other copy is not Stored on the boxes, however small the cap
+#[test]
+fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
+    crate::register();
+    // Movies' hooks too, as the app has them: the lock forgets both
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    // pictures that do not shrink, over six months
+    let noisy = |seed: u32| {
+        let mut s = seed.wrapping_mul(2_654_435_761) | 1;
+        let img = image::RgbImage::from_fn(1600, 1200, |_, _| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; image::Rgb([s as u8, (s >> 8) as u8, (s >> 16) as u8]) });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(&img).unwrap();
+        out
+    };
+    let files: Vec<(String, Vec<u8>, i64)> = (0..8u32).map(|i| (format!("IMG_{i}.jpg"), noisy(i), 1_700_000_000 - i64::from(i) * 2_700_000)).collect();
+    let added = laptop.photos_add(files).unwrap();
+    let ids: Vec<String> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 8);
+    // the older version's copy: every picture kept here whole (it kept each
+    // pack and screen picture it wrote or read)
+    let token = laptop.photos(&serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
+    // what a read keeps is written behind it
+    crate::photos::library_of(&laptop).unwrap().read().unwrap().flush_kept();
+    // "Space for recent things" now far below what the older version kept
+    laptop.set_setting("recentMb", &serde_json::json!(1)).unwrap();
+    let cache = laptop.dir.join("photos/cache");
+    let names = || -> std::collections::BTreeSet<String> { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
+    let size = || -> u64 { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum() };
+    assert!(names().iter().filter(|n| n.starts_with("photos_s_")).count() == 8 && size() > 2 << 20, "the older version's whole copy: {:?}", names());
+    // as the trimming version left it: the grid's packs gone from here
+    for n in names().iter().filter(|n| n.starts_with("photos_p_")) { std::fs::remove_file(cache.join(n)).unwrap(); }
+    let left = names();
+
+    // a restart: locked, unlocked, Photos not opened yet
+    crate::photos::close_library(&laptop);
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::photos::close_library(&laptop);
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline", "dpr": 2 })).unwrap();
+        let token = o["token"].as_str().unwrap().to_string();
+        let total: u64 = o["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum();
+        assert_eq!(total, 8);
+        for id in &ids {
+            for size in ["g", "g2"] {
+                let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/{size}/{id}")).unwrap();
+                assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg", "{size} {id}");
+            }
+        }
+    });
+    assert!(took < std::time::Duration::from_millis(100), "Photos took {took:?} behind a sync ({wall:?} by the wall clock)");
+    // opened: settled, yet nothing went, for nothing here is on the boxes
+    let now = names();
+    for n in &left { assert!(now.contains(n), "{n} was deleted, with no other copy on the boxes"); }
+    // and a lock and unlock later, still all there
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    crate::photos::close_library(&laptop);
+    for _ in 0..50 { if ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    let now = names();
+    for n in &left { assert!(now.contains(n), "{n} was deleted after a restart"); }
+
+    // plans hold keys: a lock during a slow renew keeps none from coming
+    // back after it, and nothing reads by a plan while locked
+    let pack = laptop.with_client(|c| Ok(c.list().into_iter().find(|l| l.name.starts_with("photos/p/")).unwrap().name)).unwrap();
+    assert!(commonty_app_device::plans::read(&laptop, &pack, 0, 16).is_ok());
+    assert!(commonty_app_device::plans::count(&laptop.dir) > 0);
+    let epoch = laptop.session().unwrap();
+    let fresh = laptop.with_client(|c| Ok(c.plans(commonty_app_device::plans::PREFIXES))).unwrap();
+    laptop.lock(Why::Asked);
+    assert_eq!(commonty_app_device::plans::count(&laptop.dir), 0, "the lock took every plan");
+    commonty_app_device::plans::keep(&laptop, epoch, fresh);
+    assert_eq!(commonty_app_device::plans::count(&laptop.dir), 0, "a renew that began before the lock kept its plans");
+    assert!(commonty_app_device::plans::read(&laptop, &pack, 0, 16).is_err(), "read while locked");
+}
+
+// Photos' videos from end to end on a device (David 2026-12-14): a silent
+// video made by ffmpeg, its file copied long after it was made, added; it
+// shows under the month its own header says, and the mending pass gives
+// it a grid picture of its own, made by ffmpeg in its sandbox. On Linux,
+// where the checks have ffmpeg
+#[cfg(target_os = "linux")]
+
+#[test]
+fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
+    crate::register();
+    // Movies' hooks too, as the app has them: the lock forgets both
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [5; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [6; 32]).with_pin("1357")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+
+    let clip = w.tmp.path().join("clip.mp4");
+    let made = Command::new(std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into()))
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata", "creation_time=2019-06-08T13:20:00Z"]).arg(&clip).status()
+        .expect("ffmpeg, for the test's video (FFMPEG or on PATH)");
+    assert!(made.success());
+    // copied to a backup in September 2024
+    let added = laptop.photos_add(vec![("clip.mp4".into(), std::fs::read(&clip).unwrap(), 1_727_200_800)]).unwrap();
+    let id = added[0]["id"].as_str().unwrap().to_string();
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let open = ask(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!(open["summary"][0]["month"], 201906, "{open}");
+    assert_eq!(open["first"]["entries"][0]["tile"], false);
+    // the unlock's own pass may be under way (hooks.rs, after_unlock): this
+    // one runs once it has ended, so the frames below are this call's
+    let began = std::time::Instant::now();
+    while crate::photos_mend::mending_now(&laptop.dir) {
+        assert!(began.elapsed() < std::time::Duration::from_secs(120), "the unlock's mending never ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    laptop.photos_mend();
+    let open = ask(serde_json::json!({ "do": "open" })).unwrap();
+    let token = open["token"].as_str().unwrap().to_string();
+    // ffmpeg only ever runs contained: where this computer cannot contain it
+    // (Ubuntu 24.04's runners refuse bubblewrap its namespaces), no frame is
+    // made, the marked tile stays, and the entry is not tried again here
+    let contained = commonty_movies_convert::sandbox::command("ffmpeg", &["-version".to_string()]).is_ok_and(|mut c| {
+        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    });
+    if contained {
+        assert_eq!(open["first"]["entries"][0]["tile"], true, "a picture of its own");
+        let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/g/{id}")).unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg");
+    } else {
+        assert_eq!(open["first"]["entries"][0]["tile"], false, "no frame made outside the sandbox");
+        let tried = std::fs::read_to_string(laptop.dir.join("photos").join("frames-tried")).unwrap();
+        assert!(tried.lines().any(|l| l == id), "noted as tried here: {tried}");
+    }
+    // still a video, still playing from its own bytes
+    assert_eq!(open["first"]["entries"][0]["media"], 1);
+    assert!(laptop.video_bytes(&format!("/{token}/m/{id}"), 0, 64).is_ok());
+}
+
+// Movies from end to end on a device (David 2026-12-14): a small silent
+// video made by ffmpeg, picked as Import picks it, added, listed on Movies'
+// home, and played as the window plays it, by ranges from the `photo:`
+// scheme, every byte the file's own. On Linux, where the checks have ffmpeg
+#[cfg(target_os = "linux")]
+
+// Importing: the old system's Ente files with its records, with the master
+// key's albums, captions and places, and a Takeout folder; a wrong key
+// stops the import before anything is stored
+#[test]
+fn photos_import_ente_with_its_key_and_takeout() {
+    crate::register();
+    // Movies' hooks too, as the app has them: the lock forgets both
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    ask(serde_json::json!({ "do": "session" }));
+    // the old system's files: a photo matched by its bytes, a video by its id
+    let src = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/photos/import/tests");
+    std::fs::create_dir_all(src.path().join("rescued")).unwrap();
+    std::fs::write(src.path().join("rescued/DSC_1.JPG"), b"photo one").unwrap();
+    std::fs::write(src.path().join("rescued/5002-clip.mp4"), b"video two").unwrap();
+    laptop.photos_import_picked("folders", vec![src.path().join("rescued")]);
+    laptop.photos_import_picked("records", vec![fixtures.join("ente-results.jsonl")]);
+    laptop.photos_import_picked("dump", vec![fixtures.join("ente-dump.sql")]);
+    let key = |k: [u8; 32]| Some(Zeroizing::new(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, k)));
+    assert!(laptop.photos_import_plan("ente", key([8; 32])).unwrap_err().contains("master key"));
+    let found = laptop.photos_import_plan("ente", key([9; 32])).unwrap();
+    laptop.photos_import_run(found);
+    let st = laptop.photos_import_state();
+    assert_eq!((st["running"].as_bool(), st["total"].as_u64(), st["done"].as_u64()), (Some(false), Some(2), Some(2)), "{st}");
+    let albums = ask(serde_json::json!({ "do": "albums" }));
+    assert_eq!((albums[0]["name"].as_str(), albums[0]["count"].as_u64()), (Some("Birthday 90"), Some(2)));
+    let months = ask(serde_json::json!({ "do": "summary" }));
+    let all: Vec<serde_json::Value> = months.as_array().unwrap().iter()
+        .flat_map(|m| ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap().clone()).collect();
+    let details: Vec<serde_json::Value> = all.iter().map(|e| ask(serde_json::json!({ "do": "details", "id": e["id"] }))).collect();
+    let photo = details.iter().find(|d| d["name"] == "IMG_0001.JPG").unwrap();
+    assert_eq!((photo["taken"].as_i64(), photo["caption"].as_str(), photo["favourite"].as_bool()), (Some(1_665_117_712), Some("The long walk\twith a tab"), Some(true)));
+    assert_eq!((photo["place"]["lat"].as_f64(), photo["place"]["lon"].as_f64()), (Some(10.5), Some(20.25)));
+    assert!(details.iter().any(|d| d["name"] == "clip.mp4" && d["taken"] == 1_600_000_000));
+    // Takeout: the sidecar's date and description, the album folder
+    let t = src.path().join("Takeout");
+    std::fs::create_dir_all(t.join("Trip")).unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG"), b"nine").unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG.json"), br#"{"photoTakenTime":{"timestamp":"1500000000"},"description":"a day"}"#).unwrap();
+    std::fs::write(t.join("Trip/metadata.json"), br#"{"title":"Summer trip"}"#).unwrap();
+    // a camera's raw file beside its JPEG: its own grid picture, from the
+    // JPEG it carries, dated by its own EXIF
+    let preview = commonty_photos_render::sample(640, 480, 40);
+    std::fs::write(t.join("Trip/DSC_6052.NEF"), commonty_photos_core::raw::sample(&preview, 1, "2024:09:29 21:41:45")).unwrap();
+    laptop.photos_import_picked("takeout", vec![t]);
+    let found = laptop.photos_import_plan("takeout", None).unwrap();
+    laptop.photos_import_run(found);
+    let albums = ask(serde_json::json!({ "do": "albums" }));
+    assert!(albums.as_array().unwrap().iter().any(|a| a["name"] == "Summer trip" && a["count"] == 2));
+    let when = commonty_photos_core::exif::parse_local("2024:09:29 21:41:45").unwrap();
+    let month = ask(serde_json::json!({ "do": "month", "month": 202409 }));
+    let nef = month.as_array().unwrap().iter().find(|e| e["taken"] == when).expect("the raw file under its own month");
+    assert_eq!((nef["media"].as_u64(), nef["tile"].as_bool()), (Some(2), Some(true)), "{nef}");
+    let token = ask(serde_json::json!({ "do": "session" }))["token"].as_str().unwrap().to_string();
+    let (tile, _, _) = laptop.photo_bytes(&format!("/{token}/g/{}", nef["id"].as_str().unwrap())).unwrap();
+    assert!(tile.starts_with(&[0xff, 0xd8]));
+    // locked: nothing to plan
+    laptop.lock(Why::Asked);
+    assert!(laptop.photos_import_plan("takeout", None).is_err());
+}
+
+// Backup from this computer: new photos in a watched folder go up once; a
+// touched file with the same bytes is not sent again; a changed one is; a
+// file still being written waits; a deleted one stays in Photos
+#[test]
+fn photos_backup_sends_new_files_once_and_one_way() {
+    crate::register();
+    // Movies' hooks too, as the app has them: the lock forgets both
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    ask(serde_json::json!({ "do": "session" }));
+    let count = || ask(serde_json::json!({ "do": "summary" })).as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+    let cam = tempfile::tempdir().unwrap();
+    std::fs::write(cam.path().join("IMG_1.JPG"), b"one").unwrap();
+    std::fs::write(cam.path().join("notes.txt"), b"not a photo").unwrap();
+    laptop.photos_backup_add(vec![cam.path().to_path_buf()]).unwrap();
+    let later = commonty_app_device::device::now() as i64 + 3600;
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 1);
+    assert_eq!(laptop.photos_backup_view().unwrap()["lastSent"], 1);
+    // nothing new: nothing sent; touched, same bytes: not sent again
+    laptop.photos_backup_pass(later);
+    let f = std::fs::File::options().write(true).open(cam.path().join("IMG_1.JPG")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 1);
+    // changed, and a new one: both go up; one still being written waits
+    std::fs::write(cam.path().join("IMG_1.JPG"), b"one, edited").unwrap();
+    std::fs::write(cam.path().join("IMG_2.JPG"), b"two").unwrap();
+    laptop.photos_backup_pass(commonty_app_device::device::now() as i64 + 10);
+    assert_eq!(count(), 1, "files changed a moment ago wait");
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 3);
+    // one way: deleting here deletes nothing there
+    std::fs::remove_file(cam.path().join("IMG_2.JPG")).unwrap();
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 3);
+    assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
+}
