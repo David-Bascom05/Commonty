@@ -8,5 +8,6 @@
 //! - `shape`: the fixed shape every request is rewritten into
 
 pub mod owner;
+pub mod probe;
 pub mod queue;
 pub mod shape;
