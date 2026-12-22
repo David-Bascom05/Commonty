@@ -729,8 +729,8 @@ mod tests {
         refuse: bool,
     }
     impl commonty_drive::space::SharedFiles for MemFiles<'_> {
-        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
-            Ok(self.files.get(name).map(|b| [b.len() as u8; 32]))
+        fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String> {
+            Ok(self.files.get(name).map(|b| ([b.len() as u8; 32], 0)))
         }
         fn get(&self, name: &str) -> Result<Vec<u8>, String> {
             self.files.get(name).cloned().ok_or_else(|| commonty_drive::space::NO_FILE.to_string())

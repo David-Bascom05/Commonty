@@ -40,7 +40,7 @@ impl Default for Real {
 
 // the content its bytes say they are
 fn content_of(bytes: &[u8]) -> Content {
-    Content::of_token(bytes).unwrap_or(Content { id: 0, len: bytes.len() as u64 })
+    Content::of_token(bytes).unwrap_or(Content { id: 0, len: bytes.len() as u64, file: 0 })
 }
 
 impl Files for Real {

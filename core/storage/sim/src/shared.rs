@@ -15,10 +15,23 @@ pub const THING: &str = "files";
 
 #[derive(Clone, Debug, Default)]
 pub struct SpaceFiles {
-    pub files: BTreeMap<String, Content>,
-    /// raised on every change, so a device knows whether others wrote
-    pub changes: u64,
+    /// each file and when it was saved
+    pub files: BTreeMap<String, (Content, u64)>,
+    /// every change in order: the device that made it, the name, and what
+    /// was there before and after
+    pub log: Vec<Change>,
+    /// the name each change was at
+    pub names: Vec<String>,
+    saved: u64,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Change {
+    pub device: usize,
+    pub was: Option<Content>,
+    pub now: Option<Content>,
+}
+
 
 /// What one device's calls on the space go through
 pub struct Call<'a> {
@@ -26,34 +39,43 @@ pub struct Call<'a> {
     pub own: RefCell<&'a mut dyn Files>,
     pub trouble: RefCell<&'a mut Trouble>,
     pub lost: RefCell<&'a mut u64>,
-    /// what this device's calls took out of the space
-    pub removed: RefCell<Vec<(String, Content)>>,
+    pub device: usize,
     pub now: u64,
+}
+
+impl SpaceFiles {
+    fn log(&mut self, device: usize, name: &str, was: Option<Content>, now: Option<Content>) {
+        self.log.push(Change { device, was, now });
+        self.names.push(name.into());
+    }
 }
 
 struct Open<'b, 'a>(&'b Call<'a>);
 
 impl SharedFiles for Open<'_, '_> {
-    fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
-        Ok(self.0.space.borrow().files.get(name).map(|c| c.hash()))
+    fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String> {
+        Ok(self.0.space.borrow().files.get(name).map(|(c, t)| (c.bytes_hash(), *t)))
     }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        self.0.space.borrow().files.get(name).map(|c| c.token()).ok_or_else(|| NO_FILE.into())
+        self.0.space.borrow().files.get(name).map(|(c, _)| c.token()).ok_or_else(|| NO_FILE.into())
     }
-    fn put(&mut self, name: &str, from: &mut dyn Read, _time: u64) -> Result<(), String> {
+    fn put(&mut self, name: &str, from: &mut dyn Read, time: u64) -> Result<(), String> {
         let mut b = Vec::new();
         from.read_to_end(&mut b).map_err(|e| e.to_string())?;
         let c = Content::of_token(&b).ok_or("not a token")?;
         let mut s = self.0.space.borrow_mut();
-        s.files.insert(name.into(), c);
-        s.changes += 1;
+        // the simulated clock stands still between steps; a real one does not
+        // between one save and the next
+        s.saved = time.max(s.saved + 1);
+        let t = s.saved;
+        let was = s.files.insert(name.into(), (c, t)).map(|x| x.0);
+        s.log(self.0.device, name, was, Some(c));
         Ok(())
     }
     fn remove(&mut self, name: &str) -> Result<(), String> {
         let mut s = self.0.space.borrow_mut();
-        let c = s.files.remove(name).ok_or(NO_FILE)?;
-        s.changes += 1;
-        self.0.removed.borrow_mut().push((name.into(), c));
+        let (c, _) = s.files.remove(name).ok_or(NO_FILE)?;
+        s.log(self.0.device, name, Some(c), None);
         Ok(())
     }
     fn commit(&mut self) -> Result<(), String> {

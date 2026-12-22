@@ -36,7 +36,7 @@ pub struct Kept {
 /// else staged is forgotten by a quit: a rename or a deletion not made
 /// leaves the file where it was
 pub fn kept(stage: &Stage) -> Vec<Kept> {
-    stage.staged_files().into_iter().filter(|(at, _, _)| !litter(at.name(), false) && !stage.is_held(at)).map(|(at, stage, base)| Kept { at, stage, base }).collect()
+    stage.closed_files().into_iter().filter(|(at, _, _)| !litter(at.name(), false)).map(|(at, stage, base)| Kept { at, stage, base }).collect()
 }
 
 /// A kept save landed at the next start through its root's store. Until it

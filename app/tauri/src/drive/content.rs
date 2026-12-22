@@ -13,9 +13,9 @@ use commonty_drive::VersionId;
 struct ContentFiles<'a, 'b>(&'a mut commonty_accounts_keys::content::Content<'b>);
 
 impl SharedFiles for ContentFiles<'_, '_> {
-    fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+    fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String> {
         match self.0.range_file(name) {
-            Ok(f) => Ok(Some(f.version())),
+            Ok(f) => Ok(Some((f.version(), f.time()))),
             Err(e) if e == NO_FILE => Ok(None),
             Err(e) => Err(e),
         }

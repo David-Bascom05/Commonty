@@ -164,6 +164,9 @@ struct Pending {
     // the stored file the person saw here when this place first changed:
     // what lands here replaces that version and no other
     over: Option<VersionId>,
+    // while the bytes here are still being written: the last ones that were
+    // closed here, kept until these are
+    writing: Option<Option<(StageId, Option<VersionId>)>>,
 }
 
 /// What a place holds now with its staged changes, as the platform layer
@@ -561,7 +564,6 @@ impl Stage {
     pub fn new() -> Stage {
         Stage::default()
     }
-
     /// Whether anything waits to commit
     pub fn is_empty(&self) -> bool {
         self.overlay.is_empty() && self.restores.is_empty() && self.unsure.is_empty() && self.doomed.is_empty()
@@ -804,7 +806,7 @@ impl Stage {
             Local::File { stage: Some(id), origin: Some((o, v)) } if o == s && v != over => Local::File { stage: Some(id), origin: None },
             l => l,
         };
-        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq, del: None, over });
+        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq, del: None, over, writing: None });
     }
 
     /// What a place holds with its staged changes; None: as the tree has it
@@ -828,7 +830,7 @@ impl Stage {
     /// Every staged file's bytes still waited on: the platform layer drops
     /// the rest
     pub fn stage_ids(&self) -> HashSet<StageId> {
-        self.staged_files().into_iter().map(|f| f.1).collect()
+        self.staged_files().into_iter().chain(self.closed_files()).map(|f| f.1).collect()
     }
 
     /// Each place with staged bytes, the bytes, and the version there they
@@ -836,17 +838,38 @@ impl Stage {
     /// the file there was moved: with the move forgotten it is still there,
     /// and is kept beside
     pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)> {
-        self.overlay
-            .iter()
-            .filter_map(|(s, p)| match &p.local {
-                Local::File { stage: Some(id), origin: Some((o, v)) } if o == s => Some((s.clone(), *id, *v)),
-                Local::File { stage: Some(id), .. } => Some((s.clone(), *id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
-                _ => None,
-            })
-            .collect()
+        self.overlay.iter().filter_map(|(s, p)| self.bytes_at(s, p).map(|(id, base)| (s.clone(), id, base))).collect()
     }
 
-    /// A file open for writing: never committed while it is
+    /// The same for the bytes that are complete: each place's last closed
+    /// ones, which a file open for writing may have written over since
+    pub fn closed_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)> {
+        self.overlay.iter().filter_map(|(s, p)| self.closed(s, p).map(|(id, base)| (s.clone(), id, base))).collect()
+    }
+
+    fn bytes_at(&self, s: &Spot, p: &Pending) -> Option<(StageId, Option<VersionId>)> {
+        match &p.local {
+            Local::File { stage: Some(id), origin: Some((o, v)) } if o == s => Some((*id, *v)),
+            Local::File { stage: Some(id), .. } => Some((*id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
+            _ => None,
+        }
+    }
+
+    fn writing(&mut self, s: &Spot, before: Option<Option<(StageId, Option<VersionId>)>>) {
+        if let Some(e) = self.overlay.get_mut(s) {
+            e.writing = before;
+        }
+    }
+
+    fn closed(&self, s: &Spot, p: &Pending) -> Option<(StageId, Option<VersionId>)> {
+        match p.writing {
+            Some(before) => before,
+            None => self.bytes_at(s, p),
+        }
+    }
+
+    /// A file open for writing: never committed while it is. Taken before
+    /// its new bytes are recorded
     pub fn hold(&mut self, s: &Spot) {
         *self.held.entry(s.clone()).or_default() += 1;
     }
@@ -863,8 +886,12 @@ impl Stage {
                 self.held.remove(s);
             }
         }
+        let open = self.held.contains_key(s);
         if let Some(p) = self.overlay.get_mut(s) {
             p.at = p.at.max(now);
+            if !open {
+                p.writing = None;
+            }
         }
     }
 
@@ -921,7 +948,10 @@ impl Stage {
                     self.guard.rewrote(program, now);
                 }
                 let out = if litter(s.name(), false) { Outcome::LocalOnly } else { Outcome::Staged };
-                self.put(tree, s, Local::File { stage: Some(stage), origin }, program, now);
+                // in a file open for writing they are not saved until it closes
+                let before = self.held.contains_key(&s).then(|| self.overlay.get(&s).and_then(|e| self.closed(&s, e)));
+                self.put(tree, s.clone(), Local::File { stage: Some(stage), origin }, program, now);
+                self.writing(&s, before);
                 Ok(out)
             }
             Event::Wrote { at: Target::Photo(entry), stage } => self.photos_change(Action::Rewrite { entry, stage }),
@@ -1017,9 +1047,11 @@ impl Stage {
                         continue;
                     }
                     let folder = matches!(local, Local::Folder { .. });
+                    let before = self.overlay.get(&c).and_then(|e| e.writing);
                     if both.contains(&c) {
                         let to = self.beside(tree, &c.moved(&a, &b), " (conflict");
-                        self.put(tree, to, local, program, now);
+                        self.put(tree, to.clone(), local, program, now);
+                        self.writing(&to, before);
                         self.put(tree, c.moved(&a, &b), Local::Folder { origin: Some(c.clone()) }, program, now);
                         if !copy_only {
                             self.put(tree, c, Local::Gone { folder: false }, program, now);
@@ -1027,6 +1059,7 @@ impl Stage {
                         continue;
                     }
                     self.put(tree, c.moved(&a, &b), local, program, now);
+                    self.writing(&c.moved(&a, &b), before);
                     if !copy_only {
                         self.put(tree, c, Local::Gone { folder }, program, now);
                     }
@@ -1037,7 +1070,10 @@ impl Stage {
                 }
             }
             file => {
-                self.put(tree, b, file, program, now);
+                // bytes being written go on being so where the file goes
+                let before = self.overlay.get(&a).and_then(|e| e.writing);
+                self.put(tree, b.clone(), file, program, now);
+                self.writing(&b, before);
                 if !copy_only {
                     let left = self.after_file(tree, &a);
                     self.put(tree, a, left, program, now);
@@ -1563,7 +1599,7 @@ impl Stage {
                     let carried = self.overlay.carriers(to).first().and_then(|c| self.overlay.get(c));
                     let (at, by) = carried.map_or((now, t.call.by.clone()), |e| (e.at, e.by.clone()));
                     self.seq += 1;
-                    self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false }, at, by, refused: None, seq: self.seq, del: None, over: Some(v) });
+                    self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false }, at, by, refused: None, seq: self.seq, del: None, over: Some(v), writing: None });
                 } else {
                     self.now_here(to, Some(v));
                 }

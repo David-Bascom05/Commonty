@@ -312,7 +312,7 @@ pub(crate) fn read_spaces(device: &Device) -> Result<Spaces, String> {
                 let mut got = Vec::new();
                 for e in content.entries() {
                     let reader = content.range_file(&e.name)?;
-                    let version = Some(commonty_drive::space::version_id(reader.version()));
+                    let version = Some(commonty_drive::space::version_id(reader.version(), reader.time()));
                     got.push((e.name, e.size, e.time, version, Arc::new(reader) as Arc<dyn Chunked>));
                 }
                 Ok(got)

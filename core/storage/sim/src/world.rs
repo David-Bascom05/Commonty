@@ -110,8 +110,13 @@ struct Device {
     tree: Tree,
     view: View,
     // the space as last read
-    space: BTreeMap<String, Content>,
-    space_seen: u64,
+    space: BTreeMap<String, (Content, u64)>,
+    space_seen: usize,
+    // how far the view is of the space's changes
+    looked: usize,
+    // files this device moved since its view was taken, and what each
+    // was moved over
+    moved: Vec<(Content, Option<Content>)>,
     trouble: Trouble,
     skew: i64,
     // every content this device has shown or saved
@@ -121,6 +126,8 @@ struct Device {
     mixed: bool,
     space_mixed: bool,
     open: Vec<Spot>,
+    // bytes written into a file still open: not saved until it closes
+    unclosed: Vec<Content>,
 }
 
 struct Boxed {
@@ -184,7 +191,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new() })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), unclosed: Vec::new() })
             .collect();
         let mut w = World {
             now: T0,
@@ -211,7 +218,7 @@ impl<'r> World<'r> {
     fn retree(&mut self, d: usize) {
         let dev = &mut self.devices[d];
         let own = dev.own.listing();
-        let files = dev.space.iter().map(|(p, c)| File { path: p.clone().into_bytes(), version: Some(version_id(c.hash())), size: c.len, time: T0, conflict: p.contains(" (conflict") }).collect();
+        let files = dev.space.iter().map(|(p, (c, t))| File { path: p.clone().into_bytes(), version: Some(version_id(c.bytes_hash(), *t)), size: c.len, time: *t, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
         dev.stage.listed(&dev.tree, self.now);
@@ -227,8 +234,8 @@ impl<'r> World<'r> {
             view.files.insert(Spot::own(&path), (c, versions.get(path.as_bytes()).copied().flatten()));
         }
         view.dirs.extend(own.folders.iter().map(|p| Spot::own(&String::from_utf8_lossy(p))));
-        for (p, c) in &dev.space {
-            view.files.insert(spot(true, p), (*c, Some(version_id(c.hash()))));
+        for (p, (c, t)) in &dev.space {
+            view.files.insert(spot(true, p), (*c, Some(version_id(c.bytes_hash(), *t))));
         }
         let parents: Vec<Spot> = view.files.keys().filter_map(parent).collect();
         view.dirs.extend(parents);
@@ -236,12 +243,14 @@ impl<'r> World<'r> {
         dev.view = view;
         dev.mixed = false;
         dev.space_mixed = false;
+        dev.looked = dev.space_seen;
+        dev.moved.clear();
     }
 
     fn read_space(&mut self, d: usize) {
         let dev = &mut self.devices[d];
         dev.space = self.space.files.clone();
-        dev.space_seen = self.space.changes;
+        dev.space_seen = self.space.log.len();
     }
 
     fn read(&mut self, d: usize) {
@@ -292,12 +301,13 @@ impl<'r> World<'r> {
             1 => 3 << 20,
             _ => 8 + (pick % 4000) as u64,
         };
-        Content { id: self.content_seq, len }
+        Content { id: self.content_seq, len, file: self.content_seq }
     }
 
-    // whether a content is still listed, or waiting, somewhere
-    fn anywhere(&self, c: Content) -> bool {
-        self.live.contains(&c) || self.space.files.values().any(|x| *x == c) || self.devices.iter().any(|d| d.space.values().any(|x| *x == c) || d.own.files().iter().any(|f| f.1 == c))
+    // the same bytes as `old`, saved as a file of their own
+    fn again(&mut self, old: Content) -> Content {
+        self.content_seq += 1;
+        Content { file: self.content_seq, ..old }
     }
 
     fn mixed(&self, d: usize) -> bool {
@@ -315,7 +325,7 @@ impl<'r> World<'r> {
         if let Some(Staged::File { stage: None, origin: Some((o, Some(v))) }) = dev.stage.staged(s) {
             return match o.root {
                 Root::Own => dev.own.content(v) == seen,
-                Root::Space(_) => seen.is_some_and(|c| version_id(c.hash()) == v),
+                Root::Space(_) => dev.space.get(&o.path).is_some_and(|(c, t)| Some(*c) == seen && version_id(c.bytes_hash(), *t) == v),
             };
         }
         if (!self.mixed(d) && !copy) || dev.stage.pending(s) {
@@ -323,7 +333,7 @@ impl<'r> World<'r> {
         }
         let stored = match s.root {
             Root::Own => dev.own.read(&s.path),
-            Root::Space(_) => dev.space.get(&s.path).copied(),
+            Root::Space(_) => dev.space.get(&s.path).map(|x| x.0),
         };
         stored == dev.view.files.get(s).map(|f| f.0)
     }
@@ -370,11 +380,15 @@ impl<'r> World<'r> {
             if !litter(s.name(), false) {
                 self.live.insert(c);
             }
+            if dev.open.contains(s) {
+                dev.unclosed.push(c);
+            }
         }
         Ok(ok)
     }
 
     fn close(&mut self, d: usize) {
+        self.devices[d].unclosed.clear();
         for s in std::mem::take(&mut self.devices[d].open) {
             let now = self.now;
             self.devices[d].stage.unhold(&s, now);
@@ -384,6 +398,8 @@ impl<'r> World<'r> {
 
     fn moved(&mut self, d: usize, from: &Spot, to: &Spot) {
         let dev = &mut self.devices[d];
+        let over = dev.view.files.get(to).map(|f| f.0);
+        dev.moved.extend(dev.view.files.get(from).map(|f| (f.0, over)));
         // a hold goes with the file, as the stage moves it
         for o in dev.open.iter_mut().filter(|o| *o == from) {
             *o = to.clone();
@@ -439,8 +455,11 @@ impl<'r> World<'r> {
                 let d = dev as usize % n;
                 let s = self.place(d, name, space);
                 // now and then a file made again just as it was
-                let again = self.past.get(&s).copied().filter(|c| (name >> 5) % 4 == 0 && s.root == Root::Own && !self.anywhere(*c));
-                let c = again.unwrap_or_else(|| self.next_content(name >> 4));
+                let again = self.past.get(&s).copied().filter(|_| (name >> 5) % 4 == 0);
+                let c = match again {
+                    Some(old) => self.again(old),
+                    None => self.next_content(name >> 4),
+                };
                 if self.write(d, &s, c)? {
                     self.run.add("same_bytes_again", again.is_some() as u64);
                     self.run.op();
@@ -651,35 +670,27 @@ impl<'r> World<'r> {
             let c = bytes.get(&id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
             Ok(Box::new(std::io::Cursor::new(c.token())))
         };
-        let others = space.changes;
         let call = Call {
             space: RefCell::new(space),
             own: RefCell::new(&mut *dev.own),
             trouble: RefCell::new(&mut dev.trouble),
             lost: RefCell::new(&mut lost_answers),
-            removed: RefCell::new(Vec::new()),
+            device: d,
             now: *now,
         };
         f(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader });
-        let removed = call.removed.into_inner();
-        if others != dev.space_seen {
+        drop(call);
+        if space.log[dev.space_seen..].iter().any(|c| c.device != d) {
             dev.space_mixed = true;
-        }
-        for (_, c) in removed {
-            if !dev.known.contains(&c) && !space.files.values().any(|x| *x == c) {
-                run.count("deleted_unseen");
-                self.live.remove(&c);
-            }
         }
         run.add("lost_answers", lost_answers);
     }
 
     fn commit(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         let now = self.now;
-        let others = self.space.changes;
         let dev = &mut self.devices[d];
         // another member wrote in the space since it was last read here
-        dev.space_mixed |= others != dev.space_seen;
+        dev.space_mixed |= self.space.log[dev.space_seen..].iter().any(|c| c.device != d);
         let mut batch = dev.stage.take(&dev.tree, now);
         if !batch.is_empty() {
             self.run.add("calls", batch.ops().count() as u64);
@@ -742,27 +753,65 @@ impl<'r> World<'r> {
         Ok(())
     }
 
+    // what others saved in place of `c`, in the space or in the person's own
+    // files, and whether they removed it
+    fn later(&mut self, d: usize, c: Content) -> (Vec<Content>, bool) {
+        let mut newer = vec![c];
+        let mut gone = false;
+        for i in 0.. {
+            let Some(x) = newer.get(i).copied() else { break };
+            let mut found = Vec::new();
+            for change in self.space.log.iter().filter(|o| o.device != d && o.was == Some(x)) {
+                gone |= change.now.is_none();
+                found.extend(change.now);
+            }
+            if let Some(r) = self.devices[d].own.replica() {
+                let is = |v: &&commonty_storage_core::index::Version| Content::of_hash(&v.content) == Some(x) && !v.deleted;
+                let versions: Vec<VersionId> = r.index.versions.iter().filter(is).map(|v| v.id).collect();
+                for v in r.index.versions.iter().filter(|v| v.id.device != r.device && v.parent.is_some_and(|p| versions.contains(&p))) {
+                    gone |= v.deleted;
+                    found.extend((!v.deleted).then(|| Content::of_hash(&v.content)).flatten());
+                }
+            }
+            newer.extend(found.into_iter().filter(|f| !newer.contains(f)).collect::<Vec<_>>());
+        }
+        newer.remove(0);
+        (newer, gone)
+    }
+
     // with nothing waiting: the store against what the person did
     fn check(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         if !self.devices[d].stage.is_empty() {
             return Ok(());
         }
+        let moved = self.devices[d].moved.clone();
+        let later: Vec<(Content, Option<Content>, Vec<Content>, bool)> = moved.into_iter().map(|(c, over)| {
+            let (newer, gone) = self.later(d, c);
+            (c, over, newer, gone)
+        }).collect();
         let dev = &self.devices[d];
         let mut rows: BTreeMap<Spot, Vec<(Content, bool)>> = BTreeMap::new();
-        if !dev.mixed && !dev.space_mixed {
+        if !dev.mixed {
             for (path, c, conflict) in dev.own.files() {
                 rows.entry(Spot::own(&path)).or_default().push((c, conflict));
             }
         }
-        if !dev.space_mixed {
-            for (p, c) in &dev.space {
-                rows.entry(spot(true, p)).or_default().push((*c, p.contains(" (conflict")));
-            }
+        for (p, (c, _)) in &dev.space {
+            rows.entry(spot(true, p)).or_default().push((*c, p.contains(" (conflict")));
         }
+        // the space's names another member changed since the view was taken,
+        // a conflict copy counting with the name it is beside: the person has
+        // not seen those
+        let base = |s: Spot| unconflicted(&s).unwrap_or(s);
+        let changes = self.space.log.iter().zip(&self.space.names);
+        let touched: BTreeSet<Spot> = changes.skip(dev.looked).filter(|(c, _)| c.device != d).map(|(_, n)| base(spot(true, n))).collect();
+        // a file that was moved goes as others have it by then: it is what
+        // they saved over it, or, where they removed it first, the move is
+        // not made and what it was to replace stays
+        let theirs = |x: Content| later.iter().any(|(_, _, newer, _)| newer.contains(&x));
         let covered = |s: &Spot| match s.root {
-            // a file moved here from the space goes as another member has it go
-            Root::Own => !dev.mixed && !dev.space_mixed,
-            Root::Space(_) => !dev.space_mixed,
+            Root::Own => !dev.mixed,
+            Root::Space(_) => !touched.contains(&base(s.clone())),
         };
         let mut wrong = None;
         for (s, (c, _)) in dev.view.files.iter().filter(|(s, _)| covered(s) && !litter(s.name(), false)) {
@@ -770,7 +819,11 @@ impl<'r> World<'r> {
             let holds = |s: &Spot| rows.get(s).is_some_and(|r| r.iter().any(|x| x.0 == *c));
             // or another copy's name, as one beside it goes
             let copy = |b: &Spot| holds(b) || rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(b) && r.iter().any(|x| x.0 == *c));
-            if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) {
+            let moved_on = later.iter().any(|(was, over, newer, gone)| was == c && match rows.get(s) {
+                Some(r) => r.iter().any(|x| newer.contains(&x.0) || (*gone && Some(x.0) == *over)),
+                None => *gone,
+            });
+            if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) && !moved_on {
                 let held = rows.get(s).map(|r| r.iter().map(|x| x.0.id).collect::<Vec<_>>());
                 wrong = Some(format!("{} should hold content {}, the store has {held:?}", show(s), c.id));
                 break;
@@ -778,12 +831,13 @@ impl<'r> World<'r> {
         }
         if wrong.is_none() {
             let was_conflict = |s: &Spot, c: Content| dev.view.files.iter().any(|(v, f)| f.0 == c && unconflicted(v).as_ref() == Some(s));
-            let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| !x.1 && !was_conflict(s, x.0)));
+            let stayed = |x: Content| later.iter().any(|(_, over, _, gone)| *gone && *over == Some(x));
+            let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(x.0);
+            let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| unshown(s, x)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
         }
         self.run.add("exact_checks", (!self.mixed(d)) as u64);
         match wrong {
-            // a space's file another member changed is not ours to compare
             Some(w) => Err(self.failure(Kind::Differs, w)),
             None => {
                 self.look(d);
@@ -797,10 +851,8 @@ impl<'r> World<'r> {
     fn crash(&mut self, d: usize, calls: u32) -> Result<(), Fail<Kind>> {
         let keep: Vec<Kept> = commit::kept(&self.devices[d].stage);
         // a file still open for writing was not saved yet
-        for (_, id, _) in self.devices[d].stage.staged_files() {
-            if !keep.iter().any(|k| k.stage == id) {
-                self.live.remove(&self.staged[&id]);
-            }
+        for c in std::mem::take(&mut self.devices[d].unclosed) {
+            self.live.remove(&c);
         }
         let now = self.now;
         let dev = &mut self.devices[d];
@@ -902,7 +954,7 @@ impl<'r> World<'r> {
             }
         }
         let mut all: Vec<Vec<(Spot, u64)>> = Vec::new();
-        let mut listed: HashSet<Content> = self.space.files.values().copied().collect();
+        let mut listed: HashSet<Content> = self.space.files.values().map(|x| x.0).collect();
         for dev in &self.devices {
             let mut rows = Vec::new();
             for (path, c, _) in dev.own.files() {
@@ -925,7 +977,7 @@ impl<'r> World<'r> {
             });
         }
         let mut files = all.swap_remove(0);
-        files.extend(self.space.files.iter().map(|(p, c)| (spot(true, p), c.id)));
+        files.extend(self.space.files.iter().map(|(p, (c, _))| (spot(true, p), c.id)));
         Ok(files)
     }
 }

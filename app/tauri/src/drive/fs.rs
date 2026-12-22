@@ -687,12 +687,16 @@ impl Fs {
         {
             let mut stage = lock(&self.stage);
             let now = self.backend.now();
-            match base {
+            // held first: what was closed here before stays kept meanwhile
+            stage.hold(&spot);
+            let wrote = match base {
                 Some(base) => stage.wrote_on(&snap.tree, spot.clone(), s.id, base, &h.program, now),
                 None => stage.record(&snap.tree, Event::Wrote { at: Target::Store(spot.clone()), stage: s.id }, &h.program, now),
+            };
+            if let Err(e) = wrote {
+                stage.unhold(&spot, now);
+                return Err(errno(e));
             }
-            .map_err(errno)?;
-            stage.hold(&spot);
         }
         s.writing(true);
         h.wrote.store(true, Ordering::SeqCst);
