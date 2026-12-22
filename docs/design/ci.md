@@ -969,6 +969,19 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A combination fails the moment one of its jobs that got a machine fails
+  or times out, whether its run is over or not (2026-12-22: #350's Linux
+  job failed and its other runs went on using ten machines). The driver
+  reads the jobs of each run going, one call a run a pass: about 360 calls
+  an hour, at most 600 while stopping runs, under GITHUB_TOKEN's 1,000. It
+  cancels every run of the combination (a cancel reaches queued matrix jobs
+  too; one still going five minutes on is force-cancelled), takes the pull
+  request out with the job, its failed step and its link, the other jobs
+  failed by then and the runs it stopped, and starts the next combination
+  only once the stopped runs are over. A job GitHub gave no machine is no
+  failure (its retry comes when the run is over), the gate job only
+  reports, and a job the queue cancelled is no result. Main's own push runs
+  always finish: the release needs them.
 - A job GitHub never gave a machine is no result (#363, 2026-12-22: its
   `platforms (macos-latest)` job was cancelled after 15 minutes with no
   runner and no step run, "not acquired by Runner ... capacity
