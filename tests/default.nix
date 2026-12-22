@@ -574,7 +574,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -591,9 +591,9 @@ in
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
-        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
-        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
-        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
+        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
