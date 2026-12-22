@@ -25,6 +25,8 @@ pub enum Step {
     Ask { text: String, buttons: Vec<(String, String)> },
     Run { action: String, args: Args },
     Branch { cond: String, then: usize, els: usize },
+    /// continue at a step (the end of a branch's `then`)
+    Jump(usize),
     End,
 }
 
@@ -139,7 +141,7 @@ impl Engine {
             Step::Wait { .. } => "waiting for you".into(),
             Step::Ask { text, .. } => text.clone(),
             Step::Run { action, .. } => action.clone(),
-            Step::Branch { .. } => "checking".into(),
+            Step::Branch { .. } | Step::Jump(_) => "checking".into(),
             Step::End => "end".into(),
         })
     }
@@ -286,6 +288,10 @@ impl Engine {
                     r.status = Status::Done;
                     out.push(Effect::Done);
                     return out;
+                }
+                Step::Jump(to) => {
+                    r.idx = to;
+                    continue;
                 }
                 Step::Branch { cond, then, els } => {
                     r.idx = if ctx.conds.contains(&cond) { then } else { els };

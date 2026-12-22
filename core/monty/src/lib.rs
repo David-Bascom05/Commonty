@@ -1,6 +1,7 @@
 //! Monty's core (docs/design/monty.md). Pure Rust, no network, no model of
 //! its own: it asks the runtime and the router for jobs.
 pub mod actions;
+pub mod adapt;
 pub mod backend;
 pub mod chat;
 pub mod codes;

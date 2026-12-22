@@ -6821,6 +6821,10 @@ rec {
         libName = "commonty_monty";
         dependencies = [
           {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
             name = "regex";
             packageId = "regex";
           }

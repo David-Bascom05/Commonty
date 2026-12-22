@@ -1853,6 +1853,7 @@ dependencies = [
 name = "commonty-monty"
 version = "0.1.0"
 dependencies = [
+ "commonty-monty-api",
  "regex",
  "serde",
  "serde_json",
