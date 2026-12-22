@@ -1,7 +1,5 @@
-//! The storage gate's short run: fixed seeds and fresh ones (printed). What
-//! is asserted is what holds today; docs/design/storage-sim.md says what is
-//! left out until the drive's stage is fixed. A failing fresh seed is a real
-//! bug: replay it with SIM_SEED, never run it again for a pass.
+//! The storage gate's short run: fixed seeds and fresh ones (printed), every
+//! kind of failure under every fault. A failing fresh seed is a real bug: replay it with SIM_SEED, never run it again for a pass.
 use commonty_sim::{gate_seeds, measure, run_many, run_seed, shrink, story, Model};
 use commonty_storage_sim::{Config, Faults, Kind, Storage};
 use std::sync::Mutex;
@@ -38,19 +36,19 @@ fn a_seed_is_one_exact_run() {
 }
 
 #[test]
-fn saves_and_deletions_keep_everything_without_faults() {
-    let cfg = Config { devices: 1, space: false, renames: false, faults: Faults::NONE, ..Default::default() };
+fn nothing_is_lost_without_faults() {
+    let cfg = Config { devices: 1, faults: Faults::NONE, ..Default::default() };
     never(cfg, 400, |_| true);
 }
 
 #[test]
-fn devices_agree_and_thinning_changes_nothing_listed_under_every_fault() {
-    never(Config::default(), 600, |k| matches!(k, Kind::Disagree | Kind::Retention));
+fn nothing_is_lost_replaced_misplaced_or_stuck_under_every_fault() {
+    never(Config::default(), 600, |_| true);
 }
 
 #[test]
-fn one_device_loses_nothing_outright_under_every_fault_without_renames() {
-    never(Config { devices: 1, space: false, renames: false, ..Default::default() }, 400, |k| k == Kind::Lost);
+fn own_files_keep_everything_under_every_fault() {
+    never(Config { space: false, ..Default::default() }, 600, |_| true);
 }
 
 #[test]
@@ -84,6 +82,7 @@ fn rare_combinations_really_happen() {
         "midway_syncs",
         "box_wipes",
         "forgotten",
+        "same_bytes_again",
         "exact_checks",
     ] {
         let n = seen.get(what).copied().unwrap_or(0);

@@ -14,7 +14,7 @@ use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
 use commonty_drive::commit::{self, own_only, Kept};
-use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Target};
+use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Staged, Target};
 use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
@@ -139,6 +139,8 @@ struct World<'r> {
     stage_seq: u64,
     content_seq: u64,
     live: BTreeSet<Content>,
+    // what each name last held when it was deleted
+    past: BTreeMap<Spot, Content>,
     names: u32,
     dirs: u32,
 }
@@ -194,6 +196,7 @@ impl<'r> World<'r> {
             stage_seq: 0,
             content_seq: 0,
             live: BTreeSet::new(),
+            past: BTreeMap::new(),
             run,
             names: shape.names,
             dirs: shape.dirs,
@@ -274,6 +277,7 @@ impl<'r> World<'r> {
         if midway {
             self.run.count("midway_syncs");
             self.devices[d].mixed = true;
+            self.devices[d].space_mixed = true;
         } else {
             self.look(d);
         }
@@ -291,6 +295,11 @@ impl<'r> World<'r> {
         Content { id: self.content_seq, len }
     }
 
+    // whether a content is still listed, or waiting, somewhere
+    fn anywhere(&self, c: Content) -> bool {
+        self.live.contains(&c) || self.space.files.values().any(|x| *x == c) || self.devices.iter().any(|d| d.space.values().any(|x| *x == c) || d.own.files().iter().any(|f| f.1 == c))
+    }
+
     fn mixed(&self, d: usize) -> bool {
         self.devices[d].mixed || self.devices[d].space_mixed
     }
@@ -299,7 +308,17 @@ impl<'r> World<'r> {
     // there: not so once another's change came in mid-session
     fn current(&self, d: usize, s: &Spot) -> bool {
         let dev = &self.devices[d];
-        if !self.mixed(d) || dev.stage.pending(s) {
+        // a conflict copy's name changes as the file beside it leaves
+        let copy = unconflicted(s).is_some();
+        let seen = dev.view.files.get(s).map(|f| f.0);
+        // one moved here and saved by another device since shows that save
+        if let Some(Staged::File { stage: None, origin: Some((o, Some(v))) }) = dev.stage.staged(s) {
+            return match o.root {
+                Root::Own => dev.own.content(v) == seen,
+                Root::Space(_) => seen.is_some_and(|c| version_id(c.hash()) == v),
+            };
+        }
+        if (!self.mixed(d) && !copy) || dev.stage.pending(s) {
             return true;
         }
         let stored = match s.root {
@@ -379,6 +398,7 @@ impl<'r> World<'r> {
     fn removed(&mut self, d: usize, s: &Spot) {
         if let Some((old, _)) = self.devices[d].view.files.remove(s) {
             self.live.remove(&old);
+            self.past.insert(s.clone(), old);
         }
     }
 
@@ -418,8 +438,11 @@ impl<'r> World<'r> {
             Step::Save { dev, name, space } => {
                 let d = dev as usize % n;
                 let s = self.place(d, name, space);
-                let c = self.next_content(name >> 4);
+                // now and then a file made again just as it was
+                let again = self.past.get(&s).copied().filter(|c| (name >> 5) % 4 == 0 && s.root == Root::Own && !self.anywhere(*c));
+                let c = again.unwrap_or_else(|| self.next_content(name >> 4));
                 if self.write(d, &s, c)? {
+                    self.run.add("same_bytes_again", again.is_some() as u64);
                     self.run.op();
                     self.run.say(|| format!("device {d} saves {} (content {})", show(&s), c.id));
                 }
@@ -466,6 +489,11 @@ impl<'r> World<'r> {
                     let inside: Vec<Spot> = self.devices[d].view.files.keys().filter(|k| k.inside(&from)).cloned().collect();
                     for f in inside {
                         self.moved(d, &f, &f.moved(&from, &to));
+                    }
+                    // every open file's handle goes with the folder, one
+                    // deleted while open too (app/tauri drive/fs.rs rename)
+                    for o in self.devices[d].open.iter_mut().filter(|o| o.inside(&from)) {
+                        *o = o.moved(&from, &to);
                     }
                     let view = &mut self.devices[d].view;
                     view.dirs.remove(&from);
@@ -648,7 +676,10 @@ impl<'r> World<'r> {
 
     fn commit(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         let now = self.now;
+        let others = self.space.changes;
         let dev = &mut self.devices[d];
+        // another member wrote in the space since it was last read here
+        dev.space_mixed |= others != dev.space_seen;
         let mut batch = dev.stage.take(&dev.tree, now);
         if !batch.is_empty() {
             self.run.add("calls", batch.ops().count() as u64);
@@ -668,6 +699,32 @@ impl<'r> World<'r> {
         }
         self.read_space(d);
         self.retree(d);
+        let dev = &mut self.devices[d];
+        // a file moved and not written shows what another device saved in it
+        for s in dev.stage.spots() {
+            if let Some(Staged::File { stage: None, origin: Some((Spot { root: Root::Own, .. }, Some(v))) }) = dev.stage.staged(&s) {
+                if let (Some(c), Some(f)) = (dev.own.content(v), dev.view.files.get_mut(&s)) {
+                    f.0 = c;
+                    dev.known.insert(c);
+                }
+            }
+        }
+        // a conflict copy's name changes as the file beside it leaves, and
+        // the folder shows it so
+        let files = dev.own.files();
+        let mut listed: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        listed.sort();
+        for (path, c, _) in files {
+            let now = Spot::own(&path);
+            let shown = |k: &Spot| dev.stage.pending(k);
+            if dev.view.files.contains_key(&now) || shown(&now) {
+                continue;
+            }
+            let was = dev.view.files.iter().find(|(k, f)| f.0 == c && !shown(k) && listed.binary_search(&k.path).is_err() && k.root == Root::Own && unconflicted(k).is_some_and(|b| b == now || unconflicted(&now).as_ref() == Some(&b))).map(|(k, _)| k.clone());
+            if let Some(f) = was.and_then(|k| dev.view.files.remove(&k)) {
+                dev.view.files.insert(now, f);
+            }
+        }
         // a space keeps no empty folder: it goes from the folder too
         let gone: Vec<Spot> = self.devices[d].view.dirs.iter().filter(|s| !self.has_dir(d, s)).cloned().collect();
         for s in gone {
@@ -692,7 +749,7 @@ impl<'r> World<'r> {
         }
         let dev = &self.devices[d];
         let mut rows: BTreeMap<Spot, Vec<(Content, bool)>> = BTreeMap::new();
-        if !dev.mixed {
+        if !dev.mixed && !dev.space_mixed {
             for (path, c, conflict) in dev.own.files() {
                 rows.entry(Spot::own(&path)).or_default().push((c, conflict));
             }
@@ -703,14 +760,17 @@ impl<'r> World<'r> {
             }
         }
         let covered = |s: &Spot| match s.root {
-            Root::Own => !dev.mixed,
+            // a file moved here from the space goes as another member has it go
+            Root::Own => !dev.mixed && !dev.space_mixed,
             Root::Space(_) => !dev.space_mixed,
         };
         let mut wrong = None;
         for (s, (c, _)) in dev.view.files.iter().filter(|(s, _)| covered(s) && !litter(s.name(), false)) {
             // a conflict copy takes the name itself once the other goes
             let holds = |s: &Spot| rows.get(s).is_some_and(|r| r.iter().any(|x| x.0 == *c));
-            if !holds(s) && !unconflicted(s).is_some_and(|b| holds(&b)) {
+            // or another copy's name, as one beside it goes
+            let copy = |b: &Spot| holds(b) || rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(b) && r.iter().any(|x| x.0 == *c));
+            if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) {
                 let held = rows.get(s).map(|r| r.iter().map(|x| x.0.id).collect::<Vec<_>>());
                 wrong = Some(format!("{} should hold content {}, the store has {held:?}", show(s), c.id));
                 break;
@@ -736,6 +796,12 @@ impl<'r> World<'r> {
     // the disk (core/drive commit.rs `kept`) land at the next start
     fn crash(&mut self, d: usize, calls: u32) -> Result<(), Fail<Kind>> {
         let keep: Vec<Kept> = commit::kept(&self.devices[d].stage);
+        // a file still open for writing was not saved yet
+        for (_, id, _) in self.devices[d].stage.staged_files() {
+            if !keep.iter().any(|k| k.stage == id) {
+                self.live.remove(&self.staged[&id]);
+            }
+        }
         let now = self.now;
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
@@ -866,7 +932,7 @@ impl<'r> World<'r> {
 
 // "a (conflict from d2).txt" -> "a.txt"
 fn unconflicted(s: &Spot) -> Option<Spot> {
-    let (a, rest) = s.path.split_once(" (conflict")?;
+    let (a, rest) = s.path.rsplit_once(" (conflict")?;
     let b = rest.split_once(')')?.1;
     Some(Spot { root: s.root.clone(), path: format!("{a}{b}") })
 }

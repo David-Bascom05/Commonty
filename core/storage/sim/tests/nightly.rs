@@ -1,8 +1,8 @@
 //! The long run: new seeds for SIM_MINUTES, all cores. Counts every kind of
 //! failure; fails, with the smallest story and its seed, on one that must
-//! not happen (the gate's list, docs/design/storage-sim.md).
+//! not happen: any.
 use commonty_sim::{run_many, shrink, story};
-use commonty_storage_sim::{Config, Faults, Kind, Storage, OPS_PER_YEAR};
+use commonty_storage_sim::{Config, Faults, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -12,20 +12,16 @@ fn nightly() {
     let env = |k: &str, or: u64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs());
     let mut next = env("SIM_FROM", now << 24);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60 * env("SIM_MINUTES", 30));
+    let (from, began) = (next, std::time::Instant::now());
+    let end = began + std::time::Duration::from_secs(60 * env("SIM_MINUTES", 30));
     let all = Config::default();
-    let appends = Config { devices: 1, space: false, renames: false, ..all };
-    let calm = Config { faults: Faults::NONE, ..appends };
-    type Never = fn(Kind) -> bool;
-    let cases: [(&str, Config, Never); 3] = [
-        ("every fault", all, |k| matches!(k, Kind::Disagree | Kind::Retention)),
-        ("one device, no renames", appends, |k| k == Kind::Lost),
-        ("one device, no renames, no faults", calm, |_| true),
-    ];
+    let own = Config { space: false, ..all };
+    let calm = Config { devices: 1, faults: Faults::NONE, ..all };
+    let cases: [(&str, Config); 3] = [("every fault", all), ("own files, every fault", own), ("one device, no faults", calm)];
     let mut ops = 0;
     let mut seen = BTreeMap::new();
     while std::time::Instant::now() < end {
-        for (name, cfg, never) in cases {
+        for (name, cfg) in cases {
             let model = Storage { cfg, ..Default::default() };
             let tally = Mutex::new((0u64, BTreeMap::new(), None::<u64>));
             run_many(&model, next..next + 5000, |seed, o| {
@@ -33,7 +29,7 @@ fn nightly() {
                 t.0 += o.ops;
                 if let Some(kind) = o.kind() {
                     *t.1.entry(format!("{name}: {kind:?}")).or_insert(0u64) += 1;
-                    if never(kind) && t.2.is_none_or(|s| seed < s) {
+                    if t.2.is_none_or(|s| seed < s) {
                         t.2 = Some(seed);
                     }
                 }
@@ -50,5 +46,7 @@ fn nightly() {
         }
         next += 5000;
     }
-    println!("{:.0} years of traffic; failures seen: {seen:#?}", ops as f64 / OPS_PER_YEAR as f64);
+    let years = ops as f64 / OPS_PER_YEAR as f64;
+    let secs = began.elapsed().as_secs_f64();
+    println!("{} scripts from seed {from}, {years:.0} years of traffic, {:.1} years a second; failures seen: {seen:#?}", (next - from) * 3, years / secs);
 }
