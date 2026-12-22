@@ -1,0 +1,728 @@
+# commonty-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug)] pub enum Error
+crate: #[derive(Debug)] pub enum Error :: Altered(ChunkId)
+crate: #[derive(Debug)] pub enum Error :: Corrupt(String)
+crate: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
+crate: #[derive(Debug)] pub enum Error :: Missing(ChunkId)
+crate: #[derive(Debug)] pub enum Error :: Refused(String)
+crate: #[derive(Debug)] pub enum Error :: Store(String)
+crate: impl From<std::io::Error> for Error
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub fn hex(b: &[u8]) -> String
+crate: pub mod bytes
+crate: pub mod check
+crate: pub mod chunker
+crate: pub mod enc
+crate: pub mod estimate
+crate: pub mod image
+crate: pub mod live
+crate: pub mod parttable
+crate: pub mod paths
+crate: pub mod permit
+crate: pub mod restore
+crate: pub mod retention
+crate: pub mod snapshot
+crate: pub mod store
+crate: pub mod tree
+crate: pub mod usedmap
+crate: pub mod walk
+crate: pub type Result<T> = std::result::Result<T, Error>
+crate: pub use store::
+crate::bytes: #[derive(Clone, Default, PartialEq, Eq, Debug)] pub struct RangeSet
+crate::bytes: impl FileDev
+crate::bytes: impl FileDev :: pub fn new(mut file: std::fs::File) -> io::Result<Self>
+crate::bytes: impl FileDev :: pub fn open(path: &std::path::Path) -> io::Result<Self>
+crate::bytes: impl FileDev :: pub fn open_rw(path: &std::path::Path) -> io::Result<Self>
+crate::bytes: impl RangeSet
+crate::bytes: impl RangeSet :: pub fn aligned(&self, block: u64) -> RangeSet
+crate::bytes: impl RangeSet :: pub fn contains_range(&self, start: u64, end: u64) -> bool
+crate::bytes: impl RangeSet :: pub fn end(&self) -> u64
+crate::bytes: impl RangeSet :: pub fn from_ranges(r: impl IntoIterator<Item = (u64, u64)>) -> Self
+crate::bytes: impl RangeSet :: pub fn insert(&mut self, mut start: u64, mut end: u64)
+crate::bytes: impl RangeSet :: pub fn intersect(&self, start: u64, end: u64) -> RangeSet
+crate::bytes: impl RangeSet :: pub fn intersection(&self, other: &RangeSet) -> RangeSet
+crate::bytes: impl RangeSet :: pub fn is_empty(&self) -> bool
+crate::bytes: impl RangeSet :: pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_
+crate::bytes: impl RangeSet :: pub fn len(&self) -> usize
+crate::bytes: impl RangeSet :: pub fn new() -> Self
+crate::bytes: impl RangeSet :: pub fn overlaps(&self, start: u64, end: u64) -> bool
+crate::bytes: impl RangeSet :: pub fn remove(&mut self, start: u64, end: u64)
+crate::bytes: impl RangeSet :: pub fn subtract(&mut self, other: &RangeSet)
+crate::bytes: impl RangeSet :: pub fn total(&self) -> u64
+crate::bytes: impl RangeSet :: pub fn union(&mut self, other: &RangeSet)
+crate::bytes: impl ReadAt for FileDev
+crate::bytes: impl ReadAt for Vec<u8>
+crate::bytes: impl ReadAt for[u8]
+crate::bytes: impl WriteAt for FileDev
+crate::bytes: impl WriteAt for Vec<u8>
+crate::bytes: impl<D: ReadAt> ReadAt for Slice<D>
+crate::bytes: impl<T: ReadAt + ?Sized> ReadAt for &T
+crate::bytes: impl<T: ReadAt + ?Sized> ReadAt for Box<T>
+crate::bytes: pub struct FileDev
+crate::bytes: pub struct Slice<D>
+crate::bytes: pub struct Slice<D> :: pub dev: D
+crate::bytes: pub struct Slice<D> :: pub len: u64
+crate::bytes: pub struct Slice<D> :: pub start: u64
+crate::bytes: pub trait ReadAt
+crate::bytes: pub trait ReadAt :: fn read_at(&self, off: u64, buf: &mut[u8]) -> io::Result<()>
+crate::bytes: pub trait ReadAt :: fn read_vec(&self, off: u64, len: usize) -> io::Result<Vec<u8>>
+crate::bytes: pub trait ReadAt :: fn size(&self) -> u64
+crate::bytes: pub trait WriteAt
+crate::bytes: pub trait WriteAt :: fn size(&self) -> u64
+crate::bytes: pub trait WriteAt :: fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()>
+crate::check: #[cfg(target_os = "linux")] pub mod direct
+crate::check: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ReadBackPlan
+crate::check: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ReadBackPlan :: Added
+crate::check: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ReadBackPlan :: Full
+crate::check: #[derive(Debug, Default)] pub struct ReadBack
+crate::check: #[derive(Debug, Default)] pub struct ReadBack :: pub bad: Vec<ChunkId>
+crate::check: #[derive(Debug, Default)] pub struct ReadBack :: pub checked: u64
+crate::check: #[derive(Default, Clone, Debug)] pub struct Expect
+crate::check: #[derive(Default, Clone, Debug)] pub struct Expect :: pub bytes: Option<u64>
+crate::check: #[derive(Default, Clone, Debug)] pub struct Expect :: pub files: Option<u64>
+crate::check: #[derive(Default, Clone, Debug)] pub struct Expect :: pub volumes: Vec<RangeSet>
+crate::check: impl Rng
+crate::check: impl Rng :: pub fn below(&mut self, n: u64) -> u64
+crate::check: impl Rng :: pub fn from_os() -> Self
+crate::check: impl Rng :: pub fn new(seed: &[u8]) -> Self
+crate::check: impl Rng :: pub fn next_u64(&mut self) -> u64
+crate::check: pub fn check_local(disk: &mut dyn LocalDisk, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId) -> Result<Vec<ChunkId>>
+crate::check: pub fn chunks_to_read(store: &dyn BackupStore, s: &Snapshot, plan: ReadBackPlan, parent: Option<&Snapshot>) -> Result<Vec<ChunkId>>
+crate::check: pub fn completeness(store: &dyn BackupStore, s: &Snapshot, expect: &Expect) -> Result<()>
+crate::check: pub fn plan_for(s: &Snapshot, first_computer_backup: bool) -> ReadBackPlan
+crate::check: pub fn plan_monthly(store: &dyn BackupStore, backups: &[Snapshot], rng: &mut Rng) -> Result<MonthlyPlan>
+crate::check: pub fn read_back(store: &dyn BackupStore, ids: &[ChunkId]) -> Result<ReadBack>
+crate::check: pub fn record_check(store: &mut dyn BackupStore, s: &mut Snapshot, kind: CheckKind, rb: &ReadBack, now: u64) -> Result<()>
+crate::check: pub fn restore_files_to_memory(store: &dyn BackupStore, files: &[(usize, Vec<Vec<u8>>, Entry)]) -> Vec<Vec<Vec<u8>>>
+crate::check: pub struct MonthlyPlan
+crate::check: pub struct MonthlyPlan :: pub chunks: Vec<ChunkId>
+crate::check: pub struct MonthlyPlan :: pub files: Vec<(usize, Vec<Vec<u8>>, Entry)>
+crate::check: pub struct Rng(u64)
+crate::check: pub trait LocalDisk
+crate::check: pub trait LocalDisk :: fn drop_caches(&mut self) -> std::io::Result<()>
+crate::check: pub trait LocalDisk :: fn read_direct(&mut self, off: u64, buf: &mut[u8]) -> std::io::Result<()>
+crate::check: pub trait LocalDisk :: fn sync(&mut self) -> std::io::Result<()>
+crate::check::direct: impl Aligned
+crate::check::direct: impl DirectFile
+crate::check::direct: impl DirectFile :: pub fn open(path: &std::path::Path) -> io::Result<Self>
+crate::check::direct: impl Drop for Aligned
+crate::check::direct: impl super::LocalDisk for DirectFile
+crate::check::direct: pub struct DirectFile
+crate::chunker: pub fn chunk_stream(r: &mut dyn Read, mut f: impl FnMut(&[u8]) -> crate::Result<()>) -> crate::Result<u64>
+crate::chunker: pub use commonty_storage::pipeline::
+crate::enc: #[derive(Default)] pub struct Writer
+crate::enc: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
+crate::enc: impl Writer
+crate::enc: impl Writer :: pub fn bool(&mut self, v: bool) -> &mut Self
+crate::enc: impl Writer :: pub fn bytes(&mut self, v: &[u8]) -> &mut Self
+crate::enc: impl Writer :: pub fn i64(&mut self, v: i64) -> &mut Self
+crate::enc: impl Writer :: pub fn len(&mut self, n: usize) -> &mut Self
+crate::enc: impl Writer :: pub fn list<T>(&mut self, v: &[T], mut f: impl FnMut(&mut Self, &T)) -> &mut Self
+crate::enc: impl Writer :: pub fn new() -> Self
+crate::enc: impl Writer :: pub fn opt<T>(&mut self, v: &Option<T>, f: impl FnOnce(&mut Self, &T)) -> &mut Self
+crate::enc: impl Writer :: pub fn raw(&mut self, v: &[u8]) -> &mut Self
+crate::enc: impl Writer :: pub fn str(&mut self, v: &str) -> &mut Self
+crate::enc: impl Writer :: pub fn u16(&mut self, v: u16) -> &mut Self
+crate::enc: impl Writer :: pub fn u32(&mut self, v: u32) -> &mut Self
+crate::enc: impl Writer :: pub fn u64(&mut self, v: u64) -> &mut Self
+crate::enc: impl Writer :: pub fn u8(&mut self, v: u8) -> &mut Self
+crate::enc: impl<'a> Reader<'a>
+crate::enc: impl<'a> Reader<'a> :: pub fn array<const N: usize>(&mut self) -> Result<[u8; N]>
+crate::enc: impl<'a> Reader<'a> :: pub fn bool(&mut self) -> Result<bool>
+crate::enc: impl<'a> Reader<'a> :: pub fn bytes(&mut self) -> Result<Vec<u8>>
+crate::enc: impl<'a> Reader<'a> :: pub fn count(&mut self) -> Result<usize>
+crate::enc: impl<'a> Reader<'a> :: pub fn done(&self) -> Result<()>
+crate::enc: impl<'a> Reader<'a> :: pub fn i64(&mut self) -> Result<i64>
+crate::enc: impl<'a> Reader<'a> :: pub fn list<T>(&mut self, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>>
+crate::enc: impl<'a> Reader<'a> :: pub fn magic(&mut self, m: &[u8]) -> Result<()>
+crate::enc: impl<'a> Reader<'a> :: pub fn new(buf: &'a[u8]) -> Self
+crate::enc: impl<'a> Reader<'a> :: pub fn opt<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<Option<T>>
+crate::enc: impl<'a> Reader<'a> :: pub fn str(&mut self) -> Result<String>
+crate::enc: impl<'a> Reader<'a> :: pub fn take(&mut self, n: usize) -> Result<&'a[u8]>
+crate::enc: impl<'a> Reader<'a> :: pub fn u16(&mut self) -> Result<u16>
+crate::enc: impl<'a> Reader<'a> :: pub fn u32(&mut self) -> Result<u32>
+crate::enc: impl<'a> Reader<'a> :: pub fn u64(&mut self) -> Result<u64>
+crate::enc: impl<'a> Reader<'a> :: pub fn u8(&mut self) -> Result<u8>
+crate::enc: pub struct Reader<'a>
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub allowance: u64
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub compression: f64
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub dedup: f64
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub excluded: u64
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub k: u32
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub m: u32
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub stored_now: u64
+crate::estimate: #[derive(Clone, Copy, Debug, Default)] pub struct SizeInput :: pub used: u64
+crate::estimate: #[derive(Clone, Copy, PartialEq, Debug)] pub enum TimeShown
+crate::estimate: #[derive(Clone, Copy, PartialEq, Debug)] pub enum TimeShown :: Done
+crate::estimate: #[derive(Clone, Copy, PartialEq, Debug)] pub enum TimeShown :: Estimating
+crate::estimate: #[derive(Clone, Copy, PartialEq, Debug)] pub enum TimeShown :: Seconds(u64)
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate :: pub left_after: u64
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate :: pub likely_stored: u64
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate :: pub short: u64
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate :: pub takes: u64
+crate::estimate: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct SizeEstimate :: pub to_read: u64
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub device: String
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub done_roots: Vec<(Vec<u8>, Vec<ChunkRef>)>
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub done_streams: Vec<(u32, u32, u64, Vec<ChunkRef>)>
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub read: u64
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub session: String
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub time: String
+crate::estimate: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct ResumeState :: pub uploaded: u64
+crate::estimate: impl Default for TimeLeft
+crate::estimate: impl ResumeState
+crate::estimate: impl ResumeState :: pub fn decode(b: &[u8]) -> Result<Self>
+crate::estimate: impl ResumeState :: pub fn encode(&self) -> Vec<u8>
+crate::estimate: impl ResumeState :: pub fn load(path: &std::path::Path) -> Result<Option<Self>>
+crate::estimate: impl ResumeState :: pub fn save(&self, path: &std::path::Path) -> Result<()>
+crate::estimate: impl ResumeState :: pub fn stream_done(&self, volume: u32, stream: u32) -> Option<&(u32, u32, u64, Vec<ChunkRef>)>
+crate::estimate: impl SizeEstimate
+crate::estimate: impl SizeEstimate :: pub fn fits(&self) -> bool
+crate::estimate: impl TimeLeft
+crate::estimate: impl TimeLeft :: pub fn new() -> Self
+crate::estimate: impl TimeLeft :: pub fn update(&mut self, now: f64, read: u64, read_total: u64, uploaded: u64, upload_total: u64) -> TimeShown
+crate::estimate: pub const SAMPLE_BYTES: u64
+crate::estimate: pub const SAMPLE_PIECE: u64
+crate::estimate: pub fn compression_ratio(pieces: &[&[u8]]) -> f64
+crate::estimate: pub fn estimate(i: &SizeInput) -> SizeEstimate
+crate::estimate: pub fn sample_ranges(used: &RangeSet, rng: &mut crate::check::Rng) -> Vec<(u64, u64)>
+crate::estimate: pub struct TimeLeft
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer :: LuksContent { data_offset: u64 }
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer :: Partition
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Extent
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Extent :: pub len: u64
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Extent :: pub stream: u32
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Extent :: pub stream_off: u64
+crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Extent :: pub vol_off: u64
+crate::image: #[derive(Clone, Debug)] pub struct FileMap
+crate::image: #[derive(Clone, Debug)] pub struct FileMap :: pub entry: Entry
+crate::image: #[derive(Clone, Debug)] pub struct FileMap :: pub extents: Vec<(u64, u64, u64)>
+crate::image: #[derive(Clone, Debug)] pub struct FileMap :: pub path: Vec<Vec<u8>>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Dropped
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Dropped :: pub path: Vec<u8>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Dropped :: pub ranges: Vec<(u64, u64)>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct LogicalVolume
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct LogicalVolume :: pub fs: FsKind
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct LogicalVolume :: pub name: String
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct LogicalVolume :: pub segments: Vec<(u64, u64, u64)>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct LogicalVolume :: pub size: u64
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Stream
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Stream :: pub chunks: Vec<ChunkRef>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Stream :: pub file: bool
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Stream :: pub len: u64
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub block: u32
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub disk: u32
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub dropped: Vec<Dropped>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub extents: Vec<Extent>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub fs: FsKind
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub fs_uuid: Vec<u8>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub guid: [u8; 16]
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub index: Option<Vec<ChunkRef>>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub inner: Option<Box<VolumeImage>>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub label: String
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub layer: Layer
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub lvs: Vec<LogicalVolume>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub note: String
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub partition: Option<u32>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub size: u64
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub start: u64
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub streams: Vec<Stream>
+crate::image: #[derive(Clone, PartialEq, Eq, Debug)] pub struct VolumeImage :: pub used: u64
+crate::image: impl Read for Pieces<'_>
+crate::image: impl VolumeImage
+crate::image: impl VolumeImage :: pub fn all_chunks(&self) -> impl Iterator<Item = &ChunkRef>
+crate::image: impl VolumeImage :: pub fn covered(&self) -> RangeSet
+crate::image: impl VolumeImage :: pub fn dropped_ranges(&self) -> RangeSet
+crate::image: impl VolumeImage :: pub fn empty(fs: FsKind, size: u64) -> Self
+crate::image: impl VolumeImage :: pub fn read(r: &mut Reader) -> Result<Self>
+crate::image: impl VolumeImage :: pub fn write(&self, w: &mut Writer)
+crate::image: pub const FILE_ORDER_MIN: u64
+crate::image: pub fn read_back(store: &dyn BackupStore, vol: &VolumeImage, dev: &dyn ReadAt) -> Result<Vec<ChunkRef>>
+crate::image: pub fn read_image_file(store: &dyn BackupStore, vol: &VolumeImage, e: &Entry, out: &mut dyn std::io::Write) -> Result<()>
+crate::image: pub fn restore_volume(store: &dyn BackupStore, vol: &VolumeImage, out: &mut dyn WriteAt) -> Result<RangeSet>
+crate::image: pub fn write_streams(store: &mut dyn BackupStore, session: &str, dev: &dyn ReadAt, used: &RangeSet, files: &[FileMap], drop: &[Dropped]) -> Result<Streams>
+crate::image: pub struct Streams
+crate::image: pub struct Streams :: pub dropped: Vec<Dropped>
+crate::image: pub struct Streams :: pub extents: Vec<Extent>
+crate::image: pub struct Streams :: pub index: Option<Vec<ChunkRef>>
+crate::image: pub struct Streams :: pub streams: Vec<Stream>
+crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult
+crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub rounds: u32
+crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub settled: bool
+crate::live: #[derive(Debug, PartialEq, Eq)] pub struct LiveResult :: pub used: RangeSet
+crate::live: pub const FREEZE_LIMIT: f64
+crate::live: pub const ROUNDS: u32
+crate::live: pub fn take_live(fs: &mut dyn LiveFs) -> Result<LiveResult>
+crate::live: pub trait LiveFs
+crate::live: pub trait LiveFs :: fn changed_since(&mut self, t: f64) -> Result<RangeSet>
+crate::live: pub trait LiveFs :: fn freeze(&mut self) -> Result<()>
+crate::live: pub trait LiveFs :: fn metadata(&mut self) -> Result<RangeSet>
+crate::live: pub trait LiveFs :: fn now(&mut self) -> f64
+crate::live: pub trait LiveFs :: fn read(&mut self, r: &RangeSet) -> Result<()>
+crate::live: pub trait LiveFs :: fn thaw(&mut self) -> Result<()>
+crate::live: pub trait LiveFs :: fn used(&mut self) -> Result<RangeSet>
+crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind
+crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind :: Gpt
+crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind :: Mbr
+crate::parttable: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum TableKind :: None
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub attrs: u64
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub guid: [u8; 16]
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub index: u32
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub len: u64
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub mbr_type: u8
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub name: String
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub start: u64
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Partition :: pub type_guid: [u8; 16]
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub disk_guid: [u8; 16]
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub disk_size: u64
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub kind: TableKind
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub parts: Vec<Partition>
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub raw: Vec<(u64, Vec<u8>)>
+crate::parttable: #[derive(Clone, PartialEq, Eq, Debug)] pub struct PartitionTable :: pub sector: u32
+crate::parttable: impl PartitionTable
+crate::parttable: impl PartitionTable :: pub fn hash(&self) -> [u8; 32]
+crate::parttable: impl PartitionTable :: pub fn layout_for(&self, disk_size: u64, new_len: &[(u32, u64)]) -> Result<Vec<(u64, Vec<u8>)>>
+crate::parttable: impl PartitionTable :: pub fn read(r: &mut Reader) -> Result<Self>
+crate::parttable: impl PartitionTable :: pub fn write(&self, w: &mut Writer)
+crate::parttable: pub const ESP_TYPE: [u8; 16]
+crate::parttable: pub const MSR_TYPE: [u8; 16]
+crate::parttable: pub const fn guid_bytes(s: &str) -> [u8; 16]
+crate::parttable: pub fn crc32(data: &[u8]) -> u32
+crate::parttable: pub fn guid_text(g: &[u8; 16]) -> String
+crate::parttable: pub fn read_table(dev: &dyn ReadAt, sector: u32) -> Result<PartitionTable>
+crate::paths: pub fn check_name(name: &[u8]) -> Result<()>
+crate::paths: pub fn safe_join(target: &Path, names: &[Vec<u8>]) -> Result<PathBuf>
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant :: Checked { backup: String, chunks: u64, results: [u8; 32] }
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Grant :: Skipped
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub head_hash: [u8; 32]
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub model: String
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub serial: String
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub size: u64
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub table_hash: [u8; 32]
+crate::permit: #[derive(Clone, PartialEq, Eq, Debug)] pub struct DiskIdentity :: pub tail_hash: [u8; 32]
+crate::permit: #[derive(Debug)] pub struct ErasePermit
+crate::permit: impl BootSession
+crate::permit: impl BootSession :: pub fn id(&self) -> [u8; 16]
+crate::permit: impl BootSession :: pub fn new() -> Self
+crate::permit: impl Default for BootSession
+crate::permit: impl DiskIdentity
+crate::permit: impl DiskIdentity :: pub fn read(serial: &str, model: &str, dev: &dyn ReadAt, sector: u32) -> Result<Self>
+crate::permit: impl DiskIdentity :: pub fn same_disk(&self, other: &DiskIdentity) -> bool
+crate::permit: impl ErasePermit
+crate::permit: impl ErasePermit :: pub fn disk(&self) -> &DiskIdentity
+crate::permit: impl ErasePermit :: pub fn grant(&self) -> &Grant
+crate::permit: impl std::fmt::Debug for BootSession
+crate::permit: impl<'a> InstallGate<'a>
+crate::permit: impl<'a> InstallGate<'a> :: pub fn add(&mut self, permits: Vec<ErasePermit>)
+crate::permit: impl<'a> InstallGate<'a> :: pub fn erase_disk(&mut self, layer: &mut dyn DiskLayer, disk: &str, backup_targets: &[DiskIdentity]) -> Result<&Grant>
+crate::permit: impl<'a> InstallGate<'a> :: pub fn new(session: &'a BootSession) -> Self
+crate::permit: pub fn check_backup_target(target: &DiskIdentity, to_erase: &[DiskIdentity]) -> Result<()>
+crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &crate::snapshot::Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[DiskIdentity]) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, time: &str, disks: &[DiskIdentity]) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn confirm_skip(s: &BootSession, disks: &[DiskIdentity], typed: &[String]) -> Result<Vec<ErasePermit>>
+crate::permit: pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()>
+crate::permit: pub fn shown_size(bytes: u64) -> String
+crate::permit: pub struct BootSession
+crate::permit: pub struct InstallGate<'a>
+crate::permit: pub trait DiskLayer
+crate::permit: pub trait DiskLayer :: fn erase(&mut self, disk: &str) -> Result<()>
+crate::permit: pub trait DiskLayer :: fn identity(&mut self, disk: &str) -> Result<DiskIdentity>
+crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool
+crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: BtrfsResize
+crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: Ntfsresize
+crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: Resize2fs
+crate::restore: #[derive(Clone, Debug)] pub struct AttachedDisk
+crate::restore: #[derive(Clone, Debug)] pub struct AttachedDisk :: pub disk_guid: [u8; 16]
+crate::restore: #[derive(Clone, Debug)] pub struct AttachedDisk :: pub name: String
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub free_after: u64
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub new_lens: Vec<(u32, u64)>
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub overflow: u64
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub steps: Vec<Step>
+crate::restore: #[derive(Clone, Debug)] pub struct RestorePlan :: pub table: Vec<(u64, Vec<u8>)>
+crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk
+crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk :: pub model: String
+crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk :: pub serial: String
+crate::restore: #[derive(Clone, Debug)] pub struct TargetDisk :: pub size: u64
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction :: Create { label: String, partition: [u8; 16], loader: String }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction :: Fallback { copy_from: Option<String> }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: BootEntry(BootAction)
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: FsCheck { volume: usize, fs: FsKind }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: OpenLuks { volume: usize, uuid: String }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: ReadBack { volume: usize }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: Shrink { volume: usize, tool: ShrinkTool, new_len: u64 }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteInner { volume: usize }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteTable { regions: Vec<(u64, u64)> }
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: WriteVolume { volume: usize, start: u64, len: u64, overflow: u64 }
+crate::restore: impl ReadAt for Window<'_>
+crate::restore: impl ShrinkTool
+crate::restore: impl ShrinkTool :: pub fn for_fs(fs: FsKind) -> std::result::Result<ShrinkTool, &'static str>
+crate::restore: impl WriteAt for Window<'_>
+crate::restore: impl<T: ReadAt + WriteAt> Disk for T
+crate::restore: pub fn boot_action(snap: &Snapshot, table: &PartitionTable, esp_has_fallback: bool) -> BootAction
+crate::restore: pub fn min_size(v: &VolumeImage) -> u64
+crate::restore: pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[AttachedDisk], memory: u64, esp_has_fallback: bool) -> Result<RestorePlan>
+crate::restore: pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &mut dyn Disk) -> Result<Pending>
+crate::restore: pub struct Pending
+crate::restore: pub struct Pending :: pub steps: Vec<Step>
+crate::restore: pub struct Pending :: pub written: RangeSet
+crate::restore: pub trait Disk: ReadAt + WriteAt
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub keep_all: bool
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub keep_on_demand: bool
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub monthly: u32
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub newest: u32
+crate::retention: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Policy :: pub weekly: u32
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Outcome
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Outcome :: Held { reason: String, would_thin: Vec<String> }
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Outcome :: Thin(Vec<String>)
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub fully_checked: bool
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub id: String
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub mass_change: bool
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub mass_change_seen: bool
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub on_demand: bool
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub pinned: bool
+crate::retention: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Item :: pub time: u64
+crate::retention: impl Default for Policy
+crate::retention: pub const RECENTLY_DELETED_SECS: u64
+crate::retention: pub fn is_mass_change(files_before: u64, changed: u64) -> bool
+crate::retention: pub fn may_purge(deleted_at: u64, now: u64) -> bool
+crate::retention: pub fn plan(policy: &Policy, items: &[Item]) -> Outcome
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Computer
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Folders
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum BackupKind :: Phone
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind :: Added
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind :: Commit
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind :: Full
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind :: Monthly
+crate::snapshot: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum CheckKind :: RestoreTest
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct BootEntry
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct BootEntry :: pub label: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct BootEntry :: pub loader: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct BootEntry :: pub number: u16
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct BootEntry :: pub partition: [u8; 16]
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct CheckRecord
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct CheckRecord :: pub bad: Vec<ChunkId>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct CheckRecord :: pub kind: CheckKind
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct CheckRecord :: pub ok: bool
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct CheckRecord :: pub when: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Disk
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Disk :: pub model: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Disk :: pub serial: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Disk :: pub size: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Disk :: pub table: PartitionTable
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct FolderRoot
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct FolderRoot :: pub bytes: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct FolderRoot :: pub files: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct FolderRoot :: pub path: Vec<u8>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct FolderRoot :: pub tree: Vec<ChunkRef>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub checks: Vec<CheckRecord>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub chunk_list: Vec<ChunkRef>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub damaged: Vec<ChunkId>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub device: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub exclusions: Vec<Vec<u8>>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub kind: BackupKind
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub on_demand: bool
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub parent: Option<String>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub pinned: bool
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub roots: Vec<FolderRoot>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub scanned_bytes: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub scanned_files: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub settled: bool
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub source: Source
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub started: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub time: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub took_secs: u64
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub volumes: Vec<VolumeImage>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub boot_current: Option<u16>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub boot_entries: Vec<BootEntry>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub boot_order: Vec<u16>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub disks: Vec<Disk>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub encryption: Vec<String>
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub layout: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub machine: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub system: String
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub version: String
+crate::snapshot: impl Snapshot
+crate::snapshot: impl Snapshot :: pub fn collect_chunks(&self, store: &dyn BackupStore) -> Result<BTreeSet<ChunkId>>
+crate::snapshot: impl Snapshot :: pub fn decode(b: &[u8]) -> Result<Self>
+crate::snapshot: impl Snapshot :: pub fn encode(&self) -> Vec<u8>
+crate::snapshot: impl Snapshot :: pub fn fully_checked(&self) -> bool
+crate::snapshot: impl Snapshot :: pub fn is_damaged(&self) -> bool
+crate::snapshot: impl Snapshot :: pub fn new(device: &str, time: &str, kind: BackupKind) -> Self
+crate::snapshot: impl Snapshot :: pub fn read_chunk_list(&self, store: &dyn BackupStore) -> Result<BTreeSet<ChunkId>>
+crate::snapshot: pub const VERSION: u16
+crate::snapshot: pub fn commit(store: &mut dyn BackupStore, session: &str, snap: &mut Snapshot, expect: &crate::check::Expect, now: u64) -> Result<()>
+crate::snapshot: pub fn decode_chunk_list(b: &[u8]) -> Result<BTreeSet<ChunkId>>
+crate::snapshot: pub fn encode_chunk_list(ids: &BTreeSet<ChunkId>) -> Vec<u8>
+crate::snapshot: pub fn load(store: &dyn BackupStore, device: &str, time: &str) -> Result<Snapshot>
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Bad
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Good
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Missing
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef :: pub id: ChunkId
+crate::store: #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)] pub struct ChunkRef :: pub len: u32
+crate::store: impl BackupStore for MemStore
+crate::store: impl ChunkRef
+crate::store: impl ChunkRef :: pub fn read(r: &mut Reader) -> Result<Self>
+crate::store: impl ChunkRef :: pub fn write(&self, w: &mut Writer)
+crate::store: impl MemStore
+crate::store: impl MemStore :: pub fn alter(&mut self, id: &ChunkId, copy: usize)
+crate::store: impl MemStore :: pub fn new(key: [u8; 32]) -> Self
+crate::store: pub fn get_all(store: &dyn BackupStore, refs: &[ChunkRef]) -> Result<Vec<u8>>
+crate::store: pub fn get_verified(store: &dyn BackupStore, c: &ChunkRef) -> Result<Vec<u8>>
+crate::store: pub fn put_bytes(store: &mut dyn BackupStore, session: &str, data: &[u8]) -> Result<Vec<ChunkRef>>
+crate::store: pub fn put_stream(store: &mut dyn BackupStore, session: &str, r: &mut dyn Read) -> Result<(Vec<ChunkRef>, u64)>
+crate::store: pub fn read_refs(r: &mut Reader) -> Result<Vec<ChunkRef>>
+crate::store: pub fn write_refs(w: &mut Writer, refs: &[ChunkRef])
+crate::store: pub struct MemStore
+crate::store: pub struct MemStore :: pub chunks: HashMap<ChunkId, Vec<Vec<u8>>>
+crate::store: pub struct MemStore :: pub copies: usize
+crate::store: pub struct MemStore :: pub fetches: std::cell::Cell<u64>
+crate::store: pub struct MemStore :: pub pins: HashMap<String, BTreeSet<ChunkId>>
+crate::store: pub struct MemStore :: pub records: BTreeMap<(String, String), Vec<u8>>
+crate::store: pub struct MemStore :: pub uploaded: u64
+crate::store: pub trait BackupStore
+crate::store: pub trait BackupStore :: fn delete_record(&mut self, device: &str, time: &str) -> Result<()>
+crate::store: pub trait BackupStore :: fn fetch(&self, id: &ChunkId, source: usize) -> Result<Option<Vec<u8>>>
+crate::store: pub trait BackupStore :: fn forget(&mut self, id: &ChunkId) -> Result<()>
+crate::store: pub trait BackupStore :: fn get_record(&self, device: &str, time: &str) -> Result<Vec<u8>>
+crate::store: pub trait BackupStore :: fn has(&self, id: &ChunkId) -> bool
+crate::store: pub trait BackupStore :: fn list_records(&self, device: &str) -> Result<Vec<String>>
+crate::store: pub trait BackupStore :: fn name(&self, data: &[u8]) -> ChunkId
+crate::store: pub trait BackupStore :: fn put_chunk(&mut self, session: &str, data: &[u8]) -> Result<ChunkRef>
+crate::store: pub trait BackupStore :: fn put_record(&mut self, device: &str, time: &str, bytes: &[u8]) -> Result<()>
+crate::store: pub trait BackupStore :: fn unpin(&mut self, session: &str) -> Result<()>
+crate::store: pub trait BackupStore :: fn verify_from_boxes(&self, ids: &[ChunkId]) -> Result<Vec<ChunkCheck>>
+crate::store: pub type ChunkId = [u8; 32]
+crate::tree: #[cfg(unix)] pub fn restore_to(store: &dyn BackupStore, refs: &[ChunkRef], target: &std::path::Path) -> Result<RestoreReport>
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: BlockDevice
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: CharDevice
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: Dir
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: Fifo
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: File
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Kind :: Symlink
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct ImageLoc
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct ImageLoc :: pub len: u64
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct ImageLoc :: pub offset: u64
+crate::tree: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct ImageLoc :: pub stream: u32
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub acl_access: Vec<u8>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub acl_default: Vec<u8>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub atime_ns: i64
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub btime_ns: Option<i64>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub clone_of: Option<u64>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub content: Content
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub ctime_ns: i64
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub flags: u64
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub gid: u32
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub hardlink: Option<u64>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub kind: Kind
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub mode: u32
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub mtime_ns: i64
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub name: Vec<u8>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub security: Vec<u8>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub size: u64
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub sparse: Vec<(u64, u64)>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub uid: u32
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub win_attributes: u32
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Entry :: pub xattrs: Vec<(Vec<u8>, Vec<u8>)>
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: Chunks(Vec<ChunkRef>)
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: Device { major: u32, minor: u32 }
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: Image(Vec<ImageLoc>)
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: Link(Vec<u8>)
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: None
+crate::tree: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub enum Content :: Tree(Vec<ChunkRef>)
+crate::tree: #[derive(Default, Debug)] pub struct RestoreReport
+crate::tree: #[derive(Default, Debug)] pub struct RestoreReport :: pub bytes: u64
+crate::tree: #[derive(Default, Debug)] pub struct RestoreReport :: pub files: u64
+crate::tree: #[derive(Default, Debug)] pub struct RestoreReport :: pub skipped: Vec<(String, String)>
+crate::tree: impl Entry
+crate::tree: impl Entry :: pub fn data_len(&self) -> u64
+crate::tree: impl Entry :: pub fn new(name: &[u8], kind: Kind) -> Self
+crate::tree: impl Kind
+crate::tree: impl<'a> TreeWriter<'a>
+crate::tree: impl<'a> TreeWriter<'a> :: pub fn dir(&mut self, mut e: Entry, children: Vec<Entry>) -> Result<Entry>
+crate::tree: impl<'a> TreeWriter<'a> :: pub fn file(&mut self, mut e: Entry, data: &mut dyn Read) -> Result<Entry>
+crate::tree: impl<'a> TreeWriter<'a> :: pub fn new(store: &'a mut dyn BackupStore, session: &str) -> Self
+crate::tree: impl<'a> TreeWriter<'a> :: pub fn root(&mut self, mut children: Vec<Entry>) -> Result<Vec<ChunkRef>>
+crate::tree: pub fn decode_tree(b: &[u8]) -> Result<Vec<Entry>>
+crate::tree: pub fn encode_tree(entries: &mut[Entry]) -> Result<Vec<u8>>
+crate::tree: pub fn read_file(store: &dyn BackupStore, e: &Entry, out: &mut dyn Write) -> Result<()>
+crate::tree: pub fn read_tree(store: &dyn BackupStore, refs: &[ChunkRef]) -> Result<Vec<Entry>>
+crate::tree: pub fn tree_chunks(store: &dyn BackupStore, refs: &[ChunkRef], out: &mut BTreeSet<ChunkId>) -> Result<()>
+crate::tree: pub fn walk(store: &dyn BackupStore, refs: &[ChunkRef], f: &mut Visit) -> Result<()>
+crate::tree: pub struct TreeWriter<'a>
+crate::tree: pub struct TreeWriter<'a> :: pub session: String
+crate::tree: pub struct TreeWriter<'a> :: pub store: &'a mut dyn BackupStore
+crate::tree: pub type Visit<'a> = dyn FnMut(&[Vec<u8>], &Entry) -> Result<()> + 'a
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Btrfs
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Ext(u8)
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Fat(u8)
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Luks(u8)
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Lvm2
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Ntfs
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Swap
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Unknown
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Xfs
+crate::usedmap: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum FsKind :: Zfs
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub block: u32
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub fs: FsKind
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub label: String
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub size: u64
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub used: RangeSet
+crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub uuid: Vec<u8>
+crate::usedmap: #[derive(Debug)] pub struct VolumeMap
+crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub inner: Option<(u64, Box<VolumeMap>)>
+crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub lvs: Vec<LogicalVolume>
+crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub map: UsedMap
+crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub note: String
+crate::usedmap: impl FsKind
+crate::usedmap: impl FsKind :: pub fn name(&self) -> String
+crate::usedmap: impl FsKind :: pub fn read(r: &mut Reader) -> Result<Self>
+crate::usedmap: impl FsKind :: pub fn write(&self, w: &mut Writer)
+crate::usedmap: impl Opener for NoOpener
+crate::usedmap: pub fn detect(dev: &dyn ReadAt) -> Result<FsKind>
+crate::usedmap: pub fn map_volume(dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap>
+crate::usedmap: pub fn nonzero(dev: &dyn ReadAt, block: u64) -> Result<UsedMap>
+crate::usedmap: pub fn used_map(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap: pub mod btrfs
+crate::usedmap: pub mod ext
+crate::usedmap: pub mod fat
+crate::usedmap: pub mod luks
+crate::usedmap: pub mod lvm
+crate::usedmap: pub mod ntfs
+crate::usedmap: pub mod swap
+crate::usedmap: pub mod xfs
+crate::usedmap: pub struct NoOpener
+crate::usedmap: pub trait Opener
+crate::usedmap: pub trait Opener :: fn open_luks<'a>(&'a mut self, uuid: &str) -> Option<Box<dyn ReadAt + 'a>>
+crate::usedmap::btrfs: impl<'a> Fs<'a>
+crate::usedmap::btrfs: pub fn dev_extents(dev: &dyn ReadAt) -> Result<Vec<(u64, u64)>>
+crate::usedmap::btrfs: pub fn to_physical(dev: &dyn ReadAt, extents: &[(u64, u64, u64)]) -> Result<Vec<(u64, u64, u64)>>
+crate::usedmap::btrfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::btrfs: pub struct Fs<'a>
+crate::usedmap::ext: impl Super
+crate::usedmap::ext: pub fn read_super(dev: &dyn ReadAt) -> Result<Super>
+crate::usedmap::ext: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::ext: pub fn version(sb: &[u8]) -> FsKind
+crate::usedmap::ext: pub struct Super
+crate::usedmap::ext: pub struct Super :: pub backup_bgs: [u32; 2]
+crate::usedmap::ext: pub struct Super :: pub block: u64
+crate::usedmap::ext: pub struct Super :: pub blocks: u64
+crate::usedmap::ext: pub struct Super :: pub cluster_ratio: u64
+crate::usedmap::ext: pub struct Super :: pub compat: u32
+crate::usedmap::ext: pub struct Super :: pub desc_size: u64
+crate::usedmap::ext: pub struct Super :: pub first_data_block: u64
+crate::usedmap::ext: pub struct Super :: pub first_meta_bg: u64
+crate::usedmap::ext: pub struct Super :: pub groups: u64
+crate::usedmap::ext: pub struct Super :: pub incompat: u32
+crate::usedmap::ext: pub struct Super :: pub per_group: u64
+crate::usedmap::ext: pub struct Super :: pub reserved_gdt: u64
+crate::usedmap::ext: pub struct Super :: pub ro: u32
+crate::usedmap::fat: impl Geometry
+crate::usedmap::fat: impl Geometry :: pub fn cluster_bytes(&self) -> u64
+crate::usedmap::fat: impl Geometry :: pub fn data_start(&self) -> u64
+crate::usedmap::fat: pub fn entry(fat: &[u8], bits: u8, n: u64) -> u32
+crate::usedmap::fat: pub fn fat_bits(head: &[u8]) -> Option<u8>
+crate::usedmap::fat: pub fn geometry(bs: &[u8]) -> Option<Geometry>
+crate::usedmap::fat: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::fat: pub struct Geometry
+crate::usedmap::fat: pub struct Geometry :: pub bits: u8
+crate::usedmap::fat: pub struct Geometry :: pub bps: u64
+crate::usedmap::fat: pub struct Geometry :: pub clusters: u64
+crate::usedmap::fat: pub struct Geometry :: pub fat_sectors: u64
+crate::usedmap::fat: pub struct Geometry :: pub fats: u64
+crate::usedmap::fat: pub struct Geometry :: pub reserved: u64
+crate::usedmap::fat: pub struct Geometry :: pub root_sectors: u64
+crate::usedmap::fat: pub struct Geometry :: pub spc: u64
+crate::usedmap::fat: pub struct Geometry :: pub total_sectors: u64
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header :: pub cipher: String
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header :: pub data_offset: u64
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header :: pub label: String
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header :: pub uuid: String
+crate::usedmap::luks: #[derive(Debug, Clone)] pub struct Header :: pub version: u16
+crate::usedmap::luks: pub fn header(dev: &dyn ReadAt) -> Result<Header>
+crate::usedmap::lvm: #[derive(Debug, Clone, PartialEq)] pub enum Value
+crate::usedmap::lvm: #[derive(Debug, Clone, PartialEq)] pub enum Value :: List(Vec<Value>)
+crate::usedmap::lvm: #[derive(Debug, Clone, PartialEq)] pub enum Value :: Num(i64)
+crate::usedmap::lvm: #[derive(Debug, Clone, PartialEq)] pub enum Value :: Section(Vec<(String, Value)>)
+crate::usedmap::lvm: #[derive(Debug, Clone, PartialEq)] pub enum Value :: Str(String)
+crate::usedmap::lvm: impl ReadAt for LvDev<'_>
+crate::usedmap::lvm: impl Value
+crate::usedmap::lvm: impl Value :: pub fn get(&self, k: &str) -> Option<&Value>
+crate::usedmap::lvm: impl Value :: pub fn num(&self, k: &str) -> Option<i64>
+crate::usedmap::lvm: impl Value :: pub fn sections(&self) -> Vec<(&str, &Value)>
+crate::usedmap::lvm: impl Value :: pub fn str(&self, k: &str) -> Option<&str>
+crate::usedmap::lvm: pub fn map(dev: &dyn ReadAt) -> Result<VolumeMap>
+crate::usedmap::lvm: pub fn parse(text: &str) -> Result<Value>
+crate::usedmap::lvm: pub fn read_pv(dev: &dyn ReadAt) -> Result<Pv>
+crate::usedmap::lvm: pub struct LvDev<'a>
+crate::usedmap::lvm: pub struct LvDev<'a> :: pub dev: &'a dyn ReadAt
+crate::usedmap::lvm: pub struct LvDev<'a> :: pub segments: Vec<(u64, u64, u64)>
+crate::usedmap::lvm: pub struct LvDev<'a> :: pub size: u64
+crate::usedmap::lvm: pub struct Pv
+crate::usedmap::lvm: pub struct Pv :: pub metadata: Value
+crate::usedmap::lvm: pub struct Pv :: pub pe_start: u64
+crate::usedmap::lvm: pub struct Pv :: pub raw: RangeSet
+crate::usedmap::lvm: pub struct Pv :: pub uuid: String
+crate::usedmap::ntfs: pub fn boot(dev: &dyn ReadAt) -> Result<Boot>
+crate::usedmap::ntfs: pub fn free_clusters(dev: &dyn ReadAt) -> Result<u64>
+crate::usedmap::ntfs: pub fn read_runs(dev: &dyn ReadAt, cluster: u64, runs: &[(Option<u64>, u64)], len: u64) -> Result<Vec<u8>>
+crate::usedmap::ntfs: pub fn record(dev: &dyn ReadAt, b: &Boot, n: u64) -> Result<Vec<u8>>
+crate::usedmap::ntfs: pub fn runs(attr: &[u8]) -> Result<Vec<(Option<u64>, u64)>>
+crate::usedmap::ntfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::ntfs: pub struct Boot
+crate::usedmap::ntfs: pub struct Boot :: pub bps: u64
+crate::usedmap::ntfs: pub struct Boot :: pub cluster: u64
+crate::usedmap::ntfs: pub struct Boot :: pub mft_lcn: u64
+crate::usedmap::ntfs: pub struct Boot :: pub record: u64
+crate::usedmap::ntfs: pub struct Boot :: pub serial: [u8; 8]
+crate::usedmap::ntfs: pub struct Boot :: pub total_sectors: u64
+crate::usedmap::swap: pub fn page_size(dev: &dyn ReadAt) -> Result<Option<u64>>
+crate::usedmap::swap: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::xfs: pub fn free_extents(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<(u64, u64)>>
+crate::usedmap::xfs: pub fn read_super(dev: &dyn ReadAt) -> Result<Super>
+crate::usedmap::xfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::xfs: pub struct Super
+crate::usedmap::xfs: pub struct Super :: pub agblocks: u64
+crate::usedmap::xfs: pub struct Super :: pub agcount: u64
+crate::usedmap::xfs: pub struct Super :: pub block: u64
+crate::usedmap::xfs: pub struct Super :: pub crc: bool
+crate::usedmap::xfs: pub struct Super :: pub dblocks: u64
+crate::usedmap::xfs: pub struct Super :: pub sector: u64
+crate::walk: #[cfg(target_os = "linux")] pub mod linux
+crate::walk: pub fn from_runs(runs: &[(u64, u64, u64)], cluster: u64) -> Extents
+crate::walk: pub trait FileOrderSource
+crate::walk: pub trait FileOrderSource :: fn files(&mut self) -> Result<Vec<FileMap>>
+crate::walk: pub trait RetrievalPointers
+crate::walk: pub trait RetrievalPointers :: fn cluster_size(&self) -> u64
+crate::walk: pub trait RetrievalPointers :: fn retrieval_pointers(&mut self, path: &[Vec<u8>]) -> Result<Vec<(u64, u64, u64)>>
+crate::walk: pub type Extents = Vec<(u64, u64, u64)>
+crate::walk::linux: impl super::FileOrderSource for Walker
+crate::walk::linux: pub fn fiemap(file: &std::fs::File) -> std::io::Result<Option<Extents>>
+crate::walk::linux: pub fn walk(root: &Path) -> Result<Vec<FileMap>>
+crate::walk::linux: pub struct Walker
+crate::walk::linux: pub struct Walker :: pub root: PathBuf

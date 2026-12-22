@@ -1,0 +1,164 @@
+# commonty-app-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn now() -> u64
+crate: pub mod folders
+crate: pub mod progress
+crate: pub mod restore
+crate: pub mod schedule
+crate: pub mod settings
+crate: pub mod store
+crate: pub mod view
+crate: pub use commonty_backup as engine
+crate::folders: #[derive(Clone, Debug)] pub struct Node
+crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub children: Vec<Node>
+crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub entry: Entry
+crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub ino: u64
+crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub path: PathBuf
+crate::folders: #[derive(Clone, Debug, Default)] pub struct Plan
+crate::folders: #[derive(Clone, Debug, Default)] pub struct Plan :: pub exclude: Vec<PathBuf>
+crate::folders: #[derive(Clone, Debug, Default)] pub struct Plan :: pub folders: Vec<PathBuf>
+crate::folders: #[derive(Clone, Debug, Default)] pub struct Plan :: pub home: Option<PathBuf>
+crate::folders: #[derive(Clone, Debug, Default)] pub struct Plan :: pub mac: bool
+crate::folders: #[derive(Debug, Default)] pub struct Scan
+crate::folders: #[derive(Debug, Default)] pub struct Scan :: pub bytes: u64
+crate::folders: #[derive(Debug, Default)] pub struct Scan :: pub files: u64
+crate::folders: #[derive(Debug, Default)] pub struct Scan :: pub roots: Vec<Node>
+crate::folders: #[derive(Debug, Default)] pub struct Scan :: pub unreadable: Vec<(String, String)>
+crate::folders: #[derive(Default)] pub struct ParentIndex(HashMap<Vec<u8>, Entry>)
+crate::folders: impl ParentIndex
+crate::folders: impl ParentIndex :: pub fn read(store: &dyn BackupStore, parent: &Snapshot) -> Result<ParentIndex>
+crate::folders: impl Plan
+crate::folders: impl<R: Read> Read for Counting<'_, R>
+crate::folders: impl<S: Sink> Backup<'_, S>
+crate::folders: pub const REREADS: u32
+crate::folders: pub fn back_up<S: Sink>(store: &mut S, device: &str, time: u64, scanned: &Scan, parent: Option<&Snapshot>, on_demand: bool, progress: &Progress) -> Result<Outcome>
+crate::folders: pub fn chunks_of(e: &Entry) -> &[ChunkRef]
+crate::folders: pub fn entry_of(p: &Path, m: &std::fs::Metadata) -> (Entry, u64)
+crate::folders: pub fn find(store: &dyn BackupStore, root: &FolderRoot, names: &[Vec<u8>]) -> Result<Option<Entry>>
+crate::folders: pub fn list_dir(store: &dyn BackupStore, root: &FolderRoot, names: &[Vec<u8>]) -> Result<Vec<Entry>>
+crate::folders: pub fn path_bytes(p: &Path) -> Vec<u8>
+crate::folders: pub fn sample(scanned: &Scan, want: u64) -> Vec<u8>
+crate::folders: pub fn scan(plan: &Plan, progress: &Progress) -> Scan
+crate::folders: pub fn sizes(folders: &[PathBuf], plan: &Plan) -> Vec<(String, u64)>
+crate::folders: pub struct Outcome
+crate::folders: pub struct Outcome :: pub new_bytes: u64
+crate::folders: pub struct Outcome :: pub skipped: Vec<(String, String)>
+crate::folders: pub struct Outcome :: pub snapshot: Snapshot
+crate::progress: #[derive(Default)] pub struct Progress
+crate::progress: #[derive(Default)] pub struct Progress :: pub files: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub files_total: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub paused: AtomicBool
+crate::progress: #[derive(Default)] pub struct Progress :: pub phase: AtomicU8
+crate::progress: #[derive(Default)] pub struct Progress :: pub power_paused: AtomicBool
+crate::progress: #[derive(Default)] pub struct Progress :: pub read: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub read_total: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub stop: AtomicBool
+crate::progress: #[derive(Default)] pub struct Progress :: pub upload_total: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub uploaded: AtomicU64
+crate::progress: impl Progress
+crate::progress: impl Progress :: pub fn held(&self) -> bool
+crate::progress: impl Progress :: pub fn set_phase(&self, p: usize)
+crate::progress: impl Progress :: pub fn tick(&self, now: f64)
+crate::progress: impl Progress :: pub fn view(&self, kind: &str) -> Value
+crate::progress: impl Progress :: pub fn wait_go(&self) -> bool
+crate::progress: pub const PHASES: &[&str]
+crate::progress: pub fn mono() -> f64
+crate::restore: #[derive(Debug, Default, PartialEq, Eq)] pub struct Restored
+crate::restore: #[derive(Debug, Default, PartialEq, Eq)] pub struct Restored :: pub bytes: u64
+crate::restore: #[derive(Debug, Default, PartialEq, Eq)] pub struct Restored :: pub files: u64
+crate::restore: #[derive(Debug, Default, PartialEq, Eq)] pub struct Restored :: pub skipped: Vec<(String, String)>
+crate::restore: pub fn free_name(dir: &Path, name: &[u8]) -> Vec<u8>
+crate::restore: pub fn origin(root: &[u8], names: &[Vec<u8>]) -> Result<(PathBuf, Vec<u8>)>
+crate::restore: pub fn restore_entry(store: &dyn BackupStore, e: &Entry, dir: &Path, name: &[u8], out: &mut Restored) -> Result<()>
+crate::schedule: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Power
+crate::schedule: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Power :: pub battery: Option<u8>
+crate::schedule: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Power :: pub metered: bool
+crate::schedule: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Power :: pub on_battery: bool
+crate::schedule: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Start
+crate::schedule: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Start :: Ask(String)
+crate::schedule: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Start :: Go
+crate::schedule: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Start :: Wait(&'static str)
+crate::schedule: pub const MISSED_WITHIN: u64
+crate::schedule: pub const PAUSE_UNDER: u8
+crate::schedule: pub fn due(s: &Schedule, last_ran_slot: u64, now: u64) -> Option<u64>
+crate::schedule: pub fn last_slot(s: &Schedule, now: u64) -> u64
+crate::schedule: pub fn may_start(p: &Power, scheduled: bool) -> Start
+crate::schedule: pub fn must_pause(p: &Power) -> bool
+crate::settings: #[derive(Deserialize, Debug, Default)] pub struct Change
+crate::settings: #[derive(Deserialize, Debug, Default)] pub struct Change :: pub keep: Option<(String, Keep)>
+crate::settings: #[derive(Deserialize, Debug, Default)] pub struct Change :: pub remove_folder: Option<String>
+crate::settings: #[derive(Deserialize, Debug, Default)] pub struct Change :: pub schedule: Option<Schedule>
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub enum Freq
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub enum Freq :: Daily
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub enum Freq :: Weekly
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep :: pub all: bool
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep :: pub monthly: u32
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep :: pub newest: u32
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep :: pub on_demand: bool
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Keep :: pub weekly: u32
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule :: pub day: u8
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule :: pub freq: Freq
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule :: pub hour: u8
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule :: pub on: bool
+crate::settings: #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)] pub struct Schedule :: pub tz_minutes: i32
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub folders: Vec<String>
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub keep: BTreeMap<String, Keep>
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub kind: String
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub last_scheduled: u64
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub meta: String
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub name: String
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub schedule: Schedule
+crate::settings: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] pub struct DeviceInfo :: pub system: String
+crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared
+crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared :: pub devices: BTreeMap<String, DeviceInfo>
+crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared :: pub pinned: BTreeSet<String>
+crate::settings: #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)] pub struct Shared :: pub seen: BTreeSet<String>
+crate::settings: impl Default for DeviceInfo
+crate::settings: impl Default for Keep
+crate::settings: impl Default for Schedule
+crate::settings: impl Keep
+crate::settings: impl Keep :: pub fn policy(&self) -> Policy
+crate::settings: impl Shared
+crate::settings: impl Shared :: pub fn bytes(&self) -> Vec<u8>
+crate::settings: impl Shared :: pub fn is_pinned(&self, id: &str) -> bool
+crate::settings: impl Shared :: pub fn keep(&self, device: &str, kind: &str) -> Keep
+crate::settings: impl Shared :: pub fn parse(bytes: &[u8]) -> Shared
+crate::settings: pub const KINDS: &[&str]
+crate::settings: pub const PATH: &str
+crate::settings: pub fn add_folders(shared: &mut Shared, device: &str, picked: &[std::path::PathBuf]) -> Result<(), String>
+crate::settings: pub fn apply(shared: &mut Shared, device: &str, change: &Change) -> Result<(), String>
+crate::store: impl BackupStore for ClientStore
+crate::store: impl BackupStore for MemSink
+crate::store: impl ClientStore
+crate::store: impl ClientStore :: pub fn new(lend: Lend) -> Self
+crate::store: impl ClientStore :: pub fn open(&self, id: &BackupId) -> Result<()>
+crate::store: impl ClientStore :: pub fn with<T>(&self, f: impl FnOnce(&mut Client) -> std::result::Result<T, commonty_storage::Error>) -> Result<T>
+crate::store: impl ClientStore :: pub fn with_compression(mut self, how: Compression) -> Self
+crate::store: impl Default for MemSink
+crate::store: impl MemSink
+crate::store: impl MemSink :: pub fn new() -> Self
+crate::store: impl Sink for ClientStore
+crate::store: impl Sink for MemSink
+crate::store: pub const CHECKS: &str
+crate::store: pub fn backup_id(device: &str, time: &str) -> Result<BackupId>
+crate::store: pub struct ClientStore
+crate::store: pub struct ClientStore :: pub retry: std::time::Duration
+crate::store: pub struct ClientStore :: pub stop: Arc<AtomicBool>
+crate::store: pub struct MemSink
+crate::store: pub struct MemSink :: pub mem: commonty_backup::store::MemStore
+crate::store: pub trait Sink: BackupStore
+crate::store: pub trait Sink: BackupStore :: fn abort(&mut self, session: &str) -> Result<()>
+crate::store: pub trait Sink: BackupStore :: fn begin(&mut self) -> Result<String>
+crate::store: pub trait Sink: BackupStore :: fn pin(&mut self, session: &str, refs: &[ChunkRef]) -> Result<Vec<bool>>
+crate::store: pub type Lend = Arc<dyn Fn(&mut dyn FnMut(&mut Client)) -> std::result::Result<(), String> + Send + Sync>
+crate::view: pub const PHONE_ROOTS: &[&str]
+crate::view: pub fn check(s: &Snapshot) -> Value
+crate::view: pub fn entry_view(e: &Entry) -> Value
+crate::view: pub fn kind_name(k: BackupKind) -> &'static str
+crate::view: pub fn listing(mut entries: Vec<Entry>) -> Value
+crate::view: pub fn phone_category(store: &dyn BackupStore, s: &Snapshot, cat: &str) -> Result<Value>
+crate::view: pub fn phone_counts(s: &Snapshot) -> Value
+crate::view: pub fn row(id: &str, s: &Snapshot, stored_bytes: u64, pinned: bool, frees: Option<u64>) -> Value
+crate::view: pub fn search(store: &dyn BackupStore, s: &Snapshot, q: &str, most: usize) -> Result<Vec<Value>>
