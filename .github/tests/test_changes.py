@@ -144,14 +144,16 @@ class Plan(unittest.TestCase):
         out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
         self.assertFalse(out["cargo_nix"])
 
-    def test_the_vm_tests_run_for_all_but_notes_proofs_and_other_workflows(self):
-        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"],
-                      [".github/workflows/app.yml", ".github/queue.py", ".github/storage/x.py"]):
+    def test_the_vm_tests_run_for_all_but_notes_and_proofs(self):
+        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"]):
             out, _ = decide(files)
             self.assertFalse(out["vm"], files)
         for files in (["core/storage/store/src/lib.rs"], ["os/base/default.nix"], ["tests/ci/queue.sh"],
                       ["app/web/app.css"], ["workers/site/index.js"], ["fleet/fleet.json"], ["flake.lock"],
                       [".github/workflows/vm.yml"], [".github/changes.py"], [".github/tests/test_workflows.py"],
+                      # anything under .github: the workflows and scripts decide what runs
+                      [".github/workflows/app.yml"], [".github/queue.py"], [".github/vm-plan.py"],
+                      [".github/proven.py"], [".github/actions/vm-test/action.yml"], [".github/storage/x.py"],
                       ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
             out, _ = decide(files)
             self.assertTrue(out["vm"], files)

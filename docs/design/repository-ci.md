@@ -301,7 +301,7 @@ GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
 ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
-minutes), the longest first by their last times (`.github/vm-order.py`, a
+minutes; its steps are `.github/actions/vm-test`), the longest first by their last times (`.github/vm-order.py`, a
 test with no time yet first). The account runs at most twenty jobs at once
 (the most seen in the run history of 2026-12-21/22, with five Macs); ten
 leave the rest to the queue run's app, os, proofs and storage jobs and to
@@ -311,7 +311,9 @@ workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
-retried or skipped. [check.yml](../../.github/workflows/check.yml)
+retried. A queue run leaves out only what main's nightly run passed as the
+very same derivation ([ci.md](ci.md), VM tests of this repository); the
+nightly run runs every test and opens an issue when it fails. [check.yml](../../.github/workflows/check.yml)
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
@@ -329,8 +331,9 @@ waits for a whole run and a hung guest would hold it for hours), and it
 moves back under `vm-required` once the hang is found and fixed.
 
 `vm-required` also passes, on a merge queue run, when the
-change reaches no VM test (`changes.py`, `vm`: only notes, the proofs or
-other workflows' files changed); on main every VM test runs.
+change reaches no VM test (`changes.py`, `vm`: only notes or
+the Lean proofs changed: anything under `.github` runs them all); on main
+every VM test runs, unless the queue passed that very tree.
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses

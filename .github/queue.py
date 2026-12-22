@@ -300,7 +300,8 @@ class Queue:
     # dispatched (self.mine). For a later driver their ids are also written
     # in a queue-runs check on the commit, which is only a hint: any
     # workflow allowed to write checks could write one, so every run is
-    # checked against GitHub itself before it counts (genuine)
+    # checked against GitHub itself before it counts (genuine), and a failed
+    # genuine run counts whether the hint names it or not (result)
     def record(self, sha, n, wfs):
         base = holds(sha)["Queue-Base"]
         ids = self.dispatch(sha, f"queue/{n}", base, wfs)
@@ -349,14 +350,25 @@ class Queue:
     # when they are its only failures (with the gate job, which only reports
     # them); None when any job that got a runner failed, was cancelled or
     # timed out: that is a result, never asked for again
-    def no_machine(self, r, wf):
-        attempt = r.get("run_attempt") or 1
+    def no_machine(self, r, wf, attempt=None):
+        attempt = attempt or r.get("run_attempt") or 1
         jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
         bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped", "neutral")]
         unstarted = [j for j in bad if not j.get("runner_name") and not any(s.get("started_at") for s in j.get("steps") or [])
                      and j.get("conclusion") in ("cancelled", "failure")]
         rest = [j for j in bad if j not in unstarted and j.get("name") != GATES[wf]]
         return [j["name"] for j in unstarted] if unstarted and not rest else None
+
+    # Whether an earlier attempt of a run had a job that ran and failed: a
+    # pass after it is a retry, whoever asked for it
+    def failed_before(self, r):
+        for attempt in range(1, r.get("run_attempt") or 1):
+            jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+            if any(j.get("conclusion") in ("failure", "timed_out")
+                   and (j.get("runner_name") or any(s.get("started_at") for s in j.get("steps") or []))
+                   and j.get("name") not in GATES.values() for j in jobs):
+                return True
+        return False
 
     # pass, fail (with the run that failed), nomachine or pending, for one
     # combination
@@ -368,13 +380,28 @@ class Queue:
         ids = self.hinted(checks)
         for wf, v in self.mine.get(sha, {}).items():
             ids.setdefault(wf, set()).update(v)
-        by_id = {r["id"]: r for r in self.runs(sha, n)}
+        listed = self.runs(sha, n)
+        by_id = {r["id"]: r for r in listed}
+        # The queue-runs record only names which passing runs count: any
+        # workflow allowed to write checks can write or rewrite one, and one
+        # allowed to start runs can start the same gates again. So a failure
+        # of any such run on this combination decides, named or not: a later
+        # pass never hides it
+        for wf in GATES:
+            for r in listed:
+                if not self.genuine(r, wf, sha, n, base):
+                    continue
+                failed = (r["status"] == "completed" and r["conclusion"] not in ("success", "cancelled")
+                          and self.no_machine(r, wf) is None)
+                if failed or self.failed_before(r):
+                    self.final[sha] = ("fail", f"{wf} {r['conclusion'] if failed else 'failed on an earlier attempt'}: {run_url(r)}")
+                    return self.final[sha]
         latest = {}
         for wf in GATES:
             ok = [by_id[i] for i in ids.get(wf, ()) if i in by_id and self.genuine(by_id[i], wf, sha, n, base)]
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
-        # a failure that ran decides; a job GitHub never gave a machine is
+        # a failure that ran has decided above; a job GitHub never gave a machine is
         # asked for again, spaced out, and after NO_MACHINE_TRIES attempts the
         # pull request goes out saying so
         lost = {}

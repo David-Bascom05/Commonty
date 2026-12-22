@@ -5,7 +5,10 @@
 # (new, or never passed) goes first. Only the order changes: every test
 # given is printed, once. Reading the times can fail; then the order is as
 # given.
-#   vm-order.py '<json list of checks>'     prints the list, ordered
+#   vm-order.py times                                   prints {check: seconds}
+#   vm-order.py '<json list of checks>' ['<times>']     prints the list, ordered
+# `times` needs a token and the ordering none, so the job that evaluates the
+# change's flake holds none for it.
 import json
 import os
 import subprocess
@@ -45,13 +48,20 @@ def order(checks, times):
     return sorted(checks, key=lambda c: (c in times, -times.get(c, 0)))
 
 
-def main():
-    checks = json.loads(sys.argv[1])
+def read_times():
     try:
-        times = durations()
+        return durations()
     except (RuntimeError, OSError, KeyError, ValueError, subprocess.TimeoutExpired) as e:
         print(f"::warning::VM test times not read, the order is as listed: {e}", file=sys.stderr)
-        times = {}
+        return {}
+
+
+def main():
+    if sys.argv[1] == "times":
+        print(json.dumps(read_times(), separators=(",", ":")))
+        return
+    checks = json.loads(sys.argv[1])
+    times = json.loads(sys.argv[2]) if len(sys.argv) > 2 else read_times()
     out = order(checks, times)
     assert sorted(out) == sorted(checks)
     for c in out:
