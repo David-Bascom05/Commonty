@@ -8,8 +8,9 @@
 # crates a change touches and the crates above them.
 #   uses: ./.github/actions/cargo-cache     before the build: restores
 #   with: { job: linux-test }
-#   uses: ./.github/actions/cargo-cache     after it: saves, on main only
-#   with: { job: linux-test, save: true }
+#   uses: ./.github/actions/cargo-cache     as soon as it is built, before the
+#   with: { job: linux-test, save: true }   tests: says how much was compiled,
+#                                           and on main saves
 name: cargo-cache
 description: cargo's registry and target folder for one job and system, saved by main, restored everywhere
 inputs:
@@ -20,8 +21,11 @@ inputs:
     description: the target folder
     default: target
   save:
-    description: save (main only) instead of restoring
+    description: instead of restoring, after the build - report what was compiled, and save (main only)
     default: "false"
+  keep:
+    description: with save - false for a job that only reads the cache
+    default: "true"
 outputs:
   hit:
     description: whether a cache of main's was restored
@@ -67,19 +71,31 @@ runs:
       env:
         TARGET: ${{ inputs.target }}
         HIT: ${{ steps.restore.outputs.cache-matched-key }}
+        PRIMARY: ${{ steps.key.outputs.key }}
+        PREFIX: ${{ steps.key.outputs.prefix }}
         PY: ${{ steps.key.outputs.py }}
-      run: '"$PY" -B "$GITHUB_ACTION_PATH/cache.py" restore "$TARGET" "$HIT"'
-    # what the next run restores: the target without what is rebuilt anyway
-    # (incremental state, executables) and the commit it was built at. The
-    # cache it replaces is deleted once the run ends (app.yml, caches)
-    - if: inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      run: '"$PY" -B "$GITHUB_ACTION_PATH/cache.py" restore "$TARGET" "$HIT" "$PRIMARY" "$PREFIX"'
+    - if: inputs.save == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PY: ${{ steps.key.outputs.py }}
+      run: '"$PY" -B "$GITHUB_ACTION_PATH/cache.py" report "$TARGET"'
+    # what the next run restores: the target without what no run reads
+    # (incremental state, packaged bundles) and the commit it was built at.
+    # The cache it replaces is deleted once the job ends (app.yml, caches)
+    - if: inputs.save == 'true' && inputs.keep == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
         PY: ${{ steps.key.outputs.py }}
       run: '"$PY" -B "$GITHUB_ACTION_PATH/cache.py" prune "$TARGET"'
-    - if: inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    - if: inputs.save == 'true' && inputs.keep == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # zstd 10, not its default 3: on a whole target 9% smaller, 24 s more
+      # once a merge, the same time to restore (measured 2026-12-22)
+      env:
+        ZSTD_CLEVEL: "10"
       with:
         path: |
           ~/.cargo/registry/index

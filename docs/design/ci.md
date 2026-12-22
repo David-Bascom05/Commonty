@@ -696,11 +696,21 @@ every merge restarts every other pull request's run; a Mac or Windows run a
 change does not need, or one a Linux failure makes pointless, holds a scarce
 runner for nothing.
 
-- Linux first. In `app.yml` Linux's cargo tests (`linux`), the walk (`walk`)
-  and the Android build (`android`) start at once, side by side. Windows and
-  the two Macs (`platforms`) `needs:` all three and start only if they
-  passed. The walk failed 12 of the 14 failed pull request runs of
-  2026-12-18 to 20, and Windows and the Macs ran to the end for nothing.
+- Everything at once (David, 2026-12-22: "the rate of development is what
+  we need to strive to match"). In `app.yml` Linux's cargo tests (`linux`),
+  the walk (`walk`), Android (`android`), Windows and the Macs (`platforms`,
+  `platforms-lint`) all start when the changes job ends. The old order, Mac
+  and Windows runners only after Linux passed, was for dozens of pull request
+  runs competing for them; one run goes at a time now, and waiting for Linux
+  cost 23 minutes on every run that needed them.
+- A required job that fails ends its run: the `stop` job (`.github/stop.py`)
+  looks every 20 seconds and cancels the run, so the Macs are free again.
+  GitHub has no way to cancel one job of a run, so all end together. The
+  failed job stays failed, but the run ends as cancelled: the merge queue's
+  driver must read a failed job in a cancelled run as a failure. A job GitHub
+  never gave a machine does not count, and on main nothing is cancelled, since
+  the other jobs still build what later runs restore. The job builds nothing;
+  its token can cancel runs.
 - A pull request runs `platforms` only when `.github/changes.py` says the
   change needs it (`platforms=true`); main always runs it.
 - Every run for main (a push, or a dispatch on main) runs every job of
@@ -798,17 +808,27 @@ currently on main, and update when PRs merge to main so that they always
 build against most recent", and "an hour for an app build is insane".
 
 - One cargo cache a job and system (`.github/actions/cargo-cache`):
-  `linux-test` (Linux's tests and the walk's window), `platforms` (Windows
-  and each Mac), `android`, `bundle` (each system's packages). It holds the
-  registry and the whole target folder, so the third-party crates come
-  prebuilt and so do this repository's own. Main saves each after every
-  merge; pull requests and dispatches restore main's newest and never save.
-  A tag restores none: what a release ships (and anything signed for boxes
-  or people) is built from its own commit alone, never from a cache, whose
-  contents nothing checks. App.yml's `caches` job, on main only and the only
-  job allowed to delete caches, then deletes the ones they replace, and
-  what no workflow writes any more, so the 10 GB holds one cache a job and
-  system.
+  `linux-test` (Linux's tests and the walk), `platforms` (Windows and each
+  Mac), `android`. It holds the registry and the whole target folder, so the
+  third-party crates come prebuilt and so do this repository's own. Main
+  saves each as soon as its build is done, before the tests: a test that
+  fails, or a run cancelled while they run, still leaves the cache, so merges
+  that follow each other quickly each find the one before. Pull requests and
+  dispatches restore main's newest and never save. A tag restores none: what
+  a release ships (and anything signed for boxes or people) is built from its
+  own commit alone, never from a cache, whose contents nothing checks.
+- The packages have no cargo cache (2026-12-22). No test read them, a tag
+  restores none, and four of about 1.1 GB each, saved last on main, pushed
+  Windows' and the Intel Mac's out of the 10 GB.
+- The replaced entry is deleted as soon as the job that saved its successor
+  ends (`caches-linux`, `caches-android`), and the rest at the end of the run
+  (`caches`), so both are held only for minutes. These jobs, on main only,
+  are the only ones allowed to delete caches, and build nothing.
+- The room (`cache.py`, `BUDGET`): GitHub keeps 10 GB and drops the least
+  recently used beyond it. Each entry has a line, the lines stay under 9 GB
+  (`.github/tests/test_cache.py`), and `tidy` warns when an entry outgrows
+  its line. Every job says whether it got a cache (a warning when it got
+  none), how old it was and how many crates it compiled.
 - Cargo decides what to rebuild of our own crates by file times, and a
   checkout makes every file new: that rebuilt all of them on every run, so
   the old caches held the dependencies alone. The restore now sets each
@@ -817,9 +837,11 @@ build against most recent", and "an hour for an app build is insane".
   rebuilds only the crates a change touches and the crates above them.
   Third-party crates are not keyed by time, so they always come from the
   cache.
-- Left out of a saved cache: incremental state, test and program
-  executables, and the packages a bundle made; all are made again in
-  seconds from what is kept.
+- Left out of a saved cache: incremental state and packaged bundles. Test
+  and program executables stay: they are 4.3 GB of a 10 GB target and 0.48 GB
+  stored, and linking them again took 213 s on four cores against about
+  14 s to restore them. The save is compressed with zstd 10 (9% smaller than
+  the default 3 for 24 s once a merge; restoring takes the same).
 - Not sccache or a Nix binary cache on GitHub's cache: both write one cache
   entry a compiled crate or store path, thousands of them, which the 10 GB
   cannot hold and which pushed main's own caches out. `check.yml` (ghbuild's
@@ -831,14 +853,26 @@ build against most recent", and "an hour for an app build is insane".
   never cached). Everything else, the packages of every pull request and
   every push to main and `nix build .#commonty-app` on our own computers,
   uses `profile.quick` (release optimisation, 16 codegen units, no
-  whole-program optimisation), from main's `bundle` cache. Nothing built
-  from a cache is signed for boxes or published to people. Main bundles
-  every system on every push, so each system's cache is main's newest.
-  Tauri's command is built once a version and system and kept
+  whole-program optimisation). Nothing of theirs is signed for boxes or
+  published to people. Tauri's command is built once a version and system and kept
   (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).
 - A run that restores no cache (the first after a toolchain or
   `Cargo.lock` change falls back to the newest of its job, then to nothing)
   builds everything, and main's next save is warm again.
+
+### One build a job
+
+A job chooses its packages once. `.github/app-build.sh` builds the window,
+the bundled commands and the test agent with every app crate selected, in the
+tests' profile, and the walk, Linux's tests, Windows and the Macs all start
+with it: cargo then works out one set of features and the tests reuse what the
+commands built. Before, four selections built four sets: 1,801 compilations
+on Windows against 1,298 now (cargo's unit graph, 2026-12-22).
+
+Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
+reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
+for both; no app crate has code for one Mac's processor
+(`.github/tests/test_units.py`). Linux lints in its own job.
 
 ## Merge queue of this repository
 
@@ -1229,6 +1263,15 @@ itself, so it holds alone; `NEEDS` names the one that relies on another's
 steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
 `units.py`: the device is `settings` and `files`, app-core every section)
 and its pages (`SCREENS`).
+
+#### The walk side by side
+
+A step waits 1.4 s before it is first looked at, and each screen is then laid
+out at six sizes, so the whole walk takes about 17 minutes however fast the
+machine. `.github/walk-shards.py` splits the sections asked for over up to
+three machines of about equal time (`org` with `settings`); each walks the
+shell and its share, one of them also the agent test. No step, wait or budget
+differs.
 
 ## Required proofs
 
