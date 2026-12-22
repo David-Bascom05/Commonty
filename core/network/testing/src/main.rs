@@ -199,7 +199,12 @@ fn run_tell_early(sock: &str) {
     let act = names_act(&u, fleet, Action::Invite(public(&people()[0].account())));
     let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
     u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
-    let rec = Rec::Log { from: 1_000_000, records: u.records() }.encode();
+    let alice = &people()[0];
+    u.sign_up(&alice.account(), "alice", alice.keys().signer(), &seed_key("21"), None).unwrap();
+    u.state().unwrap();
+    let records = u.records();
+    assert!(!records.is_empty(), "a log page holds records");
+    let rec = Rec::Log { from: 1_000_000, records }.encode();
     println!("telling an early log page");
     loop {
         commonty_feed::local::tell_records(std::path::Path::new(sock), std::slice::from_ref(&rec));
