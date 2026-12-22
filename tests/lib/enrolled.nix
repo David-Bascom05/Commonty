@@ -37,6 +37,10 @@ import ./installed.nix {
     ];
   };
   boxModules = [
+    # no virtual machine loads a byte of linux-firmware, and every install
+    # here copies its 820 MB to the new machine: over a minute, in each test
+    # that starts from this box. tests/install/install.nix installs with it
+    { hardware.enableRedistributableFirmware = pkgs.lib.mkForce false; }
     {
       commonty.update = {
         window = null;
