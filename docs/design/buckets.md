@@ -187,14 +187,17 @@ Built:
   memory.
 - The S3 address on this computer (`local.rs`, and `app/device/src/buckets.rs`
   for the device): buckets under the account's own record, keys made, replaced
-  and stopped, the state sealed to the device, last use as a time.
+  and stopped, the state sealed to the device, last use as a time. Served on
+  127.0.0.1:41731 while unlocked; a lock stops it.
+- Screens: Files, Buckets (make, remove, keys) and Settings, Programs. A
+  bucket is not yet one of the folders Files lists, and no folder becomes one.
 - Public serving (`public.rs`): the signed list, the order, chunks checked
   against their hashes, ranges, conditions, caching, the page sandbox, listing,
   limits, admin takedown. Nix reads a public bucket as a binary cache.
 - The users Worker orders key lists and public lists (`/v1/ordered`).
 
-Not yet: the app's commands and screens (a clickable mockup is
-`mockups/buckets.html`); the device making the public list; a box running any
+Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
+the device making the public list; a box running any
 of it; the report path and automatic checks; s3fs; the link-speed budget, on
 real boxes; buckets in the simulator. A write over Files opens the space
 afresh up to three times, so many small files are far slower than the budget,
