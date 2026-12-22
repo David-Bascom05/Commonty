@@ -4,6 +4,7 @@
 # $FAKE_STATE, branches in the bare repository $FAKE_ORIGIN. Called as gh
 # (`gh api ...`) by .github/queue.py, and with a command of its own by the
 # test, which plays the people and the runners.
+import datetime
 import json
 import os
 import subprocess
@@ -186,6 +187,16 @@ def api(s, method, path, body):
                                    for a in s["artifacts"] if a["name"] == q.get("name")]}
     if rest[:2] == ["git", "commits"]:
         return 200, {"sha": rest[2], "tree": {"sha": git("rev-parse", f"{rest[2]}^{{tree}}").stdout.strip()}}
+    if rest[:2] == ["actions", "runs"] and len(rest) == 6 and rest[3] == "attempts" and rest[5] == "jobs":
+        return 200, {"jobs": s["runs"][int(rest[2]) - 1]["attempts"].get(rest[4], [])}
+    if rest[:2] == ["actions", "runs"] and rest[3] == "rerun-failed-jobs" and method == "POST":
+        r = s["runs"][int(rest[2]) - 1]
+        if r["status"] != "completed" or r["conclusion"] == "success":
+            return 403, {"message": "This workflow run cannot be rerun"}
+        r.update(status="queued", conclusion=None, run_attempt=r["run_attempt"] + 1,
+                 triggering_actor={"login": s.get("token_actor", "github-actions[bot]")})
+        s["log"].append(f"rerun {os.path.basename(r['path'])} run {r['id']} attempt {r['run_attempt']}")
+        return 201, {}
     if rest[:2] == ["actions", "runs"] and rest[3] == "cancel":
         r = s["runs"][int(rest[2]) - 1]
         if r["status"] != "completed":
@@ -217,10 +228,15 @@ def api(s, method, path, body):
     return 404, {"message": f"fake: no {method} {path}"}
 
 
+def stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def new_run(s, wf, branch, sha, event, actor, status="queued", conclusion=None):
     r = {"id": len(s["runs"]) + 1, "path": f".github/workflows/{wf}", "head_sha": sha, "head_branch": branch,
          "event": event, "status": status, "conclusion": conclusion, "triggering_actor": {"login": actor},
-         "repository": {"id": 1}, "head_repository": {"id": 1}}
+         "repository": {"id": 1}, "head_repository": {"id": 1}, "run_attempt": 1, "attempts": {},
+         "updated_at": stamp()}
     r["check_suite_id"] = 1000 + r["id"]
     s["runs"].append(r)
     return r
@@ -267,7 +283,23 @@ def ci(s):
             continue
         wf = os.path.basename(r["path"])
         ok = f"fail-{wf.removesuffix('.yml')}" not in files or r["id"] in s.get("force", [])
-        r.update(status="completed", conclusion="success" if ok else "failure")
+        ran = {"runner_name": "GitHub Actions 7", "steps": [{"name": "Set up job", "started_at": stamp()}]}
+        jobs = [dict(ran, name=GATES[wf], conclusion="success" if ok else "failure")]
+        # no_machine: wf -> attempts GitHub gives one of its jobs no machine
+        # (cancelled unstarted, as "not acquired by Runner"); cut_short: wf ->
+        # a job that got a machine and was cancelled (a timeout)
+        nm = s.get("no_machine", {})
+        if ok and nm.get(wf, 0) > 0:
+            nm[wf] -= 1
+            ok = False
+            jobs = [dict(ran, name="linux", conclusion="success"),
+                    {"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "", "steps": []},
+                    dict(ran, name=GATES[wf], conclusion="failure")]
+            if wf in s.get("cut_short", []):
+                jobs.append(dict(ran, name="walk", conclusion="cancelled"))
+        r["attempts"][str(r["run_attempt"])] = jobs + [{"name": "queue-runs", "conclusion": "neutral",
+                                                         "runner_name": "", "steps": []}]
+        r.update(status="completed", conclusion="success" if ok else "failure", updated_at=stamp())
         s["checks"].append({"id": len(s["checks"]) + 1, "name": GATES[wf], "head_sha": r["head_sha"],
                             "status": "completed", "conclusion": r["conclusion"], "app": "github-actions",
                             "check_suite": {"id": r["check_suite_id"]}})

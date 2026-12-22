@@ -300,9 +300,14 @@ Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
-three at a time (`max-parallel: 3`, `fail-fast: false`, each job at most 150
-minutes: the whole matrix at once, about 45 jobs, took every runner the
-account has and starved every other workflow, 2026-12-22); its
+ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
+minutes), the longest first by their last times (`.github/vm-order.py`, a
+test with no time yet first). The account runs at most twenty jobs at once
+(the most seen in the run history of 2026-12-21/22, with five Macs); ten
+leave the rest to the queue run's app, os, proofs and storage jobs and to
+main's. The cap was three while every pull request ran its own CI: the whole
+matrix at once, about 45 jobs, took every runner and starved every other
+workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
