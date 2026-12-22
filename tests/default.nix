@@ -813,6 +813,9 @@ in
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
+  # a box of this release beside one of the released 0.46 over the feed: an
+  # older box is asked for everything again once, and the link stays up
+  network-mixed-feed = vm "network" "mixed-feed" { timeout = 900; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
   storage-speed-net = vm "storage" "speed-net" { timeout = 1200; };

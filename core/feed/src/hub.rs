@@ -243,6 +243,9 @@ pub struct Hub {
     parked_file: Option<PathBuf>,
     interest_changed: tokio::sync::Notify,
     carry: std::sync::OnceLock<Arc<dyn Carry>>,
+    /// box links made, and `Again` sent, since it started: for tests and logs
+    pub links_made: std::sync::atomic::AtomicU64,
+    pub asked_again: std::sync::atomic::AtomicU64,
 }
 
 /// what a signal goes out to, found under the lock and sent outside it
@@ -263,6 +266,8 @@ impl Hub {
             parked_file,
             interest_changed: tokio::sync::Notify::new(),
             carry: std::sync::OnceLock::new(),
+            links_made: Default::default(),
+            asked_again: Default::default(),
         };
         hub.load_parked();
         Arc::new(hub)
@@ -863,6 +868,7 @@ impl Hub {
             let mut st = self.st();
             st.next += 1;
             let id = st.next;
+            self.links_made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new(), first_asked: None, served: None, serve_due: false }));
             id
         };
@@ -986,6 +992,7 @@ impl Hub {
             if asking.entry(*k).or_default().ask(now) {
                 done.insert(*k);
                 l.first_asked.get_or_insert(now);
+                self.asked_again.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = l.tx.send(Frame::Again);
             }
         }

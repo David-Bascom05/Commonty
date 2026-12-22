@@ -2,6 +2,7 @@
 // one program, never on a box:
 //   privnet relay <listen> <url> <cert.der>              a relay that serves anyone
 //   privnet issue <feed.sock> <dir>                      the records' sources, told to a box
+//   privnet tell-early <feed.sock>                       a chain no log will count, told every 2 s
 //   privnet box <seed> <attach.sock> <feed.sock> <relay-url> <cert.der>
 //   privnet device <seed> <relay-url> <cert.der> <out> [claim]
 //   privnet forward <seed> <relay-url> <cert.der> <listen> <name> <port>
@@ -186,6 +187,21 @@ impl Controller {
 
 // The records' sources: the users Worker's logic, members' devices, the
 // controller. Tells box1's feed socket everything, then each change.
+// An account chain valid by its own keys for an account no log will ever
+// count, told to a box again and again: early for good
+fn run_tell_early(sock: &str) {
+    let keys = Keys::from_master([201; 32]);
+    let mut chain = Account::new(keys.owner());
+    let device = Member { id: 1, name: "laptop".into(), sign: public(&seed_key("99")), seal: [5; 32] };
+    chain.append(keys.signer(), 1, keys.recovery_public(), vec![device], &GenKeys::from_secret([201; 32], &[2; 32]), None, &[]).expect("a chain");
+    let rec = kept::chain_record(&chain);
+    println!("telling an early chain");
+    loop {
+        commonty_feed::local::tell_records(std::path::Path::new(sock), std::slice::from_ref(&rec));
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 fn run_issue(a: &[String]) {
     let (sock, dir) = (std::path::Path::new(&a[0]), std::path::Path::new(&a[1]));
     let fleet = public(&SigningKey::from_bytes(&FLEET));
@@ -386,6 +402,18 @@ async fn run_box(a: &[String]) {
     });
     log_refused(router.clone());
     log_networks(keeper);
+    let h = hub.clone();
+    tokio::spawn(async move {
+        let mut said = String::new();
+        loop {
+            let s = format!("links made {} asked again {}", h.links_made.load(std::sync::atomic::Ordering::Relaxed), h.asked_again.load(std::sync::atomic::Ordering::Relaxed));
+            if s != said {
+                eprintln!("{s}");
+                said = s;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
     let l = commonty_network::boxside::attach_socket(std::path::Path::new(attach), None).unwrap();
     println!("box ready");
     let r = router.clone();
@@ -608,6 +636,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("vm") => return run_vm(&args[1..]),
         Some("issue") => return run_issue(&args[1..]),
+        Some("tell-early") => return run_tell_early(&args[1]),
         _ => {}
     }
     let rt = tokio::runtime::Runtime::new().unwrap();
