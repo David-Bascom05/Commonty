@@ -17,6 +17,7 @@ crate: pub mod settings
 crate: pub mod spoken
 crate: pub mod text
 crate: pub mod transcript
+crate: pub mod typing
 crate: pub mod vocab
 crate::api: impl Api<'_>
 crate::api: impl Api<'_> :: pub fn current(&self) -> (Account, Device, Vocabulary)
@@ -350,6 +351,25 @@ crate::transcript: pub fn transcript_name(file: &str) -> String
 crate::transcript: pub fn vtt(cues: &[Segment]) -> String
 crate::transcript: pub fn vtt_lines(cues: &[(f32, f32, Vec<String>)]) -> String
 crate::transcript: pub fn width(s: &str) -> usize
+crate::typing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Strategy
+crate::typing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Strategy :: Clipboard
+crate::typing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Strategy :: Direct
+crate::typing: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
+crate::typing: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Return
+crate::typing: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Text(String)
+crate::typing: pub const CHUNK: usize
+crate::typing: pub const MOST: usize
+crate::typing: pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool
+crate::typing: pub fn plan(text: &str, mode: Mode) -> Vec<Action>
+crate::typing: pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy>
+crate::typing: pub struct Layer
+crate::typing: pub struct Layer :: pub ascii_keys: bool
+crate::typing: pub struct Layer :: pub clipboard: bool
+crate::typing: pub struct Layer :: pub text_entry: bool
+crate::typing: pub trait Clipboard
+crate::typing: pub trait Clipboard :: fn get(&mut self) -> Option<String>
+crate::typing: pub trait Clipboard :: fn restore(&mut self, was: Option<String>)
+crate::typing: pub trait Clipboard :: fn set_concealed(&mut self, text: &str)
 crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary
 crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary :: pub corrections: Vec<Correction>
 crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary :: pub words: Vec<Word>

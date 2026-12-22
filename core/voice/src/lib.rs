@@ -21,4 +21,5 @@ pub mod settings;
 pub mod spoken;
 pub mod text;
 pub mod transcript;
+pub mod typing;
 pub mod vocab;
