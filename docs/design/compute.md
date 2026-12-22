@@ -237,8 +237,9 @@ says plainly what each protects.
 
 ## Files, buckets and Git
 
-- Computers and sites are limited devices with granted access: the ladder
-  and grants (accounts.md, Access). They reach only what they are granted.
+- Computers and sites are limited devices with granted access: each holds a
+  limited key (limited-keys.md), which lends it part of what its member may
+  do on the ladder (accounts.md, Access). They reach only what it names.
 - Nothing is stored unencrypted. A public bucket is still encrypted at
   rest; public means anyone may get its key.
 - S3 is an API on top of Files, not a separate store: a bucket is a Files

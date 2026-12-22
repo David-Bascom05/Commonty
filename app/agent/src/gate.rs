@@ -5,16 +5,14 @@
 //! unanswered, then a quiet minute; at most 16 wait in all. Times are
 //! seconds, given by the caller
 use crate::peer::Program;
+use commonty_accounts_limited::asks::Limits;
 use crate::proto::{Grant, Service};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-pub const MOST_WAITING: usize = 16;
-pub const MOST_ASKS_A_MINUTE: usize = 3;
-/// all programs together, said no to or left unanswered
-pub const MOST_ASKS_A_MINUTE_IN_ALL: usize = 20;
-pub const QUIET_SECS: u64 = 60;
+pub use commonty_accounts_limited::asks::{MOST_ASKS_A_MINUTE, MOST_ASKS_A_MINUTE_IN_ALL, MOST_WAITING, QUIET_SECS};
+
 const MOST_REMEMBERED: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,10 +60,7 @@ pub struct Gate {
     grants: BTreeMap<Program, Grant>,
     // counted by the program's path, not its bytes: a file rewritten again
     // and again is still one program asking
-    asked: BTreeMap<PathBuf, Vec<u64>>,
-    quiet: BTreeMap<PathBuf, u64>,
-    waiting: BTreeSet<PathBuf>,
-    asked_all: Vec<u64>,
+    asks: Limits<PathBuf>,
     used: BTreeMap<Program, Used>,
 }
 
@@ -101,44 +96,15 @@ impl Gate {
     }
 
     /// A question may be put to the person for `p`, now: it is counted, and
-    /// waits until [`Gate::asked`]. Why not, otherwise
+    /// waits until [`Gate::end_ask`]. Why not, otherwise
     pub fn begin_ask(&mut self, p: &Program, now: u64) -> Result<(), &'static str> {
-        let k = &p.path;
-        if self.quiet.get(k).is_some_and(|&until| now < until) {
-            return Err("it asked too often: try again in a minute");
-        }
-        if self.waiting.contains(k) {
-            return Err("it is already waiting for an answer");
-        }
-        if self.waiting.len() >= MOST_WAITING {
-            return Err("too many programs are waiting for an answer");
-        }
-        self.asked_all.retain(|&t| now < t + QUIET_SECS && t <= now);
-        if self.asked_all.len() >= MOST_ASKS_A_MINUTE_IN_ALL {
-            return Err("programs asked too often: try again in a minute");
-        }
-        let times = self.asked.entry(k.clone()).or_default();
-        times.retain(|&t| now < t + QUIET_SECS && t <= now);
-        if times.len() >= MOST_ASKS_A_MINUTE {
-            self.quiet.insert(k.clone(), now + QUIET_SECS);
-            return Err("it asked too often: try again in a minute");
-        }
-        times.push(now);
-        self.asked_all.push(now);
-        self.waiting.insert(k.clone());
-        Ok(())
+        self.asks.begin(&p.path, now)
     }
 
     /// The question is over. One the person allowed does not count
     /// against the program: only those said no to or left unanswered do
     pub fn end_ask(&mut self, p: &Program, allowed: bool) {
-        self.waiting.remove(&p.path);
-        if allowed {
-            if let Some(t) = self.asked.get_mut(&p.path) {
-                t.pop();
-            }
-            self.asked_all.pop();
-        }
+        self.asks.end(&p.path, allowed)
     }
 
     /// The person's answer to "<Program> wants to use <Service>", taken
@@ -184,9 +150,7 @@ impl Gate {
         self.allowed.clear();
         self.denied.clear();
         self.grants.clear();
-        self.asked.clear();
-        self.quiet.clear();
-        self.asked_all.clear();
+        self.asks.forget();
     }
 
     /// Stop: the program's approvals end, and every connection of it with

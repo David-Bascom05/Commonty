@@ -630,3 +630,13 @@ import Network
 #print axioms Storage.LocalRead.read_finishes
 #print axioms Storage.LocalRead.never_stuck
 #print axioms Storage.LocalRead.old_read_starves
+#print axioms Accounts.Limited.key_within_maker
+#print axioms Accounts.Limited.maker_holds
+#print axioms Accounts.Limited.maker_gone
+#print axioms Accounts.Limited.maker_cannot_widen
+#print axioms Accounts.Limited.ended
+#print axioms Accounts.Limited.narrower
+#print axioms Accounts.Limited.reads_only
+#print axioms Accounts.Limited.only_all_unasked
+#print axioms Accounts.Limited.no_change_widens
+#print axioms Accounts.Limited.cancelled_stays_gone

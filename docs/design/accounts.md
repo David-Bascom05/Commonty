@@ -478,6 +478,9 @@ once; each service says what its rungs mean and checks them at its edge.
   invite alone, and keeps its account until it closes it or an admin
   removes it.
 
+Programs, computers and sites are not granted rungs: they use limited keys,
+which lend part of a person's rung and never more (limited-keys.md).
+
 ### The access record
 
 - Every organisation, and every person who shares something, has one access

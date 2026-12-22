@@ -40,34 +40,8 @@ impl Service {
 /// How much a program allowed in a service may do there without asking
 /// (docs/design/cli.md, Levels), chosen with its Allow or later in Developer
 /// settings. A program never allowed is asked first at every level, and one
-/// said no to is refused at every level
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum Level {
-    /// asked on each run, reads and changes alike
-    Ask,
-    /// reads; changes refused
-    Read,
-    /// reads and changes; risky steps asked every time
-    #[default]
-    Default,
-    /// everything, risky steps too, never asked
-    All,
-}
-
-impl Level {
-    pub fn words(self) -> &'static str {
-        match self {
-            Level::Ask => "Ask every time",
-            Level::Read => "Allow reads only",
-            Level::Default => "Allow, ask before risky steps",
-            Level::All => "Allow everything",
-        }
-    }
-    pub fn parse(s: &str) -> Option<Level> {
-        serde_json::from_value(serde_json::Value::String(s.into())).ok()
-    }
-}
+/// said no to is refused at every level. The same type limited keys use
+pub use commonty_accounts_limited::level::Level;
 
 /// What a program may do in Photos, as the person chose it when allowing
 /// it (photos.md, Programs and services): add as well as read, and the

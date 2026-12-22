@@ -63,10 +63,7 @@ crate::gate: impl Gate :: pub fn rows(&self) -> Vec<Row>
 crate::gate: impl Gate :: pub fn session(&mut self, epoch: Option<u64>)
 crate::gate: impl Gate :: pub fn stop(&mut self, key: &str) -> Option<Program>
 crate::gate: impl Gate :: pub fn used(&mut self, p: &Program, s: Service, now: u64)
-crate::gate: pub const MOST_ASKS_A_MINUTE: usize
-crate::gate: pub const MOST_ASKS_A_MINUTE_IN_ALL: usize
-crate::gate: pub const MOST_WAITING: usize
-crate::gate: pub const QUIET_SECS: u64
+crate::gate: pub use commonty_accounts_limited::asks::
 crate::install: #[derive(Debug, Default, PartialEq, Eq)] pub struct Installed
 crate::install: #[derive(Debug, Default, PartialEq, Eq)] pub struct Installed :: pub left: Vec<String>
 crate::install: #[derive(Debug, Default, PartialEq, Eq)] pub struct Installed :: pub path_lines: Vec<String>
@@ -183,11 +180,6 @@ crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Git
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Mail
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Photos
-crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)] pub enum Level
-crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)] pub enum Level :: All
-crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)] pub enum Level :: Ask
-crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)] pub enum Level :: Default
-crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)] pub enum Level :: Read
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersConnect { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersKey
@@ -279,9 +271,6 @@ crate::proto: impl Grant :: pub fn all() -> Grant
 crate::proto: impl Grant :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Grant :: pub fn read_only() -> Grant
 crate::proto: impl Grant :: pub fn words(&self) -> String
-crate::proto: impl Level
-crate::proto: impl Level :: pub fn parse(s: &str) -> Option<Level>
-crate::proto: impl Level :: pub fn words(self) -> &'static str
 crate::proto: impl Request
 crate::proto: impl Request :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Request :: pub fn in_owner(self, owner: Option<&str>) -> Self
@@ -309,6 +298,7 @@ crate::proto: pub const VERSION: u32
 crate::proto: pub fn file_name(n: &str) -> Result<(), String>
 crate::proto: pub fn hidden(c: char) -> bool
 crate::proto: pub fn parse(json: &[u8]) -> Result<Request, String>
+crate::proto: pub use commonty_accounts_limited::level::Level
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Risk { program: Program, risk: Risk }
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Use { program: Program, service: Service }

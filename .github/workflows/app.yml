@@ -86,6 +86,7 @@ jobs:
           python3 -B .github/tests/test_changes.py
           python3 -B .github/tests/test_cache.py
           python3 -B .github/tests/test_units.py
+          python3 -B .github/tests/test_limited_keys.py
           python3 -B .github/tests/test_api.py
           python3 -B .github/tests/test_build_scripts.py
       # every crate's api.txt is its public API as the code has it

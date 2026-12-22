@@ -630,7 +630,7 @@ impl Server {
             && match run.level {
                 // Photos keeps its grant: asked once at Ask, as below it
                 proto::Level::Ask if service != Service::Photos => run.this_run,
-                proto::Level::Read if writes => false,
+                level if !level.permits(writes) => false,
                 _ => guard(&self.gate).allowed(program, service),
             }
     }
@@ -692,13 +692,13 @@ impl Server {
             };
             // a change (cli.md, Levels): refused at Read
             let writes = req.writes();
-            if writes && run.level == proto::Level::Read {
+            if !run.level.permits(writes) {
                 if !say(s, Answer::Error(format!("{} may only read {}: change its level in the Commonty app, Settings, Developer settings", program.name(), service.name()))) {
                     return;
                 }
                 continue;
             }
-            if let Some(risk) = req.risk().filter(|_| run.level != proto::Level::All) {
+            if let Some(risk) = req.risk().filter(|_| run.level.asks_step(true)) {
                 match self.ask(s, Question::Risk { program: program.clone(), risk }, permit) {
                     Ok(true) => {}
                     Ok(false) => {
@@ -724,7 +724,7 @@ impl Server {
             let r = {
                 // at All, a risky step goes on unasked
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
-                    if run.level == proto::Level::All { return Ok(true); }
+                    if !run.level.asks_step(true) { return Ok(true); }
                     self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
                 });
                 // Photos only within what the person chose; none means nothing

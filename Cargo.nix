@@ -93,6 +93,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-limited" = rec {
+      packageId = "commonty-accounts-limited";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-limited";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-mail-test" = rec {
       packageId = "commonty-accounts-mail-test";
       build = internal.buildRustCrateWithFeatures {
@@ -4686,6 +4696,51 @@ rec {
         ];
 
       };
+      "commonty-accounts-limited" = rec {
+        crateName = "commonty-accounts-limited";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/limited; };
+        libName = "commonty_accounts_limited";
+        dependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-accounts-mail-test" = rec {
         crateName = "commonty-accounts-mail-test";
         version = "0.1.0";
@@ -4868,6 +4923,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/agent; };
         libName = "commonty_agent";
         dependencies = [
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
           {
             name = "commonty-git-core";
             packageId = "commonty-git-core";

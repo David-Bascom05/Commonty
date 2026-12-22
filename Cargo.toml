@@ -20,6 +20,7 @@ members = [
     "core/network",
     "core/network/testing",
     "core/accounts/core",
+    "core/accounts/limited",
     "core/accounts/guests",
     "core/accounts/worker",
     "core/accounts/client",
