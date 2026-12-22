@@ -27,6 +27,9 @@ pub enum Kind {
     Meeting,
 }
 
+/// Where the audio goes, on the audio thread: quick, never blocking.
+pub type Sink = Box<dyn FnMut(&[f32]) + Send>;
+
 /// Something that is listening: dropping it stops and closes the microphone.
 pub trait Capture: Send {
     fn level(&self) -> f32;
@@ -34,7 +37,7 @@ pub trait Capture: Send {
 
 /// Where audio comes from: the microphone, or a script in the tests.
 pub trait Source: Send + Sync {
-    fn open(&self, device: Option<&str>, sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String>;
+    fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>;
 }
 
 /// The system's microphone. The stream is not `Send`, so a thread of its own
@@ -63,7 +66,7 @@ impl Drop for Live {
 }
 
 impl Source for Microphone {
-    fn open(&self, device: Option<&str>, sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String> {
         let (tx, rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let level = Arc::new(Mutex::new(0.0f32));

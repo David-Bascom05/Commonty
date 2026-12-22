@@ -76,7 +76,14 @@ fn new_id(device: &str) -> String {
     format!("{:x}-{}-{:x}", now(), device.chars().take(6).collect::<String>(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
-impl Device {
+trait Helpers {
+    fn models_dir(&self) -> PathBuf;
+    fn model_state(&self) -> Result<Value, String>;
+    fn model_download(&self, role: Role) -> Result<Value, String>;
+    fn stop_recording(&self, api: &Api, id: &str) -> Result<Value, String>;
+}
+
+impl Helpers for Device {
     fn models_dir(&self) -> PathBuf {
         self.dir.join("dictation-models")
     }

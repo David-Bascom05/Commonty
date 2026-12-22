@@ -64,7 +64,7 @@ impl Drop for Open {
 }
 
 impl Source for Script {
-    fn open(&self, _: Option<&str>, mut sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
         for chunk in self.pcm.chunks(1600) {
             sink(chunk);
         }

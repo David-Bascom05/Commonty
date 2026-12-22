@@ -38,4 +38,5 @@ crate: pub struct Recorder
 crate: pub trait Capture: Send
 crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
-crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String>
+crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
+crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
