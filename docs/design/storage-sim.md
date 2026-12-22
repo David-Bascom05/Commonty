@@ -155,6 +155,14 @@ everything after it off, until a save that rewrote the whole catalog (about
 log back to `log_len`, or set `log_len` to 0 so the next save writes the
 catalog whole.
 
+**Also released: a write of file data that stops partway corrupts the next
+file saved** (`tests/disk.rs`). `put_reader` appends sealed chunks to the open
+bundle's cache file; a `write_all` that fails leaves part of a chunk there
+while `rec.len` does not move, so the next chunk lands after it and is recorded
+where the leftover is. The save reports success, `flush` succeeds, and the file
+never reads back. `move_chunk` appends to the same file. Fix: cut the file back
+to `rec.len` before appending (as `open` already does at start).
+
 ### In the drive (not released)
 
 
