@@ -66,6 +66,9 @@ pub struct Session<R, T> {
     pub mt: T,
     pcm: Vec<i16>,
     segment: u64,
+    /// speech has begun: from here the segment's audio only grows, as an
+    /// engine that hears only what is new relies on
+    open: bool,
     committer: Committer,
     translated: String,
     unsaid: String,
@@ -79,7 +82,7 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
         // room for the longest segment up front, so audio is never left
         // behind in a smaller buffer that growing gave back
         let room = (settings.most_ms + 5_000) * RATE / 1000;
-        Session { settings, asr, mt, pcm: Vec::with_capacity(room), segment: 0, committer: Committer::default(), translated: String::new(), unsaid: String::new(), speaking: false, noise: audio::Noise::default() }
+        Session { settings, asr, mt, pcm: Vec::with_capacity(room), segment: 0, open: false, committer: Committer::default(), translated: String::new(), unsaid: String::new(), speaking: false, noise: audio::Noise::default() }
     }
 
     /// While our translation plays on the phone's speaker the microphone
@@ -105,12 +108,14 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
     /// Works on what has arrived. `end`: no more audio is coming.
     pub fn step(&mut self, end: bool) -> Result<Vec<Event>, String> {
         let threshold = self.noise.threshold();
-        let Some(start) = audio::speech_start(&self.pcm, threshold) else {
-            let drop = self.pcm.len().saturating_sub(LEAD);
-            self.forget(drop);
-            return Ok(Vec::new());
-        };
-        self.forget(start.saturating_sub(LEAD));
+        if !self.open {
+            let start = audio::speech_start(&self.pcm, threshold);
+            self.forget(start.unwrap_or(self.pcm.len()).saturating_sub(LEAD));
+            if start.is_none() {
+                return Ok(Vec::new());
+            }
+            self.open = true;
+        }
         let last = end || audio::trailing_silence_ms(&self.pcm, threshold) >= self.settings.pause_ms || self.pcm.len() * 1000 / RATE >= self.settings.most_ms;
         let heard = self.asr.recognise(self.segment, &self.pcm)?;
         let mut events = Vec::new();
@@ -176,6 +181,7 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
         let n = self.pcm.len();
         self.forget(n);
         self.segment += 1;
+        self.open = false;
         self.committer = Committer::default();
         self.translated.clear();
         self.unsaid.clear();
@@ -280,6 +286,32 @@ pub(crate) mod tests {
         // SAFETY of the check: within capacity, and zeroed before truncation
         let spare = s.pcm.spare_capacity_mut();
         assert!(spare.iter().take(RATE).all(|x| unsafe { x.assume_init() } == 0));
+    }
+
+    #[test]
+    fn a_segments_audio_only_grows() {
+        /// Fails if a segment's audio is not the last call's and more
+        struct Growing(u64, Vec<i16>, usize);
+        impl Recogniser for Growing {
+            fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+                if segment != self.0 {
+                    (self.0, self.1) = (segment, Vec::new());
+                }
+                assert!(pcm.starts_with(&self.1), "the front of the segment moved");
+                self.1 = pcm.to_vec();
+                self.2 += 1;
+                Ok(Heard { text: "words".into(), lang: None })
+            }
+        }
+        // quiet speech, then a fan loud enough that its start no longer counts
+        let mut s = Session::new(Settings { most_ms: 9_000, ..Settings::default() }, Growing(0, Vec::new(), 0), Echo);
+        s.push(&vec![2; RATE]);
+        s.step(false).unwrap();
+        for i in 0..30i16 {
+            s.push(&(0..RATE / 2).map(|n| 20 + i * 12 + (n % 7) as i16).collect::<Vec<_>>());
+            s.step(false).unwrap();
+        }
+        assert!(s.asr.2 > 10);
     }
 
     #[test]

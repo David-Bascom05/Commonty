@@ -1,6 +1,7 @@
 //! Any other engine (a streaming recogniser's own binary, a voice, a custom
 //! NPU runner), as a program that reads one JSON request a line and writes
-//! one JSON answer a line:
+//! one JSON answer a line. It first writes `{"ready": true}`, once it can answer
+//! at full speed, so loading is not counted as thinking:
 //!
 //! - recognise: `{"segment": 3, "from": 0, "pcm": "<base64 s16le>"}` gives
 //!   `{"text": "...", "lang": "zh"}`; `pcm` is what is new since `from`
@@ -40,11 +41,19 @@ impl Process {
             .map_err(|e| format!("{program}: {e}"))?;
         let input = child.stdin.take().ok_or("no input")?;
         let output = BufReader::new(child.stdout.take().ok_or("no output")?);
-        Ok(Process { child, input, output, segment: u64::MAX, sent: 0 })
+        let mut engine = Process { child, input, output, segment: u64::MAX, sent: 0 };
+        match engine.answer()?["ready"].as_bool() {
+            Some(true) => Ok(engine),
+            _ => Err(format!("{program}: did not say it was ready")),
+        }
     }
 
     fn ask(&mut self, request: Value) -> Result<Value, String> {
         writeln!(self.input, "{request}").and_then(|_| self.input.flush()).map_err(|e| e.to_string())?;
+        self.answer()
+    }
+
+    fn answer(&mut self) -> Result<Value, String> {
         let mut line = String::new();
         (&mut self.output).take(MOST).read_line(&mut line).map_err(|e| e.to_string())?;
         if !line.ends_with('\n') {
@@ -103,7 +112,8 @@ mod tests {
 
     #[test]
     fn a_program_that_stops_is_an_error() {
-        let mut p = Process::start("true").unwrap();
+        assert!(Process::start("true").is_err());
+        let mut p = Process::start(r#"echo {"ready":true}"#).unwrap();
         assert!(p.translate(Lang::En, Lang::Zh, "hi", "", true).is_err());
     }
 }
