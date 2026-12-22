@@ -449,14 +449,14 @@ crate::reads: pub fn deferrable(name: &str) -> bool
 crate::reads: pub fn services_of(name: &str) -> Vec<&'static str>
 crate::reads: pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String>
 crate::shared: impl Device
-crate::shared: impl Device :: pub fn queue_shared_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
 crate::shared: impl Device :: pub fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: impl Device :: pub fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
 crate::shared: impl Device :: pub fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
-crate::shared: impl Device :: pub fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>

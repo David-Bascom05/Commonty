@@ -108,9 +108,13 @@ with subtest("signed rollback starts outside the window and preserves user data"
     worker.succeed(
         f"echo {shlex.quote(json.dumps(config))} > /tmp/rollback-fleet/fleet/fleet.json",
         f"install -m600 {nix['adminKey']} /tmp/rollback-key",
+        # the target was gated when it was first released: a rollback does
+        # not ask GitHub again, so failing checks now do not stop it
+        "echo failure > /tmp/github-checks",
         "commonty rollback --target /tmp/rollback-target --repo /tmp/rollback-fleet "
         "--key /tmp/rollback-key --out /tmp/rollback-files --no-upload --yes --compatible",
         "cp /tmp/rollback-files/release.json* /srv/release/",
+        "echo success > /tmp/github-checks",
     )
     order = json.loads(worker.succeed("cat /srv/release/release.json"))
     assert order["counter"] == n + 1, order

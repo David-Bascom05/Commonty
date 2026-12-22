@@ -684,7 +684,10 @@ crate::repo: #[derive(Default, Clone)] pub struct Loaded :: pub refs: BTreeMap<S
 crate::repo: #[derive(Default, Clone)] pub struct Loaded :: pub refused: Vec<String>
 crate::repo: impl Fresh
 crate::repo: impl Fresh :: pub fn may_publish(&self, c: &dyn Storage, m: Option<&Meta>) -> Result<(), String>
+crate::repo: impl Fresh :: pub fn may_purge(&self, c: &dyn Storage, m: &Meta) -> Result<(), String>
+crate::repo: impl Fresh :: pub fn ordered_newest(&self, m: &Meta) -> bool
 crate::repo: impl Fresh :: pub fn record(&self, c: &dyn Storage, mut m: Meta) -> Result<Meta, String>
+crate::repo: impl Fresh :: pub fn seen(&self) -> u64
 crate::repo: impl Fresh :: pub fn still_public(&self, m: &Meta) -> bool
 crate::repo: impl Fresh :: pub fn sync(c: &mut dyn Storage, seen_meta: u64) -> Fresh
 crate::repo: impl Fresh :: pub fn whole(&self, c: &dyn Storage) -> bool
@@ -708,11 +711,13 @@ crate::repo: pub const EVERY_BOX: &str
 crate::repo: pub const MOST_FILE: u64
 crate::repo: pub const REPAIR_BYTES: u64
 crate::repo: pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -> Box<dyn Area + 'a>
+crate::repo: pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String>
 crate::repo: pub fn create(c: &mut dyn Storage, repo: &str, username: &str, description: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn create_fork(c: &mut dyn Storage, repo: &str, username: &str, description: &str, default_branch: &str, from: crate::record::ForkOf, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String>
 crate::repo: pub fn describe(c: &mut dyn Storage, repo: &str, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn forced(c: &mut dyn Storage, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String>
+crate::repo: pub fn lfs_versions(a: &mut dyn Area, oid: &str) -> Vec<(String, String)>
 crate::repo: pub fn list(c: &mut dyn Storage) -> Vec<Meta>
 crate::repo: pub fn list_seen(c: &mut dyn Storage, kept: Option<&Path>) -> Vec<Meta>
 crate::repo: pub fn locate(c: &mut dyn Storage, repo: &str) -> (Option<(Id, Meta)>, bool)
@@ -723,12 +728,14 @@ crate::repo: pub fn move_to_with(c: &mut dyn Storage, repo: &str, public: bool, 
 crate::repo: pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String>
 crate::repo: pub fn now() -> u64
 crate::repo: pub fn parse_url(url: &str) -> Result<(String, String), String>
+crate::repo: pub fn purge_history(c: &mut dyn Storage, repo: &str, drops: Vec<(String, String)>, seen: u64)
 crate::repo: pub fn push(c: &mut dyn Storage, git: &Git, repo: &str, username: &str, updates: &[Update], listed: &BTreeMap<String, String>, fresh: &Fresh, kept: &Path, allow: &dyn Fn(&str, Option<u64>) -> bool) -> (Answers, Loaded)
 crate::repo: pub fn push_with(c: &mut dyn Storage, git: &Git, repo: &str, username: &str, updates: &[Update], listed: &BTreeMap<String, String>, fresh: &Fresh, kept: &Path, allow: &dyn Fn(&str, Option<u64>) -> bool, merging: Option<Merging>) -> (Answers, Loaded)
 crate::repo: pub fn reached_all(c: &dyn Storage) -> bool
 crate::repo: pub fn read_marks(file: &Path) -> BTreeMap<String, Mark>
 crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
+crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> u64)
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
 crate::repo: pub struct Fresh
 crate::repo: pub struct Fresh :: pub seen_meta: u64
@@ -773,6 +780,7 @@ crate::storage: pub trait Storage :: fn device_key(&self) -> Arc<dyn DeviceKey>
 crate::storage: pub trait Storage :: fn dir(&self) -> &Path
 crate::storage: pub trait Storage :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
+crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
 crate::storage: pub trait Storage :: fn owner(&self) -> Key
 crate::storage: pub trait Storage :: fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>
 crate::storage: pub trait Storage :: fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>

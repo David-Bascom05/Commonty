@@ -8,6 +8,7 @@ crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
+crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
 crate: pub mod spam
@@ -66,6 +67,12 @@ crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub st
 crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub struct MailFilter :: pub text: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub struct MailFilter :: pub to: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub struct MailFilter :: pub unread: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub best_effort: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub checked_at: u64
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub pending: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub protected: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub check: Option<Vec<u8>>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub done: bool
@@ -188,6 +195,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub addresses: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub entries: Vec<MailEntry>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub protection_warning: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub unread: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub attachments: Vec<crate::message::Part>
@@ -245,6 +253,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub organisations: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub set_up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub settings: Settings
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub shared_protection: Option<SharedProtection>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub sign_in: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unlocked: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub update_ready: Option<String>
@@ -498,6 +507,12 @@ crate::org: pub fn role_ok(s: &str) -> bool
 crate::org: pub fn rung_ok(s: &str) -> bool
 crate::org: pub fn service_ok(s: &str) -> bool
 crate::org: pub fn team_name_ok(s: &str) -> bool
+crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
+crate::recovery_schedule: impl RecoveryCycle
+crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool
+crate::recovery_schedule: impl RecoveryCycle :: pub fn finish(&mut self, name:String, result:Result<bool, String>, now:u64)
+crate::recovery_schedule: impl RecoveryCycle :: pub fn select(&mut self, names:&BTreeSet<String>, now:u64) -> Option<String>
+crate::recovery_schedule: impl RecoveryCycle :: pub fn status(&self, names:&BTreeSet<String>) -> crate::commands::SharedProtection
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: App
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Os

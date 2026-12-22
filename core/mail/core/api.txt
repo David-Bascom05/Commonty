@@ -61,7 +61,7 @@ crate::directory: pub fn take_names(d: &mut Directory, new: Vec<Name>) -> Result
 crate::directory: pub fn well_kept(d: &Directory) -> bool
 crate::directory: pub type Key = [u8; 32]
 crate::hold: pub fn acks_needed(fetchers: u64) -> u64
-crate::hold: pub fn may_drop(box_acks: u64, fetchers: u64, device_took: bool) -> bool
+crate::hold: pub fn may_drop(_box_acks: u64, _fetchers: u64, device_took: bool) -> bool
 crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening
 crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening :: pub done: bool
 crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening :: pub next: u64

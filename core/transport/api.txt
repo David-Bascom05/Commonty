@@ -87,6 +87,7 @@ crate: pub type SendHalf = Box<dyn AsyncWrite + Send + Unpin>
 crate::iroh: impl Config
 crate::iroh: impl Config :: pub fn new(secret: [u8; 32], trust: Arc<dyn Trust>) -> Config
 crate::iroh: impl Connection for IrohConn
+crate::iroh: impl Drop for IrohConn
 crate::iroh: impl EndpointHooks for Gate
 crate::iroh: impl IrohTransport
 crate::iroh: impl IrohTransport :: pub async fn bind(config: Config) -> Result<Arc<IrohTransport>, Error>
@@ -133,10 +134,12 @@ crate::relay: impl Relay
 crate::relay: impl Relay :: pub async fn shutdown(self)
 crate::relay: impl Relay :: pub async fn spawn(listen: SocketAddr, url: &str, admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
 crate::relay: impl Relay :: pub async fn spawn_public(tcp: SocketAddr, udp: SocketAddr, cert: &RelayCert, urls: &[String], admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
+crate::relay: impl Relay :: pub async fn spawn_public_on(listener: std::net::TcpListener, udp: SocketAddr, cert: &RelayCert, urls: &[String], admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
 crate::relay: impl Relay :: pub async fn spawn_tls(listener: std::net::TcpListener, tls: rustls::ServerConfig, qad: Option<SocketAddr>, url: &str, admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
 crate::relay: impl Relay :: pub fn http_addr(&self) -> Option<SocketAddr>
 crate::relay: impl Relay :: pub fn https_addr(&self) -> Option<SocketAddr>
 crate::relay: impl Relay :: pub fn kick(&self, key: &NodeKey) -> bool
+crate::relay: impl Relay :: pub fn quic_addr(&self) -> Option<SocketAddr>
 crate::relay: impl RelayCert
 crate::relay: impl RelayCert :: pub fn load_or_make(dir: &Path) -> Result<RelayCert, String>
 crate::relay: impl RelayCert :: pub fn make() -> Result<RelayCert, String>

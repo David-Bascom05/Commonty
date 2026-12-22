@@ -108,6 +108,7 @@ fn main() {
                 devices: { let mut v: Vec<_> = last.devices.iter().map(|d| d.sign).collect(); v.sort(); v },
                 archive: vec![],
             }),
+            protected: false,
             signature: [0; 64],
         };
         l.signature = KeySigner::sign(mallory.signer(), &forged.link_message(0, &l));
@@ -292,6 +293,8 @@ fn race_cases() -> Vec<(&'static str, Account, Account)> {
         .unwrap();
     let approved = hand(&approved, &root, &n1, &c3);
     let lost = hand(&base, &root, &thief, &a);
+    let mut marked = base.clone();
+    marked.mark_protected(&a).unwrap();
     vec![
         ("stolen device over an approved witness", approved.clone(), hand(&two, &root, &thief, &b)),
         ("old key over an approved witness", approved, hand(&set(&two, root.signer(), vec![tm.clone()], rec), &root, &thief, &t)),
@@ -304,6 +307,10 @@ fn race_cases() -> Vec<(&'static str, Account, Account)> {
         ("stolen device over a vouched revoke", revoked.clone(), stolen.clone()),
         ("vouched revoke over a stolen device", stolen, revoked),
         ("the recovery key alone, every device lost", base.clone(), recovered),
-        ("owner over the root taking every device away", rival, owner),
+        ("owner over the root taking every device away", rival, owner.clone()),
+        // a device's protection mark taken over the chain before it; the root
+        // branching off before the mark, longer but unmarked, never replaces it
+        ("protection marked by a device", base.clone(), marked.clone()),
+        ("an unmarked root branch over the mark", marked, set(&set(&base, root.signer(), vec![am.clone()], rec), root.signer(), vec![am.clone()], rec)),
     ]
 }

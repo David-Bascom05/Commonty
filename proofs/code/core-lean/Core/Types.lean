@@ -46,12 +46,23 @@ structure disks.DiskSpace where
   up : Bool
 
 /-- [commonty_storage_core::durable::Holder]
-    Source: 'core/storage/core/src/durable.rs', lines 7:0-11:1
+    Source: 'core/storage/core/src/durable.rs', lines 8:0-12:1
     Visibility: public -/
 structure durable.Holder where
   piece : Std.U64
   place : Std.U64
   gen : Std.U64
+
+/-- [commonty_storage_core::place::Place]
+    Source: 'core/storage/core/src/place.rs', lines 8:0-15:1
+    Visibility: public -/
+structure place.Place where
+  id : Std.U64
+  region : Std.U64
+  home : Std.U64
+  box_id : Std.U64
+  free : Std.U64
+  up : Bool
 
 /-- [commonty_storage_core::gc::BundleFate]
     Source: 'core/storage/core/src/gc.rs', lines 21:0-25:1
@@ -103,17 +114,6 @@ structure index.Index where
 structure index.Entry where
   «at» : Std.U64
   conflict : Bool
-
-/-- [commonty_storage_core::place::Place]
-    Source: 'core/storage/core/src/place.rs', lines 8:0-15:1
-    Visibility: public -/
-structure place.Place where
-  id : Std.U64
-  region : Std.U64
-  home : Std.U64
-  box_id : Std.U64
-  free : Std.U64
-  up : Bool
 
 /-- [commonty_storage_core::place::Crowding]
     Source: 'core/storage/core/src/place.rs', lines 48:0-58:1 -/

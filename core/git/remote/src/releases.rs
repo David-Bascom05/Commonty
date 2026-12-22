@@ -188,11 +188,22 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     kept.extend(crate::repo::named_objects(c, repo)?);
     let key = c.device_key();
     let mut a = area(c, repo, public);
+    let mut drops = Vec::new();
     signed::put(a.as_mut(), &gone, key.as_ref())?;
     for asset in &old.assets {
         if !kept.contains(&asset.oid) {
+            if public {
+                drops.extend(crate::repo::lfs_versions(a.as_mut(), &asset.oid));
+            }
             a.lfs_delete(&asset.oid)?;
         }
     }
-    a.done()
+    a.done()?;
+    drop(a);
+    // in the clear, exactly those files' retained versions go too (git.md,
+    // Purging the public copy)
+    if !drops.is_empty() {
+        crate::repo::purge_history(c, repo, drops, fresh.seen());
+    }
+    Ok(())
 }

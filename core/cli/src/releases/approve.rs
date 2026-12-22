@@ -33,8 +33,9 @@ pub struct Approve {
     /// What a builder built (`commonty manifest`). Two that agree are needed
     #[arg(long = "build", required = true)]
     pub builds: Vec<PathBuf>,
-    /// Take one builder's word. Only while the fleet has not got two
-    #[arg(long)]
+    /// Take one builder's word: only `commonty release`, which builds every
+    /// closure itself from the commit the gate checked, never a flag
+    #[arg(skip)]
     pub one_builder: bool,
     /// The release in force, if any: the new one counts on from it
     #[arg(long)]
@@ -116,6 +117,42 @@ fn agreed(builds: &[Build], one_builder: bool) -> Result<&Build> {
     Ok(first)
 }
 
+/// The release the builders' word makes: they agree on one commit and every
+/// closure, GitHub passed exactly that commit, and the release names it
+fn release_of(
+    builds: &[Build],
+    one_builder: bool,
+    previous: Option<&Release>,
+    urgent: bool,
+    gate: impl Fn(&str) -> Result<()>,
+) -> Result<Release> {
+    for build in builds {
+        check_shape(&build.rev, &build.boxes)?;
+    }
+    let build = agreed(builds, one_builder)?;
+    gate(&build.rev)?;
+    if let Some(p) = previous {
+        check_shape(&p.rev, &p.boxes)?;
+    }
+    let release = Release {
+        counter: previous.map_or(0, |p| p.counter + 1),
+        rev: build.rev.clone(),
+        created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        boxes: build.boxes.clone(),
+        order: order(build.boxes.keys()),
+        urgent,
+        rollback: None,
+    };
+    // the closures signed are the ones built from the commit the gate passed
+    if builds
+        .iter()
+        .any(|b| b.rev != release.rev || b.boxes != release.boxes)
+    {
+        bail!("the release is not what every builder built from the checked commit");
+    }
+    Ok(release)
+}
+
 pub fn approve(args: &Approve) -> Result<()> {
     let builds: Vec<Build> = args.builds.iter().map(|p| read(p)).collect::<Result<_>>()?;
     // the same file named twice is one builder's word
@@ -129,23 +166,14 @@ pub fn approve(args: &Approve) -> Result<()> {
             bail!("two builders must agree; the same file was named twice");
         }
     }
-    for build in &builds {
-        check_shape(&build.rev, &build.boxes)?;
-    }
-    let build = agreed(&builds, args.one_builder)?;
     let previous: Option<Release> = args.previous.as_deref().map(read).transpose()?;
-    if let Some(p) = &previous {
-        check_shape(&p.rev, &p.boxes)?;
-    }
-    let release = Release {
-        counter: previous.as_ref().map_or(0, |p| p.counter + 1),
-        rev: build.rev.clone(),
-        created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        boxes: build.boxes.clone(),
-        order: order(build.boxes.keys()),
-        urgent: args.urgent,
-        rollback: None,
-    };
+    let release = release_of(
+        &builds,
+        args.one_builder,
+        previous.as_ref(),
+        args.urgent,
+        super::checks::passed,
+    )?;
 
     println!("release {} of commit {}", release.version(), release.rev);
     if args.one_builder && builds.len() < 2 {
@@ -289,6 +317,53 @@ mod tests {
     fn the_first_wave_is_every_box_built() {
         let names: Vec<String> = ["main", "b", "a"].map(String::from).to_vec();
         assert_eq!(order(&names), ["a", "b", "main"]);
+    }
+
+    fn shaped(rev: &str, closure: &str) -> Build {
+        let mut b = build(
+            rev,
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-one-26.05",
+        );
+        b.boxes.get_mut("one").unwrap().closure = closure.into();
+        b
+    }
+
+    #[test]
+    fn the_release_is_of_the_commit_the_gate_passed() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let gate = |rev: &str| {
+            asked.borrow_mut().push(rev.to_string());
+            Ok(())
+        };
+        let two = [shaped(&a, &"0".repeat(64)), shaped(&a, &"0".repeat(64))];
+        let release = release_of(&two, false, None, false, gate).unwrap();
+        assert_eq!(release.rev, a);
+        assert_eq!(*asked.borrow(), std::slice::from_ref(&a));
+        assert_eq!(release.boxes, two[0].boxes);
+        // builders who disagree on a closure, or built another commit
+        let differ = [shaped(&a, &"0".repeat(64)), shaped(&a, &"1".repeat(64))];
+        assert!(release_of(&differ, false, None, false, gate).is_err());
+        let other = [shaped(&a, &"0".repeat(64)), shaped(&b, &"0".repeat(64))];
+        assert!(release_of(&other, false, None, false, gate).is_err());
+        // one builder's word is not enough unless `commonty release` built it
+        assert!(release_of(&two[..1], false, None, false, gate).is_err());
+        // a commit GitHub has not passed is never signed
+        let refused = |_: &str| -> Result<()> { bail!("not passed") };
+        assert!(release_of(&two, false, None, false, refused).is_err());
+    }
+
+    #[test]
+    fn one_builder_is_not_a_flag() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            approve: Approve,
+        }
+        let base = ["x", "--build", "/b", "--out", "/o", "--key", "/k"];
+        assert!(!Cli::try_parse_from(base).unwrap().approve.one_builder);
+        assert!(Cli::try_parse_from(base.iter().copied().chain(["--one-builder"])).is_err());
     }
 
     #[test]

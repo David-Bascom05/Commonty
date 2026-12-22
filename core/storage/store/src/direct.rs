@@ -72,7 +72,20 @@ impl Client {
     /// The next part of the current file, sealed into the bundle in memory;
     /// a full bundle comes back, to go up (`Upload::prepare`, `start_upload`,
     /// `Prepared::send`, `finish_upload`) before the next part is given.
+    /// Consume a bounded prefix and return its byte count and optional upload.
+    /// Send the upload before calling again with the remaining input. Total
+    /// file size is unrestricted; at most 4 MiB is sealed per invocation.
+    pub fn direct_add_part(&mut self, d: &mut Direct, data: &[u8]) -> Result<(usize, Option<Upload>), Error> {
+        let used=data.len().min(4*1024*1024);
+        self.direct_add(d,&data[..used]).map(|job|(used,job))
+    }
+
+    /// Compatibility API for bounded input parts. Use direct_add_part for
+    /// arbitrarily large input slices without holding all sealed output.
     pub fn direct_add(&mut self, d: &mut Direct, data: &[u8]) -> Result<Option<Upload>, Error> {
+        if data.len()>4*1024*1024 {
+            return Err(Error::Refused("direct input part exceeds 4 MiB; use direct_add_part".into()));
+        }
         if data.is_empty() {
             return Ok(None);
         }
@@ -163,7 +176,16 @@ impl Client {
             d.files.into_iter().map(|f| self.commit(&f.path, f.refs, f.size, false)).collect()
         })();
         self.unpin(&pinned);
-        out
+        let versions=out?;
+        // The direct upload's final versions must enter the immutable recovery
+        // commitment before the caller sees a protected successful save.
+        let established=self.protection_established();
+        match self.commit_recovery() {
+            Ok(protection) if protection.established && !protection.current_protected=>return Err(Error::Refused("direct save awaits protected recovery admission".into())),
+            Err(error) if established=>return Err(error),
+            _=>(), // Bootstrap remains explicitly best effort in protection status.
+        }
+        Ok(versions)
     }
 
     /// A save given up part way: its pins go. Bundles that went up and are

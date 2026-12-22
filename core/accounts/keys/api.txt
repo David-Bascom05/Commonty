@@ -6,6 +6,8 @@ crate: pub use truth::Truth
 crate: pub use wire::
 crate::content: #[derive(Clone)] pub struct BoxStore
 crate::content: #[derive(Clone)] pub struct BoxStore :: pub disk: Key
+crate::content: #[derive(Clone)] pub struct BoxStore :: pub home:Option<u64>
+crate::content: #[derive(Clone)] pub struct BoxStore :: pub region:Option<u64>
 crate::content: #[derive(Clone)] pub struct BoxStore :: pub store: Arc<dyn PieceStore>
 crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
 crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub name: String
@@ -21,6 +23,12 @@ crate::content: #[derive(Serialize, Deserialize)] pub struct FileEdit :: pub tim
 crate::content: impl Content<'_>
 crate::content: impl Content<'_> :: pub fn apply_file_edit(&mut self, edit: &FileEdit) -> Result<String, String>
 crate::content: impl Content<'_> :: pub fn file_edit(&self, name: &str, bytes: &[u8], time: u64) -> Result<FileEdit, String>
+crate::content: impl Creation
+crate::content: impl Creation :: pub fn bind_anchors(&mut self, boxes:&[BoxStore]) -> Result<(), String>
+crate::content: impl Creation :: pub fn namespace(&self) -> Namespace
+crate::content: impl Creation :: pub fn new(record:&str, service:&str) -> Result<Self, String>
+crate::content: impl Creation :: pub fn open_local(bytes:&[u8], device:&dyn commonty_storage::keys::DeviceKey) -> Result<Self, String>
+crate::content: impl Creation :: pub fn seal_local(&self, device:&dyn commonty_storage::keys::DeviceKey) -> Result<Vec<u8>, String>
 crate::content: impl Drop for FileEdit
 crate::content: impl FileEdit
 crate::content: impl FileEdit :: pub fn new(namespace: Namespace, name: &str, bytes: &[u8], time: u64) -> Result<Self, String>
@@ -35,6 +43,7 @@ crate::content: impl Speaker for ReaderKey
 crate::content: impl<'a> Content<'a>
 crate::content: impl<'a> Content<'a> :: pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String>
 crate::content: impl<'a> Content<'a> :: pub fn author(&self, name: &str) -> Result<Option<Key>, String>
+crate::content: impl<'a> Content<'a> :: pub fn authorize_creation(&mut self, creation:&Creation) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]
 crate::content: impl<'a> Content<'a> :: pub fn commit(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn delete(&mut self) -> Result<Receipt, String>
@@ -51,6 +60,7 @@ crate::content: impl<'a> Content<'a> :: pub fn put(&mut self, name: &str, data: 
 crate::content: impl<'a> Content<'a> :: pub fn put_reader(&mut self, name: &str, input: &mut dyn Read, time: u64) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn range_file(&self, name: &str) -> Result<SharedFile, String>
 crate::content: impl<'a> Content<'a> :: pub fn reader(&self, name: &str) -> Result<impl Read + '_, String>
+crate::content: impl<'a> Content<'a> :: pub fn recovery_protected(&self) -> bool
 crate::content: impl<'a> Content<'a> :: pub fn reencrypt(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn remove(&mut self, name: &str) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn reseal(&mut self) -> Result<Receipt, String>
@@ -59,8 +69,13 @@ crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, n
 crate::content: pub fn reader_public(seed: &Key) -> Key
 crate::content: pub fn reader_seed(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Zeroizing<Key>
 crate::content: pub struct Content<'a>
+crate::content: pub struct Creation
 crate::content: pub struct Prepared
 crate::content: pub struct SharedFile
+crate::content: pub use recovery::
+crate::content: pub use recovery::export_shared as export_recovery
+crate::content: pub use recovery::export_shared_streaming as export_recovery_streaming
+crate::content: pub use stream::StreamingEdit
 crate::net: #[derive(Debug)] pub enum Posted
 crate::net: #[derive(Debug)] pub enum Posted :: At(u64)
 crate::net: #[derive(Debug)] pub enum Posted :: Behind(u64)

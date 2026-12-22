@@ -55,6 +55,7 @@ crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::At
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
 crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result<Value, String>

@@ -12,6 +12,7 @@ crate: pub mod pad
 crate: pub mod place
 crate: pub mod ratio
 crate: pub mod repair
+crate: pub mod retention
 crate: pub mod spot
 crate: pub mod throttle
 crate::account: pub fn backed_from(links: &[Link], from: usize, v0: &[Hash]) -> bool
@@ -63,6 +64,7 @@ crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pu
 crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Holder :: pub place: u64
 crate::durable: pub fn rebuildable(holders: &[Holder], k: u64, m: u64, failed: &[u64]) -> bool
 crate::durable: pub fn spare(holders: &[Holder], k: u64, m: u64, failed: &[u64]) -> u64
+crate::durable: pub fn survives_home_loss(holders: &[Holder], places: &[Place], k: u64, m: u64) -> bool
 crate::durable: pub fn surviving(holders: &[Holder], n: u64, failed: &[u64]) -> u64
 crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate
 crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate :: Delete
@@ -235,6 +237,11 @@ crate::repair: pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place],
 crate::repair: pub fn repairer(alive: &[u64], piece: u64) -> Option<u64>
 crate::repair: pub fn tasks_for(plan: &Plan, place: u64) -> Vec<Task>
 crate::repair: pub fn threshold(spare: u64) -> u64
+crate::retention: pub const MINIMUM_SECONDS: u64
+crate::retention: pub fn admit(established: bool, candidate_verified: bool) -> bool
+crate::retention: pub fn advance_policy(established: bool, complete_verified: bool) -> bool
+crate::retention: pub fn elapsed(retirement_upper: u64, current_lower: u64) -> bool
+crate::retention: pub fn reclaim(live: bool, pinned: bool, retired: bool, evidence_valid: bool, retirement_upper: u64, current_lower: u64) -> bool
 crate::spot: pub const ONE: u64
 crate::spot: pub fn checks_needed(total: u64, target: u64, limit: u64) -> Option<u64>
 crate::spot: pub fn gcd(a: u128, b: u128) -> u128

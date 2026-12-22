@@ -1,15 +1,17 @@
 //! Independent signed-time evidence, using RFC 10049 version 1 (and the
 //! pinned draft 19 operator): what a box goes by when time must not be its
 //! own clock's word (docs/design/storage.md, Verifiable retention time; a
-//! closed account's erasure, docs/design/accounts.md). The same pinned
-//! operators, quorum and checks as the retention design's; storage-retention
-//! adds the retirement journal on top of this module.
+//! closed account's erasure, docs/design/accounts.md). No local clock is
+//! consulted for expiry. Each retirement freezes its trust policy; changing
+//! configured authorities cannot shorten old obligations.
+use crate::boxes::atomic_write;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::Path;
 use std::time::Duration;
 
 const MAX_PACKET: usize = 65_536;
@@ -338,6 +340,81 @@ pub mod fake {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retirement {
+    pub id: String,
+    pub record: Vec<u8>,
+    pub policy: Policy,
+    pub nonce: [u8;32],
+    pub start: Option<Evidence>,
+}
+
+/// Called ONLY by the isolated authority, while holding its mutation lock.
+/// Persist the exact retirement transition before generating its unpredictable
+/// challenge. The application cannot propose the nonce or predate acceptance.
+pub fn begin(root: &Path, record: &[u8], policy: &Policy) -> io::Result<Retirement> {
+    policy.validate()?;
+    let id = hex::encode(crate::crypto::random_bytes::<32>().map_err(|_| bad("no retirement randomness"))?);
+    let base = format!(".retained-v1/retirements/{id}");
+    atomic_write(root,&format!("{base}/record"),record,None)?;
+    crate::retention::sync_parents(root,&root.join(&base))?;
+    let random = crate::crypto::random_bytes::<32>().map_err(|_| bad("no post-commit randomness"))?;
+    let mut binding = b"commonty/retirement/v1\0".to_vec(); binding.extend(&random); binding.extend(record); binding.extend(id.as_bytes());
+    let retirement = Retirement { id, record: record.to_vec(), policy: policy.clone(), nonce: hash(&binding), start: None };
+    save(root,&retirement)?; Ok(retirement)
+}
+fn save(root: &Path, retirement: &Retirement) -> io::Result<()> {
+    if retirement.id.len()!=64 || !retirement.id.bytes().all(|b|b.is_ascii_hexdigit()) { return Err(bad("invalid retirement id")); }
+    let name = format!(".retained-v1/retirements/{}/state",retirement.id);
+    atomic_write(root,&name,&serde_json::to_vec(retirement).map_err(bad_json)?,None)
+}
+fn bad_json(e: serde_json::Error) -> io::Error { bad(&e.to_string()) }
+pub fn load(root: &Path, id: &str) -> io::Result<Retirement> {
+    if id.len()!=64 || !id.bytes().all(|b|b.is_ascii_hexdigit()) { return Err(bad("invalid retirement id")); }
+    let base=root.join(format!(".retained-v1/retirements/{id}"));
+    let r: Retirement=serde_json::from_slice(&crate::nofollow::read(base.join("state"))?).map_err(bad_json)?;
+    if r.id!=id || crate::nofollow::read(base.join("record"))?!=r.record { return Err(bad("retirement journal mismatch")); }
+    r.policy.validate()?; Ok(r)
+}
+/// The first accepted upper bound is immutable. Re-observation can never
+/// backdate retirement, and a new configured policy is irrelevant to this record.
+pub fn anchor(root: &Path, id: &str, evidence: Evidence) -> io::Result<Retirement> {
+    let mut r=load(root,id)?; verify(&r.policy,&r.nonce,&evidence)?;
+    if r.start.is_none() { r.start=Some(evidence); save(root,&r)?; }
+    Ok(r)
+}
+/// Fresh current evidence must use an authority-generated random challenge,
+/// separately persisted by the caller before collection. Old responses cannot
+/// be replayed against another nonce. All reference/pin checks remain required.
+pub fn expired(r: &Retirement, current_nonce: &[u8;32], current: &Evidence) -> io::Result<bool> {
+    if current_nonce==&r.nonce { return Err(bad("expiry must use a fresh challenge")); }
+    let start=r.start.as_ref().ok_or_else(||bad("retirement lacks signed time anchor"))?;
+    let before=verify(&r.policy,&r.nonce,start)?; let after=verify(&r.policy,current_nonce,current)?;
+    Ok(commonty_storage_core::retention::elapsed(before.upper,after.lower))
+}
+
+pub fn new_expiry_challenge(root: &Path, id: &str) -> io::Result<[u8;32]> {
+    let r=load(root,id)?;
+    let nonce=crate::crypto::random_bytes::<32>().map_err(|_|bad("no expiry randomness"))?;
+    if nonce==r.nonce { return Err(bad("repeated expiry randomness")); }
+    atomic_write(root,&format!(".retained-v1/retirements/{id}/expiry-nonce"),&nonce,None)?;
+    Ok(nonce)
+}
+
+/// Read the durable authority-owned state and persist the accepted expiry
+/// evidence before allowing any caller to reclaim. The caller still checks
+/// live references and pins under the same mutation lock.
+pub fn authorize(root: &Path, id: &str, evidence: &Evidence) -> io::Result<bool> {
+    let r=load(root,id)?;
+    let nonce: [u8;32]=crate::nofollow::read(root.join(format!(".retained-v1/retirements/{id}/expiry-nonce")))?
+        .try_into().map_err(|_|bad("invalid expiry nonce"))?;
+    if !expired(&r,&nonce,evidence)? { return Ok(false); }
+    atomic_write(root,&format!(".retained-v1/retirements/{id}/expiry-evidence"),
+        &serde_json::to_vec(evidence).map_err(bad_json)?,None)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -400,6 +477,26 @@ pub(crate) mod tests {
         let mut forged=valid.clone();forged.replies[0].packet[100]^=1;assert!(verify(&p,&nonce,&forged).is_err());
         let mut conflict=valid.clone();conflict.replies[2]=reply(&p.authorities[2],&nonce,999999,1,3);
         assert!(verify(&p,&nonce,&conflict).is_err());
+    }
+    #[test]
+    fn restart_delayed_anchor_and_policy_changes_cannot_shorten_retention() {
+        let d=tempfile::tempdir().unwrap();let p=policy();
+        let r=begin(d.path(),b"committed exact retirement",&p).unwrap();
+        let late=evidence(&p,&r.nonce,1000);
+        let r=anchor(d.path(),&r.id,late).unwrap();
+        let earlier=evidence(&p,&r.nonce,100);
+        let r=anchor(d.path(),&r.id,earlier).unwrap();
+        assert_eq!(verify(&r.policy,&r.nonce,r.start.as_ref().unwrap()).unwrap().upper,1001);
+        let nonce=new_expiry_challenge(d.path(),&r.id).unwrap();
+        let day90=1001+commonty_storage_core::retention::MINIMUM_SECONDS;
+        assert!(!authorize(d.path(),&r.id,&evidence(&p,&nonce,day90)).unwrap());
+        assert!(authorize(d.path(),&r.id,&evidence(&p,&nonce,day90+1)).unwrap());
+        let next=new_expiry_challenge(d.path(),&r.id).unwrap();
+        assert_ne!(nonce,next);
+        assert!(authorize(d.path(),&r.id,&evidence(&p,&nonce,day90+1)).is_err());
+        let mut changed=p.clone();changed.authorities[0].public_key=SigningKey::from_bytes(&[99;32]).verifying_key().to_bytes();
+        assert!(verify(&changed,&r.nonce,r.start.as_ref().unwrap()).is_err());
+        assert_eq!(load(d.path(),&r.id).unwrap().policy,p);
     }
     #[test]
     fn pinned_draft19_cannot_negotiate_or_impersonate_rfc1() {

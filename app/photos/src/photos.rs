@@ -255,8 +255,12 @@ impl Blobs for Sending<'_> {
                 n += k;
             }
             if n == 0 { return Ok(()); }
-            let up = self.d.with_client_mut_bg(|c| c.direct_add(d, &buf[..n]).map_err(|e| e.to_string()))?;
-            if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
+            let mut at=0;
+            while at<n {
+                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                at+=used;
+                if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
+            }
         })();
         drop(g);
         if out.is_err() { self.abort(); }
@@ -393,6 +397,8 @@ pub trait PhotosExt {
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
+    #[cfg(not(target_os="android"))]
+    fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>;
     fn photos_prefetch(&self, action: &Value);
     fn photos(&self, action: &Value) -> Result<Value, String>;
@@ -513,7 +519,34 @@ impl PhotosExt for Device {
         Ok((name, lib.original(&Store(self), &i, shown)?))
     }
 
-    /// Files the person picked, added to the library.
+    /// Native file picks keep at most one bounded original resident; large
+    /// originals use the existing streaming reader path.
+    #[cfg(not(target_os="android"))]
+    fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>{
+        use std::io::Read;
+        let mut results=Vec::new();
+        for path in paths {
+            let prepared=(||->Result<Bring,String>{
+                let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;let metadata=file.metadata().map_err(|e|e.to_string())?;
+                let modified=metadata.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0,|time|time.as_secs() as i64);
+                let mut up=Upload{name:path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
+                if metadata.len()>=commonty_photos_store::library::BIG{return Ok(Bring::Big(path.clone(),up));}
+                file.take(commonty_photos_store::library::BIG+1).read_to_end(&mut up.bytes).map_err(|e|e.to_string())?;
+                if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
+            })();
+            match prepared {
+                Err(error)=>results.push(json!({"error":error})),
+                Ok(file)=>{let (added,_)=self.photos_bring(vec![file])?;for (result,_) in added {results.push(match result {
+                    commonty_photos_store::Added::Entry{id,shared}=>json!({"id":hex::encode(id),"shared":shared}),
+                    commonty_photos_store::Added::Failed(error)=>json!({"error":error}),
+                });}},
+            }
+        }
+        Ok(json!(results))
+    }
+
+    /// Files the person picked, added to the library (Android's picker, the
+    /// live check and the end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();

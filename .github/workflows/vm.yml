@@ -1,0 +1,86 @@
+# The VM tests (every check that is a NixOS test), on the repository's own KVM
+# runner (.github/runner): GitHub is their gate. "vm-required" is the check
+# branch protection names.
+#
+# Only this repository's own branches reach that runner. A pull request from
+# a fork never runs there, and "vm-required" fails for it: push the branch to
+# the repository to test it. The repository also requires approval before a
+# fork's workflows run at all (docs/design/repository-ci.md, VM tests).
+name: vm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  list:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: The workflows and the runner setup
+        run: python3 -m unittest discover -s .github/runner -p 'test_*.py'
+      - id: list
+        shell: bash
+        run: |
+          set -euo pipefail
+          # a NixOS test has a driver; nothing else of a check is evaluated
+          # (a name can fail to evaluate where the attribute set does not)
+          checks=$(nix eval --json .#checks.x86_64-linux --apply \
+            'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
+          echo "$checks" | jq -r '.[]'
+          [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
+  vm:
+    needs: list
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, kvm]
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # one runner, one VM test at a time
+      max-parallel: 1
+      matrix:
+        check: ${{ fromJSON(needs.list.outputs.checks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # an unchanged test is already in the runner's store and passes at once
+      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
+        env:
+          CHECK: ${{ matrix.check }}
+        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --max-jobs 1
+
+  vm-required:
+    if: always()
+    needs: [list, vm]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          LIST: ${{ needs.list.result }}
+          VM: ${{ needs.vm.result }}
+        run: |
+          if [ "$FORK" = true ]; then
+            echo "::error::VM tests run only for this repository's own branches; push the branch here to test it"
+            exit 1
+          fi
+          echo "list: $LIST, vm: $VM"
+          test "$LIST" = success
+          test "$VM" = success

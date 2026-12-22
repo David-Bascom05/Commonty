@@ -39,6 +39,7 @@ crate::codes: pub fn unbase32(s: &str) -> Option<Vec<u8>>
 crate::content: impl Users
 crate::content: impl Users :: pub fn content_commit(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, previous: &Key, head: &Head, operation: Operation) -> Result<Receipt, String>
 crate::content: impl Users :: pub fn content_gate(&self, namespace: &Namespace) -> Result<Gate, String>
+crate::content: impl Users :: pub fn content_gate_challenge(&self, namespace:&Namespace, nonce:&[u8;32]) -> Result<Gate, String>
 crate::content: impl Users :: pub fn content_namespaces(&self, record: &Key, service: commonty_accounts_core::access::Service, account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String>
 crate::content: impl Users :: pub fn content_read(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker) -> Result<Option<Receipt>, String>
 crate::content: impl Users :: pub fn content_reader(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, keyset: &[u8], epoch: u64, generation: u64, members: &[Key], reader: &dyn Speaker) -> Result<(), String>
