@@ -37,7 +37,9 @@ let
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${area}/${script}.py;
-        defaults.virtualisation.restrictNetwork = true;
+        # a VM's QEMU network reaches nothing outside (a container, a box as
+        # tests/lib/box-container.nix makes it, has no QEMU network)
+        nodeDefaults.virtualisation.restrictNetwork = true;
       }
     );
   # a box of each architecture must at least evaluate, whichever machine
