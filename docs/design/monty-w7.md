@@ -341,6 +341,8 @@ Three pull requests at most (monty.md, W5 to W9):
 
 ## Handoff
 
+BLOCKER: #378 (W2) is not merged (queue-failed), and this branch carries its commit; Projects and Pages crates are not on main. Not queued: #372 is a draft and would land W2 twice.
+
 Status, 2026-12-22:
 
 - Rebased onto main. The branch still carries W2's commit (`commonty-monty-api`,
