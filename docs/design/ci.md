@@ -966,6 +966,18 @@ How it works:
   both `macos-latest` jobs went without a machine while both
   `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
   not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- The Apple-silicon jobs run on `macos-26`, not `macos-latest` (still
+  `macos-15`): probed 2026-12-22 on a scratch branch, `macos-15` went 15
+  minutes without a machine while `macos-26` was served (`macos-14` is
+  refused: "not supported"). The Intel jobs stay on `macos-15-intel`. A
+  Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`), so a build
+  against one Xcode's SDK is never restored into another. The oldest macOS
+  the app runs on is said, not left to the SDK: Tauri's
+  `minimumSystemVersion` 10.13 in Info.plist, `MACOSX_DEPLOYMENT_TARGET`
+  11.0 for the arm64 build (arm64's own floor), as the released 0.12 has;
+  the bundle job checks the built app (`.github/macos/minimum.py`): Info.plist
+  10.13 and no binary asking for a newer macOS than 11.0 (arm64) or 10.13
+  (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
