@@ -145,6 +145,19 @@ passing test and widen the gate to every kind.
 
 ## What it found
 
+**In released versions (v0.46, app-v0.12 and main): a disk full once loses
+every later save** (`tests/disk.rs`). `Client::commit_log` writes a record in
+two halves and, when the second fails, leaves the first in the log without
+moving `log_len` back. The same process goes on appending after it; its saves
+report success; reopening stops at the broken record and cuts it and
+everything after it off, until a save that rewrote the whole catalog (about
+`LOG_LIMIT` of log later). Fix: on any failure after the first byte, cut the
+log back to `log_len`, or set `log_len` to 0 so the next save writes the
+catalog whole.
+
+### In the drive (not released)
+
+
 All in the Files drive on `files-drive` (the stage, the space store, or the
 client's calls made for the drive). v0.46 and app-v0.12 have none of this code.
 Each is a test in `tests/found.rs`; the first four are the bugs the task named,
