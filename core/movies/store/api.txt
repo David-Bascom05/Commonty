@@ -1,0 +1,104 @@
+# commonty-movies-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Snapshot
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub at: i64
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub content: String
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub done: bool
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub size: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub ahead: u8
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub auto_remove: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub language: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub lookup: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub muted: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub size: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub volume: u8
+crate: impl Default for Prefs
+crate: impl Movies
+crate: impl Movies :: pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String>
+crate: impl Movies :: pub fn apply(&mut self, f: Fetched) -> Result<bool, String>
+crate: impl Movies :: pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
+crate: impl Movies :: pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>>
+crate: impl Movies :: pub fn art_missing(&self) -> Vec<String>
+crate: impl Movies :: pub fn art_object(name: &str) -> Result<String, String>
+crate: impl Movies :: pub fn change_title(&mut self, b: &dyn Blobs, id: &str, f: impl FnOnce(&mut Title)) -> Result<(), String>
+crate: impl Movies :: pub fn details(&self, title: &str) -> Option<&Details>
+crate: impl Movies :: pub fn download_done(&mut self, video: &str) -> Result<(), String>
+crate: impl Movies :: pub fn download_part(&self, b: &dyn Blobs, video: &str, i: u64) -> Result<bool, String>
+crate: impl Movies :: pub fn download_remove(&mut self, video: &str) -> Result<(), String>
+crate: impl Movies :: pub fn download_room(&mut self, more: u64, limit: u64) -> Result<bool, String>
+crate: impl Movies :: pub fn download_rounds(&mut self) -> Result<Vec<String>, String>
+crate: impl Movies :: pub fn download_start(&mut self, video: &str, copy: bool, now: i64) -> Result<Download, String>
+crate: impl Movies :: pub fn downloaded_bytes(&self) -> u64
+crate: impl Movies :: pub fn downloads(&self) -> &BTreeMap<String, Download>
+crate: impl Movies :: pub fn due(&self, now: i64) -> Vec<&Title>
+crate: impl Movies :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
+crate: impl Movies :: pub fn fetch_art(&self, b: &dyn Blobs)
+crate: impl Movies :: pub fn flush_kept(&self)
+crate: impl Movies :: pub fn keep_art(&self, name: &str, bytes: Vec<u8>) -> Arc<Vec<u8>>
+crate: impl Movies :: pub fn keep_head(&self, r: &Opening, bytes: Vec<u8>) -> Arc<Vec<u8>>
+crate: impl Movies :: pub fn library(&self) -> &Library
+crate: impl Movies :: pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String>
+crate: impl Movies :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String>
+crate: impl Movies :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str, recent: u64) -> Result<Movies, String>
+crate: impl Movies :: pub fn place_here(&mut self, video: &str, p: Place) -> Result<String, String>
+crate: impl Movies :: pub fn prefs(&self) -> &Prefs
+crate: impl Movies :: pub fn prefs_here(&mut self, p: Prefs) -> Result<(), String>
+crate: impl Movies :: pub fn probe_unread(&self, b: &dyn Blobs, most: usize) -> Vec<(String, commonty_movies_core::probe::Probe)>
+crate: impl Movies :: pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<usize, String>
+crate: impl Movies :: pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String>
+crate: impl Movies :: pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String>
+crate: impl Movies :: pub fn recent_bytes(&self) -> u64
+crate: impl Movies :: pub fn record_of(&self, title: &str) -> Result<(progress::Personal, Record), String>
+crate: impl Movies :: pub fn records(&self) -> &Records
+crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
+crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
+crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>
+crate: impl Movies :: pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String>
+crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String>
+crate: impl Movies :: pub fn set_probed(&mut self, b: &dyn Blobs, found: Vec<(String, commonty_movies_core::probe::Probe)>) -> Result<(), String>
+crate: impl Movies :: pub fn set_recent(&self, bytes: u64)
+crate: impl Movies :: pub fn set_safe(&self, safe: commonty_photos_store::cache::Safe)
+crate: impl Movies :: pub fn settle(&self)
+crate: impl Movies :: pub fn snapshot(&self) -> Snapshot
+crate: impl Movies :: pub fn store_prefs(mine: &Mine, p: &Prefs) -> Result<(), String>
+crate: impl Movies :: pub fn store_record_as(mine: &Mine, name: &progress::Personal, r: Record) -> Result<(), String>
+crate: impl Movies :: pub fn stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
+crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String>
+crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String>
+crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
+crate: impl Movies :: pub fn trash_days(&self) -> u32
+crate: impl Movies :: pub fn video_plan(&self, video: &str, start: u64, len: u64) -> Result<Range, String>
+crate: impl Movies :: pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
+crate: impl Movies :: pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String>
+crate: impl Movies :: pub fn warm_plan(&self, video: &str, from: u64) -> Result<Result<Arc<Vec<u8>>, Opening>, String>
+crate: impl commonty_movies_core::probe::At for StoredFile<'_>
+crate: pub const LAG: i64
+crate: pub const MOST_READ: u64
+crate: pub const OPENING: u64
+crate: pub const PART: u64
+crate: pub const RECENT: u64
+crate: pub const TRASH_DAYS: u32
+crate: pub enum Range
+crate: pub enum Range :: Here(Vec<u8>, u64)
+crate: pub enum Range :: Stored { name: String, at: u64, len: u64, total: u64 }
+crate: pub fn art_name(name: &str) -> String
+crate: pub struct Adding
+crate: pub struct Adding :: pub container: String
+crate: pub struct Adding :: pub duration_ms: u64
+crate: pub struct Adding :: pub kind: Kind
+crate: pub struct Adding :: pub name: String
+crate: pub struct Adding :: pub parsed: Parsed
+crate: pub struct Adding :: pub size: u64
+crate: pub struct Adding :: pub subtitles: Vec<(String, String)>
+crate: pub struct Adding :: pub title: String
+crate: pub struct Adding :: pub tracks: Vec<library::Track>
+crate: pub struct Adding :: pub year: Option<u32>
+crate: pub struct Fetched
+crate: pub struct Mine<'a>(pub &'a dyn Blobs)
+crate: pub struct Movies
+crate: pub struct Opening
+crate: pub struct Opening :: pub at: u64
+crate: pub struct Opening :: pub len: u64
+crate: pub struct Opening :: pub object: String
+crate: pub use commonty_photos_store::Blobs

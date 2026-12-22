@@ -1,0 +1,811 @@
+//! Music in the app (docs/design/music.md): the person's own library over
+//! their storage (commonty-music-store), the `music` command for the
+//! window, Import from the system's file dialog, the player on the
+//! system's output (commonty-music-play) and the `photo:` scheme's
+//! "/<token>/mu/<picture>" for covers, served from this device's sealed
+//! copy. The page never holds a key or a path; it names tracks by their
+//! random ids.
+//!
+//! Built here: the person's own library ("me"), importing files and
+//! folders (tags, covers, lyrics, the small Opus copy), playing it. Not yet
+//! (docs/design/music.md, Built and not yet): a family library, playing
+//! while locked (the player is stopped and its queue dropped at a lock),
+//! metered detection, downloads and the smart cache from the window, history.
+use commonty_app_device::device::{now, Device};
+use commonty_music_core::access::Library as Whose;
+use commonty_music_core::entry::{Track, TrackRef};
+use commonty_music_core::rights::Standing;
+use commonty_music_core::tags::{self, Tags};
+use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
+use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+/// The person's own library's space.
+const ME: &str = "me";
+/// Most files one Import takes, and how deep a folder is walked.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+const MOST_FILES: usize = 20_000;
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+const MOST_DEPTH: usize = 8;
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif", "aiff"];
+
+#[derive(Clone)]
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Music>>,
+    token: String,
+}
+fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
+    static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
+    OPEN.get_or_init(Default::default)
+}
+// one library opened at a time
+static OPENING: Mutex<()> = Mutex::new(());
+
+// ---- what the player reads through -------------------------------------
+
+/// Part of a track's audio and its whole length (the store's `track_range`,
+/// with the device's storage behind it).
+pub(crate) trait Backend: Send + Sync {
+    fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>;
+}
+
+struct Bytes {
+    backend: Arc<dyn Backend>,
+    track: String,
+    q: Quality,
+    size: u64,
+}
+impl RangeSource for Bytes {
+    fn size(&self) -> u64 { self.size }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut done = 0;
+        while done < buf.len() && at + (done as u64) < self.size {
+            let (got, _) = self.backend.range(&self.track, self.q, at + done as u64, (buf.len() - done) as u64).map_err(std::io::Error::other)?;
+            if got.is_empty() { break; }
+            buf[done..done + got.len()].copy_from_slice(&got);
+            done += got.len();
+        }
+        Ok(done)
+    }
+}
+
+struct Handle {
+    backend: Arc<dyn Backend>,
+    track: String,
+    q: Quality,
+}
+impl FileHandle for Handle {
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> {
+        let (_, size) = self.backend.range(&self.track, self.q, 0, 1).map_err(std::io::Error::other)?;
+        Ok(Arc::new(Bytes { backend: self.backend.clone(), track: self.track.clone(), q: self.q, size }))
+    }
+}
+
+/// A file kept whole on this device, read with its own key alone: it plays
+/// with storage out of reach and with Commonty locked (T19).
+struct Kept(Arc<OfflineFile>);
+impl FileHandle for Kept {
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+}
+
+/// What a locked device has in place of storage: nothing.
+struct NoStorage;
+impl Backend for NoStorage {
+    fn range(&self, _: &str, _: Quality, _: u64, _: u64) -> Result<(Vec<u8>, u64), String> { Err("Commonty is locked".into()) }
+}
+
+/// The open library as the player's maker of queue items. A track kept
+/// whole here plays from its kept parts; `offline_only` makes no item of
+/// any other (what a lock leaves the player).
+pub(crate) struct Maker {
+    pub(crate) lib: Arc<RwLock<Music>>,
+    pub(crate) backend: Arc<dyn Backend>,
+    pub(crate) offline_only: bool,
+}
+impl Items for Maker {
+    fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
+        let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
+        if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
+        let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
+        let handle = |q| -> Option<Arc<dyn FileHandle>> {
+            match lib.offline_file(&r.id, q) {
+                Some(f) => Some(Arc::new(Kept(Arc::new(f)))),
+                None if self.offline_only => None,
+                None => Some(Arc::new(Handle { backend: self.backend.clone(), track: r.id.clone(), q })),
+            }
+        };
+        let original = handle(Quality::Original).ok_or_else(|| PlayError::Unsupported("not kept on this device".into()))?;
+        let small = if track.small.is_some() { handle(Quality::Small) } else { None };
+        Ok(Item { track_ref: r.clone(), original, small, track })
+    }
+}
+
+struct DeviceBackend {
+    app: tauri::AppHandle,
+    lib: Arc<RwLock<Music>>,
+}
+impl Backend for DeviceBackend {
+    fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        use tauri::Manager;
+        let device = self.app.state::<Device>();
+        device.unlocked_here()?;
+        let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(&Store(&device), track, q, start, len);
+        got
+    }
+}
+
+// ---- the player ---------------------------------------------------------
+
+fn player_slot() -> &'static Mutex<Option<Arc<Player>>> {
+    static P: OnceLock<Mutex<Option<Arc<Player>>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+fn player() -> Result<Arc<Player>, String> {
+    let mut slot = player_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = slot.as_ref() { return Ok(p.clone()); }
+    let out = commonty_music_play::CpalOutput::open_default().map_err(|e| e.to_string())?;
+    let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| e.to_string())?);
+    *slot = Some(p.clone());
+    Ok(p)
+}
+
+fn refused(r: Refused) -> String {
+    match r {
+        Refused::Locked => "Commonty is locked".into(),
+        Refused::NotInQueue => "that track is not in the queue".into(),
+        Refused::Empty => "nothing is queued".into(),
+        Refused::Mismatch => "that queue does not fit".into(),
+    }
+}
+
+/// The device locked: nothing plays and no key stays in the player. (Playing
+/// on while locked, within the queue, is not wired in the app yet.)
+pub fn forget(device: &Device) {
+    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir).map(|o| o.lib);
+    // the Subsonic server keeps the queue's tracks kept whole, and lets the library go
+    let queued: Vec<String> = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
+    crate::music_server::locked(device, &queued);
+    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
+}
+
+/// Commonty locked. A queue whose every track is kept whole on this device
+/// is given offline handles (each holds one file's key) and plays on, within
+/// the queue; any other queue is dropped with its keys and the player stops.
+pub(crate) fn lock_player(p: &Player, lib: Option<Arc<RwLock<Music>>>) {
+    if p.status().locked { return; }
+    let snap = p.snapshot();
+    let kept = lib.filter(|_| !snap.queue.is_empty()).and_then(|lib| {
+        let q = LockedQueue::build(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true }, &snap.queue).ok()?;
+        p.restore(q, &snap).ok()
+    });
+    if kept.is_some() { p.lock(); } else { p.lock_out(); }
+}
+
+/// The smart cache keeps what is queued (the playing track first), behind
+/// the window: each in turn, within the cap, so a lock finds it whole.
+fn keep_queue(app: tauri::AppHandle, lib: Arc<RwLock<Music>>, ids: Vec<String>) {
+    std::thread::spawn(move || {
+        use tauri::Manager;
+        let device = app.state::<Device>();
+        let store = Store(&device);
+        let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
+        let _ = lib.write().unwrap_or_else(|e| e.into_inner()).cache_queue(&refs);
+        for id in &ids {
+            if device.unlocked_here().is_err() { return; }
+            let now = now() as i64;
+            let object = lib.write().unwrap_or_else(|e| e.into_inner())
+                .cache_start(&store, id, Quality::Original, now, commonty_music_store::CACHE_PHONE, CacheAsk { jamendo: false, in_queue: true });
+            let Ok(Some(object)) = object else { continue };
+            let mut i = 0;
+            loop {
+                if device.unlocked_here().is_err() { return; }
+                match lib.read().unwrap_or_else(|e| e.into_inner()).download_part(&store, &object, i) {
+                    Ok(false) => i += 1,
+                    _ => break,
+                }
+            }
+        }
+    });
+}
+
+// ---- what the window sees ----------------------------------------------
+
+fn text_of(t: &Tags) -> (String, String, String) {
+    (t.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "Untitled".into()), t.artists.join(", "), t.album.clone().unwrap_or_default())
+}
+
+fn song(t: &Track) -> Value {
+    let (title, artist, album) = text_of(&t.tags());
+    json!({ "id": t.id, "title": title, "artist": artist, "album": album, "ms": t.length_ms, "art": t.art, "lyrics": t.lyrics, "added": t.added })
+}
+
+fn status_json(p: &Player) -> Value {
+    let s = p.status();
+    let snap = p.snapshot();
+    json!({
+        "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
+        "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
+        "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
+        "error": s.last_error.map(|(_, e)| e),
+    })
+}
+
+/// A playlist from pasted or picked text: each line matched to a song of
+/// this library, with how it was matched and how sure, for the person to
+/// look over before anything is saved.
+pub(crate) fn read_playlist(m: &Music, text: &str) -> Result<Value, String> {
+    let got = commonty_music_core::import::read(text)?;
+    let matcher = commonty_music_core::matching::Matcher::new(m.tracks().map(|t| (TrackRef::new(ME, &t.id), t)));
+    let lines: Vec<Value> = got.lines.iter().map(|w| {
+        let hit = matcher.find(w);
+        let (title, by, _) = hit.as_ref().and_then(|h| m.track(&h.track.id)).map_or_else(Default::default, |t| text_of(&t.tags()));
+        json!({
+            "title": w.title, "artist": w.artist,
+            "match": hit.as_ref().map(|h| json!({ "id": h.track.id, "how": format!("{:?}", h.how).to_lowercase(), "sure": h.sure, "title": title, "by": by })),
+        })
+    }).collect();
+    Ok(json!({ "name": got.name, "lines": lines }))
+}
+
+/// The songs the person kept (those this library has, in the order given),
+/// saved as a playlist of their own.
+pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str], now: i64) -> Result<Value, String> {
+    if name.trim().is_empty() { return Err("name the playlist".into()); }
+    let mut p = Music::new_playlist(name.trim(), now)?;
+    p.tracks = ids.iter().filter(|id| m.track(id).is_some()).map(|id| TrackRef::new(ME, id)).collect();
+    let (id, kept) = (p.id.clone(), p.tracks.len());
+    m.save_playlist(mine, p)?;
+    Ok(json!({ "id": id, "songs": kept }))
+}
+
+/// The library as the window draws it: every song, the albums and artists
+/// they group into, the person's playlists.
+pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
+    let g = lib.grouped();
+    let mut songs: Vec<Value> = lib.tracks().map(song).collect();
+    songs.sort_by_key(|s| s["title"].as_str().unwrap_or_default().to_lowercase());
+    let albums: Vec<Value> = g.albums.values().map(|a| json!({
+        "id": a.key.id(), "title": a.title, "artist": a.artist, "year": a.year, "art": a.art, "ms": a.length_ms,
+        "tracks": a.tracks, "added": a.added,
+    })).collect();
+    let artists: Vec<Value> = g.artists.values().map(|a| json!({ "id": a.key, "name": a.name, "albums": a.albums.len(), "tracks": a.tracks })).collect();
+    let playlists: Vec<Value> = lib.playlists().map(|p| json!({
+        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(),
+    })).collect();
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "loose": g.loose, "trash": lib.trash().len() })
+}
+
+// ---- Import --------------------------------------------------------------
+
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+struct FileSource(Mutex<std::fs::File>, u64);
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+impl FileSource {
+    fn new(p: &Path) -> std::io::Result<FileSource> {
+        let f = std::fs::File::open(p)?;
+        let n = f.metadata()?.len();
+        Ok(FileSource(Mutex::new(f), n))
+    }
+    fn at(&self, at: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        use std::io::{Seek, SeekFrom};
+        let mut f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        f.seek(SeekFrom::Start(at))?;
+        let mut out = Vec::with_capacity(len.min(1 << 20));
+        std::io::Read::take(&mut *f, len as u64).read_to_end(&mut out)?;
+        Ok(out)
+    }
+}
+impl tags::Source for FileSource {
+    fn size(&self) -> u64 { self.1 }
+    fn read(&self, at: u64, len: usize) -> Option<Vec<u8>> { self.at(at, len).ok() }
+}
+impl RangeSource for FileSource {
+    fn size(&self) -> u64 { self.1 }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let got = self.at(at, buf.len())?;
+        buf[..got.len()].copy_from_slice(&got);
+        Ok(got.len())
+    }
+}
+
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+fn is_audio(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The audio files under what the person picked (folders walked, at most
+/// `MOST_DEPTH` deep and `MOST_FILES` found, links not followed).
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> {
+    fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if out.len() >= MOST_FILES { return; }
+        let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+        if meta.is_dir() && depth < MOST_DEPTH {
+            let Ok(rd) = std::fs::read_dir(p) else { return };
+            let mut kids: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            kids.sort();
+            for k in kids { walk(&k, depth + 1, out); }
+        } else if meta.is_file() && is_audio(p) {
+            out.push(p.to_path_buf());
+        }
+    }
+    let mut out = Vec::new();
+    for p in picked { walk(p, 0, &mut out); }
+    out
+}
+
+/// What Import did: the tracks added and each file it could not take, with why.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+#[derive(Default, Debug)]
+pub(crate) struct Imported {
+    pub added: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Add each file to `lib`: tags and cover read, the original streamed in,
+/// the small Opus copy made here when the library wants one.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
+    let mut out = Imported::default();
+    for (i, path) in files.iter().enumerate() {
+        progress(i);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut one = || -> Result<String, String> {
+            let src = FileSource::new(path).map_err(|e| e.to_string())?;
+            let read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+            let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
+            let small = if lib.library_settings().small_copies && want.wants_small() {
+                let mut bytes = Vec::new();
+                let made = commonty_music_play::encode_small(&want, Arc::new(FileSource::new(path).map_err(|e| e.to_string())?), &mut bytes);
+                // a file the player cannot decode is still kept, as it came
+                made.ok().map(|_| bytes)
+            } else { None };
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(std::fs::File::open(path)?)) };
+            let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
+            lib.add_file(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now)
+        };
+        match one() {
+            Ok(id) => out.added.push(id),
+            Err(e) => out.failed.push((name, e)),
+        }
+    }
+    out
+}
+
+/// Where Import has got to, per device.
+#[derive(Default, Clone)]
+struct Importing { running: bool, done: usize, total: usize, added: usize, failed: Vec<(String, String)> }
+fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
+    static I: OnceLock<Mutex<HashMap<PathBuf, Importing>>> = OnceLock::new();
+    I.get_or_init(Default::default)
+}
+
+// ---- the library on this device ------------------------------------------
+
+fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+    Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty music fingerprint v1", &gen0.data)))
+}
+
+fn opened(device: &Device) -> Result<Opened, String> {
+    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
+    let dir = device.dir.join("music");
+    let (device_key, fp) = device.with_client(|c| Ok((c.device_key(), fingerprint_key(c)?)))?;
+    let key = cache_key(&dir, device_key.as_ref())?;
+    // the index and covers sealed under this device's key; downloads and the cache under a second
+    let index_key = blake3::derive_key("commonty music index v1", &*key);
+    let lib = Music::open(&dir.join("cache"), index_key, *key, *fp, ME, Whose::Personal(ME.into()), ME)?;
+    let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+    let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
+    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
+    Ok(o)
+}
+
+fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, rights: Default::default() } }
+
+/// What Music adds to the device: the window's `music` command, Import
+/// from the file dialog's picks, and the covers the `photo:` scheme serves
+pub trait MusicExt {
+    fn music_unlocked(&self) -> Result<(), String>;
+    fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
+    fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
+    fn music_import_state(&self) -> Value;
+    fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
+}
+
+// ---- this device's storage, as the library reads and writes it -----------
+
+pub(crate) struct Store<'a>(pub(crate) &'a Device);
+impl Blobs for Store<'_> {
+    // read with no client held while the boxes answer (plans.rs)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
+    // a small file by Device::save_file, larger ones as the uploader does
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
+            return self.0.save_file(name, bytes);
+        }
+        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+    }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+    }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn age(&self) -> Option<i64> {
+        let synced = self.0.inner().synced;
+        (synced > 0).then(|| now().saturating_sub(synced) as i64)
+    }
+}
+
+// this device's Music cache key, sealed to its device key: made the first time
+fn cache_key(dir: &Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    Ok(zeroize::Zeroizing::new(match std::fs::read(dir.join("key.sealed")) {
+        Ok(b) => {
+            let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
+            open.as_slice().try_into().map_err(|_| "a damaged music key")?
+        }
+        Err(_) => {
+            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
+            k
+        }
+    }))
+}
+
+impl MusicExt for Device {
+    fn music_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
+
+    /// What the window asks of Music. Never waits for a client out on the
+    /// network: the library's first screen is this device's copy.
+    fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+        self.unlocked_here()?;
+        let o = opened(self)?;
+        // unlocked again: the player takes every control, the open library the proof
+        if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true }); }
+        }
+        // a Subsonic server the person turned on runs, and reads the open library
+        crate::music_server::resume(self, app, &o);
+        let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
+        match action["do"].as_str() {
+            Some("open") => {
+                let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
+                v["import"] = self.music_import_state();
+                v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p));
+                Ok(v)
+            }
+            // behind the first screen: what other devices added
+            Some("refresh") => {
+                let store = Store(self);
+                let mine = Mine(&store);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&store, &mine, &nobody, now() as i64)?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p))),
+            Some("play") => {
+                let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
+                let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, &refs).map_err(|e| e.to_string())?;
+                let p = player()?;
+                p.set_queue(queue, action["start"].as_u64().unwrap_or(0) as usize).map_err(refused)?;
+                keep_queue(app.clone(), o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
+                Ok(status_json(&p))
+            }
+            Some("control") => {
+                let p = player()?;
+                match action["op"].as_str() {
+                    Some("play") => p.play(),
+                    Some("pause") => { p.pause(); Ok(()) }
+                    Some("toggle") => p.toggle(),
+                    Some("next") => p.next(),
+                    Some("previous") => p.previous(),
+                    Some("seek") => p.seek(action["ms"].as_u64().unwrap_or(0)),
+                    Some("shuffle") => p.set_shuffle(action["on"].as_bool().unwrap_or(false)),
+                    Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
+                    _ => return Err("no such control".into()),
+                }.map_err(refused)?;
+                Ok(status_json(&p))
+            }
+            Some("remove") => {
+                let store = Store(self);
+                let id = action["track"].as_str().ok_or("no track")?;
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).remove(&store, id, now() as i64)?;
+                Ok(json!({ "ok": true }))
+            }
+            // the library's own settings (the small copies Import makes) and what it holds
+            Some("prefs") => {
+                if let Some(on) = action["smallCopies"].as_bool() {
+                    let store = Store(self);
+                    let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                    let mut s = m.library_settings();
+                    s.small_copies = on;
+                    m.set_library_settings(&store, s)?;
+                }
+                if let Some(on) = action["lookups"].as_bool() {
+                    let store = Store(self);
+                    let mine = Mine(&store);
+                    let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                    let mut s = m.settings().clone();
+                    (s.lookups, s.changed) = (on, now() as i64);
+                    m.set_settings(&mine, s)?;
+                }
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().lookups, "songs": m.tracks().count(), "trash": m.trash().len() }))
+            }
+            Some("lyrics") => {
+                let id = action["track"].as_str().ok_or("no track")?;
+                let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                Ok(lib.lyrics(id).map_or(json!({ "plain": null, "synced": [] }), |l| json!({ "plain": l.plain, "synced": l.synced })))
+            }
+            // lyrics and covers from outside, when the person has look-ups on
+            Some("lookup") => Ok(crate::music_lookup::start(app.clone(), o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
+            Some("lookupState") => Ok(crate::music_lookup::state(&self.dir)),
+            // a playlist from a file or pasted text: each line matched to a song of this library, for the person to look over
+            Some("playlistRead") => read_playlist(&o.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
+            // the ones the person kept, as a playlist of their own
+            Some("playlistSave") => {
+                let store = Store(self);
+                let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
+                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
+            }
+            Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
+            Some("importState") => Ok(self.music_import_state()),
+            _ => Err("no such action".into()),
+        }
+    }
+
+    /// The person picked files or folders in the system's dialog: Import
+    /// runs on a thread of its own and `importState` says how far it is.
+    fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
+        self.unlocked_here()?;
+        let o = opened(self)?;
+        let files = audio_files(&picked);
+        {
+            let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
+            let st = all.entry(self.dir.clone()).or_default();
+            if st.running { return Err("Import is running already".into()); }
+            *st = Importing { running: true, total: files.len(), ..Default::default() };
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            use tauri::Manager;
+            let device = app.state::<Device>();
+            let store = Store(&device);
+            let dir = device.dir.clone();
+            let progress = |i: usize| { if let Some(s) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { s.done = i; } };
+            let done = import_files(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &store, &files, now() as i64, &progress);
+            let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
+            all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed: done.failed });
+        });
+        Ok(self.music_import_state())
+    }
+
+    fn music_import_state(&self) -> Value {
+        let s = importing().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added,
+            "failed": s.failed.iter().map(|(n, e)| json!({ "file": n, "why": e })).collect::<Vec<_>>() })
+    }
+
+    /// A cover for the `photo:` scheme: "/<token>/mu/<picture>", this
+    /// device's copy first, else storage.
+    fn music_art(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.unlocked_here()?;
+        let mut parts = path.trim_start_matches('/').splitn(3, '/');
+        let token = parts.next().unwrap_or_default();
+        let o = open().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).filter(|o| o.token == token).cloned().ok_or("not open")?;
+        if parts.next() != Some("mu") { return Err("no such picture".into()); }
+        let name = parts.next().unwrap_or_default();
+        let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = lib.art_local(name) { return Ok(a.to_vec()); }
+        Ok(lib.art(&Store(self), name)?.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_music_play::{NullOutput, OutFormat};
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
+    impl Blobs for Mem {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(n).cloned().ok_or_else(|| format!("no {n}")) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(n.into(), b.to_vec()); Ok(()) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.lock().unwrap().remove(n); Ok(()) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+            Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(p)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
+        }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    struct Through { lib: Arc<RwLock<Music>>, mem: Arc<Mem> }
+    impl Backend for Through {
+        fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+            self.lib.read().unwrap().track_range(&*self.mem, track, q, start, len)
+        }
+    }
+
+    // a one-second mono tone as a WAV file
+    fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
+        let n = rate * seconds;
+        let mut d = Vec::new();
+        for i in 0..n { d.extend_from_slice(&(((i as f64 * pitch).sin() * 8000.0) as i16).to_le_bytes()); }
+        let mut w = Vec::new();
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + d.len() as u32).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&rate.to_le_bytes());
+        w.extend_from_slice(&(rate * 2).to_le_bytes());
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&(d.len() as u32).to_le_bytes());
+        w.extend_from_slice(&d);
+        w
+    }
+
+    #[test]
+    fn folders_are_walked_for_songs_only_and_a_picked_file_is_taken_as_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("a/b")).unwrap();
+        for f in ["a/one.flac", "a/b/two.MP3", "a/notes.txt", "a/cover.jpg", "three.opus"] { std::fs::write(d.path().join(f), b"x").unwrap(); }
+        let got = audio_files(&[d.path().to_path_buf()]);
+        let names: Vec<_> = got.iter().map(|p| p.strip_prefix(d.path()).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        assert_eq!(names, ["a/b/two.MP3", "a/one.flac", "three.opus"]);
+        // a file picked by name that is not a song is not taken
+        assert!(audio_files(&[d.path().join("a/notes.txt")]).is_empty());
+    }
+
+    #[test]
+    fn an_imported_file_is_in_the_library_and_plays_through_the_player() {
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+        std::fs::write(src.path().join("broken.mp3"), b"not music at all, not a bit of it").unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let files = audio_files(&[src.path().to_path_buf()]);
+        let done = import_files(&mut lib.write().unwrap(), &*mem, &files, 100, &|_| {});
+        // the song is added; the damaged file is named with why, and nothing else is lost
+        assert_eq!(done.added.len(), 1, "{done:?}");
+        assert_eq!(done.failed.len(), 1);
+        assert_eq!(done.failed[0].0, "broken.mp3");
+        let v = library_json(&lib.read().unwrap(), "tok");
+        assert_eq!(v["songs"].as_array().unwrap().len(), 1);
+        assert_eq!(v["songs"][0]["title"], "Untitled");
+        // the player reads it by range through the same path the app uses
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        let refs = vec![TrackRef::new(ME, &done.added[0])];
+        let q = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false }, &refs).unwrap();
+        p.set_queue(q, 0).unwrap();
+        clock.run_ms(500);
+        let s = p.status();
+        assert!(s.playing && s.position_ms > 0 && s.track.as_ref().is_some_and(|t| t.id == done.added[0]), "{s:?}");
+        assert_eq!(status_json(&p)["queue"][0], done.added[0].as_str());
+        // another library's track is never made into an item
+        let other = TrackRef::new("someone", "x");
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
+        assert!(Maker { lib, backend, offline_only: false }.item(&other).is_err());
+        // a lock drops the queue and its keys
+        p.lock_out();
+        assert!(p.status().locked && p.status().track.is_none());
+    }
+
+    // T19: a queue kept whole on this device plays on, within the queue, once
+    // Commonty locks; a queue with anything else in it stops and holds no key
+    #[test]
+    fn a_queue_kept_whole_plays_on_when_locked_and_any_other_stops() {
+        use commonty_music_store::CacheAsk;
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("a.wav"), wav(8000, 8, 0.05)).unwrap();
+        std::fs::write(src.path().join("b.wav"), wav(8000, 8, 0.09)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&mut lib.write().unwrap(), &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 2, "{done:?}");
+        let keep = |id: &str| {
+            let mut m = lib.write().unwrap();
+            let o = m.cache_start(&*mem, id, Quality::Original, 1, 1 << 30, CacheAsk::default()).unwrap().unwrap();
+            let mut i = 0;
+            while !m.download_part(&*mem, &o, i).unwrap() { i += 1; }
+        };
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
+        let queue = |ids: &[String]| {
+            let refs: Vec<TrackRef> = ids.iter().map(|i| TrackRef::new(ME, i)).collect();
+            LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false }, &refs).unwrap()
+        };
+        // both kept: the lock leaves the player playing, with the controls a lock allows
+        keep(&done.added[0]);
+        keep(&done.added[1]);
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        p.set_queue(queue(&done.added), 0).unwrap();
+        clock.run_ms(300);
+        let before = p.status().position_ms;
+        lock_player(&p, Some(lib.clone()));
+        // storage is gone from here on: the handles read their own parts
+        let s = p.status();
+        assert!(s.locked && s.playing && s.track.is_some(), "{s:?}");
+        clock.run_ms(500);
+        assert!(p.status().position_ms > before, "playing on while locked");
+        assert!(p.next().is_ok() && p.seek(100).is_ok());
+        p.pause();
+        assert!(!p.status().playing);
+        assert_eq!(p.set_shuffle(true), Err(Refused::Locked));
+        assert_eq!(p.set_queue(queue(&done.added), 0).err(), Some(Refused::Locked));
+        // another queue, one track of it not kept: the lock drops it
+        std::fs::write(src.path().join("c.wav"), wav(8000, 8, 0.2)).unwrap();
+        let more = import_files(&mut lib.write().unwrap(), &*mem, &[src.path().join("c.wav")], 100, &|_| {});
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let q = Player::new(Box::new(out), 7).unwrap();
+        q.set_queue(queue(&[done.added[0].clone(), more.added[0].clone()]), 0).unwrap();
+        clock.run_ms(100);
+        lock_player(&q, Some(lib.clone()));
+        let s = q.status();
+        assert!(s.locked && s.track.is_none() && !s.playing, "{s:?}");
+        // and a lock with no library open drops everything too
+        let (out, _clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let r = Player::new(Box::new(out), 7).unwrap();
+        r.set_queue(queue(&done.added), 0).unwrap();
+        lock_player(&r, None);
+        assert!(r.status().locked && r.status().track.is_none());
+    }
+
+    #[test]
+    fn a_pasted_playlist_is_matched_to_the_library_and_saved_with_what_the_person_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let mut lib = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let mut add = |title: &str, artist: &str, seed: u8| {
+            let read = tags::Read {
+                container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+                bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+                tags: Tags { title: Some(title.into()), artists: vec![artist.into()], album: Some("Night Ferry".into()), ..Default::default() },
+            };
+            let audio = vec![seed; 4000];
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+            lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap()
+        };
+        let (a, _b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
+        let r = read_playlist(&lib, "The Low Tide Choir - Harbour Lights\nSomebody - A Song Nobody Has\nlow tide choir - harbour lights (remastered)\n").unwrap();
+        let lines = r["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!((lines[0]["match"]["id"].as_str(), lines[0]["match"]["how"].as_str(), lines[0]["match"]["sure"].as_u64()), (Some(a.as_str()), Some("exact"), Some(950)));
+        assert!(lines[1]["match"].is_null(), "an unmatched line stays unmatched: {r}");
+        assert_eq!(lines[2]["match"]["id"], a.as_str());
+        // saving keeps what the person chose, drops an id the library does not have, and needs a name
+        let mine = Mine(&mem);
+        let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], 200).unwrap();
+        assert_eq!(saved["songs"], 1);
+        let p = lib.playlists().next().unwrap();
+        assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
+        assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
+        assert!(read_playlist(&lib, "").is_err());
+    }
+}

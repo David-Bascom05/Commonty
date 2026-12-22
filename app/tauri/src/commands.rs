@@ -1,6 +1,8 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
-use crate::device::Device;
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
@@ -147,7 +149,7 @@ pub fn set_setting(
         crate::crash::set(&settings);
     }
     // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
-    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); crate::games_covers::recap(&device); }
+    if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
     Ok(settings)
 }
 
@@ -179,13 +181,13 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         #[cfg(target_os = "android")]
         Mail::Attach => {
             device.account_key()?;
-            device.attach_files(crate::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_files(commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
             let (name, bytes) = device.attachment(id, *index)?;
             let name = commonty_app_core::message::safe_file_name(&name);
-            match crate::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+            match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
                 Ok(()) => Ok(serde_json::json!({ "ok": true })),
                 Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
                 Err(e) => Err(e),
@@ -285,7 +287,7 @@ pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> {
 pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value {
     let (offline, changed) = device.try_now();
     if changed {
-        crate::online::tell(&app, offline);
+        crate::tell::online(&app, offline);
     }
     serde_json::json!({ "offline": offline })
 }
@@ -305,7 +307,7 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
-    let action = crate::git::action(action)?;
+    let action = commonty_app_git::git::action(action)?;
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
@@ -316,7 +318,7 @@ pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
     // a page waits on every call it shows: the slow ones are said, to be fixed
     let took = began.elapsed().as_millis();
     // the copies within the recently viewed budget, behind the answer
-    std::thread::spawn(move || { use tauri::Manager; crate::git::trim(&app.state::<Device>()) });
+    std::thread::spawn(move || { use tauri::Manager; commonty_app_git::git::trim(&app.state::<Device>()) });
     if took >= 150 {
         eprintln!("git: {what} took {took} ms");
     }
@@ -330,7 +332,7 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     device.activity();
     #[cfg(target_os = "android")]
     {
-        let text = crate::android::scan("The code on the new device")?;
+        let text = commonty_app_device::android::scan("The code on the new device")?;
         commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "that is not a device's code".to_string())
     }
     #[cfg(not(target_os = "android"))]
@@ -344,7 +346,7 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
 /// what is worked out from the checked record (org.rs)
 #[tauri::command(async)]
 pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> {
-    if !crate::org::ORGANISATIONS {
+    if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
     device.activity();
@@ -520,11 +522,11 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // Only the words the window gives; nothing of the library is read
         Some("textLayer") => text_layer(&action),
         // the map's own state: the weekly check, and a version for the admin to sign
-        Some("mapStatus") => { device.photos_unlocked()?; crate::map::status(&device) }
+        Some("mapStatus") => { device.photos_unlocked()?; commonty_app_photos::map::status(&device) }
         // the map's "© OpenStreetMap": its one link, fixed here, never one the window names
         Some("mapCopyright") => {
             use tauri_plugin_opener::OpenerExt;
-            app.opener().open_url(crate::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
+            app.opener().open_url(commonty_app_photos::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "ok": true }))
         }
         // the person picks files in the system's dialog, here: the window
@@ -541,7 +543,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("add") => {
             let _ = &app;
             device.photos_unlocked()?;
-            let files = crate::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
+            let files = commonty_app_device::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
             device.photos_add(files)
         }
         // the original, saved where the person picks (a video this window
@@ -578,7 +580,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("backupNow") => {
             device.photos_unlocked()?;
             let app = app.clone();
-            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_backup_pass(crate::device::now() as i64));
+            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_backup_pass(commonty_app_device::device::now() as i64));
             Ok(serde_json::json!({ "ok": true }))
         }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
@@ -747,7 +749,7 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         }
         // asked in the window first; the system asks again in its own words
         Some("system") => {
-            if !crate::privnet::system_offered() {
+            if !commonty_app_device::privnet::system_offered() {
                 return Err("this device joins the networks in the app only".into());
             }
             p.set_system(action["on"].as_bool().unwrap_or(false))?;

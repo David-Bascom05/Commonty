@@ -1,0 +1,44 @@
+# commonty-music-subsonic: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Login
+crate: #[derive(Clone)] pub struct Login :: pub api_key: Option<String>
+crate: #[derive(Clone)] pub struct Login :: pub password: String
+crate: #[derive(Clone)] pub struct Login :: pub user: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Playlist
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Playlist :: pub changed: i64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Playlist :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Playlist :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Playlist :: pub songs: Vec<String>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub added: i64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub album: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub album_id: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub art: Option<String>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub artist: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub artist_id: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub content_type: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub disc: Option<u32>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub genre: Option<String>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub ms: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub size: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub starred: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub suffix: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub title: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub track: Option<u32>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub year: Option<i32>
+crate: impl Handler for Subsonic
+crate: impl Subsonic
+crate: impl Subsonic :: pub fn new(login: Login, library: Arc<dyn Library>) -> Subsonic
+crate: pub const MOST_LIST: usize
+crate: pub const MOST_STREAM: u64
+crate: pub const VERSION: &str
+crate: pub struct Subsonic
+crate: pub trait Library: Send + Sync + 'static
+crate: pub trait Library: Send + Sync + 'static :: fn art(&self, name: &str) -> Option<(Vec<u8>, String)>
+crate: pub trait Library: Send + Sync + 'static :: fn available(&self) -> bool
+crate: pub trait Library: Send + Sync + 'static :: fn may_stream_locked(&self, song: &str) -> bool
+crate: pub trait Library: Send + Sync + 'static :: fn playlists(&self) -> Vec<Playlist>
+crate: pub trait Library: Send + Sync + 'static :: fn read(&self, song: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
+crate: pub trait Library: Send + Sync + 'static :: fn song(&self, id: &str) -> Option<Song>
+crate: pub trait Library: Send + Sync + 'static :: fn songs(&self) -> Vec<Song>
+crate::xml: pub fn document(v: &Value) -> Vec<u8>

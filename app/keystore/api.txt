@@ -1,0 +1,64 @@
+# commonty-app-keystore: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "android")] pub use android::
+crate: #[cfg(target_os = "linux")] pub use
+crate: #[cfg(target_os = "macos")] pub use macos::KeychainStore
+crate: #[cfg(windows)] pub use windows::
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Confirm
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Failed(String)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Gone
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NeedsPin
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Refused
+crate: impl From<std::io::Error> for Error
+crate: impl KeyStore for Missing
+crate: impl fmt::Display for Error
+crate: impl std::error::Error for Error
+crate: pub const AUTH_WINDOW_SECS: i32
+crate: pub const PREFERRED: &[&str]
+crate: pub fn check_name(name: &str) -> Result<()>
+crate: pub fn open(dir: &Path) -> Box<dyn KeyStore>
+crate: pub trait KeyStore: Send + Sync
+crate: pub trait KeyStore: Send + Sync :: fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>>
+crate: pub trait KeyStore: Send + Sync :: fn id(&self) -> &'static str
+crate: pub trait KeyStore: Send + Sync :: fn kind(&self) -> &'static str
+crate: pub trait KeyStore: Send + Sync :: fn needs_pin(&self) -> bool
+crate: pub trait KeyStore: Send + Sync :: fn presence(&self, reason: &str) -> Result<()>
+crate: pub trait KeyStore: Send + Sync :: fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>
+crate: pub type Result<T> = std::result::Result<T, Error>
+crate: pub type Secret = Zeroizing<Vec<u8>>
+crate: pub use file::
+crate::android: impl AndroidStore
+crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
+crate::android: impl KeyStore for AndroidStore
+crate::android: pub fn kept_in() -> Result<String>
+crate::android: pub struct AndroidStore
+crate::file: impl FileStore
+crate::file: impl FileStore :: pub fn new(dir: PathBuf) -> FileStore
+crate::file: impl FileStore :: pub fn with_cost(dir: PathBuf, kib: u32, passes: u32) -> FileStore
+crate::file: impl KeyStore for FileStore
+crate::file: pub const STRONG_KIB: u32
+crate::file: pub const STRONG_PASSES: u32
+crate::file: pub struct FileStore
+crate::hello: pub const NOT_SET_UP: &str
+crate::hello: pub fn available() -> bool
+crate::hello: pub fn presence(_reason: &str) -> Result<()>
+crate::macos: impl KeyStore for KeychainStore
+crate::macos: pub struct KeychainStore
+crate::secret: impl KeyStore for SecretStore
+crate::secret: impl SecretStore
+crate::secret: impl SecretStore :: pub fn open(dir: PathBuf) -> Option<SecretStore>
+crate::secret: pub struct SecretStore
+crate::tpm: impl KeyStore for TpmStore
+crate::tpm: impl TpmStore
+crate::tpm: impl TpmStore :: pub fn open(dir: PathBuf) -> Option<TpmStore>
+crate::tpm: impl TpmStore :: pub fn with_tcti(dir: PathBuf, tcti: &str) -> Result<TpmStore>
+crate::tpm: pub struct TpmStore
+crate::windows: impl DpapiStore
+crate::windows: impl DpapiStore :: pub fn new(dir: PathBuf) -> DpapiStore
+crate::windows: impl Drop for Key
+crate::windows: impl KeyStore for DpapiStore
+crate::windows: impl KeyStore for PlatformStore
+crate::windows: impl PlatformStore
+crate::windows: impl PlatformStore :: pub fn open(dir: PathBuf) -> Option<PlatformStore>
+crate::windows: pub struct DpapiStore
+crate::windows: pub struct PlatformStore

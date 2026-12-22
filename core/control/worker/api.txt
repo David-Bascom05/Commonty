@@ -1,0 +1,1258 @@
+# commonty-control-worker: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod admin
+crate: pub mod authority
+crate: pub mod boxowner
+crate: pub mod compute
+crate: pub mod contracts
+crate: pub mod cost
+crate: pub mod deployment
+crate: pub mod durable
+crate: pub mod engine
+crate: pub mod enrollment
+crate: pub mod entitlement
+crate: pub mod fallback
+crate: pub mod fleet
+crate: pub mod games
+crate: pub mod jobs
+crate: pub mod network
+crate: pub mod oidc
+crate: pub mod owner
+crate: pub mod ownership
+crate: pub mod pace
+crate: pub mod protocol
+crate: pub mod quota
+crate: pub mod receiver
+crate: pub mod releases
+crate: pub mod resources
+crate: pub mod scheduler
+crate: pub mod ticket
+crate: pub mod wire
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Order
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Order :: pub action: Action
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Order :: pub command: AdminCommand
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Exclude { box_key: String }
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Log
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: PauseRollout { counter: u64 }
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Resource(resources::Action)
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: ResumeRollout { counter: u64 }
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Scale { service: u64, minimum: u64, maximum: u64 }
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Status
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Withdraw { counter: u64 }
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Entry
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Entry :: pub action: Action
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Entry :: pub admin: String
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Entry :: pub at: u64
+crate::admin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Entry :: pub sequence: u64
+crate::admin: impl Engine
+crate::admin: impl Engine :: pub fn admin(&mut self, fleet: &str, order: &Order, accounts: &Accounts, count: u64, now: u64) -> Result<serde_json::Value, String>
+crate::admin: impl Engine :: pub fn status(&self) -> serde_json::Value
+crate::admin: pub const LOG_MAX: usize
+crate::admin: pub fn refusal(error: &str) -> Option<(u16, &str)>
+crate::admin: pub fn refuse(status: u16, code: &str, words: &str) -> String
+crate::admin: pub fn scope(fleet: &str, action: &Action) -> Result<String, String>
+crate::authority: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Challenges
+crate::authority: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Challenges :: pub counter: u64
+crate::authority: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Challenges :: pub pending: BTreeMap<String, Challenge>
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Challenge
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Challenge :: pub expires: u64
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Challenge :: pub nonce: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Challenge :: pub source: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Challenge :: pub subject: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub expires: u64
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub nonce: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub operation: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub payload: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub signature: String
+crate::authority: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ClientRequest :: pub subject: String
+crate::authority: impl Challenges
+crate::authority: impl Challenges :: pub fn consume(&mut self, subject: &str, nonce: &str, now: u64) -> Result<(), String>
+crate::authority: impl Challenges :: pub fn issue(&mut self, subject: &str, fleet: &str, source: &str, now: u64, signer: &SigningKey) -> Result<Challenge, String>
+crate::authority: impl ClientRequest
+crate::authority: impl ClientRequest :: pub fn bytes(&self, fleet: &str) -> Result<Vec<u8>, String>
+crate::authority: impl ClientRequest :: pub fn verify(&self, fleet: &str, now: u64) -> Result<(), String>
+crate::authority: pub const CHALLENGES_MAX: usize
+crate::authority: pub const CHALLENGES_PER_SOURCE: usize
+crate::authority: pub const SCOPE_SECONDS: u64
+crate::authority: pub fn approval_scope(result: &AttemptResult) -> Result<String, String>
+crate::authority: pub fn key(value: &str) -> Result<[u8; 32], String>
+crate::authority: pub fn member(accounts: &Accounts, account: &str, device: &str, purpose: commonty_accounts_core::policy::Purpose, now: u64) -> Result<(), String>
+crate::authority: pub fn public_grant() -> String
+crate::authority: pub fn scope(state: &State, accounts: &Accounts, account: &str, device: &str, digest: &str, budget: u64, now: u64) -> Result<JobScope, String>
+crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox
+crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub record: Record
+crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub signature: String
+crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub space: String
+crate::boxowner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Backfill
+crate::boxowner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Backfill :: pub box_key: String
+crate::boxowner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Backfill :: pub record: Record
+crate::boxowner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Backfill :: pub to_box: String
+crate::boxowner: impl ToBox
+crate::boxowner: impl ToBox :: pub fn check(&self, fleet: &str, box_key: &str, digest: &str) -> Result<String, String>
+crate::boxowner: impl ToBox :: pub fn new(record: Record, space: &str, sign: impl Fn(&[u8]) -> [u8; 64]) -> ToBox
+crate::boxowner: pub const MOST: usize
+crate::boxowner: pub fn space_bytes(fleet: &str, box_key: &str, account: &str, space: &str) -> Vec<u8>
+crate::boxowner: pub use commonty_accounts_worker::ownership::Record
+crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res
+crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res :: pub cpu_millis: u64
+crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res :: pub memory: u64
+crate::compute: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Before
+crate::compute: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Before :: pub home_bytes: u64
+crate::compute: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Before :: pub res: Res
+crate::compute: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Before :: pub root_bytes: u64
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub active: bool
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub capabilities: Vec<String>
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub genuine: bool
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub id: u64
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub images: Vec<String>
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub key: String
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub kvm: bool
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub name: String
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub ours: bool
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub boxes: BTreeMap<String, BoxOrders>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub changed: BTreeSet<String>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub closed_seen: BTreeMap<String, (u64, u64)>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub kept: BTreeMap<String, Kept>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub waiting: Vec<Waiting>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub cpu_millis: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub home_bytes: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub id: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub image: Option<String>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub memory: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub name: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub os: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub place: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub root_bytes: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub ssh_keys: Vec<String>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ask :: pub user: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Done
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Done :: pub error: Option<String>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Done :: pub seq: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Done :: pub unknown: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub box_id: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub box_key: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub chips: BTreeMap<String, Res>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub closing: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub closing_confirmed: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub failed: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub game: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub home_bytes: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub image: Option<String>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub invites_seen: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub kind: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub mine_only: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub name: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub os: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub ours: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub owner: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub purging: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub res: Res
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resize_failed: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resizing: Option<Before>
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub root_bytes: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub running: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed_by_close: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub unmade: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub always_on: Res
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub games_elsewhere: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub pin_percent: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Waiting
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Waiting :: pub at: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Waiting :: pub durable: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Waiting :: pub order: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Waiting :: pub seq: u64
+crate::compute: impl Ask
+crate::compute: impl Ask :: pub fn check(&self) -> Result<(), String>
+crate::compute: impl Ask :: pub fn os_word(&self) -> &str
+crate::compute: impl Candidate
+crate::compute: impl Candidate :: pub fn capacity(&self) -> Option<Res>
+crate::compute: impl Computers
+crate::compute: impl Computers :: pub fn answer(&self, box_id: u64, after: u64, fleet: &str, epoch: u64, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Vec<Envelope>, String>
+crate::compute: impl Computers :: pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String>
+crate::compute: impl Computers :: pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a[Candidate], policy: &Policy) -> Result<&'a Candidate, String>
+crate::compute: impl Computers :: pub fn close_owner(&mut self, owner: &[u8; 32], index: u64, now: u64)
+crate::compute: impl Computers :: pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String>
+crate::compute: impl Computers :: pub fn forget(&mut self, now: u64)
+crate::compute: impl Computers :: pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
+crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String>
+crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
+crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
+crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
+crate::compute: impl Default for Policy
+crate::compute: impl Kept
+crate::compute: impl Kept :: pub fn held(&self) -> Res
+crate::compute: impl Res
+crate::compute: impl Waiting
+crate::compute: impl Waiting :: pub fn live(&self, now: u64) -> bool
+crate::compute: pub const FAILED_MAX: usize
+crate::compute: pub const GAMES_OS: &str
+crate::compute: pub const IMAGES: &[(&str, &str)]
+crate::compute: pub const KIND_COMPUTER: &str
+crate::compute: pub const KIND_GAME: &str
+crate::compute: pub const MOST: usize
+crate::compute: pub const MOST_ANSWER: usize
+crate::compute: pub const MOST_DONE: usize
+crate::compute: pub const MOST_PER_MEMBER: usize
+crate::compute: pub const MOST_WAITING: usize
+crate::compute: pub const OPERATION: &str
+crate::compute: pub const OSES: &[&str]
+crate::compute: pub const OVERHEAD: u64
+crate::compute: pub const SIGNED_FOR: u64
+crate::compute: pub const WAIT: u64
+crate::compute: pub fn image_of(k: &Kept) -> String
+crate::compute: pub fn image_os(id: &str) -> Option<&'static str>
+crate::compute: pub fn label(s: &str) -> String
+crate::compute: pub fn member_network(account: &[u8; 32]) -> String
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Ci
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: PublicGit
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: SealedMail
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Storage
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum DataClass
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum DataClass :: OwnerHardware
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum DataClass :: PublicVerified
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum DataClass :: Sealed
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Mode
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Mode :: Job
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Mode :: PerBox
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Mode :: Replicated
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum OutputVerifier
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum OutputVerifier :: CiManifest
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum OutputVerifier :: ContentDigest
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum OutputVerifier :: DurableMailReceipt
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum OutputVerifier :: OwnerSignature
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ResourceKind
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ResourceKind :: AttachedDevice
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ResourceKind :: Credential
+crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ResourceKind :: Entitlement
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub box_id: Option<u64>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub id: String
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub kind: ResourceKind
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub observed: bool
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub receiver: Option<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedResource :: pub units: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Readiness
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Readiness :: pub digest: Option<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Readiness :: pub needs_data: bool
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Readiness :: pub path: String
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Scaling
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Scaling :: pub demand_per_instance: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Scaling :: pub maximum: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Scaling :: pub minimum: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Scaling :: pub trusted_ingress: bool
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub adapter: Adapter
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub architectures: Vec<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub capabilities: Vec<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub checkpoint_format: Option<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub compatible_state: Vec<u64>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub data: DataClass
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub dependencies: Vec<u64>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub effect: EffectClass
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub id: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub mode: Mode
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub readiness: Readiness
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub required_features: Vec<String>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub requirements: Vec<crate::protocol::Requirement>
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub resources: ResourceRequest
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub safe_overlap: bool
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub scaling: Scaling
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub schema: u32
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub state_format: u64
+crate::contracts: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ServiceContract :: pub verifier: OutputVerifier
+crate::contracts: impl ServiceContract
+crate::contracts: impl ServiceContract :: pub fn validate(&self) -> Result<(), String>
+crate::contracts: pub fn validate_graph(contracts: &[ServiceContract]) -> Result<(), String>
+crate::cost: pub const ROWS_PER_ALARM: u64
+crate::cost: pub const ROWS_PER_CHIP_IN: u64
+crate::cost: pub const ROWS_PER_CLIENT: u64
+crate::cost: pub const ROWS_PER_CLOSE: u64
+crate::cost: pub const ROWS_PER_COMPUTER_CALL: u64
+crate::cost: pub const ROWS_PER_COMPUTE_ASK: u64
+crate::cost: pub const ROWS_PER_COMPUTE_REPORT: u64
+crate::cost: pub const ROWS_PER_GAME_CREATE: u64
+crate::cost: pub const ROWS_PER_JOB_CALL: u64
+crate::cost: pub const ROWS_PER_KEPT_HINT: u64
+crate::cost: pub const ROWS_PER_NET_ASK: u64
+crate::cost: pub const ROWS_PER_RENEWAL: u64
+crate::cost: pub const ROWS_PER_REPORT: u64
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub admin_keys: Vec<String>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub box_domain: Option<String>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub compute: crate::compute::Policy
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub control: Config
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub installed: BTreeMap<String, InstalledRelease>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub pins: Vec<Pin>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub provenance: Option<commonty_provenance::Policy>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub release_keys: Vec<String>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub resources: Vec<NamedResource>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub sites: BTreeMap<String, u64>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub tunnels: Option<Tunnels>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct InstalledRelease
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct InstalledRelease :: pub contracts: String
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct InstalledRelease :: pub signed: SignedRelease
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pin
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pin :: pub node: Node
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pin :: pub origins: BTreeMap<u64, String>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pin :: pub release_box: String
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Tunnels
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Tunnels :: pub account: String
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Tunnels :: pub zone: String
+crate::deployment: impl Deployment
+crate::deployment: impl Deployment :: pub fn initialize(&self, now: u64) -> Result<Engine, String>
+crate::deployment: impl Deployment :: pub fn pin(&self, engine: &mut Engine, now: u64) -> Result<bool, String>
+crate::deployment: impl Engine
+crate::deployment: impl Engine :: pub fn box_release(&mut self, deployment: &Deployment, request: &crate::authority::ClientRequest, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<crate::wire::Envelope, String>
+crate::deployment: pub fn admit(engine: &mut Engine, release_keys: &[String], ci: Option<&commonty_provenance::Policy>, installed: &InstalledRelease, box_id: u64, now: u64) -> Result<(), String>
+crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest
+crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub metadata: String
+crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub outbox: Vec<String>
+crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub schema: u32
+crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub tables: BTreeMap<String, BTreeMap<String, String>>
+crate::durable: impl Manifest
+crate::durable: impl Manifest :: pub fn hashes(&self) -> std::collections::BTreeSet<&str>
+crate::durable: pub fn load(store: &impl Store) -> Result<Option<Engine>, String>
+crate::durable: pub fn load_manifest(store: &impl Store) -> Result<Option<(Engine, Manifest)>, String>
+crate::durable: pub fn save(store: &mut impl Store, engine: &Engine) -> Result<(), String>
+crate::durable: pub fn save_changes(store: &mut impl Store, engine: &Engine, previous: Option<&Manifest>) -> Result<Manifest, String>
+crate::durable: pub fn save_engine(store: &mut impl Store, engine: &Engine, stored: Option<&(Engine, Manifest)>, live: &std::collections::BTreeSet<u64>) -> Result<(Engine, Manifest), String>
+crate::durable: pub trait Store
+crate::durable: pub trait Store :: fn publish(&mut self, manifest: &str) -> Result<(), String>
+crate::durable: pub trait Store :: fn read(&self, hash: &str) -> Result<Option<String>, String>
+crate::durable: pub trait Store :: fn remove(&mut self, _hash: &str) -> Result<(), String>
+crate::durable: pub trait Store :: fn root(&self) -> Result<Option<String>, String>
+crate::durable: pub trait Store :: fn stage(&mut self, hash: &str, value: &str) -> Result<(), String>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct FailedAttempt
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct FailedAttempt :: pub assignment: u64
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct FailedAttempt :: pub generation: u64
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub acknowledged_events: Vec<u64>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub applied: Vec<u64>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub candidates: Vec<AttemptResult>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub emergency: bool
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub failed: Vec<FailedAttempt>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub observed: Option<crate::protocol::Observed>
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub pressure: bool
+crate::engine: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Report :: pub stopped: Vec<u64>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Approval
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Approval :: pub result: AttemptResult
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub assignments: Vec<Assignment>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub epoch: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub events: Vec<u64>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub release_descriptor: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub report_sequence: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub slow_until: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxPlan :: pub stops: Vec<u64>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub epoch: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub fleet: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct EffectCommit
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct EffectCommit :: pub bytes: Vec<u8>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct EffectCommit :: pub grant: crate::receiver::Grant
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub accounts_count: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub accounts_head: [u8; 32]
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub admin_floor: BTreeMap<String, u64>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub admin_log: Vec<crate::admin::Entry>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub challenges: Challenges
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute: crate::compute::Computers
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute_policy: crate::compute::Policy
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub excluded: BTreeMap<String, u64>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub fleet: crate::fleet::Registry
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub jobs: crate::jobs::JobsMail
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub net: crate::network::Places
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub owner_asks: BTreeMap<String, (u64, u32)>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub pinned: std::collections::BTreeSet<String>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub probe_cursor: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub quota: Ledger
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub receiver: crate::receiver::Registry
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub releases: ReleaseState
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub replay: BTreeMap<String, Replay>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub replies: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub resources: crate::resources::Catalog
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub slow_until: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub state: State
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub tickets: crate::ticket::Tickets
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub box_key: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub owner_key: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub record: commonty_accounts_worker::ownership::Record
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub to_box: Option<String>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay :: pub reply: Envelope
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay :: pub request: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin :: pub action: crate::resources::Action
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin :: pub command: commonty_accounts_worker::fleet::AdminCommand
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub assignment: u64
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub execute: bool
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub input: String
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub scope: String
+crate::engine: impl Config
+crate::engine: impl Config :: pub fn validate(&self, signer: &SigningKey) -> Result<(), String>
+crate::engine: impl Engine
+crate::engine: impl Engine :: pub fn accounts_changed(&mut self, fleet: &str, accounts: &Accounts, count: u64, now: u64, until: u64, signer: &SigningKey) -> Result<(), String>
+crate::engine: impl Engine :: pub fn apply_registry(&mut self, box_key: &str) -> Result<(), String>
+crate::engine: impl Engine :: pub fn busy(&self, now: u64) -> bool
+crate::engine: impl Engine :: pub fn busy_reason(&self, now: u64) -> Option<&'static str>
+crate::engine: impl Engine :: pub fn client(&mut self, config: &Config, req: &ClientRequest, accounts: Option<(&Accounts, u64)>, home: &str, now: u64, signer: &SigningKey) -> Result<Envelope, String>
+crate::engine: impl Engine :: pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, now: u64) -> Result<(), String>
+crate::engine: impl Engine :: pub fn has_work_for(&self, id: u64) -> bool
+crate::engine: impl Engine :: pub fn heartbeat_only(&self, box_id: u64, payload: &str) -> bool
+crate::engine: impl Engine :: pub fn mailbox(&self, box_key: &str) -> Result<String, String>
+crate::engine: impl Engine :: pub fn new(epoch: u64, now: u64) -> Result<Self, String>
+crate::engine: impl Engine :: pub fn persisted_form(&mut self, stored: Option<&Engine>, live: &std::collections::BTreeSet<u64>)
+crate::engine: impl Engine :: pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)>
+crate::engine: impl Engine :: pub fn reconcile(&mut self, now: u64) -> Result<(), String>
+crate::engine: impl Engine :: pub fn report(&mut self, config: &Config, req: &Envelope, now: u64, signer: &SigningKey) -> Result<Envelope, String>
+crate::engine: impl Engine :: pub fn resource_admin(&mut self, config: &Config, req: &ClientRequest, accounts: &commonty_accounts_worker::service::State, count: u64, now: u64, signer: &SigningKey) -> Result<Envelope, String>
+crate::engine: impl Engine :: pub fn restarted(&mut self, now: u64)
+crate::engine: impl Engine :: pub fn slow(&self, now: u64) -> bool
+crate::engine: impl Engine :: pub fn sync_resources(&mut self)
+crate::engine: impl Engine :: pub fn takes_public(&self, box_key: &str) -> bool
+crate::engine: impl Engine :: pub fn tombstone(&mut self)
+crate::engine: impl Engine :: pub fn transaction<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String>
+crate::engine: impl Engine :: pub fn unacknowledged(&self) -> String
+crate::engine: impl Engine :: pub fn was_excluded(&self, id: u64, key: &str) -> bool
+crate::engine: pub const COARSE_SECONDS: u64
+crate::engine: pub const REPLY_SECONDS: u64
+crate::engine: pub const REPORTS_PER_MINUTE: u64
+crate::engine: pub fn tagger(signer: &SigningKey) -> crate::fleet::Tagger
+crate::enrollment: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Listing
+crate::enrollment: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Listing :: Records
+crate::enrollment: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Listing :: Tunnels
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub architecture: String
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub box_name: String
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub capabilities: Vec<String>
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub capacity: ResourceRequest
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub endpoint: String
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub epoch: u64
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub headroom: ResourceRequest
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub id: u64
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub key: String
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Metadata :: pub release_descriptor: String
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Registration
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Registration :: pub metadata: Metadata
+crate::enrollment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Registration :: pub release: Option<crate::deployment::InstalledRelease>
+crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept
+crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept :: pub deleted: Vec<String>
+crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept :: pub failed: Vec<String>
+crate::enrollment: impl Engine
+crate::enrollment: impl Engine :: pub fn register(&mut self, deployment: &Deployment, request: &ClientRequest, home: &str, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Envelope, String>
+crate::enrollment: impl Metadata
+crate::enrollment: impl Metadata :: pub fn scope(&self) -> Result<String, String>
+crate::enrollment: pub async fn sweep(api: &mut impl Cloudflare, keep: &std::collections::BTreeSet<String>, domain: &str) -> Swept
+crate::enrollment: pub const MOST_PAGES: u64
+crate::enrollment: pub const PER_PAGE: u64
+crate::enrollment: pub fn box_host(key: &str, domain: &str) -> Result<String, String>
+crate::enrollment: pub fn stale_box_resources(tunnels: &[(String, String)], records: &[(String, String)], keep: &std::collections::BTreeSet<String>, domain: &str) -> (Vec<String>, Vec<String>)
+crate::enrollment: pub fn tunnel_keep(engine: &Engine) -> std::collections::BTreeSet<String>
+crate::enrollment: pub trait Cloudflare
+crate::enrollment: pub trait Cloudflare :: fn delete(&mut self, what: Listing, id: &str) -> impl std::future::Future<Output = Result<(), String>>
+crate::enrollment: pub trait Cloudflare :: fn page(&mut self, what: Listing, page: u64) -> impl std::future::Future<Output = Result<(Vec<(String, String)>, u64), String>>
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Revoke
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Revoke :: pub account: String
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Revoke :: pub kind: String
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub account: String
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub at: u64
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub device: String
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub edition: Edition
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub kind: String
+crate::entitlement: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Attestation :: pub signature: String
+crate::entitlement: impl Attestation
+crate::entitlement: impl Attestation :: pub fn bytes(&self, fleet: &str) -> Vec<u8>
+crate::entitlement: impl Attestation :: pub fn check(&self, fleet: &str, accounts: &Accounts, now: u64) -> Result<(), String>
+crate::entitlement: pub const FRESH: u64
+crate::entitlement: pub const KINDS: &[&str]
+crate::entitlement: pub const MOST: usize
+crate::entitlement: pub fn reference(fleet: &str, account: &str, kind: &str) -> String
+crate::entitlement: pub type Entitlement = Attestation
+crate::fallback: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Write
+crate::fallback: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Write :: At(u64)
+crate::fallback: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Write :: No
+crate::fallback: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Write :: Now
+crate::fallback: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Snapshot
+crate::fallback: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Snapshot :: pub active: BTreeMap<String, u64>
+crate::fallback: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Snapshot :: pub at: u64
+crate::fallback: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Snapshot :: pub excluded: BTreeSet<String>
+crate::fallback: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Snapshot :: pub services: BTreeMap<u64, Readiness>
+crate::fallback: impl Snapshot
+crate::fallback: impl Snapshot :: pub fn content(&self) -> [u8; 32]
+crate::fallback: impl Snapshot :: pub fn decide(&self, last: Option<&Snapshot>) -> Write
+crate::fallback: impl Snapshot :: pub fn decide_slow(&self, last: Option<&Snapshot>) -> Write
+crate::fallback: impl Snapshot :: pub fn of(engine: &Engine, now: u64) -> Snapshot
+crate::fallback: impl Snapshot :: pub fn removes_trust(&self, last: &Snapshot) -> bool
+crate::fallback: pub const ACTIVE_SECONDS: u64
+crate::fallback: pub const GAP_SECONDS: u64
+crate::fallback: pub const KEY: &str
+crate::fallback: pub const REWRITE_SECONDS: u64
+crate::fallback: pub fn origins(snap: &Snapshot, deployment: &Deployment, service: u64, now: u64) -> Result<(Vec<String>, Readiness), &'static str>
+crate::fleet: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Lifecycle
+crate::fleet: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Lifecycle :: Active
+crate::fleet: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Lifecycle :: Paused
+crate::fleet: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Lifecycle :: Removed
+crate::fleet: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Lifecycle :: Retired
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub admin_keys: BTreeMap<String, AdminKey>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub admin_sequences: BTreeMap<String, u64>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub boxes: BTreeMap<String, Joined>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub codes: BTreeMap<String, Code>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub failing: std::collections::BTreeSet<String>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub guesses: BTreeMap<String, (u64, u32)>
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub sweep_cursor: usize
+crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub swept: u64
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub action: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub command: commonty_accounts_worker::fleet::AdminCommand
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub remove: Vec<String>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub reseal: BTreeMap<String, Vec<Sealed>>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub box_key: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub code: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub owner_key: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub record: Record
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub sealed: Vec<Sealed>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim :: pub to_box: Option<String>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Code
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Code :: pub box_key: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Code :: pub expires: u64
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Code :: pub home: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Code :: pub network: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub joined_at: u64
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub left_at: u64
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub lifecycle: Lifecycle
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub names_count: u64
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub owner_key: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub owner_tag: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub record_digest: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub sealed: Vec<Sealed>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub sealed_for: Vec<String>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Joined :: pub to_box: Option<String>
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct OwnerOrder
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct OwnerOrder :: pub box_key: String
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct OwnerOrder :: pub change: String
+crate::fleet: impl Lifecycle
+crate::fleet: impl Registry
+crate::fleet: impl Registry :: pub fn admin(&mut self, order: &AdminOrder, state: &State, count: u64, fleet: &Key, now: u64) -> Result<serde_json::Value, String>
+crate::fleet: impl Registry :: pub fn boxes_of(&self, account: &Key, now: u64, tag: &Tagger) -> usize
+crate::fleet: impl Registry :: pub fn claim(&mut self, claim: &Claim, device: &Key, state: &State, count: u64, fleet: &Key, now: u64, tag: &Tagger) -> Result<(), String>
+crate::fleet: impl Registry :: pub fn code_for(&mut self, box_key: &str, home: &str, network: &str, now: u64, entropy: &[u8]) -> Result<(String, u64), String>
+crate::fleet: impl Registry :: pub fn current_admins(&self, state: &State, fleet: &Key) -> Vec<String>
+crate::fleet: impl Registry :: pub fn drop_banned(&mut self, state: &State, now: u64, tag: &Tagger) -> Vec<String>
+crate::fleet: impl Registry :: pub fn forget(&mut self, now: u64)
+crate::fleet: impl Registry :: pub fn lookup(&mut self, code: &str, account: &str, now: u64) -> Result<String, String>
+crate::fleet: impl Registry :: pub fn owner(&mut self, order: &OwnerOrder, signer: &str) -> Result<Lifecycle, String>
+crate::fleet: impl Registry :: pub fn participating(&self, box_key: &str) -> bool
+crate::fleet: impl Registry :: pub fn publish_admin_key(&mut self, k: &AdminKey, state: &State, fleet: &Key) -> Result<(), String>
+crate::fleet: impl Registry :: pub fn seal_to_box(&mut self, seal: &crate::boxowner::Backfill, owner_key: &str) -> Result<(), String>
+crate::fleet: impl Registry :: pub fn take(&mut self, box_key: &str, owner_key: &str, record: &Record, sealed: &[Sealed], to_box: Option<&str>, state: &State, count: u64, fleet: &Key, now: u64, tag: &Tagger) -> Result<(), String>
+crate::fleet: impl Tagger
+crate::fleet: impl Tagger :: pub fn new(seed: &[u8; 32]) -> Tagger
+crate::fleet: impl Tagger :: pub fn tag(&self, box_key: &str, account: &Key) -> String
+crate::fleet: pub const BOXES_MAX: usize
+crate::fleet: pub const BOXES_PER_ACCOUNT: usize
+crate::fleet: pub const CODES_MAX: usize
+crate::fleet: pub const CODES_PER_HOME: usize
+crate::fleet: pub const CODES_PER_NETWORK: usize
+crate::fleet: pub const CODE_SECONDS: u64
+crate::fleet: pub const GUESSES_PER_HOUR: u32
+crate::fleet: pub const SEALED_MAX: usize
+crate::fleet: pub const SWEEP_SECONDS: u64
+crate::fleet: pub const SWEEP_STEP: usize
+crate::fleet: pub fn order_scope(fleet: &Key, action: &str, remove: &[String], reseal: &BTreeMap<String, Vec<Sealed>>) -> Key
+crate::fleet: pub fn record_digest(record: &Record) -> Result<String, String>
+crate::fleet: pub struct Tagger
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub cpu_millis: u64
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub disk: u64
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub game: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub id: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub memory: u64
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub name: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub place: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct GameAsk :: pub ssh_keys: Vec<String>
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SignedInvites
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SignedInvites :: pub body: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SignedInvites :: pub by: String
+crate::games: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SignedInvites :: pub sig: String
+crate::games: impl Computers
+crate::games: impl Computers :: pub fn change_game(&mut self, owner: &[u8; 32], member: &str, id: &str, what: &str, size: Option<(u64, u64, u64)>, boxes: &[Candidate], policy: &Policy, now: u64) -> Result<Kept, String>
+crate::games: impl Computers :: pub fn chip_in(&mut self, giver: &str, thing: &str, amount: Res, access: impl FnOnce(&Kept) -> Result<u64, String>, policy: &Policy, now: u64) -> Result<(String, Kept, bool), String>
+crate::games: impl Computers :: pub fn chipped_in_by<'a>(&'a self, giver: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept, Res)>
+crate::games: impl Computers :: pub fn choose_game<'a>(&self, owner: &str, ask: &GameAsk, boxes: &'a[Candidate], policy: &Policy) -> Result<&'a Candidate, String>
+crate::games: impl Computers :: pub fn create_game(&mut self, owner: &[u8; 32], member: &str, ask: &GameAsk, on: &Candidate, now: u64) -> Result<(), String>
+crate::games: impl Computers :: pub fn drop_chips(&mut self, member: impl Fn(&str) -> bool, policy: &Policy, now: u64) -> bool
+crate::games: impl Computers :: pub fn free_elsewhere(&self, owner: &str, policy: &Policy, except: Option<&str>) -> Res
+crate::games: impl Computers :: pub fn games_elsewhere(&self, owner: &str, except: Option<&str>) -> u64
+crate::games: impl Computers :: pub fn games_of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
+crate::games: impl Computers :: pub fn given(&self, account: &str) -> Res
+crate::games: impl Computers :: pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool
+crate::games: impl Computers :: pub fn settle_resizes(&mut self, now: u64) -> bool
+crate::games: impl GameAsk
+crate::games: impl GameAsk :: pub fn check(&self) -> Result<(), String>
+crate::games: impl GameAsk :: pub fn res(&self) -> Res
+crate::games: pub const LOGIN: &str
+crate::games: pub const MOST_CHIPS: usize
+crate::games: pub fn charge(k: &Kept) -> Res
+crate::games: pub fn chipped(k: &Kept) -> Res
+crate::games: pub fn disks(disk: u64) -> (u64, u64)
+crate::games: pub fn game_network(owner_hex: &str, name: &str) -> String
+crate::games: pub fn game_ok(g: &str) -> bool
+crate::games: pub fn invited(signed: &SignedInvites, thing: &str, giver: &str, speaks: impl Fn(&[u8; 32]) -> bool) -> Result<u64, String>
+crate::games: pub fn thing_parts(thing: &str) -> Option<(&str, &str)>
+crate::glue: impl Controller
+crate::glue: impl DurableObject for Controller
+crate::glue: impl SqlStore<'_>
+crate::glue: impl Store for SqlStore<'_>
+crate::glue: impl crate::enrollment::Cloudflare for CfApi
+crate::glue: impl<'a> SqlStore<'a>
+crate::glue: pub struct Controller
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub reports: Vec<JobReport>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub transport: Option<String>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub waiting: Vec<JobNotice>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail :: pub mail: BTreeMap<String, BoxMail>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail :: pub public: BTreeMap<String, PublicMail>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail :: pub reports: BTreeMap<String, PublicReport>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub transport: Option<String>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub waiting: Vec<PublicNotice>
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub box_key: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub delivery: ObjectRef
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub job: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub sent: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub source: ObjectRef
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub space: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport :: pub at: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport :: pub job: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport :: pub outputs: Vec<NamedObject>
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport :: pub ran_seconds: Option<u64>
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobReport :: pub state: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedObject
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedObject :: pub name: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct NamedObject :: pub object: ObjectRef
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ObjectRef
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ObjectRef :: pub oid: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ObjectRef :: pub size: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub assignment: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub box_key: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub commit: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub delivery: ObjectRef
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub job: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub repo: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub sent: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub source: Option<Source>
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicNotice :: pub space: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicReport
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicReport :: pub assignment: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicReport :: pub attempt: u64
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicReport :: pub box_key: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct PublicReport :: pub report: JobReport
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Source
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Source :: pub repo: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Source :: pub space: String
+crate::jobs: impl BoxMail
+crate::jobs: impl BoxMail :: pub fn expire(&mut self, now: u64)
+crate::jobs: impl BoxMail :: pub fn report(&mut self, mut report: JobReport, now: u64) -> Result<(), String>
+crate::jobs: impl BoxMail :: pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String>
+crate::jobs: impl JobReport
+crate::jobs: impl JobReport :: pub fn valid(&self) -> bool
+crate::jobs: impl ObjectRef
+crate::jobs: impl ObjectRef :: pub fn valid(&self) -> bool
+crate::jobs: impl PublicMail
+crate::jobs: impl PublicMail :: pub fn expire(&mut self, now: u64)
+crate::jobs: impl PublicMail :: pub fn send(&mut self, mut notice: PublicNotice, now: u64) -> Result<(), String>
+crate::jobs: impl PublicMail :: pub fn take(&self) -> Vec<PublicNotice>
+crate::jobs: impl PublicNotice
+crate::jobs: impl PublicNotice :: pub fn valid(&self) -> bool
+crate::jobs: pub const MOST_ASSIGNMENT: usize
+crate::jobs: pub const MOST_OBJECT: u64
+crate::jobs: pub const MOST_PUBLIC_REPORTS: usize
+crate::jobs: pub const MOST_REPORTS: usize
+crate::jobs: pub const MOST_TAKE: usize
+crate::jobs: pub const MOST_TRANSPORT: usize
+crate::jobs: pub const MOST_WAITING: usize
+crate::jobs: pub const WAIT_SECONDS: u64
+crate::jobs: pub fn keep_report(reports: &mut BTreeMap<String, PublicReport>, mut kept: PublicReport, now: u64) -> Result<(), String>
+crate::jobs: pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String>
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Answer
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Answer :: pub placements: Vec<Signed>
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Places
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Places :: pub changed: BTreeSet<String>
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Places :: pub seq: u64
+crate::network: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Places :: pub things: BTreeMap<String, Placed>
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed :: pub box_key: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed :: pub gone_until: u64
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed :: pub kind: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed :: pub seq: u64
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placed :: pub thing: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub carrier: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub gone: bool
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub kind: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub name: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub owner: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub seq: u64
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub thing: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub until: u64
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub placement: String
+crate::network: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub signature: String
+crate::network: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask
+crate::network: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub carrier: String
+crate::network: impl Places
+crate::network: impl Places :: pub fn answer(&self, box_key: &str, carrier: &str, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Answer, String>
+crate::network: impl Places :: pub fn forget(&mut self, active: &BTreeSet<String>, now: u64)
+crate::network: impl Places :: pub fn place(&mut self, owner: &str, name: &str, kind: &str, box_key: &str, now: u64) -> Result<u64, String>
+crate::network: impl Places :: pub fn remove(&mut self, owner: &str, name: &str, now: u64)
+crate::network: pub const ASK_EVERY: u64
+crate::network: pub const LIFE: u64
+crate::network: pub const MOST: usize
+crate::network: pub const MOST_ANSWER: usize
+crate::network: pub const TOMBSTONE: u64
+crate::network: pub fn game_thing(owner: &str, name: &str) -> String
+crate::network: pub fn sign(signer: &ed25519_dalek::SigningKey, p: &Placement) -> Signed
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub actor: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub base_ref: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub environment: Option<String>
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub event_name: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub git_ref: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub head_ref: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub job_workflow_ref: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub ref_type: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub repository: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub repository_owner: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub repository_visibility: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub run_attempt: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub run_id: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub run_number: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub sha: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub workflow: String
+crate::oidc: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Claims :: pub workflow_ref: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub account: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub audiences: Vec<String>
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub claims: Claims
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub device: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub expires: u64
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub issued: u64
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub job: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub nonce: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub placed: bool
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub signature: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use :: pub account: String
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use :: pub count: u64
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use :: pub ended: bool
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use :: pub expires: u64
+crate::oidc: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Use :: pub job: String
+crate::oidc: impl Claims
+crate::oidc: impl Claims :: pub fn subject(&self) -> String
+crate::oidc: impl Claims :: pub fn valid(&self) -> bool
+crate::oidc: impl Grant
+crate::oidc: impl Grant :: pub fn check(&self, now: u64) -> Result<(), String>
+crate::oidc: impl Grant :: pub fn decode(text: &str) -> Result<Grant, String>
+crate::oidc: impl Grant :: pub fn encode(&self) -> Result<String, String>
+crate::oidc: impl Grant :: pub fn id(&self) -> Result<String, String>
+crate::oidc: impl Grant :: pub fn sign(mut self, device: &SigningKey) -> Result<Grant, String>
+crate::oidc: impl Issuer
+crate::oidc: impl Issuer :: pub fn from_secret(text: &str) -> Result<Issuer, String>
+crate::oidc: impl Issuer :: pub fn jwks(&self) -> Value
+crate::oidc: impl Issuer :: pub fn token(&self, grant: &Grant, audience: Option<&str>, count: u64, now: u64) -> Result<String, String>
+crate::oidc: impl Use
+crate::oidc: impl Use :: pub fn begin(grant: &Grant, now: u64) -> Use
+crate::oidc: impl Use :: pub fn end(&mut self, grant: &Grant) -> Result<(), String>
+crate::oidc: pub const ISSUER: &str
+crate::oidc: pub const LONGEST_GRANT: u64
+crate::oidc: pub const MOST_AUDIENCES: usize
+crate::oidc: pub const MOST_REDEMPTIONS: u64
+crate::oidc: pub const TOKEN_SECONDS: u64
+crate::oidc: pub fn default_audience(c: &Claims) -> String
+crate::oidc: pub fn discovery() -> Value
+crate::oidc: pub fn may_redeem(verified: bool, row: Option<&Use>, grant: &Grant, scheduler: Option<bool>, audience: Option<&str>, now: u64) -> Result<(), String>
+crate::oidc: pub fn verify(grant: &Grant, accounts: &Accounts, now: u64) -> Result<(), String>
+crate::oidc: pub struct Issuer
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proof
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proof :: pub account: String
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proof :: pub device: String
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proof :: pub signature: String
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven :: pub body: String
+crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven :: pub proof: Proof
+crate::owner: impl Engine
+crate::owner: impl Engine :: pub fn owner_check(&self, fleet: &str, box_key: &str, owner_key: &str, nonce: &str, proof: &Proof, accounts: Option<&Accounts>, purpose: Purpose, now: u64, tag: &crate::fleet::Tagger) -> Result<(), String>
+crate::owner: pub fn proof_bytes(fleet: &str, box_key: &str, owner_key: &str, account: &str, nonce: &str) -> Vec<u8>
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub author: String
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub runner: String
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub at: u64
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub author: String
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub fleet: String
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub owned: bool
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub runner: String
+crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Statement :: pub signature: String
+crate::ownership: impl Statement
+crate::ownership: impl Statement :: pub fn bytes(&self) -> Vec<u8>
+crate::ownership: pub const PER_HOUR: u32
+crate::pace: #[derive(Default, Debug)] pub struct Pace
+crate::pace: impl Pace
+crate::pace: impl Pace :: pub fn ask(&mut self, who: &str, now: u64) -> Result<(), u64>
+crate::pace: impl Pace :: pub fn changes(&mut self) -> Vec<(String, Option<Row>)>
+crate::pace: impl Pace :: pub fn due(&mut self, now: u64) -> Vec<(String, Vec<&'static str>)>
+crate::pace: impl Pace :: pub fn hint(&mut self, who: &str, what: &'static str, now: u64) -> Vec<&'static str>
+crate::pace: impl Pace :: pub fn restore(&mut self, rows: impl IntoIterator<Item = Row>)
+crate::pace: impl Pace :: pub fn waiting(&self) -> bool
+crate::pace: pub const CEILING: u32
+crate::pace: pub const HINTS: u32
+crate::pace: pub const KINDS: &[&str]
+crate::pace: pub const MOST: usize
+crate::pace: pub type Row = (String, String, u64)
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectClass
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectClass :: Fenced
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectClass :: Idempotent
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectClass :: Pure
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectClass :: Unknown
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectOutcome
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectOutcome :: KnownFailed
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectOutcome :: KnownSucceeded
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectOutcome :: NotStarted
+crate::protocol: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum EffectOutcome :: Unknown
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum DeviceKind
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum DeviceKind :: AndroidPhone
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition :: Education
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition :: Enterprise
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition :: Home
+crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition :: Pro
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub android: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub compute_behind: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub compute_images: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub gpus: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub image_builds: Vec<ImageBuild>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub kvm: bool
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub msdm: bool
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub windows_edition: Option<Edition>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest :: pub cpu_millis: u64
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest :: pub memory_bytes: u64
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest :: pub named: Vec<ResourceUse>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest :: pub scratch_bytes: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub artifacts: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub assignment: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub attempt: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub effect_outcome: EffectOutcome
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub generation: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub job: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub result: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct AttemptResult :: pub verification: Vec<u8>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub box_epoch: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub box_key: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub encryption_key: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub fleet: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub protocol: u32
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub release: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxTransport :: pub signature: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub architecture: Option<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub attempt: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub box_epoch: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub box_id: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub budget_minutes: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub capabilities: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub checkpoint: Option<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub contract: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub effect: EffectClass
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub generation: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub grants: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub id: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub job: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub manifest: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub release: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub requirements: ResourceRequest
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobAssignment :: pub subject: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub account: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub architecture: Option<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub capabilities: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub effect: EffectClass
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub id: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub manifest: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub minutes: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub needs: Vec<Requirement>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub requirements: ResourceRequest
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSubmission :: pub service: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceUse
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceUse :: pub grant: Option<String>
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceUse :: pub id: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceUse :: pub units: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Requirement
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Requirement :: Capability(String)
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Requirement :: Credential(String)
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Requirement :: Device(DeviceKind)
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Requirement :: Entitlement(String)
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild :: pub at: u64
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild :: pub image: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild :: pub reason: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild :: pub state: String
+crate::protocol: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub struct ImageBuild :: pub use_: String
+crate::protocol: impl AttemptResult
+crate::protocol: impl AttemptResult :: pub fn validate(&self) -> Result<(), String>
+crate::protocol: impl AttemptResult :: pub fn verification_bytes(&self) -> Result<Vec<u8>, String>
+crate::protocol: impl BoxTransport
+crate::protocol: impl BoxTransport :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::protocol: impl BoxTransport :: pub fn verify(&self, fleet: &str, box_key: &str, epoch: u64, release: &str) -> Result<(), String>
+crate::protocol: impl ImageBuild
+crate::protocol: impl ImageBuild :: pub fn ok(&self) -> bool
+crate::protocol: impl JobSubmission
+crate::protocol: impl JobSubmission :: pub fn scope_digest(&self) -> Result<String, String>
+crate::protocol: impl JobSubmission :: pub fn validate(&self) -> Result<(), String>
+crate::protocol: impl Observed
+crate::protocol: impl Observed :: pub fn capabilities(&self) -> Vec<String>
+crate::protocol: impl Observed :: pub fn is_empty(&self) -> bool
+crate::protocol: impl Observed :: pub fn validate(&self) -> Result<(), String>
+crate::protocol: impl ResourceRequest
+crate::protocol: impl ResourceRequest :: pub fn validate(&self) -> Result<(), String>
+crate::protocol: pub const BUILD_STATES: &[&str]
+crate::protocol: pub const CI_SERVICE: u64
+crate::protocol: pub const GIT_SERVICE: u64
+crate::protocol: pub const GPU_VENDORS: &[&str]
+crate::protocol: pub const MAIL_SERVICE: u64
+crate::protocol: pub const MAX_ITEMS: usize
+crate::protocol: pub const MAX_PROOF: usize
+crate::protocol: pub const MOST_IMAGE_BUILDS: usize
+crate::protocol: pub const SCHEMA: u32
+crate::protocol: pub const STORAGE_SERVICE: u64
+crate::protocol: pub fn capabilities_valid(values: &[String]) -> bool
+crate::protocol: pub fn device_resource(box_key: &str, device: &str) -> String
+crate::protocol: pub fn reference(value: &str) -> bool
+crate::protocol: pub fn requirements_valid(needs: &[Requirement], services: bool) -> bool
+crate::protocol: pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<String, String>
+crate::protocol: pub fn windows_slot(box_key: &str) -> String
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Bucket
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Bucket :: pub reserved: u64
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Bucket :: pub spent: u64
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Ledger
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Ledger :: pub buckets: BTreeMap<String, Bucket>
+crate::quota: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Ledger :: pub holds: BTreeMap<String, Hold>
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub bucket: String
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub charged_minutes: Option<u64>
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub ended_at: Option<u64>
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub minutes: u64
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub reported_seconds: Option<u64>
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub settled: bool
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub started: bool
+crate::quota: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Hold :: pub started_at: Option<u64>
+crate::quota: impl Ledger
+crate::quota: impl Ledger :: pub fn end(&mut self, id: &str, now: u64, reported_seconds: Option<u64>)
+crate::quota: impl Ledger :: pub fn left(&self, account: &str, now: u64) -> u64
+crate::quota: impl Ledger :: pub fn prune(&mut self, now: u64, referenced: &std::collections::BTreeSet<String>)
+crate::quota: impl Ledger :: pub fn reserve(&mut self, id: &str, account: &str, minutes: u64, now: u64) -> Result<(), String>
+crate::quota: impl Ledger :: pub fn settle(&mut self, id: &str, verified_minutes: Option<u64>) -> Result<(), String>
+crate::quota: impl Ledger :: pub fn start(&mut self, id: &str, now: u64) -> Result<u64, String>
+crate::quota: pub const MAX_RUNTIME: u64
+crate::quota: pub const MONTHLY_MINUTES: u64
+crate::quota: pub const OPEN_HOLDS: usize
+crate::quota: pub fn hold_id(job: &str, attempt: u64) -> String
+crate::quota: pub fn month(seconds: u64) -> u64
+crate::quota: pub fn terminal_minutes(hold: &Hold, now: u64) -> Result<u64, String>
+crate::receiver: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry
+crate::receiver: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub commits: BTreeMap<String, Commit>
+crate::receiver: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub fences: BTreeMap<String, Fence>
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Commit
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Commit :: pub bytes: Vec<u8>
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Commit :: pub job: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Commit :: pub object: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Fence
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Fence :: pub epoch: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Fence :: pub generation: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub assignment: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub attempt: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub epoch: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub expires: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub fleet: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub generation: u64
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub job: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub object: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub operation: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub recipient: String
+crate::receiver: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Grant :: pub signature: String
+crate::receiver: impl Grant
+crate::receiver: impl Grant :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::receiver: impl Registry
+crate::receiver: impl Registry :: pub fn commit(&mut self, state: &State, fleet: &str, grant: &Grant, bytes: Vec<u8>, now: u64) -> Result<String, String>
+crate::receiver: impl Registry :: pub fn install_fence(&mut self, job: &str, epoch: u64, generation: u64) -> Result<(), String>
+crate::receiver: pub const RECIPIENT: &str
+crate::receiver: pub fn operation_id(job: &str) -> String
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState :: pub admitted: BTreeMap<String, AdmittedContracts>
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState :: pub high_water: u64
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState :: pub history: BTreeMap<String, AdmittedContracts>
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState :: pub paused: BTreeSet<u64>
+crate::releases: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct ReleaseState :: pub withdrawn: BTreeSet<u64>
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub architecture: Option<String>
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub capabilities: Option<Vec<String>>
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub contracts: Vec<ServiceContract>
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub counter: u64
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub digest: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub release: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub signed: SignedRelease
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub system: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub trust: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub message: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub provenance: Option<String>
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub signature: String
+crate::releases: impl ReleaseState
+crate::releases: impl ReleaseState :: pub fn admit(&mut self, keys: &[String], signed: &SignedRelease, installed_box: &str, contract_bytes: &[u8], now: u64) -> Result<AdmittedContracts, String>
+crate::releases: impl ReleaseState :: pub fn admit_with(&mut self, keys: &[String], ci: Option<&commonty_provenance::Policy>, signed: &SignedRelease, installed_box: &str, contract_bytes: &[u8], now: u64) -> Result<AdmittedContracts, String>
+crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog
+crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub admin_sequences: BTreeMap<String, u64>
+crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub grants: BTreeMap<String, Grant>
+crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub resources: BTreeMap<String, NamedResource>
+crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub revoked: BTreeSet<String>
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Released
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Released :: pub assignment: u64
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Released :: pub controller_epoch: u64
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Released :: pub generation: u64
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Released :: pub resource: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Grant(Grant)
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Resource(NamedResource)
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Action :: Revoke { grant: String }
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub box_key: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub contract: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub epoch: u64
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub expires: u64
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub id: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub job: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub resource: String
+crate::resources: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub units: u64
+crate::resources: impl Catalog
+crate::resources: impl Catalog :: pub fn apply(&mut self, action: Action, now: u64) -> Result<(), String>
+crate::resources: impl Catalog :: pub fn apply_admin(&mut self, state: &Accounts, count: u64, command: &AdminCommand, fleet: &str, action: Action, now: u64) -> Result<(), String>
+crate::resources: impl Catalog :: pub fn permits(&self, submission: &JobSubmission, contract: &str, node: &Node, now: u64) -> Result<(), String>
+crate::resources: impl Catalog :: pub fn permits_assignment(&self, assignment: &JobAssignment, node: &Node, now: u64) -> Result<(), String>
+crate::resources: pub fn action_scope(action: &Action) -> Result<String, String>
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus :: Accepted
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus :: Canceled
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus :: Held
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus :: Queued
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum JobStatus :: Running
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Lifecycle
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Lifecycle :: Active
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Lifecycle :: Departing
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Lifecycle :: Revoked
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ReservationState
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ReservationState :: Allocated
+crate::scheduler: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ReservationState :: Uncertain
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind :: Alert { box_id: u64, cause: String}
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind :: Assign { assignment: u64, box_id: u64}
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind :: Result { job: String, digest: String}
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind :: Route { service: u64}
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub enum EventKind :: Stop { assignment: u64, box_id: u64, reason: String}
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub applied: bool
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub box_epoch: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub box_id: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub contract: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub desired: bool
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub generation: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub id: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub job: Option<JobAssignment>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub ready: bool
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub release: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub reservation: ReservationState
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub resources: ResourceRequest
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub service: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Event
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Event :: pub acknowledged: bool
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Event :: pub id: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Event :: pub kind: EventKind
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub accepted: Option<AttemptResult>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub assignment: Option<u64>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub attempt: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub candidate: Option<AttemptResult>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub finished_at: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub outcome: EffectOutcome
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub queue_ticket: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub queued_reason: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub scope: JobScope
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub status: JobStatus
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Job :: pub submission: JobSubmission
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub account: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub budget_minutes: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub effect: EffectClass
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub expires: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub grants: Vec<String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub resource_targets: BTreeSet<u64>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub result_key: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub submission: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub target_grants: BTreeMap<u64, String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct JobScope :: pub targets: BTreeMap<u64, u64>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub admission_backoff: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub architecture: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub capabilities: Vec<String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub capacity: ResourceRequest
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub endpoint: Option<String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub epoch: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub headroom: ResourceRequest
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub home: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub id: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub installed: BTreeMap<u64, String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub key: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub lifecycle: Lifecycle
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub name: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub observed: crate::protocol::Observed
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub origins: BTreeMap<u64, String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub release: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub release_counter: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub report_minute: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub reports: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub seen: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub sequence: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub bounds: Option<(u64, u64)>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub contract: ServiceContract
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub demand: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub desired: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub digest: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub low_since: Option<u64>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub paused: bool
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub release: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub release_counter: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub window_count: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Service :: pub window_start: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub assignments: BTreeMap<u64, Assignment>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_revision: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_until: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub entitlements: BTreeMap<String, crate::entitlement::Entitlement>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub epoch: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub event: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub generation: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub interruptions: BTreeMap<u64, u64>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub jobs: BTreeMap<String, Job>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub last_clock: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub nodes: BTreeMap<u64, Node>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub outbox: Vec<Event>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub queue_ticket: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub queued: BTreeMap<u64, String>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub recovery_until: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub resources: BTreeMap<String, NamedResource>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub schema: u32
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub services: BTreeMap<u64, Service>
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub withdrawals: BTreeSet<u64>
+crate::scheduler: impl JobScope
+crate::scheduler: impl JobScope :: pub fn permits(&self, assignment: &JobAssignment) -> bool
+crate::scheduler: impl Service
+crate::scheduler: impl Service :: pub fn admin_bounds(&self) -> Option<(u64, u64)>
+crate::scheduler: impl Service :: pub fn bounds(&self) -> (u64, u64)
+crate::scheduler: impl State
+crate::scheduler: impl State :: pub fn accept_result(&mut self, result: AttemptResult) -> Result<String, String>
+crate::scheduler: impl State :: pub fn admit_job(&mut self, submission: JobSubmission, scope: JobScope, now: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn cancel_job(&mut self, id: &str) -> Result<(), String>
+crate::scheduler: impl State :: pub fn check_invariants(&self) -> Result<(), String>
+crate::scheduler: impl State :: pub fn demand(&mut self, service: u64, demand: u64, now: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn exclude(&mut self, box_id: u64, epoch: u64, revision: u64, lifecycle: Lifecycle) -> Result<(), String>
+crate::scheduler: impl State :: pub fn new(epoch: u64, now: u64) -> Result<Self, String>
+crate::scheduler: impl State :: pub fn observe(&mut self, box_id: u64, observed: crate::protocol::Observed) -> Result<(), String>
+crate::scheduler: impl State :: pub fn pressure(&mut self, box_id: u64, emergency: bool, alternatives_exhausted: bool, now: u64, lost_progress: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn reconcile(&mut self, now: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn resource_released(&mut self, id: u64, resource: &str, receiver: &str) -> Result<(), String>
+crate::scheduler: impl State :: pub fn result_candidate(&mut self, box_id: u64, box_epoch: u64, result: AttemptResult) -> Result<(), String>
+crate::scheduler: impl State :: pub fn satisfies(&self, node: &Node, needs: &[crate::protocol::Requirement], account: Option<&str>) -> Result<Vec<crate::protocol::ResourceUse>, String>
+crate::scheduler: impl State :: pub fn stopped(&mut self, box_id: u64, epoch: u64, id: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn traffic(&mut self, id: u64, now: u64) -> Result<(), String>
+crate::scheduler: impl State :: pub fn transaction<T>(&mut self, f: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String>
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub box_key: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub owner_key: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub record: commonty_accounts_worker::ownership::Record
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub ticket: Ticket
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub to_box: Option<String>
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Offer
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Offer :: pub secret: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Offer :: pub ticket: Ticket
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub account_tag: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub bound: bool
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub box_key: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub device: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub digest: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub expires: u64
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Pending :: pub used: bool
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub account: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub bound: Option<String>
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub device: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub expires: u64
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub fleet: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub id: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub secret: String
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Ticket :: pub signature: String
+crate::ticket: impl Ticket
+crate::ticket: impl Ticket :: pub fn bytes(&self) -> Vec<u8>
+crate::ticket: impl Ticket :: pub fn digest(&self) -> String
+crate::ticket: impl Ticket :: pub fn held_by(&self, box_key: &str, secret: &str) -> bool
+crate::ticket: impl Ticket :: pub fn signed(&self, fleet: &str) -> bool
+crate::ticket: pub const MOST_PENDING: usize
+crate::ticket: pub const MOST_SECONDS: u64
+crate::ticket: pub const PER_DEVICE: usize
+crate::ticket: pub type Tickets = BTreeMap<String, Pending>
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub audience: String
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub epoch: u64
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub expires: u64
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub fleet: String
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub operation: String
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub payload: String
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub sender: u64
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub sequence: u64
+crate::wire: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Envelope :: pub signature: String
+crate::wire: impl Envelope
+crate::wire: impl Envelope :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::wire: impl Envelope :: pub fn sign(mut self, key: &SigningKey) -> Result<Self, String>
+crate::wire: impl Envelope :: pub fn verify(&self, key: &str, fleet: &str, audience: &str, now: u64) -> Result<(), String>
+crate::wire: pub const CLOCK_SKEW: u64
+crate::wire: pub const MAX_WIRE: usize
+crate::wire: pub fn digest(bytes: &[u8]) -> String

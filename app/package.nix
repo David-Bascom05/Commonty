@@ -68,11 +68,22 @@ let
   # pages and isolation frame, fleet.json and the export renderer's font
   src = rust.cargoSource [
     ./tauri/build.rs
+    # the build scripts of the device's and the services' crates (desktop and
+    # mobile, the app's version)
+    ./device/build.rs
+    ./org/build.rs
+    ./photos/build.rs
+    ./movies/build.rs
+    ./mail/build.rs
+    ./git/build.rs
+    ./computers/build.rs
+    ./games/build.rs
+    ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons
-    # the world the Map draws with no planet on the fleet (tauri/map/VENDOR)
-    ./tauri/map
+    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
+    ./photos/map
     ./web
     ./isolation
     ../fleet/fleet.json
@@ -100,9 +111,30 @@ let
       "-p"
       "commonty-git"
     ];
+    # the window's crate, the device's and each service's
     cargoTestFlags = [
       "-p"
       "commonty-app"
+      "-p"
+      "commonty-app-device"
+      "-p"
+      "commonty-app-org"
+      "-p"
+      "commonty-app-photos"
+      "-p"
+      "commonty-app-movies"
+      "-p"
+      "commonty-app-music"
+      "-p"
+      "commonty-app-mail"
+      "-p"
+      "commonty-app-git"
+      "-p"
+      "commonty-app-computers"
+      "-p"
+      "commonty-app-games"
+      "-p"
+      "commonty-app-updater"
     ];
     doCheck = runTests;
     # the updater's HTTP client wants the system's certificates even for the
