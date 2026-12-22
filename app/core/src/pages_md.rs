@@ -36,7 +36,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
         };
         // list items stay together; everything else has a blank line between
         let together = matches!(kind, "bullet" | "number" | "todo") && last == kind;
-        out.push_str(if together { "" } else if last.is_empty() { "" } else { "\n" });
+        out.push_str(if together || last.is_empty() { "" } else { "\n" });
         out.push_str(&line);
         out.push('\n');
         last = kind;

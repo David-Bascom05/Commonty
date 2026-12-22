@@ -8,6 +8,9 @@ use commonty_pages_core::formula::{self, Expr, Value as Cell};
 use commonty_pages_core::view::{self, Sort, View};
 
 /// Where a database stops: rows, columns and the longest text in a cell
+// another database's rows and their order, as a relation reads them
+type Related = (BTreeMap<String, BTreeMap<String, Cell>>, Vec<String>);
+
 pub const MAX_ROWS: usize = 50_000;
 pub const MAX_COLUMNS: usize = 100;
 pub const MAX_CELL: usize = 10_000;
@@ -101,7 +104,7 @@ impl Pages {
         let (schema, order, rows) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
-        let mut targets: BTreeMap<String, (BTreeMap<String, BTreeMap<String, Cell>>, Vec<String>)> = BTreeMap::new();
+        let mut targets: BTreeMap<String, Related> = BTreeMap::new();
         let mut options = serde_json::Map::new();
         for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "relation") {
             let t = def["target"].as_str().unwrap_or_default().to_string();

@@ -511,10 +511,12 @@ function importer(section) {
 
 function blockEl(b, mirror, index, focusAt) {
   if (b.type === "photo") {
-    const img = el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy" });
-    if (b.photo) photosReady().then(() => { img.src = screenUrl(b.photo); }).catch(() => { img.replaceWith(el("span", { className: "empty", text: "This photo is not available" })); });
+    // the picture is made once the photos' address is known (a page's code never assigns `.src`)
+    const holder = el("span", { className: "pphotoslot" });
+    if (b.photo) photosReady().then(() => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src: screenUrl(b.photo) })); })
+      .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
     return el("div", { className: "blk photocard", dataset: { id: b.id } },
-      b.photo ? img : el("span", { className: "empty", text: "No photo chosen" }),
+      b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
       el("button", { type: "button", className: "plain-btn", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
         mirror.blocks.splice(mirror.blocks.indexOf(b), 1);

@@ -197,7 +197,7 @@ mod tests {
         let pdf = export_pdf("long", &[json!({ "type": "text", "text": words }), json!({ "type": "text", "text": "x".repeat(900) })]);
         let t = text(&pdf);
         let pages = t.matches("/Type /Page ").count();
-        assert!(pages >= 3 && pages <= MAX_PAGES, "{pages}");
+        assert!((3..=MAX_PAGES).contains(&pages), "{pages}");
         assert!(t.contains(&format!("/Count {pages}")));
         // nothing runs off the page: no line holds more than a line's worth
         let longest = t.lines().filter(|l| l.contains(") Tj ET")).map(|l| l.len()).max().unwrap();

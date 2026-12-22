@@ -193,6 +193,7 @@ crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn status(&self) -> Status
 crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
+crate::device: impl Device :: pub fn sync_now(&self) -> Option<Result<(), String>>
 crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn tick(&self) -> bool
@@ -297,7 +298,7 @@ crate::gitlocal: pub fn site() -> String
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
-crate::hooks: pub fn after_sync(client: &mut Client)
+crate::hooks: pub fn after_sync(dir: &Path, client: &mut Client)
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn forget(device: &Device)
@@ -312,7 +313,7 @@ crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
 crate::hooks: pub trait Service: Sync + Send
-crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _client: &mut Client)
+crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _dir: &Path, _client: &mut Client)
 crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Device)

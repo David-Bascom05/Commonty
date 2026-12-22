@@ -28,7 +28,7 @@ pub trait Service: Sync + Send {
     fn users_ready(&self, _device: &Device) {}
     /// During every sync, once the catalogs are in, with the client: what
     /// the service keeps in storage goes out and what others wrote comes in
-    fn after_sync(&self, _client: &mut Client) {}
+    fn after_sync(&self, _dir: &Path, _client: &mut Client) {}
     /// After the unlock's sync, behind Home: the service's own passes
     fn after_unlock(&self, _device: &Device) {}
     /// A shared space of the service's changed (a feed signal); None when
@@ -81,9 +81,9 @@ pub fn users_ready(device: &Device) {
     services().into_iter().for_each(|(_, s)| s.users_ready(device));
 }
 
-pub fn after_sync(client: &mut Client) {
+pub fn after_sync(dir: &Path, client: &mut Client) {
     for (_, s) in services() {
-        s.after_sync(client);
+        s.after_sync(dir, client);
     }
 }
 

@@ -134,8 +134,8 @@ fn read_prefs(p: &mut Pages, c: &Client) {
     }
 }
 
-// what the window may change in Pages and so must be kept and written behind
-fn writes(action: &Value) -> bool {
+/// What the window may change in Pages: kept at once, and written to storage within seconds
+pub fn writes(action: &Value) -> bool {
     matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "prefs" | "import"))
 }
 
@@ -155,32 +155,43 @@ pub trait PagesExt {
     fn pages(&self, action: &Value) -> Result<Value, String>;
 }
 
+// How long the window waits for the client (a sync or the unlock's own work has it)
+// before it gives up: Pages opens by itself when the client is back
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+// Reads what this device kept, then storage's, into a fresh Pages: with the client
+fn open_with(dir: PathBuf, client: &mut Client) -> Open {
+    let (me, seal) = (client.device_key().public(), client.device_key().seal_public());
+    let mut pages = Pages::new(me);
+    let mut b = Boxes { client, dir: &dir, seal };
+    if let Err(e) = pages.restore(&b) { eprintln!("pages: what was kept here could not be read: {e}"); }
+    read_prefs(&mut pages, b.client);
+    if let Err(e) = pages.pull(&b) { eprintln!("pages: read what is stored: {e}"); }
+    let _ = &mut b;
+    Open { pages, dir, seal, device: me }
+}
+
 impl PagesExt for Device {
     fn pages(&self, action: &Value) -> Result<Value, String> {
-        self.unlocked_here()?;
-        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        if state.is_none() {
-            let (me, seal) = self.with_client(|c| Ok((c.device_key().public(), c.device_key().seal_public())))?;
+        let begun = std::time::Instant::now();
+        // the first call after an unlock can land while the unlock's sync has the
+        // client: wait for it, then open
+        loop {
+            self.unlocked_here()?;
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if state.is_some() { break; }
             let dir = self.dir.join("pages");
-            let mut pages = Pages::new(me);
-            // what this device kept comes back first, then storage's; with no client to read it
-            // with, nothing is opened (a journal must never be written over before it is read)
-            let read = self.with_client_away(|c| {
-                let mut b = Boxes { client: c, dir: &dir, seal };
-                let kept = pages.restore(&b);
-                read_prefs(&mut pages, b.client);
-                (kept, pages.pull(&b))
-            });
-            match read {
-                None => return Err("Pages is busy, try again".into()),
-                Some((kept, pulled)) => {
-                    if let Err(e) = kept { eprintln!("pages: what was kept here could not be read: {e}"); }
-                    if let Err(e) = pulled { eprintln!("pages: read what is stored: {e}"); }
+            match self.with_client_away(|c| open_with(dir, c)) {
+                Some(open) => { *state = Some(open); break; }
+                None => {
+                    drop(state);
+                    if begun.elapsed() > OPEN_WAIT { return Err("Pages is busy, try again".into()); }
+                    std::thread::sleep(std::time::Duration::from_millis(150));
                 }
             }
-            *state = Some(Open { pages, dir, seal, device: me });
         }
-        let o = state.as_mut().expect("just opened");
+        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(o) = state.as_mut() else { return Err("locked".into()) };
         let out = o.pages.handle(action)?;
         if writes(action) {
             // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
@@ -207,8 +218,15 @@ impl PagesExt for Device {
 
 /// During a sync: what this device has not written goes out, what the
 /// others wrote comes in, and a snapshot goes out where one is due
-fn sync_pages(client: &mut Client) {
+fn sync_pages(dir: &std::path::Path, client: &mut Client) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    // a sync at unlock reaches what was kept before the page was opened: opened here, no
+    // rule that Pages must have been
+    if state.is_none() {
+        let kept = dir.join("pages");
+        if !kept.exists() { return; }
+        *state = Some(open_with(kept, client));
+    }
     let Some(o) = state.as_mut() else { return };
     let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
     let p = &mut o.pages;
@@ -223,8 +241,8 @@ impl commonty_app_device::hooks::Service for PagesService {
     fn forget(&self, _device: &Device) {
         forget();
     }
-    fn after_sync(&self, client: &mut Client) {
-        sync_pages(client);
+    fn after_sync(&self, dir: &std::path::Path, client: &mut Client) {
+        sync_pages(dir, client);
     }
 }
 
