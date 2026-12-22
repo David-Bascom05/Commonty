@@ -29,10 +29,9 @@ export function keyRow(k, done, secret) {
 }
 
 function secretCard(address, made) {
-  const line = (label, text) => el("c-row", { icon: "key", title: label, meta: text });
-  return el("div", { className: "card rows bucket-made" },
-    line("Address", address), line("Access key", made.id), line("Secret, shown only now", made.secret),
-    line("Region", "any, for example us-east-1"));
+  const line = (label, value) => el("div", { className: "bucket-line" }, el("span", { text: label }), el("c-codebox", { value }));
+  return el("div", { className: "card-in bucket-made" },
+    line("Address", address), line("Access key", made.id), line("Secret, shown only now", made.secret));
 }
 
 function keyForm(bucket, done) {
