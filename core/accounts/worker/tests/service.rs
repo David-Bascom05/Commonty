@@ -3113,3 +3113,69 @@ fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
     assert_eq!(erased["email"], "ann@new.example");
     assert_eq!(erased["forget"], true);
 }
+
+// Key lists and public buckets ordered (ordered.rs): a device of the account
+// orders each next one; whoever knows the list's id reads it with a nonce,
+// signed by the names key
+#[test]
+fn lists_are_ordered_and_read_fresh() {
+    use commonty_accounts_limited::ordered::{self as rule, Order};
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    owner_in(&mut w);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    let fleet = w.s.owner();
+    let account = public(OWNER);
+    let call = |w: &mut World, path: &str, body: Value| -> Result<Value, u16> {
+        for _ in 0..3 {
+            let r = w.call("POST", path, None, body.to_string().as_bytes());
+            if r.need.is_empty() {
+                return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err(r.status) };
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let order = |w: &mut World, id: [u8; 32], number: u64, digest: u8, public_: bool, device: u8, signed_for: [u8; 32]| {
+        let time = w.now;
+        let next = Order { number, digest: [digest; 32], public: public_ };
+        let sig = signing(device).sign(&rule::order_bytes(&fleet, &account, &signed_for, &next, time));
+        call(w, "/v1/ordered", json!({ "account": hex::encode(account), "by": hex::encode(public(device)), "id": hex::encode(id),
+            "number": number, "digest": hex::encode([digest; 32]), "public": public_, "time": time, "signature": hex::encode(sig.to_bytes()) }))
+    };
+    let read = |w: &mut World, id: [u8; 32], nonce: [u8; 32]| -> Option<Order> {
+        let v = call(w, "/v1/ordered/read", json!({ "account": hex::encode(account), "id": hex::encode(id), "nonce": hex::encode(nonce) })).unwrap();
+        let head = serde_json::from_value::<Option<commonty_accounts_worker::ordered::OrderJson>>(v["head"].clone()).unwrap().map(|h| h.order().unwrap());
+        let mut s = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut s).unwrap();
+        let at = v["at"].as_u64().unwrap();
+        let key = names.verifying_key().to_bytes();
+        assert!(rule::viewed(&key, &rule::view_bytes(&fleet, &account, &id, head.as_ref(), &nonce, at), &s));
+        assert!(!rule::viewed(&key, &rule::view_bytes(&fleet, &account, &id, head.as_ref(), &[0; 32], at), &s));
+        head
+    };
+    let id = [7u8; 32];
+    assert_eq!(read(&mut w, id, [1; 32]), None);
+    order(&mut w, id, 1, 10, false, 50, id).unwrap();
+    order(&mut w, id, 1, 10, false, 50, id).unwrap(); // a retry
+    assert_eq!(order(&mut w, id, 1, 11, false, 50, id), Err(409));
+    assert_eq!(order(&mut w, id, 3, 11, false, 50, id), Err(409));
+    order(&mut w, id, 2, 11, true, 50, id).unwrap();
+    assert_eq!(read(&mut w, id, [2; 32]), Some(Order { number: 2, digest: [11; 32], public: true }));
+    // only the account's devices order, and a signature is for one list
+    assert!(order(&mut w, id, 3, 12, false, 51, id).is_err());
+    assert!(order(&mut w, id, 3, 12, false, 50, [8; 32]).is_err());
+    assert_eq!(read(&mut w, id, [3; 32]).map(|o| o.number), Some(2));
+    // and no more lists than an account may have
+    for i in 1..commonty_accounts_worker::ordered::MOST {
+        let mut other = [9u8; 32];
+        other[..4].copy_from_slice(&i.to_be_bytes());
+        order(&mut w, other, 1, 1, false, 50, other).unwrap();
+    }
+    assert_eq!(order(&mut w, [6; 32], 1, 1, false, 50, [6; 32]), Err(429));
+    order(&mut w, id, 3, 12, false, 50, id).unwrap();
+}

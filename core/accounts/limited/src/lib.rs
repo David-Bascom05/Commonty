@@ -16,6 +16,7 @@ pub mod asks;
 pub mod check;
 pub mod level;
 pub mod list;
+pub mod ordered;
 pub mod proof;
 pub mod rules;
 pub mod services;

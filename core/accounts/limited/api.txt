@@ -3,6 +3,7 @@ crate: pub mod asks
 crate: pub mod check
 crate: pub mod level
 crate: pub mod list
+crate: pub mod ordered
 crate: pub mod proof
 crate: pub mod rules
 crate: pub mod services
@@ -111,6 +112,15 @@ crate::list: impl Seen :: pub fn answer(&mut self, head: Head, asked: u64) -> Re
 crate::list: impl Seen :: pub fn current(&self, list: &KeyList, now: u64) -> Result<(), Stale>
 crate::list: pub const FRESH: u64
 crate::list: pub const MAX_KEYS: usize
+crate::ordered: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Behind
+crate::ordered: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order
+crate::ordered: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub digest: Bytes32
+crate::ordered: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub number: u64
+crate::ordered: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub public: bool
+crate::ordered: pub fn follows(current: Option<&Order>, next: &Order) -> Result<(), Behind>
+crate::ordered: pub fn order_bytes(fleet: &Bytes32, account: &Bytes32, id: &Bytes32, order: &Order, time: u64) -> Vec<u8>
+crate::ordered: pub fn view_bytes(fleet: &Bytes32, account: &Bytes32, id: &Bytes32, order: Option<&Order>, nonce: &Bytes32, at: u64) -> Vec<u8>
+crate::ordered: pub fn viewed(names: &Bytes32, bytes: &[u8], signature: &[u8; 64]) -> bool
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a>
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a> :: pub checker: &'a[u8; 32]
 crate::proof: #[derive(Clone, Copy)] pub struct Signed<'a> :: pub key: &'a str

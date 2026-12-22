@@ -656,6 +656,8 @@ pub struct Service {
     pub(crate) numbers: crate::numbers::Numbers,
     // the order of Git repository records (visibility.rs)
     pub(crate) visibility: crate::visibility::Visibility,
+    // the order of key lists and public buckets (ordered.rs)
+    pub(crate) ordered: crate::ordered::Ordered,
     // the guests ledger (guestbook.rs)
     pub(crate) guestbook: crate::guestbook::Book,
     // sign-in attempts per account and source, in memory only (limits.rs)
@@ -721,6 +723,7 @@ impl Service {
             content: crate::content::Store::default(),
             numbers: crate::numbers::Numbers::default(),
             visibility: crate::visibility::Visibility::default(),
+            ordered: crate::ordered::Ordered::default(),
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
             stuck: Default::default(),
@@ -844,6 +847,7 @@ impl Service {
         self.content.supply(key, value.clone());
         self.numbers.supply(key, value.clone());
         self.visibility.supply(key, value.clone());
+        self.ordered.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
         self.access.supply(key, value);
     }
@@ -1988,6 +1992,9 @@ impl Service {
         self.visibility.forget(account);
         w.delete_prefix.push(format!("{}{hexed}:", crate::visibility::PREFIX));
         w.delete.push(format!("{}{hexed}", crate::visibility::MIGRATED));
+        self.ordered.forget(account);
+        w.delete_prefix.push(format!("{}{hexed}:", crate::ordered::PREFIX));
+        w.delete.push(format!("{}{hexed}", crate::ordered::COUNT));
         let id = crate::orgs::record_id(&self.owner, account);
         self.access.forget(&id, account);
         let id = hex::encode(id);
@@ -2408,6 +2415,8 @@ impl Service {
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
+            "ordered" if post => self.order_list(body, now),
+            "ordered/read" if post => self.read_list(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),

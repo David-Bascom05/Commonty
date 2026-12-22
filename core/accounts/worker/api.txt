@@ -12,6 +12,7 @@ crate: pub mod limits
 crate: pub mod mailside
 crate: pub mod mls
 crate: pub mod numbers
+crate: pub mod ordered
 crate: pub mod orgs
 crate: pub mod ownership
 crate: pub mod password
@@ -504,6 +505,23 @@ crate::numbers: pub const RATE: u32
 crate::numbers: pub const REQUEST_CONTEXT: &[u8]
 crate::numbers: pub const SKEW: u64
 crate::numbers: pub fn request_bytes(rid: &[u8; 16], subject: &[u8; 32], account: &[u8; 32], time: u64) -> Vec<u8>
+crate::ordered: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct OrderJson
+crate::ordered: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct OrderJson :: pub digest: String
+crate::ordered: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct OrderJson :: pub number: u64
+crate::ordered: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct OrderJson :: pub public: bool
+crate::ordered: #[derive(Default, Debug)] pub struct Ordered
+crate::ordered: impl OrderJson
+crate::ordered: impl OrderJson :: pub fn order(&self) -> Option<Order>
+crate::ordered: impl Ordered
+crate::ordered: impl Ordered :: pub fn forget(&mut self, account: &Key)
+crate::ordered: impl Ordered :: pub fn supply(&mut self, key: &str, value: Option<String>)
+crate::ordered: impl Service
+crate::ordered: impl Service :: pub fn order_list(&mut self, body: &[u8], now: u64) -> Reply
+crate::ordered: impl Service :: pub fn read_list(&mut self, body: &[u8], now: u64) -> Reply
+crate::ordered: pub const COUNT: &str
+crate::ordered: pub const MOST: u32
+crate::ordered: pub const PREFIX: &str
+crate::ordered: pub const RATE: u32
 crate::orgs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Create
 crate::orgs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Create :: pub kind: Kind
 crate::orgs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Create :: pub whose: Key

@@ -8,6 +8,7 @@
 
 pub mod access;
 pub mod content;
+pub mod ordered;
 pub mod codes;
 pub mod ownership;
 pub mod strength;

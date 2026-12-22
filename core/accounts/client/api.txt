@@ -2,6 +2,7 @@
 crate: pub mod access
 crate: pub mod codes
 crate: pub mod content
+crate: pub mod ordered
 crate: pub mod ownership
 crate: pub mod strength
 crate: pub mod transport
@@ -48,6 +49,9 @@ crate::content: impl Users :: pub fn content_seen(&self) -> Vec<Receipt>
 crate::content: impl Users :: pub fn content_ticket(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, delete: bool, key: &Key, to: &Key) -> Result<Ticket, String>
 crate::content: impl Users :: pub fn pinned_names_key(&self) -> Result<Key, String>
 crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt]) -> Result<(), String>
+crate::ordered: impl Users
+crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
+crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
 crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>
