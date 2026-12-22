@@ -3,6 +3,7 @@
 //! runs: denied calls never run and the model is told so, asked calls wait
 //! for the member (or, unattended, are queued and the loop pauses), allowed
 //! calls run. Tool results go back to the model as data.
+pub mod asks;
 pub mod command;
 pub mod filetools;
 pub mod folder;

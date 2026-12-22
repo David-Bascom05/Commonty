@@ -9,6 +9,7 @@ crate: #[derive(Debug, PartialEq)] pub enum Outcome :: Failed(String)
 crate: #[derive(Debug, PartialEq)] pub enum Outcome :: Paused { call: ToolCall }
 crate: #[derive(Debug, PartialEq)] pub enum Outcome :: TurnLimit
 crate: pub fn run(s: &Session<'_>, model: &mut dyn Model, tools: &mut dyn Tools, messages: &mut Vec<Message>, ask: &mut dyn FnMut(&ToolCall) -> Answer) -> Outcome
+crate: pub mod asks
 crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
@@ -29,6 +30,23 @@ crate: pub trait Tools :: fn in_folder(&self, call: &ToolCall) -> bool
 crate: pub trait Tools :: fn request(&self, call: &ToolCall) -> Result<Request, String>
 crate: pub trait Tools :: fn run(&mut self, call: &ToolCall) -> Result<String, String>
 crate: pub trait Tools :: fn specs(&self) -> Vec<Tool>
+crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting
+crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub call_id: String
+crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub id: String
+crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub since: u64
+crate::asks: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub summary: String
+crate::asks: #[derive(Debug, Default)] pub struct Asks
+crate::asks: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::asks: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooMany
+crate::asks: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Unknown
+crate::asks: impl Asks
+crate::asks: impl Asks :: pub fn answer(&mut self, id: &str, a: Answer) -> Result<Option<Waiting>, Refused>
+crate::asks: impl Asks :: pub fn expire(&mut self, now: u64) -> Vec<Waiting>
+crate::asks: impl Asks :: pub fn keep(&mut self, call_id: &str, summary: &str, now: u64) -> Result<String, Refused>
+crate::asks: impl Asks :: pub fn list(&self) -> impl Iterator<Item = &Waiting>
+crate::asks: pub const MAX_WAITING: usize
+crate::asks: pub const WAITS: u64
+crate::asks: pub fn notification(count: usize) -> String
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub change: bool
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub risky: bool
