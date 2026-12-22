@@ -4634,8 +4634,7 @@ impl Client {
                     .filter_map(|p| self.stores.get(p))
                     .filter_map(|s| s.get(&rname).ok())
                     .filter_map(|b| repair::Receipt::decode(&b).ok())
-                    .filter(|r| r.owner == self.account.owner)
-                    .filter(|r| st.fingerprints.get(i as usize).is_some_and(|fp| r.id == repair::piece_id(fp)))
+                    .filter(|r| repair::Lease::of(self.account.owner, &st, i).is_some_and(|l| r.matches(&l)))
                     .filter(|r| match &self.worker_key {
                         Some(k) => r.signed_by(k),
                         None => self.arbiter.trusts(r),
@@ -5408,7 +5407,7 @@ impl Client {
                         i,
                         &owner,
                         &silence,
-                        &repair::Helpers {
+                        &repair::Helpers { spots: repair::SPOT_EVERY,
                             arbiter: self.arbiter.as_ref(),
                             throttle: self.throttle.as_ref(),
                             now,

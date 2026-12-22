@@ -296,6 +296,10 @@ class Declaration(unittest.TestCase):
         self.assertEqual(doc["release_keys"], self.fleet["releaseKeys"])
         self.assertEqual(doc["pins"], [{"home": "kept"}])
         self.assertEqual(list(doc), ["control", "release_keys", "pins"])
+        # a pinned box's home goes, and nothing else of it
+        live = {"text": json.dumps({"pins": [{"node": {"id": 1, "home": "house"}, "origins": {}}]})}
+        sent, _ = workers.resolve(spec, self.fleet, REPO, live)
+        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1}, "origins": {}}])
         self.assertNotIn("text", decided)
 
     def test_cis_release_key_reaches_no_worker_that_cannot_check_provenance(self):
@@ -313,6 +317,34 @@ class Declaration(unittest.TestCase):
         # the controller gets CI's rule whole, which it checks provenance with
         dep = next(s for s in self.declared["workers"]["controller"]["bindings"] if s["name"] == "DEPLOYMENT")
         self.assertEqual(dep["json_fleet"]["provenance"], "releaseProvenance")
+
+    def test_a_secret_the_worker_runs_without_is_said_and_never_fails(self):
+        import contextlib
+        import io
+        users = self.declared["workers"]["users"]
+        self.assertNotIn("ALLOWANCE_SEED", users["secrets"])
+        self.assertIn("ALLOWANCE_SEED", users["optional_secrets"])
+
+        class Quiet:
+            def ask(self, method, path):
+                return {"schedules": [], "result": []} if "schedules" in path else [] if path == "workers/domains" else {}
+
+        def checked(secrets):
+            live = [workers.resolve(s, self.fleet, REPO, None)[0] for s in users["bindings"]] + [{"type": "secret_text", "name": n} for n in secrets]
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                wrong = workers.check(Quiet(), "users", users, self.fleet, REPO, {"bindings": live, "compatibility_date": users["compatibility_date"]})
+            return [w for w in wrong if "secret" in w], said.getvalue()
+
+        wrong, said = checked(users["secrets"])
+        self.assertEqual(wrong, [])
+        self.assertIn("::notice", said)
+        self.assertIn("ALLOWANCE_SEED is not set", said)
+        # set, nothing is said; one it cannot run without, or one nobody
+        # declared, still fails
+        self.assertEqual(checked(users["secrets"] + ["ALLOWANCE_SEED"]), ([], ""))
+        self.assertTrue(checked(["ALLOWANCE_SEED"])[0])
+        self.assertTrue(checked(users["secrets"] + ["OTHER"])[0])
 
     def test_fleet_lists_join_by_line(self):
         spec = {"type": "plain_text", "name": "K", "fleet": "adminKeys", "end": "\n"}

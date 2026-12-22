@@ -4,7 +4,7 @@ use commonty_control_worker::{
     durable::{self, Store},
     engine::{Config, Engine},
     protocol::*,
-    scheduler::{Event, EventKind, JobStatus, Lifecycle, Node, Service},
+    scheduler::{Event, EventKind, JobStatus, Lifecycle, Node, Service, PLACES_COPIES},
     wire::digest,
 };
 use ed25519_dalek::{Signer, SigningKey};
@@ -1553,13 +1553,16 @@ fn mail_on(e: &Engine) -> Vec<u64> {
 }
 
 // a service that runs more than once is placed by the boxes, across homes
-// (docs/design/addresses.md, Copies across homes): the controller holds no
-// assignment of it, lets go of what it placed before, and keeps nothing that
-// says where its copies are
+// (docs/design/addresses.md, Copies across homes): once every box's release
+// does that, the controller holds no assignment of it, lets go of what it
+// placed before, and keeps nothing that says where its copies are
 #[test]
 fn replicated_services_are_placed_by_the_boxes_never_the_controller() {
     let (mut e, _) = setup();
     with_mail(&mut e);
+    for n in e.state.nodes.values_mut() {
+        n.capabilities = vec![PLACES_COPIES.into()];
+    }
     e.reconcile(100).unwrap();
     assert!(mail_on(&e).is_empty());
     assert!(e.state.assignments.values().all(|a| !a.desired || a.service != 3));
@@ -1574,6 +1577,164 @@ fn replicated_services_are_placed_by_the_boxes_never_the_controller() {
     assert!(mail_on(&e).is_empty());
     let saved = serde_json::to_string(&e.state).unwrap();
     assert!(!saved.contains("\"home\""), "a home in the controller's state");
+}
+
+// Mixed releases (docs/design/addresses.md, Mixed releases): boxes change release one at a
+// time, in any order, forward and back, and the controller is updated before
+// any of them. A box of 0.46 runs the mail fetcher only where a plan says,
+// so at every step two of those (or the one there is) must be placed, a
+// placement that stands must not move because another box changed, and
+// nothing is placed on a box that places its own.
+#[test]
+fn no_order_of_updates_and_rollbacks_loses_a_placement() {
+    // every order of six changes over three boxes, each a flip of one box
+    for order in 0..3u32.pow(6) {
+        let (mut e, _) = setup();
+        with_mail(&mut e);
+        e.reconcile(100).unwrap();
+        assert_eq!(mail_on(&e).len(), 2);
+        let mut left = order;
+        for step in 0..6 {
+            let id = u64::from(left % 3) + 1;
+            left /= 3;
+            let before = mail_on(&e);
+            let node = e.state.nodes.get_mut(&id).unwrap();
+            if node.places_copies() {
+                node.capabilities.clear();
+            } else {
+                node.capabilities = vec![PLACES_COPIES.into()];
+            }
+            let now = 101 + step;
+            e.reconcile(now).unwrap();
+            // the stopped one says so, as its agent does
+            let stopping: Vec<(u64, u64)> = e.state.assignments.values().filter(|a| a.service == 3 && !a.desired).map(|a| (a.box_id, a.id)).collect();
+            for (b, a) in stopping {
+                e.state.stopped(b, 1, a).unwrap();
+            }
+            e.reconcile(now).unwrap();
+            let on = mail_on(&e);
+            let old: Vec<u64> = e.state.nodes.values().filter(|n| !n.places_copies()).map(|n| n.id).collect();
+            assert!(on.iter().all(|b| old.contains(b)), "order {order} step {step}: placed on a box that places its own");
+            assert_eq!(on.len(), old.len().min(2), "order {order} step {step}: {on:?} of {old:?}");
+            for b in before.iter().filter(|b| **b != id) {
+                assert!(on.contains(b), "order {order} step {step}: box {b} lost its placement to box {id}'s change");
+            }
+            e.state.check_invariants().unwrap();
+        }
+    }
+}
+
+// boxes of 0.46: two fetchers, moved when a box is lost, one on a lone box
+#[test]
+fn mail_on_older_boxes_runs_twice_and_moves_when_a_box_is_lost() {
+    let (mut e, _) = setup();
+    with_mail(&mut e);
+    e.reconcile(100).unwrap();
+    let on = mail_on(&e);
+    assert_eq!(on.len(), 2);
+    let gone = on[0];
+    for n in e.state.nodes.values_mut() {
+        n.seen = if n.id == gone { 1 } else { 400 };
+    }
+    e.reconcile(400).unwrap();
+    let on = mail_on(&e);
+    assert!(on.len() == 2 && !on.contains(&gone), "{on:?}");
+    let (mut e, _) = setup();
+    with_mail(&mut e);
+    e.state.nodes.retain(|id, _| *id == 1);
+    e.state.assignments.clear();
+    e.reconcile(100).unwrap();
+    assert_eq!(mail_on(&e), vec![1]);
+    assert!(e.state.queued.contains_key(&3), "one of two is said");
+}
+
+// What lets go of a placement is the box's own signed release and nothing
+// else: a silent box, a box whose release is merely newer, and the other
+// box's word all leave it. A signed release without the capability, a
+// rollback, brings it back.
+#[test]
+fn a_placement_is_let_go_only_on_the_boxs_own_signed_word_and_comes_back() {
+    let (mut e, c, d, signer) = pinned_fleet();
+    let mut mail = contract(1);
+    mail.id = 3;
+    mail.adapter = Adapter::SealedMail;
+    mail.mode = Mode::Replicated;
+    mail.data = DataClass::Sealed;
+    mail.verifier = OutputVerifier::DurableMailReceipt;
+    mail.scaling = Scaling { minimum: 1, maximum: 4, demand_per_instance: 0, trusted_ingress: false };
+    mail.effect = EffectClass::Idempotent;
+    let contracts = serde_json::to_string(&vec![mail]).unwrap();
+    let release = |counter: u64, own: bool| {
+        let caps: Vec<&str> = if own { vec![PLACES_COPIES] } else { vec![] };
+        let system = serde_json::json!({"system":"/nix/store/test-system","closure":hash(counter as u8),"service_contracts":digest(contracts.as_bytes()),"update_state_protocol":2,"release_signers":hash(70),"control_capabilities":caps,"control_architecture":"x86_64"});
+        let message = serde_json::to_string(&serde_json::json!({"counter":counter,"created":90,"boxes":{"one":system,"two":system}})).unwrap();
+        let signature = ssh_key::SshSig::sign(&signer, "commonty-release", ssh_key::HashAlg::Sha512, message.as_bytes()).unwrap().to_pem(ssh_key::LineEnding::LF).unwrap();
+        commonty_control_worker::releases::SignedRelease { message, signature, provenance: None }
+    };
+    let seen = |e: &mut Engine, now: u64| {
+        for n in e.state.nodes.values_mut() {
+            n.seen = now;
+        }
+        e.state.authority_until = now + 1000;
+    };
+    // a box that changes release stops what the last one ran, says so in its
+    // next report and is placed anew, as before
+    let settle = |e: &mut Engine, now: u64| {
+        let stopping: Vec<(u64, u64)> = e.state.assignments.values().filter(|a| !a.desired).map(|a| (a.box_id, a.id)).collect();
+        for (b, a) in stopping {
+            e.state.stopped(b, 1, a).unwrap();
+        }
+        seen(e, now);
+        e.reconcile(now).unwrap();
+        let mut on = mail_on(e);
+        on.sort();
+        on
+    };
+    seen(&mut e, 101);
+    send_release(&mut e, &c, &d, 1, &release(1, false), &contracts, 101).unwrap();
+    send_release(&mut e, &c, &d, 2, &release(1, false), &contracts, 101).unwrap();
+    assert_eq!(mail_on(&e), vec![1, 2]);
+    // a newer release that says nothing of it changes nothing
+    send_release(&mut e, &c, &d, 2, &release(2, false), &contracts, 102).unwrap();
+    assert_eq!(settle(&mut e, 102), vec![1, 2]);
+    // box one takes the release that does: its own goes, box two's stays
+    send_release(&mut e, &c, &d, 1, &release(3, true), &contracts, 103).unwrap();
+    assert_eq!(settle(&mut e, 103), vec![2]);
+    // rolled back (a release forward in number, back in what it runs)
+    send_release(&mut e, &c, &d, 1, &release(4, false), &contracts, 104).unwrap();
+    assert_eq!(settle(&mut e, 104), vec![1, 2], "the box that went back is placed again");
+}
+
+// Where a public site is sent while both kinds run: to a box of 0.46 only
+// where it is placed and says it runs, to any box that places its own (its
+// front door forwards), and a joined box's tunnel follows its release
+#[test]
+fn a_public_site_is_sent_to_both_kinds_of_box() {
+    use commonty_control_worker::enrollment::tunnel_port;
+    let (mut e, _) = setup();
+    e.state.services.get_mut(&1).unwrap().contract.mode = Mode::Replicated;
+    for n in e.state.nodes.values_mut() {
+        n.origins.insert(1, format!("https://box{}.example.test", n.id));
+    }
+    e.reconcile(100).unwrap();
+    let placed: Vec<u64> = e.state.assignments.values().filter(|a| a.service == 1 && a.desired).map(|a| a.box_id).collect();
+    assert_eq!(placed.len(), 2);
+    let on = |e: &Engine| e.fronts(1).into_iter().map(|(b, a, _)| (b, a.is_some())).collect::<Vec<_>>();
+    assert!(on(&e).is_empty(), "nothing runs yet");
+    for a in e.state.assignments.values_mut().filter(|a| a.service == 1) {
+        a.applied = true;
+    }
+    assert_eq!(on(&e), placed.iter().map(|b| (*b, true)).collect::<Vec<_>>());
+    let newer = placed[0];
+    assert_eq!(tunnel_port(&e, &e.state.nodes[&newer].key.clone()), 7490);
+    e.state.nodes.get_mut(&newer).unwrap().capabilities = vec![PLACES_COPIES.into()];
+    e.reconcile(101).unwrap();
+    assert_eq!(tunnel_port(&e, &e.state.nodes[&newer].key.clone()), 7495);
+    let now = on(&e);
+    assert!(now.contains(&(newer, false)) && now.contains(&(placed[1], true)), "{now:?}");
+    // a box taken out is no front door of either kind
+    e.state.nodes.get_mut(&newer).unwrap().lifecycle = Lifecycle::Revoked;
+    assert!(on(&e).iter().all(|(b, _)| *b != newer));
 }
 
 // ---- Checks required before relying on it (control-plane.md): hostile

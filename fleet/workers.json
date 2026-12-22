@@ -123,7 +123,8 @@
         { "type": "plain_text", "name": "STORAGE_WORKER_KEY", "fleet": "storageWorkerKey" },
         { "type": "durable_object_namespace", "name": "USERS", "class_name": "Users" }
       ],
-      "secrets": ["ALLOWANCE_SEED", "NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
+      "secrets": ["NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
+      "optional_secrets": { "ALLOWANCE_SEED": "allowance tokens are off until it is set (docs/design/addresses.md, Copies across homes)" },
       "domains": ["users.commonty.org"],
       "health": [{ "url": "https://users.commonty.org/v1/info", "status": 200 }]
     },

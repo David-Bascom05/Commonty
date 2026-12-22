@@ -9,15 +9,33 @@
 // it: this relay bills nobody), and for tests only FAKE_CF: JSON, a box's
 // address as this machine sees it to {cf, address}, what Cloudflare would
 // say of it (Cloudflare's request.cf and CF-Connecting-IP); none is used
-// when it is unset.
+// when it is unset; ROWS, a file the objects' rows are read from at start and
+// written to at a stop (another version of the Worker takes them over, as at a
+// deploy).
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { deserialize, serialize } from 'node:v8';
 import { local } from './local.mjs';
 import worker, { connecting, locate } from './worker.js';
 
 const { env } = local(process.env);
 env.MAIL = { send: async (message) => appendFileSync(process.env.MAILBOX ?? '/dev/null', `${JSON.stringify(message)}\n`) };
+const ROWS = process.env.ROWS;
+if (ROWS && existsSync(ROWS)) {
+  for (const [space, name, kept] of deserialize(readFileSync(ROWS))) {
+    for (const [k, v] of kept) env[space].get(name).kept.set(k, v);
+  }
+}
+if (ROWS) {
+  process.on('SIGTERM', () => {
+    const rows = ['STORAGE', 'MAILBOX'].flatMap((space) => env[space].all().map((o) => [space, o.name, [...o.kept]]));
+    writeFileSync(ROWS, serialize(rows));
+    process.exit(0);
+  });
+}
+// frames sent through the relay since the start, by the machine that sent them
+const relayed = {};
 const MOST = 32 * 1024 * 1024;
 const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
@@ -121,6 +139,15 @@ const server = createServer(async (incoming, outgoing) => {
     outgoing.end(JSON.stringify(rows));
     return;
   }
+  if (incoming.method === 'GET' && incoming.url === '/test/relayed') {
+    outgoing.writeHead(200);
+    outgoing.end(JSON.stringify(relayed));
+    return;
+  }
+  if (incoming.url.startsWith('/relay/send/')) {
+    const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    relayed[by] = (relayed[by] ?? 0) + 1;
+  }
   // the caller's address as Cloudflare would name it
   const seen = FAKE_CF[incoming.socket.remoteAddress?.replace(/^::ffff:/, '')]?.address ?? incoming.socket.remoteAddress?.replace(/^::ffff:/, '');
   const request = new Request(`http://storage${incoming.url}`, {
@@ -142,7 +169,8 @@ server.on('upgrade', async (incoming, conn) => {
     return;
   }
   const seenAs = FAKE_CF[String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '')] ?? {};
-  await locate(box, seenAs.cf, env).catch((e) => console.error(String(e)));
+  // the Worker of 0.46 took the address too
+  await (locate.length === 4 ? locate(box, seenAs.cf, seenAs.address, env) : locate(box, seenAs.cf, env)).catch((e) => console.error(String(e)));
   const socket = socketOn(conn);
   if (!(await env.MAILBOX.get(box).accept(socket, Number(url.searchParams.get('at'))))) return;
   socket.upgraded = true;

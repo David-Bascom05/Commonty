@@ -46,8 +46,21 @@ pub struct Config {
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }
+/// The installed configuration as the journal keeps it, without the fields
+/// 0.46 does not know: that agent refuses a journal with one, and a box that
+/// boots back into it would start nothing. Nothing reads them from here (the
+/// running configuration has them, and config_digest covers them).
+fn read_by_0_46<S: serde::Serializer>(installed: &Option<Config>, to: S) -> Result<S::Ok, S::Error> {
+    let mut v = serde_json::to_value(installed).map_err(serde::ser::Error::custom)?;
+    if let Some(config) = v.as_object_mut() {
+        config.remove("copies_file");
+        config.remove("provenance");
+    }
+    v.serialize(to)
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Journal {
+    #[serde(serialize_with = "read_by_0_46")]
     pub installed: Option<Config>,
     pub registered: Option<String>,
     /// the owner key and version this box first saw when it joined: a
@@ -70,6 +83,13 @@ pub struct Journal {
     pub events: Vec<u64>,
 }
 impl Config {
+    /// The boxes place this service themselves, and storage's decision
+    /// (copies_file) starts it here, never a plan. Without storage a box is
+    /// placed by the controller as before, and its release does not say
+    /// otherwise (scheduler.rs, PLACES_COPIES)
+    pub fn by_boxes(&self, contract: &ServiceContract) -> bool {
+        contract.mode == commonty_control_worker::contracts::Mode::Replicated && !self.copies_file.is_empty()
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != 2
             || self.box_id == 0
@@ -316,7 +336,7 @@ pub fn apply(
                 .ok_or("installed adapter disappeared")?;
             if let Some(job) = &old.job {
                 driver.job(job, "cancel")?;
-            } else if contract.mode == commonty_control_worker::contracts::Mode::Replicated {
+            } else if config.by_boxes(contract) {
                 // placed by the boxes (copies_wanted), never by a plan
             } else {
                 driver.service(contract.adapter, false)?;
@@ -328,6 +348,10 @@ pub fn apply(
         }
     }
     for assignment in &plan.assignments {
+        // kept for an older release alone (remembered, below)
+        if !assignment.desired {
+            continue;
+        }
         let contract = config
             .contracts
             .iter()
@@ -361,7 +385,7 @@ pub fn apply(
                     journal.candidates.push(candidate);
                 }
             }
-        } else if contract.mode != commonty_control_worker::contracts::Mode::Replicated {
+        } else if !config.by_boxes(contract) {
             driver.service(contract.adapter, true)?;
         }
         journal.applied.insert(assignment.id, assignment.clone());
@@ -435,15 +459,42 @@ pub fn receive(
     if journal.reply_sequence > 0 && reply.sequence == journal.reply_sequence && reply.sender == 0 {
         return Ok(());
     }
-    let plan = verify(config, journal, reply, now)?;
+    let mut plan = verify(config, journal, reply, now)?;
+    let (kept, stopped) = remembered(config, journal, &plan);
+    plan.stops.retain(|id| !stopped.contains(id));
+    plan.assignments.extend(kept);
+    for id in &stopped {
+        journal.applied.remove(id);
+    }
     journal.reply_sequence = reply.sequence;
     journal.desired = Some(plan);
     journal.pending = None;
     journal.stopped.clear();
+    journal.stopped.extend(stopped);
     journal.failed.clear();
     journal.candidates.clear();
     journal.events.clear();
     Ok(())
+}
+
+/// A box that boots back into 0.46 on its own takes no plan until it is
+/// updated again (the newest release it took is not the one it runs), and
+/// that agent starts Git and mail only from the last plan in this journal.
+/// So the last placement the controller made of each stays here once it is
+/// let go, `desired: false`: this agent runs none of them, an older one
+/// starts each as it did before. Returns those, and which of them the plan
+/// stops (reported stopped at once: nothing here ran by them).
+fn remembered(config: &Config, journal: &Journal, plan: &BoxPlan) -> (Vec<commonty_control_worker::scheduler::Assignment>, Vec<u64>) {
+    let replicated = |service: u64| config.contracts.iter().any(|c| c.id == service && config.by_boxes(c));
+    let kept: Vec<_> = journal
+        .desired
+        .iter()
+        .flat_map(|old| &old.assignments)
+        .filter(|a| a.job.is_none() && replicated(a.service) && !plan.assignments.iter().any(|b| b.id == a.id || b.service == a.service))
+        .map(|a| commonty_control_worker::scheduler::Assignment { desired: false, ..a.clone() })
+        .collect();
+    let stopped = plan.stops.iter().copied().filter(|id| kept.iter().any(|a| a.id == *id)).collect();
+    (kept, stopped)
 }
 
 /// A cooperative observation only: the controller cannot use it as ownership,

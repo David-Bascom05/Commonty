@@ -93,6 +93,11 @@ def resolve(spec, fleet, repo, live):
         for key, field in spec["json_fleet"].items():
             doc[key] = fleet[field]
             decided[key] = fleet[field]
+        # a pinned box once carried a name for its home: which boxes share
+        # one is not Cloudflare's to hold (docs/design/addresses.md)
+        for pin in doc.get("pins", []):
+            if isinstance(pin, dict) and isinstance(pin.get("node"), dict):
+                pin["node"].pop("home", None)
         out["text"] = json.dumps(doc)
     return out, decided
 
@@ -296,13 +301,17 @@ def check(cf, name, worker, fleet, repo, settings, expect=None, version=None):
                 wrong.append(f"binding {spec['name']}: {field} is not the declared one")
     for b in settings["bindings"]:
         if b["type"] == "secret_text":
-            if b["name"] not in worker["secrets"]:
+            if b["name"] not in worker["secrets"] and b["name"] not in worker.get("optional_secrets", {}):
                 wrong.append(f"secret {b['name']} is not declared")
         elif b["name"] not in declared and b["name"] != DEPLOYED:
             wrong.append(f"binding {b['name']} is not declared")
     for s in worker["secrets"]:
         if live.get(s, {}).get("type") != "secret_text":
             wrong.append(f"secret {s} is missing: set it by hand (wrangler secret put {s} --name {script})")
+    # a secret the Worker runs without: said each time, never a failure
+    for s, without in worker.get("optional_secrets", {}).items():
+        if live.get(s, {}).get("type") != "secret_text":
+            print(f"::notice title=release train::{name}: {s} is not set: {without}")
     if expect and deployed_digest(settings) != expect:
         wrong.append("the deployed digest is not this deploy's")
     if settings.get("compatibility_date") != worker["compatibility_date"]:

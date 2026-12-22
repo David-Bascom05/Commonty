@@ -3274,3 +3274,17 @@ fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
     assert_eq!(erased["email"], "ann@new.example");
     assert_eq!(erased["forget"], true);
 }
+
+// Deployed before its seed is set: tokens are off, said plainly, and nothing
+// else changes. A box then takes no paid copy (it can read no month's key)
+// and keeps its owner's and the fleet's
+#[test]
+fn without_the_allowance_seed_only_tokens_are_off() {
+    let mut w = World::new();
+    w.s.set_allowance(None, Some([7; 32]));
+    let k = w.call("GET", "/v1/allowance/key", None, b"");
+    assert_eq!((k.status, k.body.contains("no allowance key")), (503, true), "{}", k.body);
+    let check = json!({ "box": "", "entries": [], "time": w.now, "signature": "" }).to_string();
+    assert!(w.call("POST", "/v1/allowance/check", None, check.as_bytes()).status >= 400);
+    assert_eq!(w.call("GET", "/v1/info", None, b"").status, 200);
+}

@@ -40,6 +40,13 @@ pub struct Registration {
     #[serde(default)]
     pub release: Option<crate::deployment::InstalledRelease>,
 }
+/// Where a joined box's tunnel goes on the box: its front door for public
+/// sites (commonty_storage_net::front) once its release has one, its public
+/// Git port before (os/services/git)
+pub fn tunnel_port(engine: &Engine, box_key: &str) -> u16 {
+    if engine.state.nodes.values().any(|n| n.key == box_key && n.places_copies()) { 7495 } else { 7490 }
+}
+
 impl Engine {
     pub fn register(
         &mut self,

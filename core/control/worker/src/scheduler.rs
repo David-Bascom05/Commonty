@@ -57,6 +57,19 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "crate::protocol::Observed::is_empty")]
     pub observed: crate::protocol::Observed,
 }
+/// The capability a box's signed release carries when its agent starts what
+/// the boxes placed on it (os/services/control, commonty_control_agent::v2::
+/// copies_wanted). A controller of an older release takes it as any other
+/// capability, and it asks nothing of it.
+pub const PLACES_COPIES: &str = "copies:boxes";
+impl Node {
+    /// This box's release, as the box itself reported it signed, starts and
+    /// stops the replicated services on its own. Never guessed: not from a
+    /// counter, a date, nor from what other boxes run.
+    pub fn places_copies(&self) -> bool {
+        self.capabilities.iter().any(|c| c == PLACES_COPIES)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Service {
     pub contract: ServiceContract,
@@ -1096,21 +1109,26 @@ impl State {
             if service.contract.mode == Mode::Job {
                 continue;
             }
-            // a service that runs more than once is placed by the boxes
-            // themselves, across homes, from what they see of each other
-            // (commonty_storage_net::copies): the controller holds no
-            // placement of it, and what it placed before is let go
+            // the boxes place what runs more than once themselves, across
+            // homes (commonty_storage_net::copies), each once its own signed
+            // release says it does (places_copies): only then is what was
+            // placed there let go. A box of an older release keeps its
+            // placement and is given new ones, as ever, and one that goes
+            // back to such a release is given them again
             if service.contract.mode == Mode::Replicated {
-                let placed: Vec<u64> = self
+                let theirs: Vec<u64> = self
                     .assignments
                     .values()
                     .filter(|a| a.service == id && a.desired)
+                    .filter(|a| self.nodes.get(&a.box_id).is_some_and(Node::places_copies))
                     .map(|a| a.id)
                     .collect();
-                for a in placed {
+                for a in theirs {
                     self.retire(a, "placed by the boxes")?;
                 }
-                continue;
+                if self.nodes.values().all(Node::places_copies) {
+                    continue;
+                }
             }
             let active: Vec<_> = self
                 .assignments
@@ -1142,6 +1160,9 @@ impl State {
                 let mut best: Option<&Node> = None;
                 let mut reason = "no eligible capacity".to_string();
                 for node in self.nodes.values() {
+                    if service.contract.mode == Mode::Replicated && node.places_copies() {
+                        continue;
+                    }
                     if self
                         .assignments
                         .values()
@@ -1170,7 +1191,11 @@ impl State {
                         self.allocate(&service, &node, request, None)?;
                     }
                     None => {
-                        self.queued.insert(id, reason);
+                        // boxes that place their own copies run it too, which
+                        // is theirs to count and say
+                        if service.contract.mode != Mode::Replicated || !self.nodes.values().any(Node::places_copies) {
+                            self.queued.insert(id, reason);
+                        }
                         break;
                     }
                 }

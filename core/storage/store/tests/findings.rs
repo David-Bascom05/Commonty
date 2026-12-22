@@ -415,6 +415,7 @@ impl Forger {
                 .key
                 .sign(&Receipt::message(&lease.owner, &lease.id, place, gen))
                 .to_bytes(),
+            stripe: None,
         }
     }
 }
@@ -594,7 +595,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                 me,
                 &owner,
                 &|_| 0,
-                &Helpers {
+                &Helpers { spots: 0,
                     arbiter: forger.as_ref(),
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
@@ -753,7 +754,7 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&full, a),
             &owner,
             &lost,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -767,7 +768,7 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&view_b, b),
             &owner,
             &lost,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -1126,7 +1127,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
             me,
             &owner,
             &|_| 0,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: c.arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -1225,7 +1226,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
     let fleet = c.fleet();
     let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
     let round = || {
-        run_box(&fleet, me, &owner, &|_| 0, &Helpers {
+        run_box(&fleet, me, &owner, &|_| 0, &Helpers { spots: 0,
             arbiter: c.arbiter.as_ref(),
             throttle: &Throttle::new(0),
             now: 2_000_000,
@@ -1385,7 +1386,7 @@ fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
             if p.id == x.place {
                 continue;
             }
-            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers {
+            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers { spots: 0,
                 arbiter: c.arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now,

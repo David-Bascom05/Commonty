@@ -1231,17 +1231,17 @@ impl PieceServer {
         space.list("receipts/").ok()?.into_iter().find_map(|name| {
             let (bundle, k, m, piece) = commonty_storage::repair::parse_receipt_name(&name)?;
             let r = Receipt::decode(&space.get(&name).ok()?).ok()?;
-            (r.id == *id && self.receipt_fits(owner, &r, &bundle, k, m, piece)).then(|| (stripe_name(&bundle, k, m), piece))
+            let named = self.record(owner, &bundle, k, m)?.fingerprints.get(piece as usize).is_some_and(|fp| commonty_storage::repair::piece_id(fp) == *id);
+            (named && self.receipt_fits(owner, &r, &bundle, k, m, piece)).then(|| (stripe_name(&bundle, k, m), piece))
         })
     }
 
     // the receipt is of piece `piece` of that stripe in `owner`'s space, by
     // the id of its fingerprint in the owner's signed record
     fn receipt_fits(&self, owner: &Key, r: &Receipt, bundle: &[u8; 32], k: u32, m: u32, piece: u64) -> bool {
-        r.owner == *owner
-            && self.record(owner, bundle, k, m).is_some_and(|st| {
-                st.fingerprints.get(piece as usize).is_some_and(|fp| commonty_storage::repair::piece_id(fp) == r.id)
-            })
+        self.record(owner, bundle, k, m)
+            .and_then(|st| commonty_storage::repair::Lease::of(*owner, &st, piece))
+            .is_some_and(|l| r.matches(&l))
     }
 
     fn put_receipt(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
@@ -1257,6 +1257,9 @@ impl PieceServer {
         if !r.signed_by(&key) {
             return Answer::status(Status::Refused, "not signed by the arbiter");
         }
+        if r.stripe.is_some_and(|p| (p.bundle, p.k, p.m, p.piece) != (bundle, k, m, piece)) {
+            return Answer::status(Status::Refused, "the receipt of another piece");
+        }
         // the receipt names the piece by its id alone: it must be the id of
         // the piece its name says, when the record of that stripe is here
         if let Some(owner) = owner_parts(name).map(|(o, _)| o) {
@@ -1265,7 +1268,8 @@ impl PieceServer {
             }
         }
         if let Ok(old) = self.store.get(name) {
-            if Receipt::decode(&old).is_ok_and(|o| o.gen > r.gen) {
+            // the two kinds of receipt count apart (repair.rs, Receipt)
+            if Receipt::decode(&old).is_ok_and(|o| o.stripe.is_some() == r.stripe.is_some() && o.gen > r.gen) {
                 return Answer::status(Status::Refused, "an older receipt");
             }
         }

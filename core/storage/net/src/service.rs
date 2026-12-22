@@ -804,7 +804,7 @@ impl Repairer {
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
             if left == 0 { complete_cycle = false; break; }
-            let helpers = Helpers {
+            let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
                 now: t,

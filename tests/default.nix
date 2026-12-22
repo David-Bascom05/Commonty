@@ -567,7 +567,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -584,9 +584,9 @@ in
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
-        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
-        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
-        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
+        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
@@ -812,6 +812,8 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # boxes of 0.46 and of this release together, under either Worker
+  storage-mixed = vm "storage" "mixed" { timeout = 2400; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare

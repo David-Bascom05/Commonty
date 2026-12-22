@@ -54,6 +54,8 @@ import { signedByBox } from '../unlock/worker.js';
 
 const SKEW = 120;
 const LEASE_FOR = 600;
+// how long after a rebuild a claim that has not seen it is refused (claim)
+const SEEN_WITHIN = 3600;
 // a signed connect is good for this long, and once
 const CONNECT_SKEW = 30;
 const CHECK_EVERY = 4 * 60 * 60;
@@ -909,17 +911,33 @@ export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
 // owner and the piece's id only (repair::piece_id, from its signed
 // fingerprint): this service never learns which pieces belong together
 // (docs/design/addresses.md, Repair)
-export function receiptMessage(owner, { id }, place, gen) {
+export function receiptMessage(owner, lease, place, gen) {
+  // a lease a box of 0.46 named by its stripe is answered as it reads it
+  if (lease.bundle) {
+    const { bundle, k, m, piece } = lease;
+    return new Writer().raw(encoder.encode('commonty storage receipt v2\0')).raw(unhex(owner)).raw(bundle)
+      .u32(k).u32(m).u64(piece).u64(place).u64(gen).done();
+  }
+  const { id } = lease;
   return new Writer().raw(encoder.encode('commonty storage receipt v3\0')).raw(unhex(owner)).raw(id)
     .u64(place).u64(gen).done();
 }
 
 // a piece's id, 64 hex digits: all a lease names
 const LEASE = /^[0-9a-f]{64}$/;
+// a piece as boxes of 0.46 name it, "<bundle hex>.<k>-<m>.<piece>", numbers
+// written one way only (no leading zeros), so one piece has one key. Taken
+// while any box of that release is about (docs/design/addresses.md, Mixed
+// releases): its repair never waits for its update
+const STRIPE_LEASE = /^([0-9a-f]{64})\.(0|[1-9]\d{0,2})-(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
 export function parseLease(name) {
   const p = String(name);
-  if (!LEASE.test(p)) return null;
-  return { id: unhex(p), key: p };
+  if (LEASE.test(p)) return { id: unhex(p), key: p };
+  const s = STRIPE_LEASE.exec(p);
+  if (!s) return null;
+  const [k, m, piece] = [Number(s[2]), Number(s[3]), Number(s[4])];
+  if (k < 1 || k + m > 255 || piece >= k + m) return null;
+  return { bundle: unhex(s[1]), k, m, piece, key: `${s[1]}.${k}-${m}.${piece}` };
 }
 
 // a u64 written the one way the boxes write it: digits, no leading zero,
@@ -2021,7 +2039,13 @@ export class Storage {
     lease = `${o}:${l.key}`;
     const t = now();
     const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [], owner: o };
-    if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
+    // a rebuild the claimant has not seen: refused while its view may just
+    // be behind. Leases named by id and by stripe (0.46) count apart, and a
+    // box of 0.46 writes its own count into the list, so one that still has
+    // not seen the last rebuild after SEEN_WITHIN never will: its claim
+    // stands, or the piece would never be rebuilt again
+    const last = e.grants.at(-1)?.at ?? 0;
+    if (e.gen !== null && e.gen > seenGen && t < last + SEEN_WITHIN) return json({ granted: false });
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
     e.until = t + LEASE_FOR;
@@ -2164,6 +2188,8 @@ export class Storage {
     // the box no longer keeps it: the owner moved it, which only the boxes
     // can tell (the keep record names the stripe); not counted either way
     if (a.status === 1) return null;
+    // a box of 0.46 knows no piece by its id ("bad"): nothing to count
+    if (a.status === 3) return null;
     const ok = a.status === 0 && checkSpot(st, 0, leaf, a.body);
     return { box, ok, why: ok ? '' : why };
   }

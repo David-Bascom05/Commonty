@@ -260,15 +260,61 @@ anything else here, and the controller must not learn where copies are:
   deploys only after every box runs a release that answers Op::Reach.
 - Controller: nodes lose their `home` on load; join codes and challenges
   keep their per-network counts in memory only. Replicated services move to
-  the boxes in one release: boxes and the app first (they start and stop
-  git and mail themselves, and ignore a plan that places them), then the
-  controller, which lets go of its old assignments and routes public sites
-  to every healthy box.
+  the boxes one box at a time (Mixed releases, below).
 - The Durable Objects are SQLite with 30 days of point-in-time recovery, so
   a deleted row is gone for good 30 days after the sweep.
 
+## Mixed releases
+
+The Workers deploy as soon as main passes, hours before a box takes the
+release, and boxes take it one at a time and may go back. So every order
+works, with boxes of 0.46 beside boxes of this release under either kind of
+Worker, for as long as any of them is about:
+
+- Repair leases. The storage Worker takes a piece by its id and, from a box
+  of 0.46, by its stripe's name (`<bundle>.<k>-<m>.<piece>`), and answers
+  each with the receipt it reads (v3, v2). A box of this release under a
+  storage Worker of 0.46 is refused an id as no lease at all, and only then
+  names the stripe. The two kinds count generations apart: a box writes a
+  generation above any the list says, and a claim that names less than the
+  last rebuild is refused for an hour after it, not for ever. If both kinds
+  rebuild one piece at once there is a copy too many, which the owner's keep
+  record lets go of; never one too few. The Worker's own checks cover
+  rebuilds named by id only, and count nothing a box of 0.46 cannot answer.
+- Git and mail. A box says that it starts them on its own by a capability in
+  its signed release (`copies:boxes`), which a controller of any release
+  takes. The controller lets go of a box's placement only on that word, and
+  keeps placing two on the boxes that have not said it; a release without it
+  (a rollback) puts the box back among them. A box that boots back into 0.46
+  by itself hears no plan until its next update: the last placement stays in
+  its journal, which that agent reads, and starts them.
+- Public sites are routed to a box of 0.46 where the controller placed them,
+  and to a box of this release at its front door once it answers. A joined
+  box's tunnel is pointed at the front door (7495) or at Git (7490) as its
+  release says; a pinned box's by hand, when it suits: a front door whose
+  tunnel still goes to 7490 is used while that box holds a copy.
+- Without `ALLOWANCE_SEED` the users Worker gives and checks no tokens, so
+  no box takes a copy it must be paid for; the release train says so and
+  goes on.
+- Older devices read every home as unknown from the storage Worker and
+  spread pieces over boxes, as they do for boxes of no known home.
+
+What goes in a later pull request, once every box runs this release: the
+storage Worker's stripe leases and v2 receipts, the fallback to them
+(`arbiter.rs`, `stripe_lease_name`), `Receipt::stripe`, and the uncounted
+"bad" answer; the controller's own placement of replicated services, its
+probes and `copies:boxes`; 7490 in `tunnel_port`; the agent's `remembered`
+and `read_by_0_46`; `arbiter::legacy_reach`; the `released` flake input and
+`storage-mixed`.
+
 ## Tests
 
+- Mixed releases: `storage-mixed` runs the released 0.46 boxes, device and
+  Worker beside this tree's: every box lost in turn under the old Worker,
+  under the new one, and after each old box is updated in place, with the
+  relay's budget held throughout. `control-vm` runs the released agent on a
+  journal this one wrote and back. The controller's tests take every order
+  of six updates and rollbacks over three boxes.
 - A canary in every Worker's tests: requests come from distinctive
   addresses and carry them in records; after each suite no KV value,
   Durable Object row or request a Worker makes holds them in any spelling

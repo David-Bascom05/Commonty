@@ -209,8 +209,8 @@ test('a lease never names the claimant itself, and runs out', async () => {
   assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
   assert.equal((await call(boxB, 'claim', { lease: 'nope', target: '1', seen_gen: 0 }))[0], 400);
   assert.equal((await call(boxB, 'claim', { lease: LEASE.slice(1), target: '1', seen_gen: 0 }))[0], 400);
-  // what a lease once was, a stripe and a piece, is no lease now
-  assert.equal((await call(boxB, 'claim', { lease: `${LEASE}.2-1.0`, target: '1', seen_gen: 0 }))[0], 400);
+  // an id is no stripe: a piece outside the stripe's shape is no lease
+  assert.equal((await call(boxB, 'claim', { lease: `${LEASE}.2-1.3`, target: '1', seen_gen: 0 }))[0], 400);
 });
 
 test('only known keys, freshly signed, once; status for the owner alone', async () => {
@@ -1139,6 +1139,56 @@ test('a lease is granted by its id alone, with nothing asked of a box', async ()
   const [, c] = await call(boxA, 'commit', { lease: leaseN(6) });
   const bytes = unhex(c.receipt);
   assert.equal(new DataView(bytes.buffer, bytes.byteOffset + 28 + 32 + 32 + 8, 8).getBigUint64(0, true), 1n);
+});
+
+// Mixed releases: a box of 0.46 names a piece by its stripe, commits without
+// its root, and reads a v2 receipt; one of this release names the id. Each is
+// served as it asks, for as long as any box of the old kind is about
+test('a box of 0.46 claims and commits by the stripe\'s name, beside one that names the id', async () => {
+  const { env, mail, call } = await service();
+  const old = `${'ab'.repeat(32)}.2-1.1`;
+  assert.deepEqual(await call(boxB, 'claim', { lease: old, target: placeA, seen_gen: 0, owner: owner.pub, by: placeB }), [200, { granted: true }]);
+  // held as any lease is, and never onto the claimant itself
+  assert.deepEqual(await call(boxA, 'claim', { lease: old, target: placeB, seen_gen: 0 }), [200, { granted: false }]);
+  const [, c] = await call(boxB, 'commit', { lease: old, owner: owner.pub });
+  const r = Buffer.from(unhex(c.receipt));
+  // "commonty storage receipt v2\0", owner, bundle, k, m, piece, place, generation, key, signature
+  assert.equal(r.length, 28 + 32 + 32 + 4 + 4 + 8 + 8 + 8 + 32 + 64);
+  assert.equal(r.subarray(0, 28).toString(), 'commonty storage receipt v2\0');
+  assert.equal(r.subarray(28, 60).toString('hex'), owner.pub);
+  assert.equal(r.subarray(60, 92).toString('hex'), 'ab'.repeat(32));
+  assert.deepEqual([r.readUInt32LE(92), r.readUInt32LE(96), r.readBigUInt64LE(100), r.readBigUInt64LE(108), r.readBigUInt64LE(116)], [2, 1, 1n, BigInt(placeA), 1n]);
+  assert.ok(edVerify(null, r.subarray(0, 124), createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), r.subarray(124, 156)]), format: 'der', type: 'spki' }), r.subarray(156)));
+  // one piece has one spelling
+  for (const bad of [`${'ab'.repeat(32)}.02-1.1`, `${'ab'.repeat(32)}.2-1.3`, `${'ab'.repeat(32)}.0-1.0`]) {
+    assert.equal((await call(boxB, 'claim', { lease: bad, target: placeA, seen_gen: 0 }))[0], 400, bad);
+  }
+  // the id beside it, as ever; only that rebuild is checked by the Worker
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
+  // onto a box of 0.46, which answers "bad" for a piece named by its id: no
+  // failure is counted and nobody is mailed
+  fakeBox(env, boxA, () => [3, new Uint8Array(0)]);
+  assert.deepEqual((await call(owner, 'check', { count: 3 }))[1], []);
+  assert.equal(mail.length, 0);
+});
+
+// The two kinds count generations apart, so a list a box of 0.46 wrote may
+// name less than an id's count: refused while its view may be behind, never
+// for good, or the piece would not be rebuilt again
+test('a claim that has not seen the last rebuild waits an hour, not for ever', async () => {
+  for (const lease of [leaseN(5), `${'ab'.repeat(32)}.2-1.0`]) {
+    const { call } = await service();
+    for (const seen of [0, 1]) {
+      assert.deepEqual(await call(boxA, 'claim', { lease, target: PLACE, seen_gen: seen }), [200, { granted: true }]);
+      assert.equal((await call(boxA, 'commit', { lease }))[1].committed, true);
+    }
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: false }]);
+    later(3590);
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: false }]);
+    later(20);
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: true }]);
+  }
 });
 
 // Where boxes are: the region Cloudflare sees, homes by address, both signed

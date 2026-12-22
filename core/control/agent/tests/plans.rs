@@ -140,7 +140,8 @@ fn a_new_releases_configuration_is_taken_at_start_and_moved_pins_are_not() {
 // unreadable decision changes nothing, and a plan never starts them
 #[test]
 fn the_boxes_decision_runs_replicated_services_and_a_plan_does_not() {
-    let c = config();
+    let mut c = config();
+    c.copies_file = "/var/lib/storage-key/fleet-copies.json".into();
     let now = 10_000;
     let run = serde_json::json!({ "run": ["git"], "at": now - 5 }).to_string();
     assert_eq!(v2::copies_wanted(&c.contracts, run.as_bytes(), now), Some(vec![(Adapter::PublicGit, true)]));
@@ -172,4 +173,68 @@ fn the_boxes_decision_runs_replicated_services_and_a_plan_does_not() {
     let mut d = Seen(Vec::new());
     v2::apply(&c, &mut j, &mut d).unwrap();
     assert!(d.0.is_empty(), "a plan started or stopped a replicated service: {:?}", d.0);
+}
+
+// The placement let go of stays in the journal for an agent of 0.46, should
+// the box boot back into it on its own: that agent takes no plan then, and
+// starts what its last plan placed (tests/control/control-vm.py runs the
+// released one on such a journal). This agent neither runs it nor says it
+// runs, and says it stopped.
+#[test]
+fn a_placement_let_go_is_kept_for_an_older_agent_and_run_by_none_of_ours() {
+    let mut c = config();
+    c.copies_file = "/var/lib/storage-key/fleet-copies.json".into();
+    let me = format!("box/{}", c.box_id);
+    let now = 1_000;
+    let mut j = c.initialize().unwrap();
+    let a: commonty_control_worker::scheduler::Assignment = serde_json::from_value(serde_json::json!({
+        "id": 5, "service": 1, "box_id": 7, "box_epoch": 1, "generation": 1, "contract": "x", "release": "r",
+        "resources": resources(), "desired": true, "applied": false, "ready": false, "reservation": "Allocated", "job": null
+    }))
+    .unwrap();
+    // as an agent of 0.46 left it: placed, and running
+    j.applied.insert(5, a.clone());
+    j.desired = Some(BoxPlan { release_descriptor: String::new(), report_sequence: 1, epoch: 1, assignments: vec![a], stops: vec![], events: vec![], slow_until: 0 });
+    struct Nothing;
+    impl v2::Driver for Nothing {
+        fn service(&mut self, adapter: Adapter, running: bool) -> Result<(), String> {
+            panic!("a plan set {adapter:?} {running}");
+        }
+        fn job(&mut self, _: &commonty_control_worker::protocol::JobAssignment, _: &str) -> Result<v2::Observation, String> {
+            Err("no jobs here".into())
+        }
+    }
+    // twice: the plan that stops it, and the ones after it that do not name it
+    for (sequence, stops) in [(10, vec![5]), (11, vec![]), (12, vec![])] {
+        let pending = v2::report(&c, &mut j, now, &key(9)).unwrap();
+        let mut reply = plan_reply(&c, 1, &me, sequence, pending.sequence, now);
+        let mut plan: BoxPlan = serde_json::from_str(&reply.payload).unwrap();
+        plan.stops = stops.clone();
+        reply.payload = serde_json::to_string(&plan).unwrap();
+        let reply = reply.sign(&key(1)).unwrap();
+        v2::receive(&c, &mut j, &reply, now).unwrap();
+        v2::apply(&c, &mut j, &mut Nothing).unwrap();
+        let kept = &j.desired.as_ref().unwrap().assignments;
+        assert_eq!(kept.iter().map(|a| (a.id, a.desired)).collect::<Vec<_>>(), vec![(5, false)]);
+        assert!(j.desired.as_ref().unwrap().stops.is_empty(), "an older agent would stop it at every turn");
+        assert!(!j.applied.contains_key(&5));
+        assert_eq!(j.stopped, stops);
+    }
+    // the journal as written names no setting an agent of 0.46 refuses
+    let saved = serde_json::to_value(&j).unwrap();
+    assert!(saved["installed"].is_object());
+    for word in ["copies_file", "provenance"] {
+        assert!(saved["installed"].get(word).is_none(), "{word}");
+    }
+    // and read back, this agent takes it as its own
+    let mut back: v2::Journal = serde_json::from_value(saved).unwrap();
+    v2::migrate_if_changed(&c, &mut back).unwrap();
+    assert_eq!(back.config_digest, j.config_digest);
+}
+
+// a box without storage's decision is placed by plans, as before
+#[test]
+fn without_storage_a_plan_still_runs_replicated_services() {
+    let c = config();
+    assert!(c.copies_file.is_empty() && !c.by_boxes(&c.contracts[0]));
 }

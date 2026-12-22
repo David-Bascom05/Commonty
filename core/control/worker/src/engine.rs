@@ -1399,6 +1399,26 @@ impl Engine {
         self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active && !self.was_excluded(n.id, &n.key))
             && (!self.fleet.boxes.contains_key(box_key) || self.fleet.participating(box_key))
     }
+    /// Where a public service is reached: (box, its placement when the
+    /// controller made it, origin). A box that places its own copies is a
+    /// front door whether it holds one or not, which the controller does not
+    /// know; any other box only where it is placed and says it runs.
+    pub fn fronts(&self, service: u64) -> Vec<(u64, Option<&crate::scheduler::Assignment>, String)> {
+        let replicated = self.state.services.get(&service).is_some_and(|s| s.contract.mode == crate::contracts::Mode::Replicated);
+        self.state
+            .nodes
+            .values()
+            .filter(|n| self.fleet_takes(&n.key))
+            .filter_map(|n| {
+                let origin = n.origins.get(&service)?.clone();
+                if replicated && n.places_copies() {
+                    return Some((n.id, None, origin));
+                }
+                let a = self.state.assignments.values().find(|a| a.service == service && a.box_id == n.id && a.box_epoch == n.epoch && a.desired && a.applied)?;
+                Some((n.id, Some(a), origin))
+            })
+            .collect()
+    }
     /// Where a job is placed now: its assignment and the box's key
     pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)> {
         self.state.assignments.values().filter(|a| a.desired).find_map(|a| {
