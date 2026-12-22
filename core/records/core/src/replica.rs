@@ -49,8 +49,15 @@ struct Fold {
 struct Base {
     checkpoint: Checkpoint,
     id: Option<Hash>,
-    /// who agreed to it, and in which batch
-    acks: BTreeMap<LogId, u64>,
+    /// who agreed to it: each writer's batch saying so, kept as it was sealed
+    /// so that a device new to the store can check them
+    acks: BTreeMap<LogId, Agreed>,
+}
+
+#[derive(Clone, Default)]
+struct Agreed {
+    n: u64,
+    sealed: Vec<u8>,
 }
 
 pub struct Replica<D: Disk, S: Seal> {
@@ -115,7 +122,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// from the store, as [`Replica::settled_bytes`] gives it
     pub fn start_from(&mut self, settled: &[u8]) -> bool {
         let Some(base) = read_base(settled) else { return false };
-        if base.checkpoint.cells().is_none() || base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) {
+        if base.checkpoint.cells().is_none() || base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
             return false;
         }
         self.base = base;
@@ -124,6 +131,20 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.rewrite_journal();
         self.refold();
         true
+    }
+
+    /// Whether every writer that had to agree to `base` did, by its own batch.
+    /// So no one writer can hand a newcomer a state of its own making.
+    fn agreed(&self, base: &Base) -> bool {
+        let version = base.checkpoint.access;
+        let was_writer = |log: &LogId| self.access.since(log).is_some_and(|since| since <= version);
+        let said = |log: &LogId| {
+            base.acks.get(log).is_some_and(|a| {
+                a.n < self.access.upto(log)
+                    && self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id)
+            })
+        };
+        self.access.open().filter(|log| was_writer(log)).all(said) && base.acks.keys().any(|log| was_writer(log) && said(log))
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes
@@ -375,7 +396,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// counts of every removed log (it was written without seeing the base)
     fn may_forget(&self, frontier: &Frontier) -> bool {
         let removed_covered = self.access.removed().all(|(log, cut)| count(frontier, log) >= cut);
-        removed_covered && self.base.id.is_some() && !self.base.acks.is_empty() && self.access.open().all(|log| self.base.acks.get(log).is_some_and(|n| count(frontier, log) > *n))
+        removed_covered && self.base.id.is_some() && !self.base.acks.is_empty() && self.access.open().all(|log| self.base.acks.get(log).is_some_and(|a| count(frontier, log) > a.n))
     }
 
     fn checkpoint_of(&self, fold: &Fold) -> Checkpoint {
@@ -433,7 +454,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if cp.access != self.access.version || cp.after != self.base.id || !self.access.open().all(|log| acks.contains_key(log)) {
             return;
         }
-        let acks = acks.clone();
+        // the batch that said so, of the ones this log may have under that number
+        let said = |log: &LogId, n: u64| {
+            let held = self.held.get(&(*log, n))?.iter().find(|h| h.batch.ack == Some(id))?;
+            Some((*log, Agreed { n, sealed: held.sealed.clone() }))
+        };
+        let acks: BTreeMap<LogId, Agreed> = acks.iter().filter_map(|(log, n)| said(log, *n)).collect();
+        if !self.access.open().all(|log| acks.contains_key(log)) {
+            return;
+        }
         let Some((_, checkpoint)) = self.candidate.take() else { return };
         self.base = Base { id: Some(id), checkpoint, acks };
         let under = self.base.checkpoint.frontier.clone();
@@ -498,9 +527,10 @@ pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8]
 fn write_base(base: &Base) -> Vec<u8> {
     let mut w = Writer::default();
     w.varint(base.acks.len() as u64);
-    for (log, n) in &base.acks {
+    for (log, a) in &base.acks {
         w.raw(log);
-        w.varint(*n);
+        w.varint(a.n);
+        w.bytes(&a.sealed);
     }
     w.raw(&base.checkpoint.encode());
     w.0
@@ -509,9 +539,9 @@ fn write_base(base: &Base) -> Vec<u8> {
 fn read_base(body: &[u8]) -> Option<Base> {
     let mut r = Reader(body);
     let mut acks = BTreeMap::new();
-    for _ in 0..r.count(17)? {
+    for _ in 0..r.count(18)? {
         let log = r.array()?;
-        acks.insert(log, r.varint()?);
+        acks.insert(log, Agreed { n: r.varint()?, sealed: r.bytes()?.to_vec() });
     }
     let checkpoint = Checkpoint::decode(r.0)?;
     Some(Base { id: Some(checkpoint.id()), checkpoint, acks })

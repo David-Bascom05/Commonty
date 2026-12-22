@@ -55,7 +55,7 @@ lists, model files, the Files tree, account logs.
 | A removed writer backdates or inflates to win | the cut-off is the remover's; an inflated number pins nothing | `sim`: `inflated_order` |
 | A box alters, replays, reorders or withholds | signatures, per-log hash chain, sealed names | `codec` and `sim` fault tests |
 | Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
-| A lying checkpoint | every writer recomputes it before agreeing | `sim`: `lying_checkpoint` |
+| A lying checkpoint | every writer recomputes it before agreeing, and a newcomer checks each signed agreement | `sim`: `lying_checkpoint`, `a_newcomer_takes_only_what_every_writer_agreed_to` |
 | Clean-up loses data | only batches under a settled checkpoint go | `proofs/model/Records`, `sim` |
 | A removed device, helped by a box, forges a change of who may write, or a checkpoint | a link counts only if a device still listed signed it or a later one; a checkpoint only from a writer not removed | `net/tests/records.rs` |
 | Hostile bytes crash or exhaust a reader | bounded decoders | `tests/hostile.rs` |
@@ -152,7 +152,9 @@ a batch only after everything its writer saw, so a value once replaced cannot
 arrive again. Restoring a deleted record writes its fields again.
 
 A lying checkpoint never settles. A new device takes the last settled
-checkpoint and the batches after it.
+checkpoint and the batches after it. The checkpoint carries each agreeing
+batch as its writer signed it, so no one writer can hand a newcomer a state
+of its own making.
 
 **A writer that stays away** blocks settling. After 180 days in which a device
 has itself seen no new batch from it, that device removes its log at what is
@@ -287,10 +289,6 @@ quarter of the phone's budget, with no cipher:
 | Query through an index (25,000 found) | 0.4 ms | 1.25 ms |
 | Query without an index | 1.4 ms | 12.5 ms |
 | A small change | under 512 bytes | under 512 bytes |
-
-Known gap, to close before shared spaces: a new device believes a settled
-checkpoint signed by any one writer still open, so a member could mislead a
-newcomer. It will carry the other writers' signed agreements.
 
 Not yet held: memory (an opened page is kept until the copy is rebuilt). A
 write safe on disk in 5 ms is not measured on a phone or a laptop.

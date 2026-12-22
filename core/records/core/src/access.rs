@@ -10,6 +10,8 @@ pub struct Access {
     /// each admitted log, with where it was cut: the batches that count and
     /// the hash of the last of them
     logs: BTreeMap<LogId, Option<(u64, Hash)>>,
+    /// the version that admitted each log
+    since: BTreeMap<LogId, u64>,
     /// what each log must have applied before its first write
     starts: BTreeMap<LogId, Vec<(LogId, u64)>>,
 }
@@ -23,7 +25,12 @@ impl Access {
             v.insert(None);
             self.starts.insert(log, start);
             self.version += 1;
+            self.since.insert(log, self.version);
         }
+    }
+    /// The version that admitted `log`
+    pub fn since(&self, log: &LogId) -> Option<u64> {
+        self.since.get(log).copied()
     }
     /// Removes `log`, keeping its first `count` batches. A log is cut once:
     /// a second removal changes nothing.

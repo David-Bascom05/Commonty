@@ -31,6 +31,7 @@ crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Has
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
+crate::access: impl Access :: pub fn since(&self, log: &LogId) -> Option<u64>
 crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)]
 crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind

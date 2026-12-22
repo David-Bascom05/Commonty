@@ -131,6 +131,22 @@ fn settle(a: &mut Device, b: &mut Device) {
 }
 
 #[test]
+fn a_newcomer_takes_only_what_every_writer_agreed_to() {
+    // a and c settle something between themselves, as if b had never been
+    let without_b = access(&[A, C]);
+    let (mut a, mut c) = (device(A, &without_b), device(C, &without_b));
+    put(&mut a, "f", "v");
+    exchange(&mut a, &mut c);
+    settle(&mut a, &mut c);
+    let settled = a.settled_bytes().unwrap();
+    assert!(!device([4; 16], &access(&[A, B])).start_from(&settled));
+    assert!(!device([4; 16], &access(&[B])).start_from(&settled));
+    let mut newcomer = device([4; 16], &without_b);
+    assert!(newcomer.start_from(&settled));
+    assert_eq!(value(&newcomer, "f").as_deref(), Some("v"));
+}
+
+#[test]
 fn clean_up_forgets_deleted_records_and_shrinks() {
     let acc = access(&[A, B]);
     let (mut a, mut b) = (device(A, &acc), device(B, &acc));
