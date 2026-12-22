@@ -337,13 +337,15 @@ impl Api {
                 let into = action["into"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
                 let mut folder_ids: std::collections::HashMap<String, String> = o.vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
                 let (mut added, mut files, mut failed) = (0usize, 0usize, Vec::new());
+                // every write held and made together: a big import is one save, not one a file
+                let buffered = crate::vault::Buffered::new(store.as_ref());
                 for e in staged.parsed.items {
                     let name = e.record["name"].as_str().unwrap_or("--").to_string();
                     let mut record = e.record;
                     let folder = into.clone().or(e.folder);
                     if let Some(f) = folder {
                         if !folder_ids.contains_key(&f) {
-                            match o.vault.save_folder(store.as_ref(), None, &f) {
+                            match o.vault.save_folder(&buffered, None, &f) {
                                 Ok(made) => {
                                     folder_ids.insert(f.clone(), made["id"].as_str().unwrap_or_default().to_string());
                                 }
@@ -355,13 +357,13 @@ impl Api {
                         }
                         record["folderId"] = folder_ids[&f].clone().into();
                     }
-                    match o.vault.create(store.as_ref(), record) {
+                    match o.vault.create(&buffered, record) {
                         Ok(made) => {
                             added += 1;
                             let id = made["id"].as_str().unwrap_or_default().to_string();
                             for (fname, bytes) in e.files {
                                 let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
-                                match o.vault.add_attachment(store.as_ref(), &id, &att, &fname, &bytes) {
+                                match o.vault.add_attachment(&buffered, &id, &att, &fname, &bytes) {
                                     Ok(_) => files += 1,
                                     Err(err) => failed.push(format!("{name}: the attachment {fname:?}: {err}")),
                                 }
@@ -370,6 +372,8 @@ impl Api {
                         Err(err) => failed.push(format!("{name}: {err}")),
                     }
                 }
+                // the folders, the items and their files: one write
+                buffered.flush().map_err(|e| format!("the import could not be saved: {e}"))?;
                 json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
             }
             Some("export") => {

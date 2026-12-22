@@ -25,6 +25,65 @@ pub trait Store: Send + Sync {
     fn delete(&self, name: &str) -> Result<(), String>;
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    /// Several writes and deletes (`None` deletes) as one: a store whose every
+    /// write is a round trip (the member's storage saves once) takes them together
+    fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+        for (name, bytes) in changes {
+            match bytes {
+                Some(b) => self.put(name, b)?,
+                None => self.delete(name)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A store that holds writes until `flush`, so a big import is one save and
+/// not one for each of its items. Reads see what was written
+pub struct Buffered<'a> {
+    inner: &'a dyn Store,
+    pending: std::sync::Mutex<Vec<(String, Option<Vec<u8>>)>>,
+}
+
+impl<'a> Buffered<'a> {
+    pub fn new(inner: &'a dyn Store) -> Buffered<'a> {
+        Buffered { inner, pending: Default::default() }
+    }
+
+    /// Everything held, written together
+    pub fn flush(&self) -> Result<(), String> {
+        let all = std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()));
+        if all.is_empty() { Ok(()) } else { self.inner.apply(&all) }
+    }
+}
+
+impl Store for Buffered<'_> {
+    fn load(&self) -> Result<Vec<Stored>, String> {
+        self.inner.load()
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), Some(bytes.to_vec())));
+        Ok(())
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), None));
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        match p.iter().rev().find(|(n, _)| n == name) {
+            Some((_, Some(b))) => Ok(b.clone()),
+            Some((_, None)) => Err("no such file".into()),
+            None => {
+                drop(p);
+                self.inner.get(name)
+            }
+        }
+    }
+    fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).extend(changes.iter().cloned());
+        Ok(())
+    }
 }
 
 /// The most an attachment may be, in bytes. Bitwarden's own is 500 MB; a
@@ -569,6 +628,44 @@ mod tests {
         // the stored record is what an app that loads again sees
         let again = Vault::load(&store).unwrap();
         assert_eq!(again.item(&id).unwrap().0["login"]["fido2Credentials"][0]["counter"], "9");
+    }
+
+    #[test]
+    fn a_buffered_store_writes_once_and_reads_what_it_holds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(MemoryStore, AtomicUsize);
+        impl Store for Counting {
+            fn load(&self) -> Result<Vec<Stored>, String> { self.0.load() }
+            fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+            fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+            fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+            fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                for (n, b) in changes {
+                    match b { Some(b) => self.0.put(n, b)?, None => self.0.delete(n)? }
+                }
+                Ok(())
+            }
+        }
+        let c = Counting(MemoryStore::default(), AtomicUsize::new(0));
+        let b = Buffered::new(&c);
+        let mut v = Vault::load(&b).unwrap();
+        for i in 0..50 {
+            v.create(&b, login(&format!("Site {i}"))).unwrap();
+        }
+        assert_eq!(c.0.load().unwrap().len(), 0, "nothing written yet");
+        assert_eq!(c.1.load(Ordering::SeqCst), 0);
+        b.flush().unwrap();
+        assert_eq!((c.0.load().unwrap().len(), c.1.load(Ordering::SeqCst)), (50, 1), "50 items, one write");
+        // a file written and deleted before the flush is never written
+        b.put("items/zz.json", b"x").unwrap();
+        assert_eq!(b.get("items/zz.json").unwrap(), b"x");
+        b.delete("items/zz.json").unwrap();
+        assert!(b.get("items/zz.json").is_err());
+        b.flush().unwrap();
+        assert!(c.0.get("items/zz.json").is_err());
+        b.flush().unwrap();
+        assert_eq!(c.1.load(Ordering::SeqCst), 2, "an empty flush writes nothing");
     }
 
     #[test]

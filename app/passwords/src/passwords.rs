@@ -117,6 +117,20 @@ impl DeviceStore {
     }
 }
 
+impl DeviceStore {
+    /// Where a file is: a conflict copy is deleted by its listed name
+    fn target(&self, name: &str) -> Result<String, String> {
+        match name.split_once("#conflict:") {
+            Some((of, copy)) => {
+                let dir = path(of)?;
+                let dir = dir.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+                Ok(format!("{dir}/{copy}"))
+            }
+            None => path(name),
+        }
+    }
+}
+
 fn path(name: &str) -> Result<String, String> {
     let ok = !name.is_empty() && name.len() <= 200 && !name.contains("..") && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c));
     ok.then(|| format!("{FOLDER}{name}")).ok_or_else(|| format!("not a Passwords file: {name:?}"))
@@ -163,16 +177,31 @@ impl Store for DeviceStore {
         })
     }
 
+    // an import's every file at once: one save of the member's storage
+    fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+        let mut todo = Vec::new();
+        for (name, bytes) in changes {
+            todo.push((self.target(name)?, bytes.as_deref()));
+        }
+        self.with(|d| {
+            d.with_client_lent(|c| {
+                for (path, bytes) in &todo {
+                    match bytes {
+                        Some(b) => {
+                            c.put(path, b).map_err(|e| e.to_string())?;
+                        }
+                        None => {
+                            c.delete(path).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+                c.save().map_err(|e| e.to_string())
+            })
+        })
+    }
+
     fn delete(&self, name: &str) -> Result<(), String> {
-        // a conflict copy is deleted by its listed name
-        let target = match name.split_once("#conflict:") {
-            Some((of, copy)) => {
-                let dir = path(of)?;
-                let dir = dir.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
-                format!("{dir}/{copy}")
-            }
-            None => path(name)?,
-        };
+        let target = self.target(name)?;
         self.with(|d| {
             d.with_client_lent(|c| {
                 c.delete(&target).map_err(|e| e.to_string())?;

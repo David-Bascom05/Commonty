@@ -415,6 +415,7 @@ crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: NotFound
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Stale
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Storage(String)
 crate::vault: #[derive(Default)] pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>)
+crate::vault: impl Store for Buffered<'_>
 crate::vault: impl Store for MemoryStore
 crate::vault: impl Vault
 crate::vault: impl Vault :: pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError>
@@ -437,13 +438,18 @@ crate::vault: impl Vault :: pub fn save_send(&mut self, store: &dyn Store, mut r
 crate::vault: impl Vault :: pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError>
 crate::vault: impl std::fmt::Display for VaultError
+crate::vault: impl<'a> Buffered<'a>
+crate::vault: impl<'a> Buffered<'a> :: pub fn flush(&self) -> Result<(), String>
+crate::vault: impl<'a> Buffered<'a> :: pub fn new(inner: &'a dyn Store) -> Buffered<'a>
 crate::vault: pub const MOST_ATTACHMENT: u64
 crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
 crate::vault: pub fn iso(ms: i64) -> String
 crate::vault: pub fn now_ms() -> i64
 crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
 crate::vault: pub fn valid_attachment_id(s: &str) -> bool
+crate::vault: pub struct Buffered<'a>
 crate::vault: pub trait Store: Send + Sync
+crate::vault: pub trait Store: Send + Sync :: fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete(&self, name: &str) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
