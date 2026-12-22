@@ -11,6 +11,7 @@ name = "commonty-nat"
 path = "src/main.rs"
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
 commonty-feed = { path = "../../feed" }

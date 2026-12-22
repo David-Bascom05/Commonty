@@ -1205,6 +1205,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-deps",
  "commonty-provenance",
  "commonty-updates-core",
  "ed25519-dalek 2.2.0",
@@ -1223,6 +1224,7 @@ dependencies = [
  "base64 0.22.1",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-deps",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1243,6 +1245,7 @@ dependencies = [
 name = "commonty-accounts-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
 ]
 
@@ -1250,6 +1253,7 @@ dependencies = [
 name = "commonty-accounts-guests"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "ed25519-dalek 2.2.0",
  "proptest",
 ]
@@ -1263,6 +1267,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-deps",
  "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-store",
@@ -1290,6 +1295,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-deps",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-storage",
@@ -1310,6 +1316,7 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-deps",
  "commonty-git-core",
  "commonty-mail-core",
  "ed25519-dalek 2.2.0",
@@ -1331,6 +1338,7 @@ dependencies = [
 name = "commonty-agent"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "commonty-git-core",
  "libc",
  "serde",
@@ -1359,6 +1367,7 @@ dependencies = [
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-feed",
  "commonty-games-core",
  "commonty-games-mods",
@@ -1419,6 +1428,7 @@ name = "commonty-app-authn"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-deps",
  "ctap-hid-fido2",
  "getrandom 0.2.17",
  "hmac 0.12.1",
@@ -1436,6 +1446,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
+ "commonty-deps",
  "commonty-mail-core",
  "getrandom 0.2.17",
  "hex",
@@ -1457,6 +1468,7 @@ dependencies = [
  "argon2",
  "block2",
  "chacha20poly1305",
+ "commonty-deps",
  "getrandom 0.2.17",
  "jni 0.21.1",
  "ndk-context",
@@ -1484,6 +1496,7 @@ dependencies = [
  "commonty-ci-core",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-storage",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1499,6 +1512,9 @@ dependencies = [
 [[package]]
 name = "commonty-ci-core"
 version = "0.1.0"
+dependencies = [
+ "commonty-deps",
+]
 
 [[package]]
 name = "commonty-ci-executor"
@@ -1510,6 +1526,7 @@ dependencies = [
  "commonty-ci-core",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-deps",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1537,6 +1554,7 @@ dependencies = [
  "commonty-ci-executor",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
@@ -1553,6 +1571,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "commonty-ci-core",
+ "commonty-deps",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1572,6 +1591,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-compute-core",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-games-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1589,6 +1609,7 @@ name = "commonty-compute-core"
 version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
+ "commonty-deps",
  "proptest",
  "serde_json",
 ]
@@ -1602,6 +1623,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-core",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-provenance",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1616,6 +1638,9 @@ dependencies = [
 [[package]]
 name = "commonty-control-core"
 version = "0.1.0"
+dependencies = [
+ "commonty-deps",
+]
 
 [[package]]
 name = "commonty-control-worker"
@@ -1629,6 +1654,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-compute-core",
  "commonty-control-core",
+ "commonty-deps",
  "commonty-provenance",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1646,11 +1672,88 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-deps"
+version = "0.1.0"
+dependencies = [
+ "base16ct 0.2.0",
+ "base16ct 1.0.0",
+ "blake2",
+ "block-buffer 0.12.1",
+ "cc",
+ "cipher 0.5.2",
+ "clap",
+ "clap_builder",
+ "const-oid 0.10.3",
+ "crc32fast",
+ "crypto-bigint 0.7.12",
+ "crypto-common 0.2.2",
+ "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
+ "der 0.7.10",
+ "der 0.8.3",
+ "digest 0.10.7",
+ "digest 0.11.3",
+ "ecdsa 0.17.1",
+ "ed25519 3.0.0",
+ "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
+ "either",
+ "elliptic-curve 0.14.3",
+ "equivalent",
+ "ff 0.13.1",
+ "ff 0.14.0",
+ "form_urlencoded",
+ "getrandom 0.3.4",
+ "group 0.13.0",
+ "group 0.14.0",
+ "hashbrown 0.17.2",
+ "hkdf 0.13.0",
+ "hmac 0.12.1",
+ "hmac 0.13.0",
+ "http",
+ "httparse",
+ "hybrid-array",
+ "hyper-util",
+ "indexmap 2.14.2",
+ "libc",
+ "log",
+ "memchr",
+ "once_cell",
+ "p256 0.13.2",
+ "p256 0.14.0",
+ "p384",
+ "pkcs8 0.11.0",
+ "portable-atomic",
+ "primeorder 0.14.0",
+ "proc-macro2",
+ "ring",
+ "sec1 0.7.3",
+ "sec1 0.8.1",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "sha2 0.11.3",
+ "signature 2.2.0",
+ "smallvec",
+ "spki 0.7.3",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.10",
+ "tempfile",
+ "tower",
+ "webpki-roots 1.0.12",
+ "x25519-dalek 3.0.0",
+ "zerocopy",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
+ "commonty-deps",
  "commonty-transport",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1670,6 +1773,7 @@ dependencies = [
 name = "commonty-games-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
  "serde",
  "serde_json",
@@ -1679,6 +1783,7 @@ dependencies = [
 name = "commonty-games-mods"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1690,6 +1795,7 @@ name = "commonty-games-runner"
 version = "0.1.0"
 dependencies = [
  "cap-std",
+ "commonty-deps",
  "commonty-games-core",
  "getrandom 0.2.17",
  "libc",
@@ -1712,6 +1818,7 @@ dependencies = [
  "commonty-agent",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-deps",
  "commonty-git-core",
  "commonty-git-view",
  "commonty-storage",
@@ -1742,6 +1849,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-ci-workflow",
+ "commonty-deps",
  "commonty-git",
  "commonty-git-core",
  "commonty-git-testing",
@@ -1764,6 +1872,7 @@ dependencies = [
 name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
 ]
 
@@ -1773,6 +1882,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "commonty-agent",
+ "commonty-deps",
  "commonty-git",
  "commonty-storage",
  "commonty-storage-net",
@@ -1785,6 +1895,7 @@ dependencies = [
 name = "commonty-git-view"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "gix",
  "serde",
  "serde_json",
@@ -1796,6 +1907,7 @@ name = "commonty-loopback"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-deps",
  "getrandom 0.2.17",
  "libc",
  "rcgen",
@@ -1813,6 +1925,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
+ "commonty-deps",
  "commonty-mail-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1828,6 +1941,7 @@ name = "commonty-mail-box"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "commonty-deps",
  "commonty-mail",
  "commonty-mail-core",
  "commonty-storage",
@@ -1845,6 +1959,7 @@ dependencies = [
 name = "commonty-mail-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
 ]
 
@@ -1852,6 +1967,7 @@ dependencies = [
 name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "commonty-movies-core",
  "getrandom 0.3.4",
  "libc",
@@ -1861,6 +1977,7 @@ dependencies = [
 name = "commonty-movies-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
  "regex",
  "serde",
@@ -1872,6 +1989,7 @@ name = "commonty-movies-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-deps",
  "commonty-movies-core",
  "commonty-photos-core",
  "commonty-photos-store",
@@ -1892,6 +2010,7 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-feed",
  "commonty-games-core",
  "commonty-storage",
@@ -1919,6 +2038,7 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-control-worker",
+ "commonty-deps",
  "commonty-feed",
  "commonty-network",
  "commonty-storage",
@@ -1940,6 +2060,7 @@ dependencies = [
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "commonty-photos-core",
  "lepton_jpeg",
 ]
@@ -1949,6 +2070,7 @@ name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-deps",
  "hex",
  "proptest",
  "serde",
@@ -1961,6 +2083,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20 0.9.1",
+ "commonty-deps",
  "commonty-photos-core",
  "crypto_secretbox",
  "hex",
@@ -1978,6 +2101,7 @@ name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "commonty-deps",
  "commonty-photos-core",
  "fast_image_resize",
  "hex",
@@ -1993,6 +2117,7 @@ name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-deps",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",
@@ -2013,6 +2138,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "commonty-deps",
  "hex",
  "p256 0.13.2",
  "p384",
@@ -2030,6 +2156,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clap",
+ "commonty-deps",
  "commonty-storage-core",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -2055,6 +2182,7 @@ dependencies = [
 name = "commonty-storage-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-deps",
  "proptest",
 ]
 
@@ -2069,6 +2197,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
+ "commonty-deps",
  "commonty-feed",
  "commonty-games-core",
  "commonty-movies-convert",
@@ -2103,6 +2232,7 @@ name = "commonty-transport"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "commonty-deps",
  "futures-util",
  "hex",
  "iroh",
@@ -2122,6 +2252,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-deps",
  "commonty-feed",
  "commonty-storage",
  "commonty-storage-net",
@@ -2141,6 +2272,9 @@ dependencies = [
 [[package]]
 name = "commonty-updates-core"
 version = "0.1.0"
+dependencies = [
+ "commonty-deps",
+]
 
 [[package]]
 name = "concurrent-queue"

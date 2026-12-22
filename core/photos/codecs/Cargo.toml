@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-photos-core = { path = "../core" }
 # 0.5.9 asks a newer rustc than nixpkgs has
 lepton_jpeg = { version = "=0.5.8", default-features = false }

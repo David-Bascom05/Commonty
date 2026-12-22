@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.90"
 
 [dependencies]
+commonty-deps = { path = "../../core/deps" }
 zeroize = "1"
 sha2 = "0.10"
 hmac = "0.12"

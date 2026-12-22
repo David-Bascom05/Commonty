@@ -8,6 +8,7 @@ license.workspace = true
 rust-version = "1.91"
 
 [dependencies]
+commonty-deps = { path = "../deps" }
 # pinned (docs/design/transport.md); no metrics, no n0 services
 iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring", "portmapper"] }
 # the relays' TLS, checked by pin (iroh::relay_tls)

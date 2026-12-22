@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.91"
 
 [dependencies]
+commonty-deps = { path = "../deps" }
 commonty-transport = { path = "../transport" }
 aes-gcm = "0.10"
 blake3 = "1"

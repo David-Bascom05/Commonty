@@ -11,6 +11,7 @@ name = "commonty-game-runner"
 path = "src/main.rs"
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-games-core = { path = "../core" }
 cap-std = "4"
 getrandom = "0.2"

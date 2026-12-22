@@ -11,6 +11,7 @@ name = "commonty-privnet"
 path = "src/main.rs"
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-network = { path = ".." }
 commonty-transport = { path = "../../transport", features = ["relay"] }
 commonty-storage = { path = "../../storage/store" }

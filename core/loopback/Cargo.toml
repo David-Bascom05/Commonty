@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.85"
 
 [dependencies]
+commonty-deps = { path = "../deps" }
 # the loopback HTTPS: one certificate from an authority made on the device
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rcgen = "0.14"

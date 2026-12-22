@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 
+commonty-deps = { path = "../../deps" }
 [dev-dependencies]
 proptest = "1"
 

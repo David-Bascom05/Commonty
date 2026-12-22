@@ -1,0 +1,84 @@
+[package]
+name = "commonty-deps"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The third-party crates' feature set shared by every box binary"
+
+[lib]
+path = "src/lib.rs"
+
+# the union of what the box binaries asked for, ordinary features only: none
+# that is for tests, debugging, unsafe or hazardous code, and the crates that
+# would widen a binary (ureq, tungstenite, tar) left out
+[dependencies]
+base16ct-0-2 = { package = "base16ct", version = "=0.2.0", default-features = true, features = ["alloc"] }
+base16ct-1-0 = { package = "base16ct", version = "=1.0.0", default-features = true, features = ["alloc"] }
+blake2 = { version = "=0.10.6", default-features = true, features = ["std"] }
+block-buffer-0-12 = { package = "block-buffer", version = "=0.12.1", default-features = true, features = ["zeroize"] }
+cc = { version = "=1.12.0", default-features = true, features = ["jobserver", "parallel"] }
+cipher-0-5 = { package = "cipher", version = "=0.5.2", default-features = true, features = ["block-buffer", "rand_core", "stream-wrapper"] }
+clap = { version = "=4.6.10", default-features = true, features = ["color", "derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
+clap_builder = { version = "=4.6.10", default-features = false, features = ["color", "env", "error-context", "help", "std", "suggestions", "usage"] }
+const-oid-0-10 = { package = "const-oid", version = "=0.10.3", default-features = true, features = ["db"] }
+crc32fast = { version = "=1.5.6", default-features = true, features = ["std"] }
+crypto-bigint-0-7 = { package = "crypto-bigint", version = "=0.7.12", default-features = false, features = ["alloc", "getrandom", "hybrid-array", "rand_core", "subtle", "zeroize"] }
+crypto-common-0-2 = { package = "crypto-common", version = "=0.2.2", default-features = true, features = ["getrandom", "rand_core"] }
+curve25519-dalek-4-1 = { package = "curve25519-dalek", version = "=4.1.3", default-features = true, features = ["alloc", "digest", "precomputed-tables", "rand_core", "zeroize"] }
+curve25519-dalek-5-1 = { package = "curve25519-dalek", version = "=5.1.0", default-features = true, features = ["alloc", "digest", "precomputed-tables", "rand_core", "serde", "zeroize"] }
+der-0-7 = { package = "der", version = "=0.7.10", default-features = true, features = ["alloc", "oid", "pem", "std", "zeroize"] }
+der-0-8 = { package = "der", version = "=0.8.3", default-features = true, features = ["alloc", "oid", "pem", "std", "zeroize"] }
+digest-0-10 = { package = "digest", version = "=0.10.7", default-features = true, features = ["alloc", "block-buffer", "const-oid", "core-api", "mac", "oid", "std", "subtle"] }
+digest-0-11 = { package = "digest", version = "=0.11.3", default-features = true, features = ["alloc", "block-api", "mac", "oid", "rand_core", "zeroize"] }
+ecdsa-0-17 = { package = "ecdsa", version = "=0.17.1", default-features = false, features = ["algorithm", "alloc", "der", "digest", "pem", "pkcs8", "spki", "std"] }
+ed25519-3-0 = { package = "ed25519", version = "=3.0.0", default-features = false, features = ["alloc", "pem", "pkcs8", "serde"] }
+ed25519-dalek-2-2 = { package = "ed25519-dalek", version = "=2.2.0", default-features = true, features = ["alloc", "fast", "rand_core", "std", "zeroize"] }
+ed25519-dalek-3-0 = { package = "ed25519-dalek", version = "=3.0.0", default-features = true, features = ["alloc", "fast", "pem", "pkcs8", "rand_core", "serde", "signature", "zeroize"] }
+either = { version = "=1.19.0", default-features = false, features = ["std", "use_std"] }
+elliptic-curve-0-14 = { package = "elliptic-curve", version = "=0.14.3", default-features = false, features = ["alloc", "arithmetic", "digest", "ff", "getrandom", "group", "pem", "pkcs8", "sec1", "std"] }
+equivalent = { version = "=1.0.3", default-features = true }
+ff-0-13 = { package = "ff", version = "=0.13.1", default-features = false, features = ["alloc"] }
+ff-0-14 = { package = "ff", version = "=0.14.0", default-features = false, features = ["alloc"] }
+form_urlencoded = { version = "=1.2.3", default-features = true, features = ["alloc", "std"] }
+getrandom-0-3 = { package = "getrandom", version = "=0.3.4", default-features = true, features = ["std"] }
+group-0-13 = { package = "group", version = "=0.13.0", default-features = false, features = ["alloc"] }
+group-0-14 = { package = "group", version = "=0.14.0", default-features = false, features = ["alloc"] }
+hashbrown-0-17 = { package = "hashbrown", version = "=0.17.2", default-features = true, features = ["allocator-api2", "default-hasher", "equivalent", "inline-more", "raw-entry"] }
+hkdf-0-13 = { package = "hkdf", version = "=0.13.0", default-features = true }
+hmac-0-12 = { package = "hmac", version = "=0.12.1", default-features = true, features = ["reset"] }
+hmac-0-13 = { package = "hmac", version = "=0.13.0", default-features = true, features = ["zeroize"] }
+http = { version = "=1.6.0", default-features = true, features = ["std"] }
+httparse = { version = "=1.10.1", default-features = true, features = ["std"] }
+hybrid-array = { version = "=0.4.15", default-features = true, features = ["alloc", "ctutils", "extra-sizes", "subtle", "zeroize"] }
+hyper-util = { version = "=0.1.21", default-features = true, features = ["client", "client-legacy", "client-proxy", "http1", "http2", "server", "service", "tokio", "tracing"] }
+indexmap-2-14 = { package = "indexmap", version = "=2.14.2", default-features = true, features = ["std"] }
+libc = { version = "=0.2.191", default-features = true, features = ["std"] }
+log = { version = "=0.4.35", default-features = true, features = ["alloc", "std"] }
+memchr = { version = "=2.8.3", default-features = true, features = ["alloc", "std"] }
+once_cell = { version = "=1.21.4", default-features = true, features = ["alloc", "race", "std"] }
+p256-0-13 = { package = "p256", version = "=0.13.2", default-features = true, features = ["alloc", "arithmetic", "digest", "ecdh", "ecdsa", "ecdsa-core", "pem", "pkcs8", "sha2", "sha256", "std"] }
+p256-0-14 = { package = "p256", version = "=0.14.0", default-features = true, features = ["alloc", "arithmetic", "digest", "ecdsa", "ecdsa-core", "getrandom", "pem", "pkcs8", "precomputed-tables", "sha2", "sha256", "std"] }
+p384 = { version = "=0.13.1", default-features = true, features = ["alloc", "arithmetic", "digest", "ecdh", "ecdsa", "ecdsa-core", "pem", "pkcs8", "sha2", "sha384", "std"] }
+pkcs8-0-11 = { package = "pkcs8", version = "=0.11.0", default-features = true, features = ["alloc", "pem", "std"] }
+portable-atomic = { version = "=1.15.0", default-features = true, features = ["fallback", "require-cas", "serde"] }
+primeorder-0-14 = { package = "primeorder", version = "=0.14.0", default-features = true, features = ["alloc", "basepoint-table", "std"] }
+proc-macro2 = { version = "=1.0.107", default-features = true, features = ["proc-macro", "span-locations"] }
+ring = { version = "=0.17.14", default-features = true, features = ["alloc", "dev_urandom_fallback", "std"] }
+sec1-0-7 = { package = "sec1", version = "=0.7.3", default-features = true, features = ["alloc", "der", "pem", "pkcs8", "point", "std", "subtle", "zeroize"] }
+sec1-0-8 = { package = "sec1", version = "=0.8.1", default-features = true, features = ["alloc", "ctutils", "der", "pem", "point", "std", "subtle", "zeroize"] }
+serde = { version = "=1.0.230", default-features = true, features = ["alloc", "derive", "rc", "serde_derive", "std"] }
+serde_core = { version = "=1.0.230", default-features = true, features = ["alloc", "rc", "result", "std"] }
+serde_json = { version = "=1.0.157", default-features = true, features = ["raw_value", "std"] }
+sha2-0-11 = { package = "sha2", version = "=0.11.3", default-features = true, features = ["alloc", "oid", "zeroize"] }
+signature-2-2 = { package = "signature", version = "=2.2.0", default-features = false, features = ["alloc", "digest", "rand_core", "std"] }
+smallvec = { version = "=1.16.6", default-features = true, features = ["const_generics", "const_new", "write"] }
+spki-0-7 = { package = "spki", version = "=0.7.3", default-features = true, features = ["alloc", "pem", "std"] }
+subtle = { version = "=2.6.1", default-features = true, features = ["const-generics", "i128", "std"] }
+syn-2-0 = { package = "syn", version = "=2.0.119", default-features = true, features = ["clone-impls", "derive", "extra-traits", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
+syn-3-0 = { package = "syn", version = "=3.0.10", default-features = true, features = ["clone-impls", "derive", "extra-traits", "fold", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
+tempfile = { version = "=3.27.0", default-features = true, features = ["getrandom"] }
+tower = { version = "=0.5.3", default-features = true, features = ["futures-core", "futures-util", "make", "pin-project-lite", "retry", "sync_wrapper", "timeout", "tokio", "util"] }
+webpki-roots-1-0 = { package = "webpki-roots", version = "=1.0.12", default-features = true }
+x25519-dalek-3-0 = { package = "x25519-dalek", version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zerocopy = { version = "=0.8.66", default-features = true, features = ["derive", "simd", "zerocopy-derive"] }
+zeroize = { version = "=1.9.2", default-features = true, features = ["alloc", "derive", "zeroize_derive"] }

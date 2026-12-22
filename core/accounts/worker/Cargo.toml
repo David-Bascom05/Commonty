@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 library = []
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 blake3 = "1"
 commonty-accounts-core = { path = "../core" }
 commonty-accounts-guests = { path = "../guests" }

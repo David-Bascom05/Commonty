@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)

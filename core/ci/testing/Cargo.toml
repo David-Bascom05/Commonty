@@ -10,6 +10,7 @@ name = "commonty-ci-fixture"
 path = "src/main.rs"
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-ci-client = { path = "../client" }
 commonty-ci-executor = { path = "../executor" }
 commonty-control-worker = { path = "../../control/worker" }

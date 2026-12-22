@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+commonty-deps = { path = "../../deps" }
 commonty-git = { path = "../remote" }
 commonty-agent = { path = "../../../app/agent" }
 commonty-storage = { path = "../../storage/store" }

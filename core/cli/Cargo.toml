@@ -5,6 +5,7 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+commonty-deps = { path = "../deps" }
 anyhow = "1"
 base64 = "0.22"
 commonty-accounts = { path = "../accounts/client" }
