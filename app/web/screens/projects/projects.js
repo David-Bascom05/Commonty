@@ -298,18 +298,31 @@ function groupDefaults(g) {
     ? { [s.group]: s.group === "priority" ? Number(g.key) : g.key } : {};
 }
 
-// A card: its clicks and drags are heard by the board (drawBoard), not by
-// each card
+// A card, cloned from one made once: a board holds hundreds, and a clone is
+// one call where building each element would be many. Its clicks and drags are
+// heard by the board (drawBoard), not by each card
+let cardTemplate = null;
+
 function cardEl(r) {
+  cardTemplate ??= el("div", { className: "pj-card", draggable: true, tabIndex: -1 },
+    el("div", { className: "top" }, el("span", { className: "key" }), el("span", { className: "prio" })),
+    el("div", { className: "title" }), el("div", { className: "foot" }));
   const m = meta(r.team);
-  const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean);
-  return el("div", { className: `pj-card${selected.has(r.id) ? " picked" : ""}`, draggable: true, tabIndex: -1, dataset: { id: r.id } },
-    el("div", { className: "top" }, el("span", { className: "key", text: r.key }), el("span", { className: "prio", text: PRIORITY_MARK[r.priority], title: PRIORITY[r.priority] })),
-    el("div", { className: "title", text: r.title }),
-    el("div", { className: "foot" },
-      ...labels.slice(0, 3).map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })),
-      r.estimate ? el("span", { className: "pj-est", text: String(r.estimate) }) : null,
-      r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
+  const card = cardTemplate.cloneNode(true);
+  const [top, title, foot] = card.children;
+  card.dataset.id = r.id;
+  if (selected.has(r.id)) card.classList.add("picked");
+  top.firstChild.textContent = r.key;
+  top.lastChild.textContent = PRIORITY_MARK[r.priority];
+  top.lastChild.title = PRIORITY[r.priority];
+  title.textContent = r.title;
+  for (const id of (r.labels ?? []).slice(0, 3)) {
+    const l = m?.labels.find((x) => x.id === id);
+    if (l) foot.append(el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name }));
+  }
+  if (r.estimate) foot.append(el("span", { className: "pj-est", text: String(r.estimate) }));
+  if (r.assignee) foot.append(el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }));
+  return card;
 }
 
 // The board last built, kept while nothing it shows has changed: going
