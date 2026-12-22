@@ -1487,6 +1487,8 @@ dependencies = [
  "ammonia",
  "base64 0.22.1",
  "commonty-mail-core",
+ "commonty-pages-core",
+ "commonty-pages-engine",
  "getrandom 0.2.17",
  "hex",
  "mail-builder",

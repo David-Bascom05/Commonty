@@ -36,18 +36,26 @@ export function shortcut(text) {
   return null;
 }
 
-// edits waiting to go: one command per animation frame
+// edits waiting to go: one command per animation frame, each batch for the
+// page it was made on
 let queue = [];
 let flushing = false;
+let shown = null;
 function send(edit) {
-  queue.push(edit);
+  queue.push({ page: shown, edit });
   if (flushing) return;
   flushing = true;
   requestAnimationFrame(async () => {
     const batch = queue;
     queue = [];
     flushing = false;
-    try { await ask({ do: "edit", edits: batch }); } catch (e) { fail(e); }
+    // consecutive edits on one page go together, in the order made
+    const runs = [];
+    for (const { page, edit } of batch) {
+      if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
+      else runs.push({ page, edits: [edit] });
+    }
+    try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
   });
 }
 
@@ -319,6 +327,7 @@ export const pages = {
           el("c-button", { label: "New page", onclick: () => newPage(null, "private") })));
         return;
       }
+      shown = page;
       const data = await ask({ do: "read", page });
       main.replaceChildren(pageView(page, data, spaces));
       if (p.focus) main.querySelector(".ptitle").focus();

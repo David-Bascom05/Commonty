@@ -33,7 +33,7 @@ srv.listen(0, async () => {
   const blocks = await pg.evaluate(() => [...document.querySelectorAll('.blk')].map(e => e.className + ':' + e.textContent));
   const want = ['blk h2:Hello','blk text:First line','blk bullet:•item','blk h1:Big','blk todo:Do it'];
   if (JSON.stringify(blocks) !== JSON.stringify(want)) { console.log('FAIL blocks', blocks); process.exitCode = 1; }
-  console.log(JSON.stringify(await pg.evaluate(() => window.__sent.filter(a=>a.do==='edit').flatMap(a=>a.edits).map(e=>e.do))));
+  console.log(JSON.stringify(await pg.evaluate(() => window.__sent.filter(a=>a.do==='edit').flatMap(a=>a.edits.map(e=>(a.page ? e : {do:'NOPAGE'}))).map(e=>e.do))));
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('settings', {tab:'pages'}); }); await pg.waitForTimeout(300);
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages3.png' });
   if (!(await pg.locator('text=Back to Pages').count())) { console.log('FAIL settings'); process.exitCode = 1; }

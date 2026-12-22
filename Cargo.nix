@@ -5413,6 +5413,14 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-pages-core";
+            packageId = "commonty-pages-core";
+          }
+          {
+            name = "commonty-pages-engine";
+            packageId = "commonty-pages-engine";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }

@@ -10,6 +10,7 @@ pub mod git;
 pub mod lock;
 pub mod message;
 pub mod org;
+pub mod pages;
 pub mod release;
 pub mod recovery_schedule;
 pub mod settings;

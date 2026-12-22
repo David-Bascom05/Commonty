@@ -7,6 +7,9 @@ license.workspace = true
 rust-version = "1.90"
 
 [dependencies]
+# Pages: the engine behind our types, and what the window's `pages` command does with it (pages.rs)
+commonty-pages-engine = { path = "../../core/pages/engine" }
+commonty-pages-core = { path = "../../core/pages/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # app.json's signature, as Tauri's updater checks its packages
