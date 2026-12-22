@@ -37,10 +37,13 @@ crate: pub const STAY_OPEN: &[u32]
 crate: pub mod api
 crate: pub mod cipher
 crate: pub mod crypto
+crate: pub mod emergency
 crate: pub mod hub
 crate: pub mod icons
 crate: pub mod import
 crate: pub mod keys
+crate: pub mod sends
+crate: pub mod sharing
 crate: pub mod sso
 crate: pub mod tokens
 crate: pub mod vault
@@ -71,9 +74,12 @@ crate::api: pub trait Host: Send + Sync :: fn asked(&self, id: &str, app: App)
 crate::api: pub trait Host: Send + Sync :: fn closed(&self)
 crate::api: pub trait Host: Send + Sync :: fn code(&self, code: &str)
 crate::api: pub trait Host: Send + Sync :: fn data_dir(&self) -> Option<std::path::PathBuf>
+crate::api: pub trait Host: Send + Sync :: fn emergency(&self) -> Option<Arc<dyn crate::emergency::Emergency>>
 crate::api: pub trait Host: Send + Sync :: fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>>
 crate::api: pub trait Host: Send + Sync :: fn icons_on(&self) -> bool
+crate::api: pub trait Host: Send + Sync :: fn links(&self) -> Option<Arc<dyn crate::sends::Links>>
 crate::api: pub trait Host: Send + Sync :: fn member(&self) -> Option<(String, String)>
+crate::api: pub trait Host: Send + Sync :: fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>>
 crate::api: pub trait Host: Send + Sync :: fn store(&self) -> Option<Arc<dyn Store>>
 crate::cipher: pub const ATTACHMENTS: &str
 crate::cipher: pub fn attachment_key(user: &SymKey, item: &str, attachment: &str) -> SymKey
@@ -134,6 +140,44 @@ crate::crypto: pub fn random<const N: usize>() -> [u8; N]
 crate::crypto: pub fn rsa_encrypt(spki: &[u8], plain: &[u8]) -> Result<EncString, Error>
 crate::crypto: pub fn same(a: &[u8], b: &[u8]) -> bool
 crate::crypto: pub struct RsaKey(rsa::PrivateKey)
+crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time
+crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Boxes { earliest: i64, latest: i64 }
+crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Worker(i64)
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: AlreadyRequested
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadTime
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Ended
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoGrant
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoRequest
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Refused
+crate::emergency: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooEarly
+crate::emergency: #[derive(Default)] pub struct MemoryHolder(Mutex<BTreeMap<String, Entry>>)
+crate::emergency: impl Holder for MemoryHolder
+crate::emergency: impl MemoryHolder
+crate::emergency: impl MemoryHolder :: pub fn holds(&self, grant: &str) -> bool
+crate::emergency: impl Time
+crate::emergency: pub const DEFAULT_WAIT_DAYS: u32
+crate::emergency: pub const WAIT_DAYS: RangeInclusive<u32>
+crate::emergency: pub fn grant(grant: &str, wait_days: u32, vault_key: &[u8], grantee_devices: &[Vec<u8>], boxes: &dyn Holder, worker: &dyn Holder) -> Result<(), String>
+crate::emergency: pub fn join(a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::emergency: pub fn key_is(a: &[u8], b: &[u8]) -> bool
+crate::emergency: pub fn open_share(sealed: &[String], key: &RsaKey) -> Result<Vec<u8>, String>
+crate::emergency: pub fn read(boxes_share: &[String], worker_share: &[String], key: &RsaKey) -> Result<Vec<u8>, String>
+crate::emergency: pub fn seal_share(share: &[u8], devices: &[Vec<u8>]) -> Result<Vec<String>, String>
+crate::emergency: pub fn split(key: &[u8]) -> (Vec<u8>, Vec<u8>)
+crate::emergency: pub trait Emergency: Send + Sync
+crate::emergency: pub trait Emergency: Send + Sync :: fn boxes(&self) -> std::sync::Arc<dyn Holder>
+crate::emergency: pub trait Emergency: Send + Sync :: fn devices(&self, account: &str) -> Result<Vec<Vec<u8>>, String>
+crate::emergency: pub trait Emergency: Send + Sync :: fn requests(&self) -> Vec<(String, String, i64)>
+crate::emergency: pub trait Emergency: Send + Sync :: fn rotate_vault_key(&self) -> Result<(), String>
+crate::emergency: pub trait Emergency: Send + Sync :: fn vault_key(&self) -> Result<Vec<u8>, String>
+crate::emergency: pub trait Emergency: Send + Sync :: fn worker(&self) -> std::sync::Arc<dyn Holder>
+crate::emergency: pub trait Holder: Send + Sync
+crate::emergency: pub trait Holder: Send + Sync :: fn end(&self, grant: &str)
+crate::emergency: pub trait Holder: Send + Sync :: fn keep(&self, grant: &str, wait_days: u32, sealed: Vec<String>) -> Result<(), Refused>
+crate::emergency: pub trait Holder: Send + Sync :: fn refuse(&self, grant: &str) -> Result<(), Refused>
+crate::emergency: pub trait Holder: Send + Sync :: fn release(&self, grant: &str, now: Time) -> Result<Vec<String>, Refused>
+crate::emergency: pub trait Holder: Send + Sync :: fn request(&self, grant: &str, at: Time) -> Result<(), Refused>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)
@@ -265,6 +309,29 @@ crate::keys: pub struct DeviceKeys :: pub stamp: String
 crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
+crate::sends: pub const MOST_FILE: usize
+crate::sends: pub const MOST_TEXT: usize
+crate::sends: pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, String>
+crate::sends: pub fn public_blob(r: &Value, sealed_file: Option<&[u8]>, password: Option<&str>) -> Result<Vec<u8>, String>
+crate::sends: pub fn response(r: &Value, user: &SymKey) -> Result<Value, String>
+crate::sends: pub trait Links: Send + Sync
+crate::sends: pub trait Links: Send + Sync :: fn link(&self, access_id: &str, secret_b64: &str) -> String
+crate::sends: pub trait Links: Send + Sync :: fn publish(&self, access_id: &str, blob: &[u8], expires: Option<i64>, max_opens: Option<u32>) -> Result<(), String>
+crate::sends: pub trait Links: Send + Sync :: fn withdraw(&self, access_id: &str) -> Result<(), String>
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub account: String
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub account_name: String
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub id: String
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub items: Vec<Value>
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub name: String
+crate::sharing: #[derive(Debug, Clone)] pub struct Folder :: pub rung: Rung
+crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung
+crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung :: Read
+crate::sharing: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Rung :: Write
+crate::sharing: pub trait Shared: Send + Sync
+crate::sharing: pub trait Shared: Send + Sync :: fn delete(&self, folder: &str, item: &str) -> Result<(), String>
+crate::sharing: pub trait Shared: Send + Sync :: fn folders(&self) -> Vec<Folder>
+crate::sharing: pub trait Shared: Send + Sync :: fn put(&self, folder: &str, record: &Value) -> Result<(), String>
 crate::sso: #[derive(Debug, Clone)] pub struct Ask
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub app: App
 crate::sso: #[derive(Debug, Clone)] pub struct Ask :: pub challenge: String
@@ -336,8 +403,10 @@ crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub na
 crate::vault: #[derive(Debug, Default)] pub struct Vault
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub copies: BTreeMap<String, Copy>
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub folders: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub grants: BTreeMap<String, Value>
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub items: BTreeMap<String, Value>
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub revision: i64
+crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub sends: BTreeMap<String, Value>
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub skipped: Vec<String>
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Bad(String)
@@ -353,6 +422,8 @@ crate::vault: impl Vault :: pub fn all_items(&self) -> Vec<(Value, bool)>
 crate::vault: impl Vault :: pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError>
 crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
+crate::vault: impl Vault :: pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
 crate::vault: impl Vault :: pub fn key_fields(v: &Map<String, Value>) -> bool
 crate::vault: impl Vault :: pub fn load(store: &dyn Store) -> Result<Vault, String>
@@ -361,6 +432,8 @@ crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str)
 crate::vault: impl Vault :: pub fn purge_old(&mut self, store: &dyn Store) -> usize
 crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn save_grant(&mut self, store: &dyn Store, record: Value) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn save_send(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError>
 crate::vault: impl std::fmt::Display for VaultError
