@@ -79,7 +79,7 @@ pub fn gate(a: &Action, args: &Args, rules: &dyn Rules, tainted: bool, _mode: Mo
 
 /// The card's plain words, from the structured request only.
 pub fn card_text(a: &Action, args: &Args, why: AskWhy) -> String {
-    let mut s = format!("{}", a.title);
+    let mut s = a.title.to_string();
     let parts: Vec<String> = args
         .iter()
         .map(|(k, v)| match v {
