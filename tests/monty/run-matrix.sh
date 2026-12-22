@@ -8,7 +8,7 @@ models=${1:?models dir}
 out=${2:?output dir}
 shift 2
 port=${MONTY_PORT:-8080}
-bench=${MONTY_BENCH:-cargo run -q --release -p commonty-monty-bench --}
+bench=${MONTY_BENCH:-cargo run -q --release -p commonty-decision-bench --}
 mkdir -p "$out"
 for gguf in "$models"/*.gguf; do
   name=$(basename "$gguf" .gguf)
