@@ -13,9 +13,15 @@
 // The decoder's own state is not: rows computed in batches of other sizes
 // round differently, and with 8-bit weights that has changed a word.
 //
-//   asr MODEL.gguf MMPROJ.gguf [--threads 4] [--gpu-layers 0] [--window 8]
-//       [--left 0] [--plain] [--check]
+// --ahead gives up that exactness for speed (design, Frozen rows): a second's
+// rows are frozen once that much audio follows it, and later audio then
+// changes neither them nor the decoder's state up to them.
 //
+//   asr MODEL.gguf MMPROJ.gguf [--threads 4] [--gpu-layers 0] [--window 8]
+//       [--left 0] [--ahead 0] [--plain] [--check]
+//
+// --ahead: seconds of audio a second's rows must have heard before they are
+// frozen; 0 freezes nothing and hears as a full re-run does.
 // --plain: nothing kept and llama.cpp's own encoder: the full re-run.
 // --window: seconds of audio attention sees at once (1, 2, 4 or 8, the model's
 // own). A shorter one leaves more finished, and hears differently.
@@ -43,6 +49,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using json = nlohmann::json;
@@ -76,6 +83,14 @@ static bool same(const floats & a, const floats & b) {
     return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
 }
 
+// The seconds of one window already frozen: their rows as the decoder takes
+// them, and each attention layer's keys and values for them
+struct Past {
+    size_t seconds = 0;
+    floats out;
+    std::vector<std::vector<ggml_fp16_t>> k, v;
+};
+
 // The audio encoder's weights and its two graphs
 struct Encoder {
     ggml_backend_t cpu = nullptr, gpu = nullptr;
@@ -87,6 +102,9 @@ struct Encoder {
     std::vector<uint8_t> meta;
     int n_embd = 0, n_head = 0, n_layer = 0, n_out = 0;
     float eps = 0;
+    // beside a graph's one input and output: what else to fill and to read
+    std::vector<std::pair<ggml_tensor *, const std::vector<ggml_fp16_t> *>> feed;
+    std::vector<std::pair<ggml_tensor *, std::vector<ggml_fp16_t> *>> take;
 
     ggml_tensor * w(const std::string & name) const {
         ggml_tensor * t = ggml_get_tensor(weights, name.c_str());
@@ -165,15 +183,24 @@ struct Encoder {
         ggml_tensor * out = build(ctx, inp);
         ggml_set_output(out);
         ggml_build_forward_expand(graph, out);
+        for (auto & [t, _] : take) ggml_build_forward_expand(graph, t);
         ggml_backend_sched_reset(sched);
         // every time: llama.cpp's spectrogram, which shares this backend,
         // leaves it on one thread
         ggml_backend_cpu_set_n_threads(cpu, threads);
         if (!ggml_backend_sched_alloc_graph(sched, graph)) throw std::runtime_error("no memory for the audio");
         ggml_backend_tensor_set(inp, in.data(), 0, in.size() * sizeof(float));
+        for (auto & [t, from] : feed) ggml_backend_tensor_set(t, from->data(), 0, ggml_nbytes(t));
         if (ggml_backend_sched_graph_compute(sched, graph) != GGML_STATUS_SUCCESS) throw std::runtime_error("the audio could not be heard");
         floats result(ggml_nelements(out));
         ggml_backend_tensor_get(out, result.data(), 0, result.size() * sizeof(float));
+        for (auto & [t, to] : take) {
+            const size_t had = to->size();
+            to->resize(had + ggml_nelements(t));
+            ggml_backend_tensor_get(t, to->data() + had, 0, ggml_nbytes(t));
+        }
+        feed.clear();
+        take.clear();
         ggml_free(ctx);
         return result;
     }
@@ -196,11 +223,17 @@ struct Encoder {
         });
     }
 
-    // attention over one window's rows, and the projection into the decoder
-    floats window(const floats & rows) {
+    // Attention over one window's rows, and the projection into the decoder.
+    // With `past`, `rows` are those after it: they attend to it and to each
+    // other, and the first `freeze` of them are added to it.
+    floats window(const floats & rows, Past * past = nullptr, int64_t freeze = 0) {
         const int64_t n = (int64_t) rows.size() / n_embd;
         const int64_t d_head = n_embd / n_head;
-        return run(rows, n_embd, n, [&](ggml_context * ctx, ggml_tensor * x) {
+        const int64_t before = !past || past->k.empty() ? 0 : (int64_t) past->k[0].size() / (d_head * n_head);
+        if (past) past->k.resize(n_layer), past->v.resize(n_layer);
+        // the new keys and values come out a head at a time, and are kept so
+        std::vector<std::vector<ggml_fp16_t>> fresh(past && freeze ? 2 * n_layer : 0);
+        floats result = run(rows, n_embd, n, [&](ggml_context * ctx, ggml_tensor * x) {
             auto linear = [&](const std::string & name, ggml_tensor * v) {
                 return ggml_add(ctx, ggml_mul_mat(ctx, w(name + ".weight"), v), w(name + ".bias"));
             };
@@ -217,6 +250,23 @@ struct Encoder {
                 ggml_tensor * q = heads("attn_q");
                 ggml_tensor * k = ggml_cast(ctx, heads("attn_k"), GGML_TYPE_F16);
                 ggml_tensor * v = ggml_cast(ctx, heads("attn_v"), GGML_TYPE_F16);
+                // [d_head, rows, heads]: the frozen rows' go in front
+                auto with_past = [&](ggml_tensor * mine, std::vector<std::vector<ggml_fp16_t>> & kept, std::vector<ggml_fp16_t> * to) {
+                    if (to) {
+                        ggml_tensor * first = ggml_cont(ctx, ggml_view_3d(ctx, mine, d_head, freeze, n_head, mine->nb[1], mine->nb[2], 0));
+                        ggml_set_output(first);
+                        take.push_back({first, to});
+                    }
+                    if (!before) return mine;
+                    ggml_tensor * old = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, d_head, before, n_head);
+                    ggml_set_input(old);
+                    feed.push_back({old, &kept[l]});
+                    return ggml_concat(ctx, old, mine, 1);
+                };
+                if (past) {
+                    k = with_past(k, past->k, freeze ? &fresh[2 * l] : nullptr);
+                    v = with_past(v, past->v, freeze ? &fresh[2 * l + 1] : nullptr);
+                }
                 cur = ggml_flash_attn_ext(ctx, q, k, v, nullptr, 1.0f / sqrtf((float) d_head), 0.0f, 0.0f);
                 ggml_prec_set_acc(cur, GGML_PREC_F32);
                 cur = ggml_reshape_2d(ctx, cur, cur->ne[0] * cur->ne[1], cur->ne[2] * cur->ne[3]);
@@ -227,6 +277,20 @@ struct Encoder {
             x = norm("a.post_ln", x);
             return linear("mm.a.mlp.2", ggml_gelu_erf(ctx, linear("mm.a.mlp.1", x)));
         });
+        // each head's frozen rows stay together: old then new, head by head
+        for (size_t i = 0; i < fresh.size(); i++) {
+            std::vector<ggml_fp16_t> & kept = i % 2 ? past->v[i / 2] : past->k[i / 2];
+            std::vector<ggml_fp16_t> joined;
+            joined.reserve(kept.size() + fresh[i].size());
+            for (int h = 0; h < n_head; h++) {
+                joined.insert(joined.end(), kept.begin() + h * before * d_head, kept.begin() + (h + 1) * before * d_head);
+                joined.insert(joined.end(), fresh[i].begin() + h * freeze * d_head, fresh[i].begin() + (h + 1) * freeze * d_head);
+            }
+            wipe(kept);
+            wipe(fresh[i]);
+            kept = std::move(joined);
+        }
+        return result;
     }
 };
 
@@ -255,6 +319,8 @@ struct Engine {
     int span = WINDOW;
     // and those before the window it may also look back at
     int left = 0;
+    // seconds a second's rows hear beyond it before they are frozen; 0: never
+    int ahead = 0;
     Encoder enc;
     mtmd_hparams audio_shape;
     std::unique_ptr<mtmd_audio_preprocessor_qwen3a> mel;
@@ -262,6 +328,7 @@ struct Engine {
 
     std::vector<Slot> held; // what the KV cache holds, in order
     std::map<size_t, Kept> fronts, windows;
+    std::map<size_t, Past> pasts;
     tokens draft;
 
     // `zero`: the cache's numbers too, not only what it says it holds. That
@@ -282,6 +349,12 @@ struct Engine {
             for (auto & [_, k] : *m) wipe(k.in), wipe(k.out);
             m->clear();
         }
+        for (auto & [_, p] : pasts) {
+            wipe(p.out);
+            for (auto * m : {&p.k, &p.v})
+                for (auto & layer : *m) wipe(layer);
+        }
+        pasts.clear();
         wipe(draft);
     }
 
@@ -313,6 +386,25 @@ struct Engine {
         };
         std::vector<Slot> slots;
         for (size_t start = 0, w = 0; start < frames; start += span, w++) {
+            if (ahead) {
+                const size_t end = std::min(frames, start + span);
+                const size_t n_rows = rows_of(end) - rows_of(start);
+                Past & p = pasts[w];
+                // whole seconds with `ahead` more whole seconds after them
+                const size_t whole = (end - start) / CHUNK;
+                const size_t now = std::max(p.seconds, whole > (size_t) ahead ? whole - ahead : 0);
+                const floats rows_in(front_rows.begin() + (rows_of(start) + p.seconds * CHUNK_TOKENS) * enc.n_embd,
+                                     front_rows.begin() + (rows_of(start) + n_rows) * enc.n_embd);
+                const size_t fresh = (now - p.seconds) * CHUNK_TOKENS;
+                const floats out = enc.window(rows_in, &p, (int64_t) fresh);
+                windows_run++;
+                for (const floats * part : {&std::as_const(p.out), &out})
+                    for (size_t t = 0; t < part->size() / enc.n_out; t++)
+                        slots.push_back({0, floats(part->begin() + t * enc.n_out, part->begin() + (t + 1) * enc.n_out)});
+                p.out.insert(p.out.end(), out.begin(), out.begin() + fresh * enc.n_out);
+                p.seconds = now;
+                continue;
+            }
             const size_t back = std::min(start, (size_t) left);
             const size_t first = rows_of(start - back), skip = rows_of(start) - first;
             const size_t n_tokens = rows_of(std::min(frames, start + span)) - rows_of(start);
@@ -394,7 +486,9 @@ struct Engine {
 
     json recognise(const floats & samples) {
         if (full) forget_heard();
-        forget_decoder(false); // as a full re-run starts: see the top of the file
+        // as a full re-run starts (see the top of the file); frozen rows have
+        // given that up, and their state is kept
+        if (!ahead || full) forget_decoder(false);
         int fronts_run = 0, windows_run = 0;
         std::vector<Slot> all;
         for (llama_token t : before_audio) all.push_back({t, {}});
@@ -503,13 +597,14 @@ int main(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--check")) e.check = true;
         else if (!strcmp(argv[i], "--window") && i + 1 < argc) e.span = atoi(argv[++i]) * CHUNK; // a chunk is a second
         else if (!strcmp(argv[i], "--left") && i + 1 < argc) e.left = atoi(argv[++i]) * CHUNK;
+        else if (!strcmp(argv[i], "--ahead") && i + 1 < argc) e.ahead = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--gpu-layers") && i + 1 < argc) gpu = atoi(argv[++i]);
     }
-    if (argc < 3) { fprintf(stderr, "asr MODEL.gguf MMPROJ.gguf [--threads 4] [--gpu-layers 0] [--window 8] [--left 0] [--plain] [--check]\n"); return 1; }
+    if (argc < 3) { fprintf(stderr, "asr MODEL.gguf MMPROJ.gguf [--threads 4] [--gpu-layers 0] [--window 8] [--left 0] [--ahead 0] [--plain] [--check]\n"); return 1; }
     auto quiet = [](ggml_log_level, const char *, void *) {};
-    if (e.span < CHUNK || e.span > WINDOW || WINDOW % e.span != 0 || e.left < 0) {
-        fprintf(stderr, "asr: --window is 1, 2, 4 or 8, --left not below 0\n");
+    if (e.span < CHUNK || e.span > WINDOW || WINDOW % e.span != 0 || e.left < 0 || e.ahead < 0 || (e.ahead && e.left)) {
+        fprintf(stderr, "asr: --window is 1, 2, 4 or 8; --left and --ahead not below 0, and only one of them\n");
         return 1;
     }
     llama_log_set(quiet, nullptr);
