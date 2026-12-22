@@ -96,6 +96,16 @@ impl Files for Real {
     fn holds(&self, content: Content) -> bool {
         self.saved.contains(&content)
     }
+    fn trash(&self) -> Vec<(String, VersionId, Content)> {
+        let mut out = Vec::new();
+        for l in self.client.deleted() {
+            let mut bytes = Vec::new();
+            if self.client.reader_of(&l.path, l.version).ok().and_then(|mut r| r.read_to_end(&mut bytes).ok()).is_some() {
+                out.push((l.name, l.version, content_of(&bytes)));
+            }
+        }
+        out
+    }
     fn generation(&self) -> u64 {
         self.gen
     }

@@ -60,6 +60,7 @@ crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
 crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
+crate::remote: pub trait Files :: fn trash(&self) -> Vec<(String, VersionId, Content)>
 crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub boxes: bool
@@ -69,7 +70,9 @@ crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct 
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub lost: bool
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub midway: bool
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Answer { dev: u8, delete: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Box { which: u8, what: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Bulk { dev: u8, dir: u32, count: u32 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Close { dev: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Crash { dev: u8, calls: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Delete { dev: u8, file: u32 }
@@ -79,6 +82,7 @@ crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Mak
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Open { dev: u8, file: u32 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rename { dev: u8, file: u32, name: u32, space: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: RenameDir { dev: u8, dir: u32, to: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restore { dev: u8, which: u32 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { dev: u8, name: u32, space: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Settle { dev: u8, secs: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Skew { dev: u8, by: i16 }
@@ -89,6 +93,7 @@ crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble :: Down(u8)
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble :: Lost(u8)
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub bulk: u32
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub devices: u8
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub dirs: u32
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub faults: Faults
@@ -135,6 +140,7 @@ crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Retention
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stuck
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Trash
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unseen
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub devices: u8

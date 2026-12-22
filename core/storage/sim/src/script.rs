@@ -37,6 +37,9 @@ pub struct Config {
     pub space: bool,
     /// renames of files and folders, saves through a temporary file among them
     pub renames: bool,
+    /// the most files a step may drop into a folder at once; 0 for never.
+    /// Over guard::MOST, deleting them asks first
+    pub bulk: u32,
     /// the most any seed may have; each picks a mix of these
     pub faults: Faults,
     /// stop at the first failure of any kind, or only at data loss
@@ -45,7 +48,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { devices: 3, steps: 200, names: 6, dirs: 3, space: true, renames: true, faults: Faults::ALL, only_loss: false }
+        Config { devices: 3, steps: 200, names: 6, dirs: 3, space: true, renames: true, bulk: 0, faults: Faults::ALL, only_loss: false }
     }
 }
 
@@ -77,11 +80,17 @@ pub enum Step {
     /// a program holds the file open for writing, then closes it
     Open { dev: u8, file: u32 },
     Close { dev: u8 },
+    /// a file taken back out of Trash
+    Restore { dev: u8, which: u32 },
+    /// a program fills a folder with many files at once
+    Bulk { dev: u8, dir: u32, count: u32 },
+    /// how the person answers when next asked about many deletions
+    Answer { dev: u8, delete: bool },
 }
 
 impl Step {
     pub fn is_user_op(&self) -> bool {
-        matches!(self, Step::Save { .. } | Step::EditorSave { .. } | Step::Rename { .. } | Step::RenameDir { .. } | Step::Delete { .. } | Step::DeleteDir { .. } | Step::MakeDir { .. })
+        matches!(self, Step::Restore { .. } | Step::Save { .. } | Step::EditorSave { .. } | Step::Rename { .. } | Step::RenameDir { .. } | Step::Delete { .. } | Step::DeleteDir { .. } | Step::MakeDir { .. })
     }
 }
 
@@ -110,7 +119,7 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
         }
         let (a, b) = (r.next_u64() as u32, r.next_u64() as u32);
         let in_space = space && r.chance(300);
-        let step = match r.below(100) {
+        let step = match r.below(108) {
             22..=52 if !cfg.renames => continue,
             0..=21 => Step::Save { dev, name: a, space: in_space },
             22..=27 => Step::EditorSave { dev, file: a },
@@ -129,6 +138,9 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
             97 => Step::Thin { dev },
             98 => Step::Open { dev, file: a },
             99 => Step::Close { dev },
+            100..=103 => Step::Restore { dev, which: a },
+            104..=105 if cfg.bulk > 0 => Step::Bulk { dev, dir: a, count: 1 + b % cfg.bulk },
+            106..=107 if cfg.bulk > 0 => Step::Answer { dev, delete: a % 2 == 0 },
             _ => continue,
         };
         // other devices' changes arrive between sessions, and mid-session

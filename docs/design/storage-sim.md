@@ -20,6 +20,7 @@ A change that loses, hides, misplaces or silently replaces a person's file:
 | a file under the wrong name after renames | `found.rs` |
 | a new save replacing one its writer never saw | `found.rs` |
 | a change that can never commit, holding up what follows | `found.rs` |
+| a deletion that Trash does not offer back; a put back that writes over a newer file | `gate.rs`, `found.rs` |
 | devices that never agree; thinning that changes the listing | `gate.rs` |
 
 ## What is real and what is simulated
@@ -55,7 +56,7 @@ File content is an id and a length in the fast mode.
 ### Not yet simulated
 
 - The storage client itself in the fast mode, its outbox, its upload and
-  repair planning, cleanup, Trash and restore. They need the client's disk,
+  repair planning, cleanup. They need the client's disk,
   clock and randomness behind interfaces (below). `core/storage/store/tests/sim.rs`
   still covers box failures and repair.
 - Torn and lost writes, bit rot, full and slow disks, lying boxes, an old
@@ -97,6 +98,12 @@ The product's own costs at size, one core of the same machine:
 The app rebuilds the whole tree on each refresh (`app/tauri/src/drive/linux.rs`,
 `snapshot_with`), so at 100,000 files each change costs half a second.
 
+Trash and restore run too: a person takes files back out (`Client::deleted`
+and `restore`, mirrored in the fast mode), and every file deleted here and not
+replaced since must be offered there. With `bulk` set, a program fills a folder
+with hundreds of files, so deleting it meets the mass-change question
+(`core/drive/src/guard.rs`), answered either way.
+
 ## What must hold
 
 The model is each device's folder as its person sees it, and the set of
@@ -111,6 +118,7 @@ contents saved and not since replaced or removed by someone who saw them.
 | Stuck | faults have stopped and changes still wait |
 | Disagree | devices have synced and list different files |
 | Retention | thinning history changed what is listed |
+| Trash | a file deleted here, and not replaced since, is not in Trash (one device) |
 
 Not yet checked: who may read what, and space used returning to what the files
 need.
@@ -153,6 +161,13 @@ found from random seeds.
    conflict: `SpaceStore` saves to own files with no base.
 8. A rename in a space whose answer is lost is retried for ever ("no such shared
    file"), and holds up every later call there.
+9. Put back after a mass deletion restores an earlier deletion over a newer
+   file of the same name: the guard keeps every deletion of the last five
+   minutes (`core/drive/src/guard.rs`), one the person has since made a new
+   file for among them, and `Op::Restore` writes the old version on top.
+10. Renaming a file over another leaves its old name in Trash, with content
+    that lives on under the new name (`Client::deleted` says a rename's old
+    name is not in it).
 
 Seen and not yet kept as tests:
 

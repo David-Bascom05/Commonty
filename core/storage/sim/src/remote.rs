@@ -131,6 +131,32 @@ impl Replica {
         self.rows().filter(|(_, v, _)| v.path.starts_with(prefix.as_bytes())).map(|(_, v, c)| (v.clone(), c)).collect()
     }
 
+    // as Client::deleted: the newest of a name is a deletion of a version
+    // that moved nowhere
+    fn deleted(&self) -> Vec<(String, VersionId, Content)> {
+        let versions = &self.index.versions;
+        let moved: BTreeSet<VersionId> = versions.iter().filter(|v| !v.deleted).filter_map(|v| v.parent).collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < versions.len() {
+            let path = &versions[at].path;
+            at = self.range(path).end;
+            if path.last() == Some(&b'/') {
+                continue;
+            }
+            let Some(head) = self.head_of(path).filter(|h| h.deleted) else { continue };
+            let was = versions[self.range(path)].iter().find(|v| Some(v.id) == head.parent && !v.deleted);
+            if let Some(was) = was.filter(|w| !moved.contains(&w.id)) {
+                if let Some(c) = Content::of_hash(&was.content) {
+                    out.push((head.time, String::from_utf8_lossy(path).into_owned(), was.id, c));
+                }
+            }
+        }
+        // newest first, as the client lists it
+        out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        out.into_iter().map(|(_, path, version, c)| (path, version, c)).collect()
+    }
+
     pub fn list_files(&self) -> Listing {
         let mut out = Listing::default();
         for (name, v, conflict) in self.rows() {
@@ -187,6 +213,9 @@ pub trait Files {
     fn set_time(&mut self, now: u64);
     /// Whether any version, current or past, holds this content
     fn holds(&self, content: Content) -> bool;
+    /// Trash: each deleted file's name, and the version and content a
+    /// restore brings back
+    fn trash(&self) -> Vec<(String, VersionId, Content)>;
     /// Raised whenever what is stored may have changed: what was read at
     /// the same number still holds
     fn generation(&self) -> u64;
@@ -216,6 +245,9 @@ impl Files for Replica {
     fn holds(&self, content: Content) -> bool {
         let hash = content.hash();
         self.index.versions.iter().any(|v| v.content == hash)
+    }
+    fn trash(&self) -> Vec<(String, VersionId, Content)> {
+        self.deleted()
     }
     fn generation(&self) -> u64 {
         self.gen

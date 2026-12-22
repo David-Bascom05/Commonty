@@ -14,7 +14,7 @@ use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
 use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Target};
-use commonty_drive::store::{Root, Spot, StageId};
+use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
 use commonty_storage_core::history::{thin, Policy};
@@ -44,6 +44,8 @@ pub enum Kind {
     Disagree,
     /// thinning changed what is listed
     Retention,
+    /// a deleted file is not in Trash, or comes back from it wrong
+    Trash,
 }
 
 impl Kind {
@@ -121,6 +123,13 @@ struct Device {
     mixed: bool,
     space_mixed: bool,
     open: Vec<Spot>,
+    // what was deleted here, to know what "put them back" brings back, and
+    // which own files Trash must hold
+    gone: BTreeMap<Spot, Content>,
+    gone_dirs: BTreeMap<Spot, Vec<Spot>>,
+    binned: BTreeMap<Spot, Content>,
+    // the answer to the next question about many deletions
+    delete_them: bool,
     // the store (its generation and the space's) the tree was built from,
     // and the one the view was read from, if the folder is untouched since
     tree_of: Option<(u64, u64)>,
@@ -209,7 +218,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
         let mut w = World {
             now: T0,
@@ -400,6 +409,8 @@ impl<'r> World<'r> {
         if ok {
             let dev = &mut self.devices[d];
             dev.looked = None;
+            dev.gone.remove(s);
+            dev.binned.remove(s);
             if let Some((old, _)) = dev.view.files.insert(s.clone(), (c, seen.and_then(|f| f.1))) {
                 self.live.remove(&old);
             }
@@ -425,6 +436,8 @@ impl<'r> World<'r> {
         for o in dev.open.iter_mut().filter(|o| *o == from) {
             *o = to.clone();
         }
+        dev.gone.remove(to);
+        dev.binned.remove(to);
         if let Some(f) = dev.view.files.remove(from) {
             if let Some((old, _)) = dev.view.files.insert(to.clone(), f) {
                 self.live.remove(&old);
@@ -433,8 +446,105 @@ impl<'r> World<'r> {
     }
 
     fn removed(&mut self, d: usize, s: &Spot) {
-        if let Some((old, _)) = self.devices[d].view.files.remove(s) {
+        let dev = &mut self.devices[d];
+        // what the store holds under the name is what a put back brings: a
+        // save not yet committed goes with its file
+        let stored = match s.root {
+            Root::Own => dev.own.read(&s.path),
+            Root::Space(_) => dev.space.get(&s.path).copied(),
+        };
+        if let Some((old, _)) = dev.view.files.remove(s) {
             self.live.remove(&old);
+            match stored {
+                Some(c) => dev.gone.insert(s.clone(), c),
+                None => dev.gone.remove(s),
+            };
+            // one the store holds as the folder showed it goes to Trash
+            if stored == Some(old) && s.root == Root::Own && !litter(s.name(), false) {
+                dev.binned.insert(s.clone(), old);
+            }
+        }
+    }
+
+    // many files at once, as copying a folder in does
+    fn bulk(&mut self, d: usize, dir: u32, count: u32) -> Result<(), Fail<Kind>> {
+        let folder = spot(false, &dir_name(dir % self.dirs));
+        if self.mixed(d) {
+            return Ok(());
+        }
+        if !self.devices[d].view.dirs.contains(&folder) {
+            if !self.record(d, Event::Made { at: Target::Store(folder.clone()) })? {
+                return Ok(());
+            }
+            self.devices[d].view.dirs.insert(folder.clone());
+        }
+        for i in 0..count {
+            let s = folder.child(&format!("m{i}.dat"));
+            let c = self.next_content(2 + i % 18);
+            if self.write(d, &s, c)? {
+                self.run.op();
+            }
+        }
+        self.run.add("bulk_files", count as u64);
+        self.run.say(|| format!("device {d} copies {count} files into {}", show(&folder)));
+        Ok(())
+    }
+
+    // a file taken out of Trash, with nothing waiting
+    fn restore(&mut self, d: usize, which: u32) -> Result<(), Fail<Kind>> {
+        if !self.devices[d].stage.is_empty() || self.mixed(d) {
+            return Ok(());
+        }
+        let dev = &mut self.devices[d];
+        let trash = dev.own.trash();
+        let Some((path, version, c)) = pick(trash.iter(), which).cloned() else { return Ok(()) };
+        let s = Spot::own(&path);
+        let clash = dev.view.files.keys().any(|k| *k == s || s.inside(k) || k.inside(&s)) || dev.view.dirs.contains(&s);
+        if clash {
+            return Ok(());
+        }
+        dev.own.set_time((self.now as i64 + dev.skew).max(0) as u64);
+        let (trouble, mut lost, mut done) = (&mut dev.trouble, 0, false);
+        dev.own.with_store(&self.staged, &mut |store| {
+            let mut faulty = Faulty { inner: store, trouble: &mut *trouble, lost: &mut lost };
+            // refused before it was made only when offline
+            done = !matches!(*faulty.trouble, Trouble::Down(0));
+            let _ = faulty.restore(&s, version);
+        });
+        self.run.add("lost_answers", lost);
+        if done {
+            let dev = &mut self.devices[d];
+            dev.looked = None;
+            dev.view.files.insert(s.clone(), (c, None));
+            dev.known.insert(c);
+            dev.gone.remove(&s);
+            dev.binned.remove(&s);
+            self.live.insert(c);
+            self.run.op();
+            self.run.count("restores");
+            self.run.say(|| format!("device {d} restores {path} from Trash (content {})", c.id));
+        }
+        self.check(d)
+    }
+
+    // every file deleted here, and not replaced since, is in Trash; with
+    // several devices another's later version may be what Trash shows
+    fn check_trash(&mut self, d: usize) -> Result<(), Fail<Kind>> {
+        if self.devices.len() > 1 || self.devices[d].binned.is_empty() {
+            return Ok(());
+        }
+        let dev = &mut self.devices[d];
+        let view = &dev.view.files;
+        dev.binned.retain(|s, _| !view.contains_key(s));
+        if dev.binned.is_empty() {
+            return Ok(());
+        }
+        let trash = dev.own.trash();
+        let missing = dev.binned.iter().find(|(s, c)| !trash.iter().any(|t| t.0 == s.path && t.2 == **c)).map(|(s, c)| (s.clone(), *c));
+        self.run.count("trash_checks");
+        match missing {
+            None => Ok(()),
+            Some((s, c)) => Err(self.failure(Kind::Trash, format!("{} was deleted with content {}, and Trash does not offer it", show(&s), c.id))),
         }
     }
 
@@ -553,9 +663,10 @@ impl<'r> World<'r> {
                 }
                 if self.record(d, Event::Deleted { at: Target::Store(s.clone()) })? {
                     let inside: Vec<Spot> = self.devices[d].view.files.keys().filter(|k| k.inside(&s)).cloned().collect();
-                    for f in inside {
-                        self.removed(d, &f);
+                    for f in &inside {
+                        self.removed(d, f);
                     }
+                    self.devices[d].gone_dirs.insert(s.clone(), inside);
                     self.devices[d].view.dirs.remove(&s);
                     self.run.op();
                     self.run.say(|| format!("device {d} deletes the folder {}", show(&s)));
@@ -630,6 +741,9 @@ impl<'r> World<'r> {
                 let d = dev as usize % n;
                 self.close(d);
             }
+            Step::Restore { dev, which } => self.restore(dev as usize % n, which)?,
+            Step::Bulk { dev, dir, count } => self.bulk(dev as usize % n, dir, count)?,
+            Step::Answer { dev, delete } => self.devices[dev as usize % n].delete_them = delete,
             Step::Thin { dev } => {
                 let d = dev as usize % n;
                 self.thin(d)?;
@@ -706,8 +820,28 @@ impl<'r> World<'r> {
         }
         let dev = &mut self.devices[d];
         let report = dev.stage.finish(batch, now);
+        let delete = dev.delete_them;
+        let mut back = Vec::new();
         for q in &report.questions {
-            dev.stage.answer(&dev.tree, &q.program, true, now);
+            back.extend(dev.stage.answer(&dev.tree, &q.program, delete, now));
+        }
+        if !report.questions.is_empty() {
+            self.run.count(if delete { "mass_deletions" } else { "put_backs" });
+            self.run.say(|| format!("device {d} is asked about many deletions: {}", if delete { "delete them" } else { "put them back" }));
+        }
+        // what was put back shows again, and its content is wanted again
+        let files: BTreeSet<Spot> = back.into_iter().flat_map(|s| self.devices[d].gone_dirs.remove(&s).unwrap_or_else(|| vec![s])).collect();
+        for s in files {
+            let dev = &mut self.devices[d];
+            if let Some(c) = dev.gone.remove(&s) {
+                dev.binned.remove(&s);
+                dev.looked = None;
+                if let Some(dir) = parent(&s) {
+                    dev.view.dirs.insert(dir);
+                }
+                dev.view.files.insert(s, (c, None));
+                self.live.insert(c);
+            }
         }
         if let Some(why) = &report.later {
             self.run.say(|| format!("device {d}: put off ({why})"));
@@ -781,6 +915,7 @@ impl<'r> World<'r> {
             // a space's file another member changed is not ours to compare
             Some(w) => Err(self.failure(Kind::Differs, w)),
             None => {
+                self.check_trash(d)?;
                 self.look(d);
                 Ok(())
             }

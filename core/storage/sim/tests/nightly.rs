@@ -17,7 +17,9 @@ fn nightly() {
     let appends = Config { devices: 1, space: false, renames: false, ..all };
     let calm = Config { faults: Faults::NONE, ..appends };
     type Never = fn(Kind) -> bool;
-    let cases: [(&str, Config, Never); 3] = [
+    let bulk = Config { bulk: 800, steps: 80, ..calm };
+    let cases: [(&str, Config, Never); 4] = [
+        ("folders of hundreds of files", bulk, |k| !matches!(k, Kind::Differs | Kind::Unseen)),
         ("every fault", all, |k| matches!(k, Kind::Disagree | Kind::Retention)),
         ("one device, no renames", appends, |k| k == Kind::Lost),
         ("one device, no renames, no faults", calm, |_| true),

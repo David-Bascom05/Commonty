@@ -4,7 +4,12 @@
 //! a release has. A test of a standing bug (`still`) says the failure shows;
 //! when a fix lands it fails, and becomes the story passing (`mended`).
 use commonty_storage_sim::script::Trouble::{Down, Lost};
+use commonty_drive::store::{Spot, StageId};
 use commonty_sim::run_script;
+use commonty_storage_sim::content::Content;
+use commonty_storage_sim::real::Real;
+use commonty_storage_sim::remote::Files;
+use std::collections::HashMap;
 use commonty_storage_sim::script::{Step, Step::*};
 use commonty_storage_sim::{Kind, Shape, Storage};
 
@@ -130,4 +135,37 @@ fn a_save_after_a_move_out_of_a_space_lands_beside_the_file_as_a_conflict() {
 #[test]
 fn a_space_rename_whose_answer_is_lost_is_tried_for_ever() {
     still(Kind::Stuck, 490, 1, 5, 3, vec![save(1983591825, SPACE), settle(61), rename(3527458451, 1065880878, SPACE), Trouble { dev: 0, what: Lost(0) }, settle(61)]);
+}
+
+#[test]
+fn putting_back_a_mass_deletion_restores_an_old_deletion_over_a_newer_file() {
+    // D/m11.dat deleted, then made anew; over 200 files deleted within five
+    // minutes and put back: the old m11 is restored over the new one
+    still(Kind::Differs, 19, 1, 2, 1, vec![
+        Answer { dev: 0, delete: false },
+        Bulk { dev: 0, dir: 709542327, count: 46 },
+        settle(61),
+        Delete { dev: 0, file: 1616957825 },
+        settle(61),
+        Bulk { dev: 0, dir: 766486260, count: 318 },
+        settle(3),
+        DeleteDir { dev: 0, dir: 490129430 },
+    ]);
+}
+
+#[test]
+fn a_rename_over_a_file_leaves_the_old_name_in_trash() {
+    // Client::deleted says a rename's old name is not in Trash. Renamed
+    // over another file it is, though its content lives on under the new one
+    let mut own = Real::new();
+    let (a, b) = (Content { id: 1, len: 20 }, Content { id: 2, len: 20 });
+    let staged = HashMap::from([(StageId(1), a), (StageId(2), b)]);
+    own.with_store(&staged, &mut |s| {
+        s.put_on(&Spot::own("a.txt"), StageId(1), None).unwrap();
+        let over = s.put_on(&Spot::own("b.txt"), StageId(2), None).unwrap();
+        s.rename(&Spot::own("a.txt"), &Spot::own("b.txt"), Some(over)).unwrap();
+    });
+    assert_eq!(own.read("b.txt"), Some(a));
+    let trash: Vec<_> = own.trash().into_iter().map(|(name, _, c)| (name, c)).collect();
+    assert_eq!(trash, [("a.txt".to_string(), a)], "no longer as found: it should be empty");
 }

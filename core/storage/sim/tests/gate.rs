@@ -70,6 +70,19 @@ fn the_real_client_does_as_the_index_does() {
     }
 }
 
+// Trash and restore, and folders of hundreds of files
+#[test]
+fn trash_restores_what_it_offers_and_holds_what_was_deleted() {
+    let cfg = Config { devices: 1, space: false, renames: false, faults: Faults::NONE, ..Default::default() };
+    let seen = measure(&of(cfg), 0..400).coverage;
+    assert!(seen.get("restores").copied().unwrap_or(0) >= 100 && seen.get("trash_checks").copied().unwrap_or(0) >= 100, "{seen:?}");
+    // putting a mass deletion back has a standing bug (found.rs): until it
+    // is fixed only the other kinds are asserted with bulk folders
+    never(Config { bulk: 400, steps: 80, ..cfg }, 60, |k| !matches!(k, Kind::Differs | Kind::Unseen));
+    let seen = measure(&of(Config { bulk: 400, steps: 80, ..cfg }), 0..100).coverage;
+    assert!(seen.get("mass_deletions").copied().unwrap_or(0) >= 20 && seen.get("put_backs").copied().unwrap_or(0) >= 5, "{seen:?}");
+}
+
 #[test]
 fn rare_combinations_really_happen() {
     let seen = measure(&of(Config::default()), 0..600).coverage;
@@ -85,6 +98,7 @@ fn rare_combinations_really_happen() {
         "box_wipes",
         "forgotten",
         "exact_checks",
+        "restores",
     ] {
         let n = seen.get(what).copied().unwrap_or(0);
         assert!(n >= 50, "{what}: only {n} in 600 runs: {seen:?}");
