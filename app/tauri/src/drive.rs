@@ -53,6 +53,8 @@ mod worker;
 mod fs_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod provider_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod provider_model;
 #[cfg(all(test, windows))]
 mod win_tests;
 

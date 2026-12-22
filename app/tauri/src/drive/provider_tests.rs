@@ -516,7 +516,7 @@ fn threat_another_app_a_space_files_grant_follows_its_version() {
     let acme = provider::children(fs(&w), "f:").unwrap().into_iter().find(|r| r.name == "Acme").unwrap();
     let plan = provider::children(fs(&w), &acme.id).unwrap()[0].id.clone();
     // this device saved it: version 2, the listing still at 1 until read again
-    w.fs.docs().rebind(&Spot::space("r1", "plan.txt"), Some(v(1)), v(2));
+    w.fs.docs().committed(&put(&Spot::space("r1", "plan.txt"), Some(v(1))), v(2));
     assert!(provider::document(fs(&w), &plan).is_ok(), "the version its save went on");
     show(&w, 2);
     assert!(provider::document(fs(&w), &plan).is_ok(), "its own save");
@@ -553,7 +553,6 @@ fn threat_another_app_ids_kept_without_a_binding_are_revoked_when_read_in() {
 #[derive(Default)]
 struct Listing {
     at: HashMap<String, (bool, Option<commonty_drive::VersionId>)>,
-    generation: usize,
 }
 
 impl provider::View for Listing {
@@ -566,12 +565,14 @@ impl provider::View for Listing {
     fn descends(&self, _: &super::fs::Key, _: commonty_drive::VersionId, _: commonty_drive::VersionId) -> bool {
         false
     }
-    fn members(&self, _: &super::fs::Key) -> Option<Vec<commonty_drive::VersionId>> {
-        Some(Vec::new())
+    fn members(&self, _: &super::fs::Key) -> Vec<commonty_drive::VersionId> {
+        Vec::new()
     }
-    fn generation(&self) -> usize {
-        self.generation
-    }
+}
+
+// a save this device committed, as the stage reports it
+fn put(at: &commonty_drive::store::Spot, base: Option<commonty_drive::VersionId>) -> commonty_drive::stage::Op {
+    commonty_drive::stage::Op::Put { at: at.clone(), base, stage: commonty_drive::store::StageId(1) }
 }
 
 // threat: a file made through the provider and not saved yet binds only to
@@ -588,7 +589,6 @@ fn threat_another_app_a_pending_id_never_binds_to_a_file_synced_onto_its_name() 
     assert_eq!(d.key(&p, &l), Some(k.clone()), "made here, not saved yet");
     // a sync brings someone's p.txt before this device's save
     l.at.insert("p.txt".into(), (false, Some(VersionId { device: 9, seq: 1 })));
-    l.generation = 1;
     assert_eq!(d.key(&p, &l), None);
     assert_eq!(d.revoked, vec![p.clone()]);
     // a pending id whose own commit came: bound to it, and only it
@@ -596,7 +596,7 @@ fn threat_another_app_a_pending_id_never_binds_to_a_file_synced_onto_its_name() 
     l.at.insert("q.txt".into(), (false, None));
     let kq = super::fs::Key::Store(Spot::own("q.txt"));
     let q = d.id(&kq, &l);
-    d.rebind(&Spot::own("q.txt"), None, VersionId { device: 1, seq: 5 });
+    d.committed(&put(&Spot::own("q.txt"), None), VersionId { device: 1, seq: 5 });
     l.at.insert("q.txt".into(), (false, Some(VersionId { device: 1, seq: 5 })));
     assert_eq!(d.key(&q, &l), Some(kq.clone()));
     l.at.insert("q.txt".into(), (false, Some(VersionId { device: 9, seq: 2 })));
@@ -700,4 +700,69 @@ fn threat_another_app_an_empty_folders_grant_takes_in_only_this_devices_files() 
     w.put_up(&[("theirs/planted.txt", b"someone else's")]);
     assert!(provider::children(fs(&w), &theirs).is_err());
     assert_eq!(refused(&w), vec![theirs.clone()]);
+}
+
+// a folder's check walks what is under it each time (no verdict is kept
+// from an earlier look): a granted folder of 10,000 files still answers a
+// lookup quickly, so a file manager's isChildDocument calls never wait
+#[test]
+fn speed_a_folder_of_10000_files_is_checked_in_milliseconds() {
+    let (mut w, _) = android();
+    for i in 0..10_000 {
+        w.c.put(&format!("big/f{i:05}.txt"), b"x").unwrap();
+    }
+    w.refresh();
+    let big = at(&w, "big");
+    let child = provider::children(fs(&w), &big).unwrap()[0].id.clone();
+    let started = Instant::now();
+    for _ in 0..20 {
+        assert!(provider::is_child(fs(&w), &big, &child));
+    }
+    let each = started.elapsed() / 20;
+    eprintln!("a check of the folder and a file in it: {each:?}");
+    assert!(each < Duration::from_millis(250), "{each:?}");
+}
+
+// two folder renames in one commit, the second onto the first's old name:
+// every file kept (the model test's seed 1019 found them lost)
+#[test]
+fn a_folder_renamed_onto_a_name_another_folder_just_left_keeps_every_file() {
+    let (mut w, _) = android();
+    w.put_up(&[("d/a.txt", b"da"), ("d/b.txt", b"db"), ("e/a.txt", b"ea"), ("e/b.txt", b"eb")]);
+    let (d, e) = (at(&w, "d"), at(&w, "e"));
+    provider::rename(fs(&w), &d, "f", APP).unwrap();
+    provider::rename(fs(&w), &e, "d", APP).unwrap();
+    for _ in 0..3 {
+        w.commit(SETTLE_DELETE + 1);
+    }
+    let mut stored: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    stored.sort();
+    assert_eq!(stored, ["d/a.txt", "d/b.txt", "f/a.txt", "f/b.txt"]);
+    assert_eq!(w.stored("d/a.txt").unwrap(), b"ea");
+    assert_eq!(w.stored("f/a.txt").unwrap(), b"da");
+}
+
+// a file renamed away and a new one made at its name, in one commit: the
+// new one takes the name, never a conflict beside the old (the model test's
+// seed 1040)
+#[test]
+fn a_file_made_where_another_was_renamed_away_takes_the_name() {
+    let (mut w, _) = android();
+    w.put_up(&[("a.txt", b"old a")]);
+    let a = at(&w, "a.txt");
+    provider::rename(fs(&w), &a, "c.txt", APP).unwrap();
+    let made = provider::create(fs(&w), "f:", "a.txt", false, APP).unwrap();
+    let fh = provider::open(fs(&w), &made, "w", APP).unwrap();
+    provider::write(fs(&w), fh, 0, b"new a").unwrap();
+    provider::release(fs(&w), fh);
+    for _ in 0..3 {
+        w.commit(SETTLE_DELETE + 1);
+    }
+    let mut stored: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    stored.sort();
+    assert_eq!(stored, ["a.txt", "c.txt"]);
+    assert_eq!(w.stored("a.txt").unwrap(), b"new a");
+    assert_eq!(w.stored("c.txt").unwrap(), b"old a");
+    assert_eq!(read_all(&w, &a).unwrap(), b"old a");
+    assert_eq!(read_all(&w, &made).unwrap(), b"new a");
 }

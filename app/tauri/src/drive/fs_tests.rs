@@ -118,7 +118,7 @@ pub(super) struct World {
     pub(super) fake: Arc<Fake>,
     pub(super) fs: Arc<Fs>,
     // a space's storage, as its shared content would keep it
-    space: SpaceStore,
+    pub(super) space: SpaceStore,
 }
 
 pub(super) fn data(n: usize, seed: u64) -> Vec<u8> {
@@ -973,7 +973,7 @@ fn a_real_mount_serves_the_kernel() {
     session.umount_and_join().unwrap();
 }
 
-const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
+pub(super) const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
 
 // a space's file, as its shared file reads it: one chunk, sealed by a
 // stand-in that is never the plain bytes, held to its name when opened
@@ -996,7 +996,7 @@ impl Chunked for Fixed {
 
 impl World {
     // a commit with Acme still in the tree afterwards
-    fn commit_space(&mut self, after: u64, rung: Rung) {
+    pub(super) fn commit_space(&mut self, after: u64, rung: Rung) {
         let now = self.later(after);
         let r = commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
         // as the Android surface takes it in before the listing after it
@@ -1007,7 +1007,7 @@ impl World {
 
     // the tree with Acme at `rung` (None: the grant taken back), from what
     // its storage holds, each file readable
-    fn with_space(&self, rung: Option<Rung>) -> Vec<(u64, Option<String>)> {
+    pub(super) fn with_space(&self, rung: Option<Rung>) -> Vec<(u64, Option<String>)> {
         let mut spaces = Spaces::default();
         if let Some(rung) = rung {
             let l = self.space.list(&Root::Space(ACME.into())).unwrap();
