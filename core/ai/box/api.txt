@@ -1,6 +1,11 @@
 # commonty-ai-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod owner
 crate: pub mod queue
 crate: pub mod shape
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub struct Owner
+crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub struct Owner :: pub share: Cap
+crate::owner: impl Default for Owner
+crate::owner: pub fn load(file: Option<&[u8]>) -> Owner
 crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused
 crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: NotShared
 crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: QueueFull
