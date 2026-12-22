@@ -21,7 +21,9 @@
 //!   (scroll frame times, every picture drawn, raw files included, the map),
 //!   Settings, Developer, and Computers (made, `commonty computer ssh`, Open
 //!   terminal, Restart's feedback, then deleted)
-use crate::device::Device;
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_device::device::Device;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -321,8 +323,8 @@ pub fn run(app: tauri::AppHandle) {
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let path = std::env::join_paths(paths).unwrap_or_default();
         let pin = match secret("pin") {
-            Ok(p) if p.len() == crate::devkey::PIN_LENGTH && p.bytes().all(|b| b.is_ascii_digit()) => p,
-            Ok(_) => { eprintln!("live-check: the pin file does not hold a {}-digit PIN", crate::devkey::PIN_LENGTH); crate::testexit::end(2) }
+            Ok(p) if p.len() == commonty_app_device::devkey::PIN_LENGTH && p.bytes().all(|b| b.is_ascii_digit()) => p,
+            Ok(_) => { eprintln!("live-check: the pin file does not hold a {}-digit PIN", commonty_app_device::devkey::PIN_LENGTH); crate::testexit::end(2) }
             Err(e) => { eprintln!("live-check: {e}"); crate::testexit::end(2) }
         };
         let t = T { app, path, checks: Mutex::new(Vec::new()), pin };
@@ -473,7 +475,7 @@ fn seed_film(t: &T) -> Result<(), String> {
         t.say("film seeded", true, "Sintel is in Movies already");
         return Ok(());
     }
-    crate::movies::dropped(vec![film]);
+    commonty_app_movies::movies::dropped(vec![film]);
     t.eval("window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))");
     if !t.until("[...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent.startsWith('Add'))", 120) {
         return Err("Movies did not offer to add the dropped film".into());
@@ -491,10 +493,10 @@ fn seed_repo(t: &T) -> Result<(), String> {
     let repo = r["git"]["repo"].as_str().ok_or("the recipe names no repository")?.to_string();
     let src = env_dir("COMMONTY_LIVE_LIBRARY")?.join("git").join(&repo);
     let d = t.device();
-    let listed = d.git(crate::git::action(json!({ "do": "repos" }))?)?;
+    let listed = d.git(commonty_app_git::git::action(json!({ "do": "repos" }))?)?;
     let has = listed.to_string().contains(&format!("\"{repo}\""));
     if !has {
-        d.git(crate::git::action(json!({ "do": "create", "repo": repo, "description": "The test account's repository" }))?)?;
+        d.git(commonty_app_git::git::action(json!({ "do": "create", "repo": repo, "description": "The test account's repository" }))?)?;
     }
     let username = d.status().username.unwrap_or_else(|| "test-account".into());
     let remote = format!("commonty://{username}/{repo}");
@@ -559,10 +561,10 @@ fn trim(t: &T) {
     }
     // repositories: only the recipe's
     let repo = recipe().ok().and_then(|r| r["git"]["repo"].as_str().map(str::to_string)).unwrap_or_default();
-    match d.git(crate::git::action(json!({ "do": "repos" })).unwrap_or(crate::git::action(json!({ "do": "repos" })).expect("repos"))) {
+    match d.git(commonty_app_git::git::action(json!({ "do": "repos" })).unwrap_or(commonty_app_git::git::action(json!({ "do": "repos" })).expect("repos"))) {
         Ok(list) => {
             let names: Vec<String> = list.as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(str::to_string)).filter(|n| *n != repo).collect();
-            let ok = names.iter().all(|n| crate::git::action(json!({ "do": "delete", "repo": n })).and_then(|a| d.git(a)).is_ok());
+            let ok = names.iter().all(|n| commonty_app_git::git::action(json!({ "do": "delete", "repo": n })).and_then(|a| d.git(a)).is_ok());
             t.say("repositories reset", ok, format!("{} others deleted", names.len()));
         }
         Err(e) => t.say("repositories reset", false, e),

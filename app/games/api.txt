@@ -1,0 +1,131 @@
+# commonty-app-games: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Games
+crate: pub fn register()
+crate: pub mod games
+crate: pub mod games_covers
+crate: pub mod games_worlds
+crate: pub mod guests
+crate: pub mod prelude
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub at: u64
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub backups: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub error: Option<String>
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub mods: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub players: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub settings: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub status: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub worlds: Value
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub carrier: [u8; 32]
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub name: String
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub node: String
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub owner: String
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub owner_key: [u8; 32]
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub place: Place
+crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub thing: String
+crate::games: #[derive(Default)] pub struct Games
+crate::games: impl Games
+crate::games: impl Games :: pub fn handle(&'static self, src: Arc<dyn Source>, a: &Value) -> Result<Value, String>
+crate::games: impl Games :: pub fn known(&self, src: &dyn Source, id: &str) -> Result<Known, String>
+crate::games: impl Games :: pub fn list_asked(&self) -> Option<u64>
+crate::games: impl Games :: pub fn list_heard(&self, now: u64, answer: Result<Value, String>)
+crate::games: impl Games :: pub fn load_for(&self, src: &dyn Source) -> Result<(), String>
+crate::games: impl Games :: pub fn owned(&self) -> Vec<String>
+crate::games: impl Games :: pub fn roll_end(&self, id: &str, why: Option<String>)
+crate::games: impl Games :: pub fn roll_start(&self, id: &str) -> bool
+crate::games: impl Games :: pub fn take_end(&self, now: u64)
+crate::games: impl Games :: pub fn take_start(&self) -> bool
+crate::games: impl Games :: pub fn took(&self, id: &str, why: Option<String>)
+crate::games: impl Games :: pub fn worlds_due(&self, now: u64) -> bool
+crate::games: impl Live
+crate::games: impl Source for Live
+crate::games: impl State
+crate::games: pub const KEPT: &str
+crate::games: pub const MOD_MOST: usize
+crate::games: pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Value
+crate::games: pub fn disk_gib(g: &Game) -> u64
+crate::games: pub fn invited_from(f: &commonty_network::records::Facts, account: &[u8; 32], device: &[u8; 32]) -> Vec<Invited>
+crate::games: pub fn live() -> &'static Games
+crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
+crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
+crate::games: pub fn port(g: &Game, settings: &Value) -> u16
+crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
+crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value
+crate::games: pub struct Known
+crate::games: pub struct Known :: pub carrier: Option<[u8; 32]>
+crate::games: pub struct Known :: pub entry: Option<Value>
+crate::games: pub struct Known :: pub game: String
+crate::games: pub struct Known :: pub id: String
+crate::games: pub struct Known :: pub name: String
+crate::games: pub struct Known :: pub node: String
+crate::games: pub struct Known :: pub owner: Option<String>
+crate::games: pub struct Known :: pub place: Place
+crate::games: pub struct Known :: pub thing: String
+crate::games: pub struct Live(pub tauri::AppHandle)
+crate::games: pub trait Source: Send + Sync
+crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
+crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
+crate::games: pub trait Source: Send + Sync :: fn dir(&self) -> Option<PathBuf>
+crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>
+crate::games: pub trait Source: Send + Sync :: fn invites(&self, thing: &str) -> Option<Value>
+crate::games: pub trait Source: Send + Sync :: fn later(&self, f: Box<dyn FnOnce() + Send>)
+crate::games: pub trait Source: Send + Sync :: fn me(&self) -> Result<(String, [u8; 32]), String>
+crate::games: pub trait Source: Send + Sync :: fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>
+crate::games: pub trait Source: Send + Sync :: fn names(&self) -> BTreeMap<String, String>
+crate::games: pub trait Source: Send + Sync :: fn now(&self) -> u64
+crate::games: pub trait Source: Send + Sync :: fn players_of(&self, thing: &str) -> Vec<(String, String, bool)>
+crate::games: pub trait Source: Send + Sync :: fn poke(&self, address: &str, port: u16) -> Result<(), String>
+crate::games: pub trait Source: Send + Sync :: fn scratch(&self) -> Result<PathBuf, String>
+crate::games: pub trait Source: Send + Sync :: fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
+crate::games: pub trait Source: Send + Sync :: fn sleep(&self, d: Duration)
+crate::games: pub trait Source: Send + Sync :: fn ssh_key(&self) -> Result<String, String>
+crate::games: pub trait Source: Send + Sync :: fn store_list(&self, prefix: &str) -> Vec<String>
+crate::games: pub trait Source: Send + Sync :: fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String>
+crate::games: pub trait Source: Send + Sync :: fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>
+crate::games: pub trait Source: Send + Sync :: fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String>
+crate::games: pub trait Source: Send + Sync :: fn store_versions(&self, path: &str) -> Result<Vec<String>, String>
+crate::games: pub trait Source: Send + Sync :: fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::games_covers: pub fn cover(device: &Device, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::games_covers: pub fn held(device: &Device) -> u64
+crate::games_covers: pub fn recap(device: &Device)
+crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
+crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index
+crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub game: String
+crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub name: String
+crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub worlds: Vec<World>
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub at: u64
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub bytes: u64
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub save: u64
+crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub version: String
+crate::games_worlds: impl Games
+crate::games_worlds: impl Games :: #[cfg(not(target_os = "android"))] pub fn download(&self, src: &dyn Source, id: &str, a: &Value, to: &std::path::Path) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn backup_now(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn roll_back(&'static self, src: &Arc<dyn Source>, id: &str, a: &Value) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
+crate::games_worlds: pub const FOLDER: &str
+crate::games_worlds: pub const PASS_EVERY: u64
+crate::games_worlds: pub const PIECE: u64
+crate::games_worlds: pub const TAKE_MOST: u64
+crate::games_worlds: pub fn index_path(id: &str) -> String
+crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
+crate::games_worlds: pub fn world_path(id: &str) -> String
+crate::guests: impl GuestsExt for Device
+crate::guests: pub trait GuestsExt
+crate::guests: pub trait GuestsExt :: fn display_name(&self, account: &Key) -> String
+crate::guests: pub trait GuestsExt :: fn game_ask(&self, thing: &str, node: &str, req: Value) -> Option<Value>
+crate::guests: pub trait GuestsExt :: fn guest_invite(&self, account: &Key, thing: &str) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guest_join(&self, account: &Key, thing: &str) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guest_open(&self, account: &Key, link: &str) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guest_server(&self, account: &Key, thing: &str) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guest_server_of(&self, account: &Key, thing: &str) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guest_servers(&self, account: &Key) -> Vec<Value>
+crate::guests: pub trait GuestsExt :: fn guest_step(&self, account: &Key, act: &Act) -> Result<(), String>
+crate::guests: pub trait GuestsExt :: fn guests(&self, action: &Value) -> Result<Value, String>
+crate::guests: pub trait GuestsExt :: fn guests_at(&self, thing: &str) -> Vec<Value>
+crate::guests: pub trait GuestsExt :: fn ledger_read(&self, account: &Key)
+crate::guests: pub trait GuestsExt :: fn ledger_taken(&self, users: &Users, ledger: &Value)
+crate::guests: pub trait GuestsExt :: fn me(&self) -> Result<Arc<dyn DeviceKey>, String>
+crate::guests: pub trait GuestsExt :: fn username_of(&self, k: &Key) -> Option<String>
+crate::prelude: pub use crate::guests::GuestsExt
