@@ -593,6 +593,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-records" = rec {
+      packageId = "commonty-records";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-records-sim" = rec {
+      packageId = "commonty-records-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -8603,6 +8623,34 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-records" = rec {
+        crateName = "commonty-records";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/core; };
+        libName = "commonty_records";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+        ];
+
+      };
+      "commonty-records-sim" = rec {
+        crateName = "commonty-records-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/sim; };
+        libName = "commonty_records_sim";
+        dependencies = [
+          {
+            name = "commonty-records";
+            packageId = "commonty-records";
           }
         ];
 

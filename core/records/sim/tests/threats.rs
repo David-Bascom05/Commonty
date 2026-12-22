@@ -1,0 +1,253 @@
+//! One test for each threat in docs/design/records.md, and one for each hole
+//! the simulator found, told directly.
+use commonty_records::batch::MOST_STEP;
+use commonty_records::replica::set;
+use commonty_records::{Access, Batch, Kind, LogId, Op, Refused, Replica, Seal};
+use commonty_records_sim::io::{MemDisk, SimSeal};
+
+type Device = Replica<MemDisk, SimSeal>;
+
+const A: LogId = [1; 16];
+const B: LogId = [2; 16];
+const C: LogId = [3; 16];
+const R: [u8; 16] = [7; 16];
+
+fn access(logs: &[LogId]) -> Access {
+    let mut a = Access::default();
+    for l in logs {
+        a.admit(*l, Vec::new());
+    }
+    a
+}
+fn device(log: LogId, a: &Access) -> Device {
+    Replica::open(log, MemDisk::default(), SimSeal, a.clone())
+}
+fn put(d: &mut Device, field: &str, value: &str) {
+    d.write(vec![set("t", R, field, Kind::Latest, b"", Some(value.as_bytes()))], 0).unwrap();
+}
+fn delete(d: &mut Device) {
+    d.write(vec![set("t", R, "deleted", Kind::Latest, b"", Some(&[1]))], 0).unwrap();
+}
+/// Everything `from` holds, to `to`
+fn give(from: &Device, to: &mut Device) {
+    if let Some(s) = from.settled_bytes() {
+        to.start_from(&s);
+    }
+    let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
+    for (l, n, b) in batches {
+        to.receive(l, n, &b);
+    }
+}
+fn exchange(a: &mut Device, b: &mut Device) {
+    give(a, b);
+    give(b, a);
+}
+fn value(d: &Device, field: &str) -> Option<String> {
+    let cells = d.cells();
+    let (key, _) = cells.record("t", &R).find(|(k, _)| &*k.field == field)?;
+    cells.shown(key).map(|v| String::from_utf8_lossy(&v.bytes).into_owned())
+}
+fn remove(access: &mut Access, remover: &Device, log: LogId) {
+    let head = remover.applied().get(&log).copied().unwrap_or_default();
+    access.remove(log, head.count, head.last);
+}
+
+#[test]
+fn removed_writer() {
+    let mut acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut b, "seen", "stays");
+    exchange(&mut a, &mut b);
+    put(&mut b, "unseen", "does not count");
+    remove(&mut acc, &a, B);
+    a.set_access(acc.clone());
+    give(&b, &mut a);
+    assert_eq!(value(&a, "seen").as_deref(), Some("stays"));
+    assert_eq!(value(&a, "unseen"), None);
+    b.set_access(acc);
+    assert_eq!(b.write(vec![set("t", R, "seen", Kind::Latest, b"", Some(b"x"))], 0), Err(Refused::NotAWriter));
+    assert_eq!(a.cells(), b.cells());
+}
+
+#[test]
+fn inflated_order() {
+    // a batch numbered as high as allowed pins nothing: seeing it, one writes over it
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    let op: Op = set("t", R, "f", Kind::Latest, b"", Some(b"high"));
+    let high = Batch { log: B, n: 0, num: MOST_STEP, prev: [0; 32], seen: Vec::new(), ack: None, ops: vec![op.clone()] };
+    assert!(a.receive(B, 0, &SimSeal.seal(&B, 0, &high.encode())));
+    assert_eq!(value(&a, "f").as_deref(), Some("high"));
+    put(&mut a, "f", "after");
+    assert_eq!(value(&a, "f").as_deref(), Some("after"));
+    // and past the bound it is not taken at all
+    let past = Batch { num: MOST_STEP + 1, ..high };
+    b.receive(B, 0, &SimSeal.seal(&B, 0, &past.encode()));
+    assert_eq!(value(&b, "f"), None);
+}
+
+#[test]
+fn forked_log() {
+    let acc = access(&[A, B]);
+    let mut a = device(A, &acc);
+    let (mut b1, mut b2) = (device(B, &acc), device(B, &acc));
+    put(&mut b1, "f", "one");
+    put(&mut b2, "f", "two");
+    give(&b1, &mut a);
+    assert_eq!(value(&a, "f").as_deref(), Some("one"));
+    give(&b2, &mut a);
+    // the log stops at the fork, whichever arrived first
+    assert_eq!(value(&a, "f"), None);
+    // until a removal names one
+    let mut named = acc.clone();
+    let mut witness = device(A, &acc);
+    give(&b2, &mut witness);
+    remove(&mut named, &witness, B);
+    a.set_access(named);
+    assert_eq!(value(&a, "f").as_deref(), Some("two"));
+}
+
+#[test]
+fn lying_checkpoint() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "true");
+    exchange(&mut a, &mut b);
+    let mut lie = a.make_checkpoint();
+    let at = lie.pages[0].windows(4).position(|w| w == b"true").unwrap();
+    lie.pages[0][at] = b'T';
+    assert!(!b.verify(&lie));
+    assert!(!b.owes_ack() && b.settled().is_none());
+}
+
+/// Makes a checkpoint on `a`, has `b` agree, and settles it on both
+fn settle(a: &mut Device, b: &mut Device) {
+    let cp = a.make_checkpoint();
+    assert!(b.verify(&cp));
+    a.write(Vec::new(), 0).unwrap();
+    b.write(Vec::new(), 0).unwrap();
+    exchange(a, b);
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()));
+}
+
+#[test]
+fn clean_up_forgets_deleted_records_and_shrinks() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "v");
+    delete(&mut a);
+    exchange(&mut a, &mut b);
+    settle(&mut a, &mut b);
+    assert!(a.cells().is_deleted("t", &R));
+    exchange(&mut a, &mut b);
+    settle(&mut b, &mut a);
+    assert!(a.cells().map.is_empty() && b.cells().map.is_empty());
+    assert_eq!(a.cells(), b.cells());
+}
+
+/// Found: a removed device wrote again an unsent edit to a record since
+/// deleted and forgotten, which came back as a fragment
+#[test]
+fn found_replay_does_not_bring_back_a_forgotten_record() {
+    let mut acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "v");
+    exchange(&mut a, &mut b);
+    put(&mut b, "g", "offline edit");
+    // a new record the same device made offline is still safe to write again
+    b.write(vec![set("t", [9; 16], "f", Kind::Latest, b"", Some(b"new"))], 0).unwrap();
+    delete(&mut a);
+    remove(&mut acc, &a, B);
+    a.set_access(acc.clone());
+    b.set_access(acc);
+    let gone = commonty_records::Cells::default();
+    let (safe, unsure) = b.unsent(0, &gone);
+    assert_eq!(safe.iter().map(|o| o.record).collect::<Vec<_>>(), [[9; 16]]);
+    assert_eq!(unsure.iter().map(|o| o.record).collect::<Vec<_>>(), [R]);
+    // still there but deleted, unseen: for the person to choose
+    let (_, unsure) = b.unsent(0, a.cells());
+    assert!(unsure.iter().any(|o| o.record == R));
+}
+
+/// Found: a log admitted while the boxes were empty wrote before it could
+/// know what had been forgotten, and what it wrote would never count
+#[test]
+fn found_a_new_log_waits_for_its_start() {
+    let mut acc = access(&[A]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "v");
+    acc.admit(C, vec![(A, 1)]);
+    let mut c = device(C, &acc);
+    assert_eq!(c.write(vec![set("t", R, "f", Kind::Latest, b"", Some(b"early"))], 0), Err(Refused::Behind));
+    give(&a, &mut c);
+    put(&mut c, "f", "after");
+    a.set_access(acc);
+    give(&c, &mut a);
+    assert_eq!(value(&a, "f").as_deref(), Some("after"));
+}
+
+/// Found: a checkpoint forgot things while a removed writer's accepted batch
+/// was missing, which then could never be taken
+#[test]
+fn found_nothing_is_forgotten_before_removed_logs_are_covered() {
+    let mut acc = access(&[A, B, C]);
+    let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+    put(&mut c, "kept", "from the removed");
+    give(&c, &mut a);
+    put(&mut a, "f", "v");
+    delete(&mut a);
+    // b never got c's batch
+    for (l, n, batch) in a.batches().filter(|x| x.0 == A) {
+        b.receive(l, n, batch);
+    }
+    remove(&mut acc, &a, C);
+    a.set_access(acc.clone());
+    b.set_access(acc.clone());
+    // the remover settles with b, and again: nothing may be forgotten yet
+    let cp = b.make_checkpoint();
+    give(&b, &mut a);
+    let agreed = a.verify(&cp);
+    if agreed {
+        a.write(Vec::new(), 0).unwrap();
+    }
+    b.write(Vec::new(), 0).unwrap();
+    exchange(&mut a, &mut b);
+    let next = b.make_checkpoint();
+    assert!(next.floor.is_empty(), "forgot while a counted batch was uncovered");
+    // once it arrives it counts
+    give(&c, &mut b);
+    assert_eq!(value(&b, "deleted").as_deref(), Some("\u{1}"));
+    assert!(b.cells().record("t", &R).any(|(k, _)| &*k.field == "kept"));
+}
+
+/// A write is on disk when it returns, whatever a crash does after
+#[test]
+fn a_crash_loses_nothing_confirmed() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    put(&mut a, "f", "confirmed");
+    for torn in 0..200 {
+        let mut disk = a.disk.clone();
+        disk.data.extend_from_slice(&[1, 40, 2, 3, 4, 5]);
+        disk.crash(torn);
+        let again = Replica::open(A, disk, SimSeal, acc.clone());
+        assert_eq!(value(&again, "f").as_deref(), Some("confirmed"));
+    }
+}
+
+/// Levels off with what is live: many writes to a few records, with clean-up
+#[test]
+fn growth_levels_off() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    let mut sizes = Vec::new();
+    for round in 0..40 {
+        for i in 0..50 {
+            put(&mut a, &format!("f{}", i % 5), &format!("{round:04}-{i:04}"));
+        }
+        exchange(&mut a, &mut b);
+        settle(&mut a, &mut b);
+        sizes.push(a.disk.data.len());
+    }
+    assert!(sizes[39] <= sizes[2] + 256, "journal grew with history: {sizes:?}");
+}

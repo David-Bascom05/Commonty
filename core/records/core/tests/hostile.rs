@@ -1,0 +1,101 @@
+//! Hostile bytes into every decoder: no panic, no hang, and nothing built
+//! bigger than what was sent could hold. Thousands of inputs a run;
+//! `RECORDS_FUZZ=<n>` for a night of them.
+use commonty_records::batch::{Batch, Kind, Op, OpRef};
+use commonty_records::checkpoint::{pages, read_page, Checkpoint, Head};
+use commonty_records::disk::{entries, frame};
+use commonty_records::Cells;
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % n.max(1)
+    }
+}
+
+fn samples() -> Vec<Vec<u8>> {
+    let op = |i: u8, kind: Kind| Op {
+        table: "table".into(),
+        record: [i; 16],
+        field: "field".into(),
+        member: vec![i; usize::from(i % 3)],
+        kind,
+        time: u64::from(i) << 20,
+        creates: i % 2 == 0,
+        value: (i % 4 != 0).then(|| vec![i; 9]),
+        replaces: vec![OpRef { log: [i; 16], n: 3, index: 1 }; usize::from(i % 3)],
+    };
+    let ops: Vec<Op> = (0..12).map(|i| op(i, Kind::from(i % 5).unwrap())).collect();
+    let batch = Batch { log: [1; 16], n: 5, num: 900, prev: [4; 32], seen: vec![([2; 16], 7), ([3; 16], 1)], ack: Some([8; 32]), ops: ops.clone() };
+    let mut cells = Cells::default();
+    for (i, o) in ops.iter().enumerate() {
+        cells.apply(o, 4, OpRef { log: [1; 16], n: 0, index: i as u32 });
+    }
+    let frontier = [([1; 16], Head { count: 9, last: [5; 32], num: 40 })].into_iter().collect();
+    let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), pages: pages(&cells) };
+    let mut journal = frame(1, &batch.encode());
+    journal.extend(frame(3, &cp.encode()));
+    let page = cp.pages[0].clone();
+    vec![batch.encode(), cp.encode(), page, journal]
+}
+
+fn mutate(r: &mut Rng, base: &[u8]) -> Vec<u8> {
+    let mut b = base.to_vec();
+    for _ in 0..1 + r.below(6) {
+        let at = r.below(b.len() as u64 + 1) as usize;
+        match r.below(6) {
+            0 if at < b.len() => b[at] ^= 1 << r.below(8),
+            // a length claiming far more than there is
+            1 => drop(b.splice(at..at, [0xff, 0xff, 0xff, 0xff, 0x0f])),
+            2 => b.truncate(at),
+            3 => {
+                let end = (at + r.below(64) as usize).min(b.len());
+                let copy = b[at..end].to_vec();
+                b.splice(at..at, copy);
+            }
+            4 if at < b.len() => b[at] = r.below(256) as u8,
+            _ => b.extend((0..r.below(32)).map(|_| r.below(256) as u8)),
+        }
+    }
+    b
+}
+
+fn decode_all(bytes: &[u8]) {
+    if let Some(b) = Batch::decode(bytes) {
+        // what decodes, encodes to something that decodes the same
+        assert_eq!(Batch::decode(&b.encode()), Some(b.clone()));
+        assert!(b.ops.len() <= bytes.len() && b.seen.len() <= bytes.len());
+    }
+    if let Some(c) = Checkpoint::decode(bytes) {
+        assert_eq!(Checkpoint::decode(&c.encode()), Some(c.clone()));
+        let _ = c.cells();
+    }
+    let mut cells = Cells::default();
+    let _ = read_page(bytes, &mut cells);
+    assert!(cells.map.len() <= bytes.len());
+    let (found, good) = entries(bytes);
+    assert!(good <= bytes.len() && found.len() <= bytes.len());
+}
+
+#[test]
+fn hostile_bytes() {
+    let n: u64 = std::env::var("RECORDS_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(20_000);
+    let samples = samples();
+    for s in &samples {
+        decode_all(s);
+    }
+    assert!(Batch::decode(&samples[0]).is_some() && Checkpoint::decode(&samples[1]).is_some());
+    let mut r = Rng(1);
+    for i in 0..n {
+        let base = &samples[(i % samples.len() as u64) as usize];
+        decode_all(&mutate(&mut r, base));
+        let random: Vec<u8> = (0..r.below(200)).map(|_| r.below(256) as u8).collect();
+        decode_all(&random);
+        // past the magic, so random bytes reach the fields
+        decode_all(&[&base[..4], &random[..]].concat());
+    }
+}

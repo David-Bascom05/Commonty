@@ -102,8 +102,9 @@ Git's rule (`docs/design/git.md`): each write is numbered one past what its
 writer saw, with a fixed tie-break. A stamp is `(number, log, n, index)`; no
 clock is read.
 
-The number is stated in the batch and bounded: more than the writer's last, by
-at most 2^32. A writer who states a high number wins values written apart from
+The number is stated in the batch and bounded: at most 2^20 for each batch the
+writer says came before it. An honest number is always under that, even after
+seeing a dishonest high one. A writer who states a high number wins values written apart from
 theirs, which the tie-break would give them half the time anyway, and nothing
 written after seeing theirs: nobody can pin a value. Checking the number against
 the batches it saw would need batches that may since have been cut off or
@@ -250,4 +251,12 @@ David for it for the nightly run.
 
 ## Status
 
-Nothing is built yet beyond this design.
+Built: `core/records/core` (batches, merging, rights, checkpoints, clean-up,
+the journal) and `core/records/sim` (devices, two faulty boxes, crashes,
+removals and rejoins from a seed, against a reference model). Proofs of the
+model: `proofs/model/Records`.
+
+Budgets held by a test so far: merging 10,000 changes (6 ms of the laptop's
+25 ms in the sandbox this was built in) and a small change under 512 bytes.
+
+Not built: see the pull request's Handoff.

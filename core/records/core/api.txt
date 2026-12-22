@@ -1,0 +1,163 @@
+# commonty-records: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn hash(bytes: &[u8]) -> Hash
+crate: pub mod access
+crate: pub mod batch
+crate: pub mod checkpoint
+crate: pub mod codec
+crate: pub mod disk
+crate: pub mod replica
+crate: pub mod state
+crate: pub trait Seal
+crate: pub trait Seal :: fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>>
+crate: pub trait Seal :: fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8>
+crate: pub type Hash = [u8; 32]
+crate: pub type LogId = [u8; 16]
+crate: pub type RecordId = [u8; 16]
+crate: pub use access::Access
+crate: pub use batch::
+crate: pub use checkpoint::Checkpoint
+crate: pub use disk::Disk
+crate: pub use replica::
+crate: pub use state::
+crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Access
+crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Access :: pub version: u64
+crate::access: impl Access
+crate::access: impl Access :: pub fn admit(&mut self, log: LogId, start: Vec<(LogId, u64)>)
+crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Hash)>
+crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
+crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
+crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
+crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)]
+crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Both = 1
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Counter = 4
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Latest = 0
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Member = 3
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Newest = 2
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub index: u32
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub log: LogId
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub n: u64
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub ack: Option<Hash>
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub log: LogId
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub n: u64
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub num: u64
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub ops: Vec<Op>
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub prev: Hash
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub seen: Vec<(LogId, u64)>
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub creates: bool
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub field: String
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub kind: Kind
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub member: Vec<u8>
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub record: RecordId
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub replaces: Vec<OpRef>
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub table: String
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub time: u64
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub value: Option<Vec<u8>>
+crate::batch: impl Batch
+crate::batch: impl Batch :: pub fn decode(bytes: &[u8]) -> Option<Batch>
+crate::batch: impl Batch :: pub fn encode(&self) -> Vec<u8>
+crate::batch: impl Batch :: pub fn saw(&self, log: &LogId) -> u64
+crate::batch: impl Kind
+crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
+crate::batch: impl Kind :: pub fn replaces(self) -> bool
+crate::batch: pub const MOST_BATCH: usize
+crate::batch: pub const MOST_NAME: usize
+crate::batch: pub const MOST_STEP: u64
+crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head
+crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head :: pub count: u64
+crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head :: pub last: Hash
+crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head :: pub num: u64
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub access: u64
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub after: Option<Hash>
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub floor: BTreeMap<LogId, u64>
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub frontier: Frontier
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub pages: Vec<Vec<u8>>
+crate::checkpoint: impl Checkpoint
+crate::checkpoint: impl Checkpoint :: pub fn cells(&self) -> Option<Cells>
+crate::checkpoint: impl Checkpoint :: pub fn decode(bytes: &[u8]) -> Option<Checkpoint>
+crate::checkpoint: impl Checkpoint :: pub fn encode(&self) -> Vec<u8>
+crate::checkpoint: impl Checkpoint :: pub fn id(&self) -> Hash
+crate::checkpoint: impl Checkpoint :: pub fn manifest(&self) -> Vec<u8>
+crate::checkpoint: pub fn count(f: &Frontier, log: &LogId) -> u64
+crate::checkpoint: pub fn pages(cells: &Cells) -> Vec<Vec<u8>>
+crate::checkpoint: pub fn read_page(page: &[u8], cells: &mut Cells) -> bool
+crate::checkpoint: pub type Frontier = BTreeMap<LogId, Head>
+crate::codec: #[derive(Default)] pub struct Writer(pub Vec<u8>)
+crate::codec: impl Writer
+crate::codec: impl Writer :: pub fn bytes(&mut self, v: &[u8])
+crate::codec: impl Writer :: pub fn raw(&mut self, v: &[u8])
+crate::codec: impl Writer :: pub fn u8(&mut self, v: u8)
+crate::codec: impl Writer :: pub fn varint(&mut self, mut v: u64)
+crate::codec: impl<'a> Reader<'a>
+crate::codec: impl<'a> Reader<'a> :: pub fn array<const N: usize>(&mut self) -> Option<[u8; N]>
+crate::codec: impl<'a> Reader<'a> :: pub fn bytes(&mut self) -> Option<&'a[u8]>
+crate::codec: impl<'a> Reader<'a> :: pub fn count(&mut self, least: usize) -> Option<usize>
+crate::codec: impl<'a> Reader<'a> :: pub fn done(&self) -> bool
+crate::codec: impl<'a> Reader<'a> :: pub fn raw(&mut self, n: usize) -> Option<&'a[u8]>
+crate::codec: impl<'a> Reader<'a> :: pub fn str(&mut self) -> Option<&'a str>
+crate::codec: impl<'a> Reader<'a> :: pub fn u8(&mut self) -> Option<u8>
+crate::codec: impl<'a> Reader<'a> :: pub fn varint(&mut self) -> Option<u64>
+crate::codec: pub fn padded(len: usize) -> usize
+crate::codec: pub struct Reader<'a>(pub &'a[u8])
+crate::disk: pub fn entries(journal: &[u8]) -> (Vec<(u8, &[u8])>, usize)
+crate::disk: pub fn frame(kind: u8, body: &[u8]) -> Vec<u8>
+crate::disk: pub trait Disk
+crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8])
+crate::disk: pub trait Disk :: fn read(&self) -> Vec<u8>
+crate::disk: pub trait Disk :: fn replace(&mut self, bytes: &[u8])
+crate::disk: pub trait Disk :: fn sync(&mut self)
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Forked
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAWriter
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooBig
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn access(&self) -> &Access
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) -> &Frontier
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> Self
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_bytes(&self) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut self, settled: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Cells) -> (Vec<Op>, Vec<Op>)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
+crate::replica: pub struct Replica<D: Disk, S: Seal>
+crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D
+crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub log: LogId
+crate::state: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Cells
+crate::state: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Cells :: pub map: BTreeMap<Key, Vec<Value>>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub at: OpRef
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub num: u64
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub time: u64
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub field: Arc<str>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub kind: Kind
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub member: Vec<u8>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub record: RecordId
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub table: Arc<str>
+crate::state: impl Cells
+crate::state: impl Cells :: pub fn apply(&mut self, op: &Op, num: u64, at: OpRef)
+crate::state: impl Cells :: pub fn forget(&mut self, under: impl Fn(&OpRef) -> bool) -> bool
+crate::state: impl Cells :: pub fn is_deleted(&self, table: &str, record: &RecordId) -> bool
+crate::state: impl Cells :: pub fn key(&mut self, op: &Op) -> Key
+crate::state: impl Cells :: pub fn name(&mut self, name: &str) -> Arc<str>
+crate::state: impl Cells :: pub fn record<'a>(&'a self, table: &str, record: &RecordId) -> impl Iterator<Item = (&'a Key, &'a Vec<Value>)> + 'a
+crate::state: impl Cells :: pub fn shown(&self, key: &Key) -> Option<&Value>
+crate::state: impl Value
+crate::state: impl Value :: pub fn stamp(&self) -> (u64, LogId, u64, u32)
+crate::state: pub const DELETED: &str

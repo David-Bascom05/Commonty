@@ -1,0 +1,86 @@
+# commonty-records-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod io
+crate: pub mod model
+crate: pub mod rng
+crate: pub mod script
+crate: pub mod shrink
+crate: pub mod world
+crate: pub use script::
+crate: pub use world::
+crate::io: #[derive(Clone, Copy, Debug, Default)] pub struct SimSeal
+crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk
+crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub data: Vec<u8>
+crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub fuse: Option<u32>
+crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub synced: usize
+crate::io: impl Disk for MemDisk
+crate::io: impl MemDisk
+crate::io: impl MemDisk :: pub fn crash(&mut self, torn: u64)
+crate::io: impl MemDisk :: pub fn died(&self) -> bool
+crate::io: impl Seal for SimSeal
+crate::model: pub fn expected(written: &[Batch], access: &Access) -> View
+crate::model: pub fn of(cells: &commonty_records::Cells) -> View
+crate::model: pub fn visible(mut view: View) -> View
+crate::model: pub type CellName = (String, [u8; 16], String, Vec<u8>, Kind)
+crate::model: pub type View = BTreeMap<CellName, Vec<(OpRef, Vec<u8>)>>
+crate::rng: #[derive(Clone, Debug)] pub struct Rng(pub u64)
+crate::rng: impl Rng
+crate::rng: impl Rng :: pub fn below(&mut self, n: u64) -> u64
+crate::rng: impl Rng :: pub fn chance(&mut self, per_thousand: u64) -> bool
+crate::rng: impl Rng :: pub fn next_u64(&mut self) -> u64
+crate::script: #[derive(Clone, Debug)] pub struct Config
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub devices: u64
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub faults: bool
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub records: u64
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub removals: bool
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub steps: usize
+crate::script: #[derive(Clone, Debug)] pub struct Script
+crate::script: #[derive(Clone, Debug)] pub struct Script :: pub seed: u64
+crate::script: #[derive(Clone, Debug)] pub struct Script :: pub steps: Vec<Step>
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxFlip { box_: u64, pick: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxForget { box_: u64, pick: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxWipe { box_: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Checkpoint { device: u64, box_: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Crash { device: u64, after: u32, torn: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Delete { device: u64, record: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Member { device: u64, record: u64, member: u64, add: bool }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: NewDevice
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Rejoin { device: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Remove { admin: u64, device: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Skew { device: u64, by: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Sync { device: u64, box_: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Write { device: u64, record: u64, field: u64, value: u64 }
+crate::script: impl Default for Config
+crate::script: pub fn generate(seed: u64, cfg: &Config) -> Script
+crate::shrink: pub fn shrink(script: &Script, cfg: &Config) -> Script
+crate::world: #[derive(Default)] pub struct Box_
+crate::world: #[derive(Default)] pub struct Box_ :: pub batches: BTreeMap<(LogId, u64), Vec<u8>>
+crate::world: #[derive(Default)] pub struct Box_ :: pub candidates: BTreeMap<(u64, Option<Hash>), Vec<u8>>
+crate::world: #[derive(Default)] pub struct Box_ :: pub settled: Option<(u64, Vec<u8>)>
+crate::world: #[derive(Default)] pub struct Coverage
+crate::world: #[derive(Default)] pub struct Coverage :: pub crashes: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub forgot: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub rejoins: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub removals: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub replayed: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub settled: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub unsure: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub writes: u64
+crate::world: impl World
+crate::world: impl World :: pub fn check(&mut self) -> Result<(), String>
+crate::world: impl World :: pub fn new(max_devices: u64) -> World
+crate::world: impl World :: pub fn step(&mut self, s: &Step)
+crate::world: impl World :: pub fn sync(&mut self, i: usize, at: usize)
+crate::world: pub fn run(script: &Script, cfg: &Config) -> Outcome
+crate::world: pub struct Outcome
+crate::world: pub struct Outcome :: pub coverage: Coverage
+crate::world: pub struct Outcome :: pub failure: Option<String>
+crate::world: pub struct Person
+crate::world: pub struct Person :: pub replica: Device
+crate::world: pub struct World
+crate::world: pub struct World :: pub access: Access
+crate::world: pub struct World :: pub boxes: [Box_; 2]
+crate::world: pub struct World :: pub coverage: Coverage
+crate::world: pub struct World :: pub people: Vec<Person>
+crate::world: pub struct World :: pub written: Vec<Batch>
+crate::world: pub type Device = Replica<MemDisk, SimSeal>

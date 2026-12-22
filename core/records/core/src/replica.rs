@@ -1,12 +1,13 @@
 //! One device's copy of a store: the batches it holds above its last settled
 //! checkpoint, the cells they fold into, and its own log.
-use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_JUMP};
+use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_STEP};
 use crate::checkpoint::{count, pages, Checkpoint, Frontier, Head};
 use crate::codec::{Reader, Writer};
 use crate::disk::{entries, frame, Disk};
 use crate::state::{Cells, Key, DELETED};
 use crate::{hash, Access, Hash, LogId, Seal};
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 const E_BATCH: u8 = 1;
 const E_BASE: u8 = 2;
@@ -60,7 +61,7 @@ pub struct Replica<D: Disk, S: Seal> {
     held: BTreeMap<(LogId, u64), Vec<Held>>,
     fold: Fold,
     /// a checkpoint being agreed, and the one this device will agree to next
-    candidate: Option<Checkpoint>,
+    candidate: Option<(Hash, Checkpoint)>,
     ack: Option<Hash>,
 }
 
@@ -79,7 +80,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     }
                 }
                 E_BASE => r.base = read_base(body).unwrap_or_default(),
-                E_CANDIDATE => r.candidate = Checkpoint::decode(body),
+                E_CANDIDATE => r.candidate = Checkpoint::decode(body).map(|c| (c.id(), c)),
                 _ => {}
             }
         }
@@ -215,10 +216,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         variants.iter().find(|h| h.hash == want)
     }
 
+    /// The highest number a batch may state: by how much history it has seen.
+    /// An honest writer's number is one past one it saw, so it is always under
+    /// this, whoever among those it saw stated a high one. What a batch claims
+    /// to have seen of a removed log counts only so far past its cut.
+    fn most_num(&self, b: &Batch) -> u64 {
+        let seen = b.seen.iter().map(|(log, c)| match self.access.upto(log) {
+            0 => 0,
+            upto => (*c).min(upto.saturating_add(MOST_STEP)),
+        });
+        seen.fold(b.n.saturating_add(1), u64::saturating_add).saturating_mul(MOST_STEP)
+    }
+
     fn ready(&self, fold: &Fold, held: &Held) -> bool {
         let b = &held.batch;
         let head = fold.applied.get(&b.log).copied().unwrap_or_default();
-        if b.prev != head.last || b.num <= head.num || b.num - head.num > MOST_JUMP {
+        if b.prev != head.last || b.num <= head.num || b.num > self.most_num(b) {
             return false;
         }
         // what a writer had seen never shrinks
@@ -239,9 +252,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     fn advance(&self, fold: &mut Fold, limit: Option<&Frontier>) {
         loop {
             let mut moved = false;
-            let mut logs: Vec<LogId> = self.held.keys().map(|k| k.0).collect();
-            logs.dedup();
-            for log in logs {
+            let mut after = None;
+            loop {
+                let from = after.map_or(Bound::Unbounded, |l| Bound::Excluded((l, u64::MAX)));
+                let Some((&(log, _), _)) = self.held.range((from, Bound::Unbounded)).next() else { break };
+                after = Some(log);
                 loop {
                     let n = count(&fold.applied, &log);
                     if limit.is_some_and(|l| n >= count(l, &log)) {
@@ -310,7 +325,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
             }
         }
-        let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0) + 1;
+        let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).saturating_add(1);
         let batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
         let plain = batch.encode();
         if plain.len() > MOST_BATCH {
@@ -360,8 +375,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     fn take_candidate(&mut self, cp: Checkpoint) {
         self.disk.append(&frame(E_CANDIDATE, &cp.encode()));
-        self.ack = Some(cp.id());
-        self.candidate = Some(cp);
+        let id = cp.id();
+        self.ack = Some(id);
+        self.candidate = Some((id, cp));
     }
 
     /// Folds the same batches and compares; agrees, in the next batch, only
@@ -387,14 +403,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Once every open writer agreed to the candidate, it becomes the base and
     /// the batches under it go
     fn settle(&mut self) {
-        let Some(cp) = &self.candidate else { return };
-        let id = cp.id();
+        let Some((id, cp)) = &self.candidate else { return };
+        let id = *id;
         let Some(acks) = self.fold.acks.get(&id) else { return };
         if cp.access != self.access.version || cp.after != self.base.id || !self.access.open().all(|log| acks.contains_key(log)) {
             return;
         }
         let acks = acks.clone();
-        let Some(checkpoint) = self.candidate.take() else { return };
+        let Some((_, checkpoint)) = self.candidate.take() else { return };
         self.base = Base { id: Some(id), checkpoint, acks };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
@@ -411,7 +427,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 journal.extend_from_slice(&Self::entry(log, *n, &h.sealed));
             }
         }
-        if let Some(c) = &self.candidate {
+        if let Some((_, c)) = &self.candidate {
             journal.extend_from_slice(&frame(E_CANDIDATE, &c.encode()));
         }
         self.disk.replace(&journal);
