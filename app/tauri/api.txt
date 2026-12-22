@@ -78,6 +78,7 @@ crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<Str
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
 crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
+crate::commands: pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -114,6 +115,12 @@ crate::livecheck: pub fn run(app: tauri::AppHandle)
 crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
 crate::livecheck: pub fn seen_status()
 crate::livecheck: pub fn start()
+crate::monty: impl Default for Monty
+crate::monty: impl Store for DeviceStore<'_>
+crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
+crate::monty: pub struct Inner
+crate::monty: pub struct Monty(Mutex<Inner>)
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str

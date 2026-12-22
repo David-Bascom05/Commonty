@@ -32,6 +32,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 import { askCrash } from "./crash.js";
+import * as monty from "./monty/monty.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -67,6 +68,17 @@ const screens = {
 };
 
 let current = null;
+
+// the corner button: in every app once unlocked, never on the lock or sign-in screens
+let corner = null;
+function syncMonty() {
+  if (status?.unlocked && !corner) {
+    corner = monty.mount(invoke, () => ({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }));
+  } else if (!status?.unlocked && corner) {
+    corner.unmount();
+    corner = null;
+  }
+}
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
@@ -184,6 +196,7 @@ export async function refresh() {
   status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
+  syncMonty();
   settle();
   renderBanner();
   offline = Boolean(status.offline);

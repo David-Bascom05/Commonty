@@ -1,0 +1,277 @@
+# commonty-monty-api: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod debug
+crate: pub mod fixtures
+crate: pub mod ids
+crate: pub mod index
+crate: pub mod kit
+crate: pub mod limits
+crate: pub mod manifest
+crate: pub mod mock
+crate: pub mod problem
+crate: pub mod registry
+crate: pub mod requests
+crate: pub mod state
+crate: pub mod validate
+crate: pub trait MontyApp
+crate: pub trait MontyApp :: fn index(&self) -> Option<&dyn IndexProvider>
+crate: pub trait MontyApp :: fn manifest(&self) -> Manifest
+crate: pub trait MontyApp :: fn state(&self) -> Option<AppState>
+crate: pub use index::
+crate: pub use limits::Limits
+crate: pub use manifest::
+crate: pub use problem::
+crate: pub use registry::
+crate: pub use requests::RequestSet
+crate: pub use state::
+crate: pub use validate::validate_manifest
+crate::debug: pub fn chip(s: &AppState, who: Audience) -> String
+crate::debug: pub fn registry(r: &Registry, space: &SpaceView) -> String
+crate::fixtures: pub fn files() -> Manifest
+crate::fixtures: pub fn files_git_settings() -> Registry
+crate::fixtures: pub fn files_items() -> Vec<IndexItem>
+crate::fixtures: pub fn files_state() -> AppState
+crate::fixtures: pub fn git() -> Manifest
+crate::fixtures: pub fn large(apps: usize, per: usize) -> Registry
+crate::fixtures: pub fn passwords() -> Manifest
+crate::fixtures: pub fn requests() -> RequestSet
+crate::fixtures: pub fn settings() -> Manifest
+crate::ids: pub const FORBIDDEN_ACTION_NAMESPACES: &[&str]
+crate::ids: pub const RESERVED_APPS: &[&str]
+crate::ids: pub fn app_name_ok(app: &str, max: usize) -> bool
+crate::ids: pub fn forbidden_action(id_or_request: &str) -> bool
+crate::ids: pub fn id_ok(id: &str, max: usize) -> bool
+crate::ids: pub fn in_namespace(id: &str, app: &str) -> bool
+crate::ids: pub fn namespace(id: &str) -> &str
+crate::ids: pub fn route_ok(screen: &str) -> bool
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub description: String
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub id: String
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub kind: String
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub origin: Origin
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub place: String
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub title: String
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexItem :: pub updated: u64
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexSpec
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexSpec :: pub default_on: bool
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct IndexSpec :: pub kinds: Vec<String>
+crate::index: impl IndexSpec
+crate::index: impl IndexSpec :: pub fn none() -> IndexSpec
+crate::index: impl IndexSpec :: pub fn offered(&self) -> bool
+crate::index: pub trait IndexProvider
+crate::index: pub trait IndexProvider :: fn items(&self, space: &str) -> Vec<IndexItem>
+crate::kit: pub fn assert_clean(problems: Vec<Problem>)
+crate::kit: pub fn check_app(app: &dyn MontyApp, reqs: &RequestSet, lim: &Limits) -> Vec<Problem>
+crate::kit: pub fn check_registry(apps: &[&dyn MontyApp], reqs: &RequestSet, lim: &Limits) -> Vec<Problem>
+crate::kit: pub fn items_with_origin(items: &[IndexItem], o: Origin) -> usize
+crate::kit: pub fn leaks_never(s: &crate::state::AppState) -> bool
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub actions: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub alias_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub aliases: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub ask_buttons: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub description_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub field_value_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub fields: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub id_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub item_description_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub item_title_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub places: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub routine_depth: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub routine_steps: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub routines: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub selection: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub summary_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub text_param_max: u32
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub title_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub visible: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub wait_secs_max: u32
+crate::limits: impl Default for Limits
+crate::manifest: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Effect
+crate::manifest: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Effect :: Change
+crate::manifest: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Effect :: Read
+crate::manifest: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Effect :: Risky
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Bool
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Date
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Enum { values: Vec<String>}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Int { lo: i64, hi: i64}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Item { kind: String}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Path
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Text { max: u32}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Ask { text: String, buttons: Vec<Button>}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Branch { cond: String, then: Vec<Step>, otherwise: Vec<Step>}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: End
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Go { place: String, params: BTreeMap<String, String>}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Point { control: String, text: String}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Run { action: String, args: BTreeMap<String, String>}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Say { text: String}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Step :: Wait { event: WaitEvent, timeout_secs: u32}
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum WaitEvent
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum WaitEvent :: Clicked { control: String }
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum WaitEvent :: Reached { place: String }
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum WaitEvent :: State { predicate: String }
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub description: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub effect: Effect
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub id: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub needs: Option<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub params: Vec<Param>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub request: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub title: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Action :: pub undo: Option<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Button
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Button :: pub id: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Button :: pub label: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Control
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Control :: pub id: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Control :: pub label: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Control :: pub place: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub actions: Vec<Action>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub app: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub controls: Vec<Control>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub index: IndexSpec
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub places: Vec<Place>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub routines: Vec<Routine>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub state: StateSchema
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Manifest :: pub version: u32
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Param
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Param :: pub name: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Param :: pub ty: ParamType
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub description: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub id: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub needs: Option<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub params: Vec<Param>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub route: ScreenRoute
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub say: Vec<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub title: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub description: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub id: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub needs_place: Option<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub needs_service: Option<String>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub params: Vec<Param>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub steps: Vec<Step>
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Routine :: pub title: String
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ScreenRoute
+crate::manifest: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ScreenRoute :: pub screen: String
+crate::manifest: impl Manifest
+crate::manifest: impl Manifest :: pub fn action(&self, id: &str) -> Option<&Action>
+crate::manifest: impl Manifest :: pub fn control(&self, id: &str) -> Option<&Control>
+crate::manifest: impl Manifest :: pub fn place(&self, id: &str) -> Option<&Place>
+crate::manifest: impl Manifest :: pub fn routine(&self, id: &str) -> Option<&Routine>
+crate::manifest: impl Param
+crate::manifest: impl Param :: pub fn new(name: &str, ty: ParamType) -> Param
+crate::mock: impl IndexProvider for MockApp
+crate::mock: impl MockApp
+crate::mock: impl MockApp :: pub fn new(manifest: Manifest) -> MockApp
+crate::mock: impl MockApp :: pub fn with_items(mut self, items: Vec<IndexItem>) -> MockApp
+crate::mock: impl MockApp :: pub fn with_state(mut self, s: AppState) -> MockApp
+crate::mock: impl MontyApp for MockApp
+crate::mock: pub struct MockApp
+crate::mock: pub struct MockApp :: pub items: Vec<IndexItem>
+crate::mock: pub struct MockApp :: pub manifest: Manifest
+crate::mock: pub struct MockApp :: pub state: Option<AppState>
+crate::mock: pub struct MockApp :: pub state_calls: Cell<u32>
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadId
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadItem
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadParam
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadRoute
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadState
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadText
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadUndo
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: Duplicate
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: EffectBelowRequest
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: Forbidden
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: MissingDescription
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: MissingTitle
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: NotOffered
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: PlacesAndRoutinesOnly
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: RoutineShape
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: TooLong
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: UnknownRef
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: UnknownRequest
+crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: WrongNamespace
+crate::problem: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Problem
+crate::problem: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Problem :: pub at: String
+crate::problem: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Problem :: pub code: Code
+crate::problem: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Problem :: pub msg: String
+crate::problem: impl Problem
+crate::problem: impl Problem :: pub fn new(code: Code, at: impl Into<String>, msg: impl Into<String>) -> Problem
+crate::problem: impl fmt::Display for Problem
+crate::problem: impl std::error::Error for Problem
+crate::registry: #[derive(Clone, Debug)] pub struct Registry
+crate::registry: #[derive(Clone, Debug, Default)] pub struct SpaceView
+crate::registry: #[derive(Clone, Debug, Default)] pub struct SpaceView :: pub services_on: BTreeSet<String>
+crate::registry: #[derive(Debug)] pub struct Available<'a>
+crate::registry: #[derive(Debug)] pub struct Available<'a> :: pub actions: Vec<(&'a Manifest, &'a Action)>
+crate::registry: #[derive(Debug)] pub struct Available<'a> :: pub places: Vec<(&'a Manifest, &'a Place)>
+crate::registry: #[derive(Debug)] pub struct Available<'a> :: pub routines: Vec<(&'a Manifest, &'a Routine)>
+crate::registry: impl Registry
+crate::registry: impl Registry :: pub fn action(&self, id: &str) -> Option<(&Manifest, &Action)>
+crate::registry: impl Registry :: pub fn app(&self, app: &str) -> Option<&Manifest>
+crate::registry: impl Registry :: pub fn available(&self, space: &SpaceView) -> Available<'_>
+crate::registry: impl Registry :: pub fn manifests(&self) -> &[Manifest]
+crate::registry: impl Registry :: pub fn new(manifests: Vec<Manifest>, reqs: &RequestSet, lim: &Limits) -> Result<Registry, Vec<Problem>>
+crate::registry: impl Registry :: pub fn place(&self, id: &str) -> Option<(&Manifest, &Place)>
+crate::registry: impl Registry :: pub fn routine(&self, id: &str) -> Option<(&Manifest, &Routine)>
+crate::registry: impl Registry :: pub fn versions(&self) -> Vec<(&str, u32)>
+crate::registry: impl SpaceView
+crate::registry: impl SpaceView :: pub fn new(on: &[&str]) -> SpaceView
+crate::requests: #[derive(Clone, Debug, PartialEq, Eq)] pub struct RequestSet
+crate::requests: impl RequestSet
+crate::requests: impl RequestSet :: pub fn agent() -> RequestSet
+crate::requests: impl RequestSet :: pub fn floor(&self, name: &str) -> Option<Effect>
+crate::requests: impl RequestSet :: pub fn names(&self) -> impl Iterator<Item = &str>
+crate::requests: impl RequestSet :: pub fn with(mut self, name: &str, floor: Effect) -> RequestSet
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Audience
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Audience :: Decision
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Audience :: Handoff
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Origin
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Origin :: App
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Origin :: Foreign
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Origin :: Member
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Share
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Share :: Decide
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Share :: Handoff
+crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Share :: Never
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub app: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub control_in_focus: Option<String>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub fields: Vec<Field>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub place: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub selection: Vec<ItemRef>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub summary: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub title: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppState :: pub visible: Vec<ItemRef>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Field
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Field :: pub name: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Field :: pub origin: Origin
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Field :: pub share: Share
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Field :: pub value: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FieldSpec
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FieldSpec :: pub name: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FieldSpec :: pub origin: Origin
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct FieldSpec :: pub share: Share
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ItemRef
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ItemRef :: pub id: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ItemRef :: pub kind: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ItemRef :: pub origin: Origin
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ItemRef :: pub title: String
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StateSchema
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StateSchema :: pub fields: Vec<FieldSpec>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StateSchema :: pub shares: bool
+crate::state: impl AppState
+crate::state: impl AppState :: pub fn has_foreign(&self, who: Audience) -> bool
+crate::state: impl AppState :: pub fn normalize(self, m: &Manifest, lim: &Limits) -> Result<AppState, Problem>
+crate::state: impl AppState :: pub fn view(&self, who: Audience) -> AppState
+crate::state: impl StateSchema
+crate::state: impl StateSchema :: pub fn none() -> StateSchema
+crate::state: pub fn cut(s: &str, max: usize) -> String
+crate::validate: impl V<'_>
+crate::validate: pub fn foreign_place_refs(m: &Manifest) -> Vec<(String, String)>
+crate::validate: pub fn validate_items(m: &Manifest, items: &[IndexItem], lim: &Limits) -> Vec<Problem>
+crate::validate: pub fn validate_manifest(m: &Manifest, reqs: &RequestSet, lim: &Limits) -> Vec<Problem>
