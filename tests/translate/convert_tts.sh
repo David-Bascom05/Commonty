@@ -6,7 +6,9 @@
 #
 # <out>/llama-src is llama.cpp with our patches, as cmake leaves it
 # (core/translate/native/CMakeLists.txt). Needs Python with llama.cpp's
-# requirements/requirements-convert_hf_to_gguf.txt; PYTHON names it.
+# requirements/requirements-convert_hf_to_gguf.txt; PYTHON names it. With
+# LLAMA_QUANTIZE naming that llama.cpp's llama-quantize, also the file to speak
+# with: mmproj-<name>-Q4pred.gguf (shrink_predictor.py).
 set -eu
 llama=$1
 models=$2/models
@@ -20,4 +22,8 @@ for kind in CustomVoice Base; do
     for bits in q8_0:Q8_0 f16:f16; do
         "$python" "$llama/convert_hf_to_gguf.py" "$models/$name" --mmproj --outtype "${bits%:*}" --outfile "$models/mmproj-$name-${bits#*:}.gguf"
     done
+    if [ -n "${LLAMA_QUANTIZE:-}" ]; then
+        PYTHONPATH="$llama/gguf-py" "$python" "$(dirname "$0")/shrink_predictor.py" "$models/mmproj-$name-f16.gguf" \
+            "$models/mmproj-$name-Q8_0.gguf" "$models/mmproj-$name-Q4pred.gguf" --quantize "$LLAMA_QUANTIZE"
+    fi
 done
