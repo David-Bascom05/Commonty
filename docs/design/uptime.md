@@ -45,8 +45,8 @@ mail is slow", "Not answering".
 It takes the worse of two:
 
 - **Its own check**, of its real path, with data that belongs to nobody. A
-  running process is not enough. A check fails twice in a row before it is
-  broadcast.
+  running process is not enough. A failing check is run once more at once, and
+  said only if it fails again.
 - **The requests it is really serving**, signed-in ones included: of each
   operation, how many failed or were slow in the last 5 minutes. From 20
   requests of one: a tenth failing is `some-failing`, half is `failing`, a
@@ -122,8 +122,7 @@ keep it green (two that cannot reach it outweigh it).
 ## False alarms and flapping
 
 A false "down" costs trust in the page; a late one costs minutes. The service
-holds back a blip itself: 20 requests before requests say anything, two failed
-checks in a row before its own check does. What it then says is taken at once.
+holds back a blip itself: 20 requests before requests say anything, a failed check run twice over in a row before its own check does. What it then says is taken at once.
 Trouble again within **30 minutes** of an incident's end reopens that incident.
 Silence is not softened: one missed beat past the grace counts.
 
@@ -224,7 +223,7 @@ The app asks only while unlocked, at most every 30 minutes.
 | A service says it works while broken | no state in a beat; errors decide it | type |
 | A new service ships without broadcasting | exhaustive matches and a list test | the services list |
 | The collector's own outage reads as working | not heard, never counted | collector down |
-| A blip raises an alarm | 20 requests, 2 failed checks, 30-minute reopening | false alarm, flapping |
+| A blip raises an alarm | 20 requests, a check run twice, 30-minute reopening | false alarm, flapping |
 | The public answer leaks a box or usage | fields built from fixed names; no counts | walk of every response |
 | Someone reads box health | admin device signature, fresh, newer than the last | refused for others |
 | A flood of asks loads a service | answers kept 60 s | cached |

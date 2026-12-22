@@ -101,29 +101,27 @@ export const KEPT = 60;
 
 // The service's published state. `books` is one a service this Worker is;
 // `checks` runs its own check of each real path with data that is nobody's and
-// answers {service: [errors]}. A check's error is broadcast once it was found
-// twice in a row, so a blip is not; a check that throws is `unknown`
+// answers {service: [errors]}. A check's error is broadcast only if a second
+// run finds it too, so a blip is not; a check that throws is `unknown`
 export function broadcaster(books, checks) {
   let answer = null;
-  let before = new Map();
-  return async (now) => {
-    if (answer && now - answer.at < KEPT) return answer.body;
-    let found;
+  const run = async () => {
     try {
-      found = await checks();
+      return await checks();
     } catch (error) {
       console.error(`own check: ${error.message}`);
-      found = Object.fromEntries(Object.keys(books).map((s) => [s, [{ kind: 'unknown' }]]));
+      return Object.fromEntries(Object.keys(books).map((s) => [s, [{ kind: 'unknown' }]]));
     }
-    const beats = Object.entries(books).map(([service, book]) => {
-      const now_ = found[service] ?? [];
-      const twice = now_.filter((e) => (before.get(service) ?? []).some((x) => same(x, e)));
-      before.set(service, now_);
-      return book.beat(twice, now);
-    });
-    // a fault just seen is looked at again at the next ask, not kept
-    const fresh = [...before.values()].some((l) => l.length);
-    answer = { at: fresh ? now - KEPT : now, body: { beats } };
+  };
+  return async (now) => {
+    if (answer && now - answer.at < KEPT) return answer.body;
+    let found = await run();
+    if (Object.values(found).some((l) => l.length)) {
+      const again = await run();
+      found = Object.fromEntries(Object.entries(found).map(([s, l]) => [s, l.filter((e) => (again[s] ?? []).some((x) => same(x, e)))]));
+    }
+    const beats = Object.entries(books).map(([service, book]) => book.beat(found[service] ?? [], now));
+    answer = { at: now, body: { beats } };
     return answer.body;
   };
 }
