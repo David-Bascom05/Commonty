@@ -4859,6 +4859,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }

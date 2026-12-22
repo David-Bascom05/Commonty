@@ -11,5 +11,6 @@ build = "build.rs"
 commonty-ai-runtime = { path = "../runtime" }
 
 [dev-dependencies]
+commonty-voice = { path = "../../voice" }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
