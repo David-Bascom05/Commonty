@@ -11,26 +11,51 @@ issues; the page is built from that, and outside checks confirm it.
 | the app, Settings, Status | members | the same, and **Your things** | the status Worker; the member's own lists |
 | the app, Settings, Admin | admins | each box, what is wrong, its history | the alerts Worker, from the reports boxes already send |
 
-## What a service says
+## The type
 
-For each service it serves: **working**, **slow** or **not working**; what is
-affected, as one word from a fixed list (`uploads`, `downloads`, `sending`,
-`receiving`, `sign-in`, `fetching`, `pushing`, `connecting`, `starting`,
-`playing`); and since when. Never free text: the page's words are its own.
+Defined once, in `core/status` (Rust). The Rust services use it, and
+`workers/status/types.js`, which the Workers and the pages use, is generated
+from it (a test holds the committed file to it).
 
-It judges itself two ways and says the worse:
+- **Service**: `sign-in`, `files`, `photos`, `movies`, `mail`, `git`,
+  `network`, `computers`, `website`, `status` (the status page itself).
+- **State**: `Working`, `Slow`, `Down`. There is no "no data".
+- **Operations**: an enum per service (Files: upload, download).
+- **Errors**: an enum per service. Each error is given, in one place, its state,
+  the operations it affects, and so the words members read. Every service also
+  has `failing`, `some-failing` and `slow` of an operation (from the requests it
+  is serving) and `unknown`.
+- **Beat**: the service, the errors it has now each with since when, the time,
+  and a sequence number that only rises.
+
+A beat carries **no state**: the state is computed from its errors, so nothing
+can say it works while carrying an error that means it does not. No strings, no
+free text, nothing about a box, a person or a file. A value no enum names, an
+extra field or another service's beat is refused, and a refused beat is no
+beat. An error met with no kind for it goes out as `unknown`: the service shows
+slow, and the admins are told so a kind gets added. Adding a service without
+saying its operations, errors and who broadcasts it does not build, or fails a
+test.
+
+The words are made from the types at the page: "Uploads are failing", "Sending
+mail is slow", "Not answering".
+
+## How a service judges itself
+
+It takes the worse of two:
 
 - **Its own check**, of its real path, with data that belongs to nobody. A
-  running process is not enough.
-- **The requests it is really serving**, signed-in ones included: of each kind,
-  how many failed or were slow in the last 5 minutes. From 20 requests of a
-  kind: a tenth failing is slow, half failing is not working, a quarter slow is
-  slow. Fewer than 20 say nothing, and its own check stands.
+  running process is not enough. A check fails twice in a row before it is
+  broadcast.
+- **The requests it is really serving**, signed-in ones included: of each
+  operation, how many failed or were slow in the last 5 minutes. From 20
+  requests of one: a tenth failing is `some-failing`, half is `failing`, a
+  quarter slow is `slow`. Fewer say nothing, and its own check stands.
 
-The counts are plain numbers in memory, per kind of operation. Never who, which
-file, or from where. Only the resulting state is ever written. A right refusal
-(a wrong PIN, no permission, over quota, any 4xx) is not a failure. The counts
-are not published: they would show how much a service is used.
+The counts are plain numbers in memory. Never who, which file, or from where.
+Only the resulting state is ever written. A right refusal (a wrong PIN, no
+permission, over quota) is not a failure. The counts are not published: they
+would show how much a service is used.
 
 | Service | Said by | Its own check |
 |---|---|---|
@@ -38,27 +63,42 @@ are not published: they would show how much a service is used.
 | Mail | mail Worker | accepts a check item into a queue of nobody's, reads it back, removes it |
 | Files, Photos | storage Worker, and the boxes | the Worker writes, reads and removes a check row; each box writes, reads and removes a check piece |
 | Movies | the boxes | as Files, on a box whose film service has not failed |
-| Git | controller | serves its state; outside, a small public repository is listed |
+| Git | controller | its state loads; it serves a small public repository's refs |
 | App network | storage Worker (wake and relay), and the boxes | as above; boxes reach each other |
 | Computers and games | controller, and the boxes | controller state loads; a box whose compute service has not failed |
-| Website and downloads | outside checks only | the site's page and the release index are fetched |
+| Website and downloads | site Worker | its page is served and the release index is read and checked |
+| Status page | the status Worker | it took its own last beat on time |
 
-## Beat, silence and confirming
+## Silence is downtime
 
-The status Worker takes every service's state every 2 minutes over a service
-binding (nobody else can answer there). That is the beat: a service needs no
-key and no way to write the page. Boxes speak as they already do, in their
-signed reports (on change, and at least every ten minutes).
+The status Worker takes every service's beat every **2 minutes** over a service
+binding, where nobody else can answer. That asking is the steady beat: a service
+needs no key and no way to write the page. Boxes speak as they already do, in
+their signed reports.
 
-Silence is not health. A service that has spoken and then gives no answer for
-**10 minutes** is not working; where an outside check of it still passes, the
-two disagree and it shows no data. One that has never spoken shows no data.
+A service whose last good beat is older than the 2 minutes and **90 seconds**
+of grace is **down**, and the time counts as downtime from that last good beat.
+Nothing is waited for to confirm it, and nothing overrules it. A replayed or
+older beat (a sequence not past the last) is not a beat.
 
-An outside check (`.github/workflows/status.yml`, and `probe.mjs` anywhere
-with Node) fetches what anyone can: the website, the release index, each public
-status answer. Failing 3 times in a row while the service says it works, it
-makes the service slow ("some people may not reach it"). Its results are signed
-with its own key; the keys are the deployment's `PROBES` setting.
+Where a service has more than one broadcaster (Files: the storage Worker and the
+boxes), silence of either is silence.
+
+An outside check (`.github/workflows/status.yml`, and `probe.mjs` anywhere with
+Node) fetches what anyone can: the website, the release index, each public
+answer. It can only **add** trouble the service does not see (3 failures in a
+row make it slow). Its results are signed with its own key (`PROBES`).
+
+## When the collector itself is down
+
+If the status Worker's own last tick was too long ago, it could not have heard
+anyone. That stretch is **downtime of the status page**, on its own row. For
+every other service the stretch is **not heard**: hatched in its bar, left out
+of its percentage on both sides, and never counted as working. Their clocks for
+silence start again when the collector does. While the public answer itself is
+stale, the page says "Not heard since" for each, never "Working".
+
+Days before a service was first listened for are blank.
 
 ## Services that run on boxes
 
@@ -73,29 +113,31 @@ The alerts Worker judges the service as a whole and answers only that. A box is:
 - **bad**: says it does not work, is silent, or two or more boxes could not
   reach it and they outnumber those that did.
 
-The service is working while any box that should serve it is good, slow while
-only disputed ones are left, and not working when all are bad. So one lying box
+The service is working while any box that should serve it is good, slow
+(`boxes-disputed`) while only disputed ones are left, and down
+(`too-few-boxes`) when all are bad. So one lying box
 can neither turn the page red (its word against another is only a dispute) nor
 keep it green (two that cannot reach it outweigh it).
 
 ## False alarms and flapping
 
-A false "not working" costs trust in the page; a late one costs minutes. A
-service's state is taken over once it has been said **2 takes in a row**
-(4 minutes), both into trouble and out of it. Trouble again within **30
-minutes** of an incident's end reopens that incident.
+A false "down" costs trust in the page; a late one costs minutes. The service
+holds back a blip itself: 20 requests before requests say anything, two failed
+checks in a row before its own check does. What it then says is taken at once.
+Trouble again within **30 minutes** of an incident's end reopens that incident.
+Silence is not softened: one missed beat past the grace counts.
 
 ## Honest numbers
 
-On the page: "Share of the time we could check that it worked. Planned work
-counts too." Slow counts as working. Planned work is not taken out. Time with no
-data is left out of both sides; a day with none is grey.
+On the page: "Share of the time we listened that it worked. Planned work counts
+too." Slow counts as working. Planned work is not taken out. Time the status
+page was not listening, and days before a service existed, are left out.
 
 ## Storage
 
-One Durable Object. Per service three totals a day (working, slow, not
-working, in seconds) for 90 days, and the last 100 incidents. No samples, no
-counts.
+One Durable Object. Per service three totals a day (working, slow, down, in
+seconds) for 90 days, the last 100 incidents, and the last 200 errors with
+their times (for admins). No samples, no counts.
 
 ## Who can write
 
@@ -116,10 +158,16 @@ services see healthy requests. No usage data or error reports come from
 members' apps (no analytics, ever). For those an admin opens an incident by
 hand.
 
+## What members and admins see
+
+Members see the state and the operations affected, in plain words. The typed
+errors are not in the public answer. Admins see them: each error with its
+history, and which boxes report it.
+
 ## Never boxes
 
-The public answer is built field by field from fixed service names, states,
-affected words, day totals, incident times and admins' words. No box name,
+The public answer is built field by field from the service, state and operation
+tags, day totals, incident times and admins' words. No box name,
 count, owner, place or address, no version, error text or request count. Words
 holding an address are refused. A test walks every public response.
 
@@ -172,8 +220,11 @@ The app asks only while unlocked, at most every 30 minutes.
 | A member or box marks a service up or down | states come over bindings; outside checks signed, lower only | forged report refused |
 | A lying or broken box | the good, disputed, bad rule | one liar |
 | A captured outside report is replayed, or its clock is wrong | newer than the last, within 10 minutes; time counted from receipt | replay, skew |
-| Silence reads as health | 10 minutes without an answer | silence |
-| A blip raises an alarm | 20 requests, 2 takes, 30-minute reopening | false alarm, flapping |
+| Silence reads as health | down after 210 s, dated from the last good beat | stopped beat |
+| A service says it works while broken | no state in a beat; errors decide it | type |
+| A new service ships without broadcasting | exhaustive matches and a list test | the services list |
+| The collector's own outage reads as working | not heard, never counted | collector down |
+| A blip raises an alarm | 20 requests, 2 failed checks, 30-minute reopening | false alarm, flapping |
 | The public answer leaks a box or usage | fields built from fixed names; no counts | walk of every response |
 | Someone reads box health | admin device signature, fresh, newer than the last | refused for others |
 | A flood of asks loads a service | answers kept 60 s | cached |

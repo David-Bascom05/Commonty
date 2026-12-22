@@ -503,6 +503,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-status" = rec {
+      packageId = "commonty-status";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-status";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -7410,6 +7420,25 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-status" = rec {
+        crateName = "commonty-status";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/status; };
+        libName = "commonty_status";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 

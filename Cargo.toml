@@ -6,6 +6,7 @@ members = [
     "core/ci/workflow",
     "core/ci/executor",
   "core/ci/testing",
+    "core/status",
     "core/control/core",
     "core/compute/core",
     "core/compute/box",
