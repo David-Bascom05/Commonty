@@ -383,6 +383,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Revi
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Revise { repo: String, number: u64 }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunDelete { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSave { repo: String, run: String, name: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunWorkflow { repo: String, workflow: String, reference: Option<String>, inputs: std::collections::BTreeMap<String, String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Runs { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Search { q: String, page: Option<u32>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SearchCode { q: String, page: Option<u32>, repo: Option<String>}

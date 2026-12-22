@@ -270,6 +270,15 @@ pub enum Git {
         #[serde(default)]
         token: Option<String>,
     },
+    /// a workflow that takes `workflow_dispatch`, run by hand
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(default, rename = "ref")]
+        reference: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     /// the stack above a pull request moved onto what is below
     Restack { repo: String, number: u64 },
     /// the issues and pull requests changed since a time
@@ -562,6 +571,10 @@ impl Git {
             Git::MirrorGitHub { repo: r, to, token } => repo(r)
                 .and(if !to.is_empty() && to.len() <= 300 && !to.chars().any(char::is_control) { Ok(()) } else { Err("a GitHub repository, owner/name".into()) })
                 .and(if token.as_ref().is_none_or(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_graphic())) { Ok(()) } else { Err("not a token".into()) }),
+            Git::RunWorkflow { repo: r, workflow, reference, inputs } => repo(r)
+                .and(if !workflow.is_empty() && workflow.len() <= 256 && !workflow.chars().any(char::is_control) { Ok(()) } else { Err("which workflow?".into()) })
+                .and(if reference.as_ref().is_none_or(|b| b.len() <= 256 && !b.chars().any(char::is_control)) { Ok(()) } else { Err("not a branch or tag".into()) })
+                .and(if inputs.len() <= 25 && inputs.iter().all(|(k, v)| k.len() <= 100 && v.len() <= 65_535) { Ok(()) } else { Err("too many or too long inputs".into()) }),
             Git::Restack { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Changes { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
             Git::QueueSetting { repo: r, depth, checks } => repo(r)

@@ -482,9 +482,12 @@ commonty pr|issue changes <repo> [--since <seconds>]
 commonty pr restack <repo> <number>
 commonty queue <repo> [run | on --checks a,b [--depth n] | off]
 commonty git checks <repo> <commit>
+commonty git run-workflow <repo> <workflow> [name=value...] [--ref b]
 ```
 
-Merging, queueing and the queue's setting are asked in the app each time. A
+`run-workflow` is GitHub's Run button: a workflow of one's own repository
+that takes `workflow_dispatch`, its inputs held to their names and types.
+Running one, merging, queueing and the queue's setting are asked in the app each time. A
 failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
 the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 `failed`. Codes stay; messages may change.
@@ -496,9 +499,8 @@ updated since a time and says the `now` to ask from next; the times are each
 writer's own, so ask from a little before it. A diff is of one's own
 repository.
 
-Not yet: waiting for a change without asking again, logs and
-re-runs of a job by these commands, and use without the app unlocked (Limited
-keys). Line conversations have no screen.
+Not yet: waiting for a change without asking again, re-runs of a job, and use
+without the app unlocked (Limited keys).
 
 ### Limited keys: Git's side
 

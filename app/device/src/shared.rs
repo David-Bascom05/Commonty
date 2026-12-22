@@ -187,11 +187,14 @@ impl Device {
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
             | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
-            | Action::PackageDelete { .. } | Action::Restack { .. } => Rung::Write,
+            | Action::PackageDelete { .. } | Action::Restack { .. } | Action::RunWorkflow { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
             return Err("a shared repository's actions are pinned by its pushes".into());
+        }
+        if matches!(action, Action::RunWorkflow { .. }) {
+            return Err("run a workflow of your own repository, not a shared one".into());
         }
         if matches!(action, Action::ImportGitHub { .. } | Action::MirrorGitHub { .. }) {
             return Err("import and mirror a repository of your own, not a shared one".into());

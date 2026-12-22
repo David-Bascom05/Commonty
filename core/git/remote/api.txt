@@ -120,6 +120,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Revise { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunWorkflow { repo: String, workflow: String, reference: Option<String>, inputs: std::collections::BTreeMap<String, String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Search { q: String, page: Option<usize>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SearchCode { q: String, page: Option<usize>, repo: Option<String>}
@@ -606,6 +607,7 @@ crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
 crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
+crate::queue: pub fn run_workflow(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, reference: Option<&str>, inputs: &std::collections::BTreeMap<String, String>) -> Result<Value, String>
 crate::queue: pub fn set_depth(c: &mut dyn Storage, local: &Local, repo: &str, depth: Option<u8>, checks: &[String]) -> Result<Value, String>
 crate::queue: pub fn set_queued(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, on: bool) -> Result<Value, String>
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind
