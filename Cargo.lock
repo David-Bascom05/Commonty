@@ -1646,6 +1646,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-decision-bench"
+version = "0.1.0"
+dependencies = [
+ "commonty-decision-eval",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-decision-eval"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [

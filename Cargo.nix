@@ -263,6 +263,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-decision-bench" = rec {
+      packageId = "commonty-decision-bench";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-decision-bench";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-decision-eval" = rec {
+      packageId = "commonty-decision-eval";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-decision-eval";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -6052,6 +6072,56 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "library" ];
+      };
+      "commonty-decision-bench" = rec {
+        crateName = "commonty-decision-bench";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "monty-bench";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./tests/monty/bench; };
+        dependencies = [
+          {
+            name = "commonty-decision-eval";
+            packageId = "commonty-decision-eval";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-decision-eval" = rec {
+        crateName = "commonty-decision-eval";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "monty-score";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./tests/monty; };
+        libName = "commonty_monty_score";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
       };
       "commonty-feed" = rec {
         crateName = "commonty-feed";
