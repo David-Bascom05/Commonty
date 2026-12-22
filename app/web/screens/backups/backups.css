@@ -215,8 +215,10 @@
 .bk .bub .img { width: 220px; height: 140px; border-radius: 10px; background: #B7C7D9; margin-bottom: 4px; }
 
 @media (max-width: 1180px) {
-  .bk .btable .bh, .bk .btable .br { grid-template-columns: minmax(170px, 1.3fr) 90px 90px minmax(190px, 1.4fr) 210px; }
-  .bk .btable .kind { display: none; }
+  /* beside the 300px list the table has about 650px at 1024: when, check, actions */
+  .bk .btable .bh, .bk .btable .br { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; }
+  .bk .btable .kind, .bk .btable .r { display: none; }
+  .bk .btable .acts { flex-wrap: wrap; }
   .bk .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -228,6 +230,15 @@
 .bk .frow .p.person { font-family: var(--sans); font-weight: 600; }
 .bk .btable.deleted .bh, .bk .btable.deleted .br { grid-template-columns: minmax(220px, 1fr) 160px 140px; }
 .bk .disks .d .icon { color: var(--link); }
+
+@media (max-width: 900px) {
+  /* narrower: the check goes under the date, the actions stay at the right */
+  .bk .btable .bh { display: none; }
+  .bk .btable .br, .bk .btable.deleted .br { grid-template-columns: minmax(0, 1fr) auto; }
+  .bk .btable .br .chk { grid-column: 1 / -1; grid-row: 2; }
+  .bk .btable .br .acts { grid-row: 1; grid-column: 2; }
+  .bk .btable .chk, .bk .btable .acts { overflow-wrap: anywhere; }
+}
 
 @media (max-width: 720px) {
   .bk { flex-direction: column; overflow-y: auto; }
