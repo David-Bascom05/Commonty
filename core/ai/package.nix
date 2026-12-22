@@ -40,6 +40,10 @@ let
     url = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf";
     sha256 = "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83";
   };
+  vadModel = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
+    sha256 = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
+  };
   # CMake is only the engine's build tool: it configures nothing by itself
   engine = members.commonty-ai-engine // {
     build = members.commonty-ai-engine.build.override (old: {
@@ -52,7 +56,7 @@ let
     });
   };
   tested = m: ((rust.tested m).override (old: {
-    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}";
+    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}\nexport COMMONTY_TEST_VAD_MODEL=${vadModel}";
   })).test;
 in
 pkgs.linkFarm "commonty-ai-tests" [

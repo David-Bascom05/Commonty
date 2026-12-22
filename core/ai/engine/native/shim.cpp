@@ -54,3 +54,50 @@ float ce_whisper_no_speech(ce_whisper * w, int i) { return whisper_full_get_segm
 const char * ce_whisper_lang(ce_whisper * w) { return whisper_lang_str(whisper_full_lang_id(w->ctx)); }
 
 }
+
+// Silero voice activity detection through whisper.cpp's own VAD.
+extern "C" {
+
+struct ce_vad {
+    whisper_vad_context * ctx;
+};
+
+ce_vad * ce_vad_open(const char * path, int threads) {
+    whisper_vad_context_params p = whisper_vad_default_context_params();
+    p.use_gpu = false; // the VAD is tiny; the CPU is faster than a GPU round trip
+    p.n_threads = threads > 0 ? threads : 2;
+    whisper_vad_context * c = whisper_vad_init_from_file_with_params(path, p);
+    if (!c) return nullptr;
+    ce_vad * v = new (std::nothrow) ce_vad{c};
+    if (!v) whisper_vad_free(c);
+    return v;
+}
+
+void ce_vad_close(ce_vad * v) {
+    if (!v) return;
+    whisper_vad_free(v->ctx);
+    delete v;
+}
+
+// Finds speech in 16 kHz mono samples. Writes up to `cap` (start, end) pairs, in
+// seconds, to `out` and returns how many were found; -1 on failure.
+int ce_vad_segments(ce_vad * v, const float * pcm, int n, float threshold, int min_speech_ms, int min_silence_ms, int pad_ms, float * out, int cap) {
+    if (!v || !pcm || n <= 0 || !out || cap <= 0) return -1;
+    whisper_vad_params p = whisper_vad_default_params();
+    p.threshold = threshold;
+    p.min_speech_duration_ms = min_speech_ms;
+    p.min_silence_duration_ms = min_silence_ms;
+    p.speech_pad_ms = pad_ms;
+    whisper_vad_segments * s = whisper_vad_segments_from_samples(v->ctx, p, pcm, n);
+    if (!s) return -1;
+    int total = whisper_vad_segments_n_segments(s);
+    int k = total < cap ? total : cap;
+    for (int i = 0; i < k; i++) {
+        out[2 * i] = whisper_vad_segments_get_segment_t0(s, i) / 100.0f; // centiseconds to seconds
+        out[2 * i + 1] = whisper_vad_segments_get_segment_t1(s, i) / 100.0f;
+    }
+    whisper_vad_free_segments(s);
+    return k;
+}
+
+}

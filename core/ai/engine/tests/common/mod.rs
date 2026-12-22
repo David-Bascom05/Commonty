@@ -39,6 +39,13 @@ fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
     path
 }
 
+pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
+pub const VAD_SHA: &str = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
+
+pub fn vad_model() -> PathBuf {
+    pinned("COMMONTY_TEST_VAD_MODEL", "ggml-silero-v5.1.2.bin", VAD_URL, VAD_SHA)
+}
+
 pub fn whisper_model() -> PathBuf {
     pinned("COMMONTY_TEST_WHISPER_MODEL", "ggml-tiny.en.bin", WHISPER_URL, WHISPER_SHA)
 }

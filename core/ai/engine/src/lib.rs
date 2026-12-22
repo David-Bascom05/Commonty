@@ -23,6 +23,10 @@ unsafe extern "C" {
     fn ce_whisper_text(w: *mut Raw, i: c_int) -> *const c_char;
     fn ce_whisper_no_speech(w: *mut Raw, i: c_int) -> c_float;
     fn ce_whisper_lang(w: *mut Raw) -> *const c_char;
+    fn ce_vad_open(path: *const c_char, threads: c_int) -> *mut Raw;
+    fn ce_vad_close(v: *mut Raw);
+    #[allow(clippy::too_many_arguments)]
+    fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
     fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
@@ -127,6 +131,74 @@ impl Whisper {
             let language = if l.is_null() { String::new() } else { CStr::from_ptr(l).to_string_lossy().into_owned() };
             Ok(Recognised { language, segments })
         }
+    }
+}
+
+/// Silero voice activity detection: where the speech is in a recording.
+pub struct Vad {
+    raw: *mut Raw,
+}
+
+// As Whisper: one thread at a time through `&mut self`.
+unsafe impl Send for Vad {}
+
+/// A stretch of speech, in seconds from the start of the samples given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Speech {
+    pub start: f32,
+    pub end: f32,
+}
+
+/// How the VAD decides; the defaults suit dictation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VadParams {
+    pub threshold: f32,
+    pub min_speech_ms: u32,
+    pub min_silence_ms: u32,
+    pub pad_ms: u32,
+}
+
+impl Default for VadParams {
+    fn default() -> Self {
+        VadParams { threshold: 0.5, min_speech_ms: 250, min_silence_ms: 400, pad_ms: 100 }
+    }
+}
+
+/// At most this many stretches come back from one pass.
+pub const MAX_SPEECH: usize = 4096;
+
+impl Vad {
+    pub fn open(path: &Path, threads: usize) -> Result<Vad, Error> {
+        let c = CString::new(path.to_str().ok_or(Error::Model)?).map_err(|_| Error::Model)?;
+        // SAFETY: `c` is a valid NUL-terminated string for the call.
+        let raw = unsafe { ce_vad_open(c.as_ptr(), threads.clamp(1, 16) as c_int) };
+        if raw.is_null() { Err(Error::Model) } else { Ok(Vad { raw }) }
+    }
+
+    pub fn speech(&mut self, pcm: &[f32], params: VadParams) -> Result<Vec<Speech>, Error> {
+        if pcm.is_empty() || pcm.len() > MAX_SAMPLES || !(0.0..=1.0).contains(&params.threshold) {
+            return Err(Error::Audio);
+        }
+        let mut out = vec![0f32; MAX_SPEECH * 2];
+        // SAFETY: pcm is valid for its length; out holds MAX_SPEECH pairs.
+        let n = unsafe {
+            ce_vad_segments(
+                self.raw, pcm.as_ptr(), pcm.len() as c_int, params.threshold,
+                params.min_speech_ms.min(60_000) as c_int, params.min_silence_ms.min(60_000) as c_int,
+                params.pad_ms.min(10_000) as c_int, out.as_mut_ptr(), MAX_SPEECH as c_int,
+            )
+        };
+        if n < 0 {
+            return Err(Error::Engine);
+        }
+        Ok(out.chunks_exact(2).take(n as usize).map(|p| Speech { start: p[0], end: p[1] }).collect())
+    }
+}
+
+impl Drop for Vad {
+    fn drop(&mut self) {
+        // SAFETY: raw came from ce_vad_open and is closed once.
+        unsafe { ce_vad_close(self.raw) }
     }
 }
 
