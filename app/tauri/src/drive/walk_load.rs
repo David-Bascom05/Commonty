@@ -77,7 +77,7 @@ impl Backend for Quiet {
     fn fetched(&self, _: &Id, _: u64) {}
     fn closed(&self, _: &Id) {}
     fn now(&self) -> u64 {
-        crate::device::now()
+        commonty_app_device::device::now()
     }
 }
 

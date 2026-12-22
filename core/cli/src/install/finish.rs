@@ -32,9 +32,13 @@ pub struct Finish {
 /// A first boot makes keys and restarts; a slow machine takes a while
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
 
+// each test on its own line: `set -e` passes over a failed test that is not
+// the last of an `&&` list, and a box still in setup mode (its first boot,
+// before it enrols its Secure Boot keys and restarts) answered as ready
 const READY: &str = "set -e
 v() { od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' '; }
-[ \"$(v SecureBoot)\" = 1 ] && [ \"$(v SetupMode)\" = 0 ]
+[ \"$(v SecureBoot)\" = 1 ]
+[ \"$(v SetupMode)\" = 0 ]
 cat /proc/sys/kernel/random/boot_id
 ";
 

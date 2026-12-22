@@ -2,7 +2,9 @@
 //! and changed by the same rules the users Worker runs, and shown through
 //! the same views and changes as the app's own (org.rs). The walk's account
 //! is david: owner of acme (work) and of a family, with grants only at studio.
-use crate::org::{change, spaces, summary_view, view, Names, Read, Records};
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_org::org::{change, spaces, summary_view, view, Names, Read, Records};
 use commonty_accounts_core::access::{act, belongs, new_access, Access, Grant, Kind, Op, Rung, Service, Where, Who};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::Role;

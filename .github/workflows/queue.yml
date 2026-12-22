@@ -34,8 +34,10 @@ jobs:
       issues: write
       # the gates' runs on queue/*, and main's after a merge
       actions: write
-      # queue-tested on a pull request's head
+      # queue-tested on a pull request's head: the status main's protection
+      # reads, and a check run beside it for the pull request's page
       checks: write
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

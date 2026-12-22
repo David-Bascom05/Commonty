@@ -243,7 +243,7 @@ const FIRST_RUN_SEEN: &str = "first-run-seen";
 /// The folder's status (drive.rs) read by the page: its first run said from
 /// it (the system has no fuse3, the folder is not empty, or it is mounted
 /// and not said before on this device), unless the layer said otherwise
-pub fn status(device: &crate::device::Device, v: Value) -> Value {
+pub fn status(device: &commonty_app_device::device::Device, v: Value) -> Value {
     let said = match v["problem"].as_str() {
         Some("no-fuse") => Some("needsFuse"),
         Some("not-empty") => Some("notEmpty"),
@@ -274,7 +274,7 @@ pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<S
         match what {
             "dismissSetup" => {
                 n.setup = None;
-                let dir = app.state::<crate::device::Device>().dir.join("drive");
+                let dir = app.state::<commonty_app_device::device::Device>().dir.join("drive");
                 let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(FIRST_RUN_SEEN), b""));
                 None
             }
@@ -304,7 +304,7 @@ pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<S
                 let name = name_or()?;
                 n.errors.retain(|i| !same(i, space.as_deref(), &name));
                 drop(g);
-                crate::drive::switched(&app.state::<crate::device::Device>());
+                crate::drive::switched(&app.state::<commonty_app_device::device::Device>());
                 return finish(app, Answer::Retry { space, name });
             }
             "saveMine" => {
@@ -315,7 +315,7 @@ pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<S
             "tryAgain" => {
                 n.setup = None;
                 drop(g);
-                crate::drive::switched(&app.state::<crate::device::Device>());
+                crate::drive::switched(&app.state::<commonty_app_device::device::Device>());
                 return finish(app, Answer::TryAgain);
             }
             "openFolder" => {

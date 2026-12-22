@@ -13,7 +13,9 @@
 //! program allowed before it is not asked again after the unlock; each
 //! service's switch starts off and a level holds (cli.md); turning
 //! it off takes the commands away. Run by the app check (app/package.nix).
-use crate::device::Device;
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_device::device::Device;
 use commonty_agent::frame;
 use commonty_agent::proto::{Answer, Hello, Service, VERSION};
 use commonty_app_core::lock::Why;
@@ -63,7 +65,7 @@ fn fail(why: String) -> ! {
 pub fn device(dir: &Path) -> Device {
     use commonty_storage::client::Client;
     use commonty_storage::keys::Keys;
-    let storage = dir.join(crate::device::STORAGE);
+    let storage = dir.join(commonty_app_device::device::STORAGE);
     if !storage.join("catalog").exists() {
         let keys = Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
         let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
@@ -76,8 +78,8 @@ pub fn device(dir: &Path) -> Device {
             let _ = std::fs::remove_file(storage.join(f));
         }
         std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
-        let bound = crate::signin::Bound { username: "ann".into(), account: String::new(), joining: false, guest: false };
-        crate::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
+        let bound = commonty_app_device::signin::Bound { username: "ann".into(), account: String::new(), joining: false, guest: false };
+        commonty_app_device::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
     }
     let store = commonty_app_keystore::FileStore::new(dir.join("keys"));
     Device::with_store(dir, Box::new(store))

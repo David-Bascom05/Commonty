@@ -1,0 +1,316 @@
+# commonty-app: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn run()
+crate::agent: #[derive(Default)] pub struct Agent
+crate::agent: impl Agent
+crate::agent: impl Agent :: pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>)
+crate::agent: impl Agent :: pub fn asked(&self) -> Vec<String>
+crate::agent: impl Agent :: pub fn set_level(&self, app: &AppHandle, key: &str, name: &str, level: &str) -> Result<(), String>
+crate::agent: impl Agent :: pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String>
+crate::agent: impl Agent :: pub fn state(&self, app: &AppHandle) -> Value
+crate::agent: impl Agent :: pub fn state_now(&self, app: &AppHandle) -> Value
+crate::agent: impl Agent :: pub fn stop(&self, app: &AppHandle, key: &str) -> Result<bool, String>
+crate::agent: impl AppKeep<'_>
+crate::agent: impl Backend for AppBackend
+crate::agent: impl Shown
+crate::agent: impl Switched
+crate::agent: impl agent_kept::Keep for AppKeep<'_>
+crate::agent: pub fn start(app: &AppHandle)
+crate::agent: pub fn turn_off(app: &AppHandle) -> Result<Value, String>
+crate::agent: pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String>
+crate::agent_kept: #[derive(Default)] pub struct Kept
+crate::agent_kept: #[derive(Default, Clone)] pub struct List
+crate::agent_kept: #[derive(Default, Clone)] pub struct List :: pub programs: Vec<KeptProgram>
+crate::agent_kept: #[derive(Default, Clone)] pub struct List :: pub switches: Option<Vec<String>>
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub digest: String
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub levels: BTreeMap<Service, Level>
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub path: PathBuf
+crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub services: BTreeMap<Service, Option<Grant>>
+crate::agent_kept: impl Drop for Changed<'_>
+crate::agent_kept: impl Kept
+crate::agent_kept: impl Kept :: pub fn changes(&self) -> u64
+crate::agent_kept: impl Kept :: pub fn clear(&self, k: &dyn Keep) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String>
+crate::agent_kept: impl Kept :: pub fn level(&self, k: &dyn Keep, p: &Program, s: Service) -> Level
+crate::agent_kept: impl Kept :: pub fn program(&self, k: &dyn Keep, key: &str) -> Option<Program>
+crate::agent_kept: impl Kept :: pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>, level: Level) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn remembered(&self, k: &dyn Keep, p: &Program, s: Service) -> Option<Option<Grant>>
+crate::agent_kept: impl Kept :: pub fn set_level(&self, k: &dyn Keep, p: &Program, s: Service, level: Level) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn set_switches(&self, k: &dyn Keep, on: Vec<String>) -> Result<(), String>
+crate::agent_kept: impl Kept :: pub fn switches(&self, k: &dyn Keep) -> Option<Option<Vec<String>>>
+crate::agent_kept: impl Kept :: pub fn try_rows(&self, k: &dyn Keep) -> Result<Vec<Row>, String>
+crate::agent_kept: impl KeptProgram
+crate::agent_kept: impl KeptProgram :: pub fn program(&self) -> Program
+crate::agent_kept: pub const MOST_KEPT: usize
+crate::agent_kept: pub trait Keep
+crate::agent_kept: pub trait Keep :: fn dir(&self) -> PathBuf
+crate::agent_kept: pub trait Keep :: fn raise(&self) -> Result<u64, String>
+crate::agent_kept: pub trait Keep :: fn rotate(&self, generation: u64) -> Result<Zeroizing<[u8; 32]>, String>
+crate::agent_kept: pub trait Keep :: fn sealed(&self) -> Result<Option<Sealed>, String>
+crate::agent_kept: pub trait Keep :: fn stored(&self) -> Result<Option<u64>, String>
+crate::agent_kept: pub type MacKey = Zeroizing<[u8; 32]>
+crate::agent_kept: pub type Sealed = (MacKey, u64)
+crate::agenttest: impl T
+crate::agenttest: pub fn device(dir: &Path) -> Device
+crate::agenttest: pub fn on() -> bool
+crate::agenttest: pub fn run(app: tauri::AppHandle)
+crate::agenttest: pub fn seen_status()
+crate::agenttest: pub fn start()
+crate::background: #[cfg(desktop)] pub const BACKGROUND_ARG: &str
+crate::background: #[cfg(desktop)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
+crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
+crate::background: #[cfg(desktop)] pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
+crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
+crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::commands: pub fn activity(device: State<'_, Device>)
+crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
+crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
+crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
+crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String>
+crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
+crate::commands: pub fn lock(device: State<'_, Device>)
+crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
+crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
+crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
+crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
+crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
+crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
+crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
+crate::commands: pub fn scan_code(device: State<'_, Device>) -> Result<String, String>
+crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Device>, name: String, value: serde_json::Value) -> Result<Settings, String>
+crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
+crate::commands: pub fn status(device: State<'_, Device>) -> Status
+crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
+crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
+crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Answer { answer: String, space: Option<String>, name: Option<String> }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Delete { name: String, folder: bool }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Keep { name: String, folder: bool, on: bool, root: Option<String>}
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Kept
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: NewFolder { name: String }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Notes
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: PutBack { name: String }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Rename { name: String, to: String, folder: bool }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Status
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Trash
+crate::drive: impl DriveExt for Device
+crate::drive: impl commonty_app_device::hooks::Service for Hooks
+crate::drive::bookmarks: impl Places
+crate::drive::bookmarks: impl Places :: pub fn here() -> Option<Places>
+crate::drive::content: impl SharedFiles for ContentFiles<'_, '_>
+crate::drive::content: impl SpacesOpen for DeviceSpaces<'_>
+crate::drive::fs: impl Below for StoredBelow
+crate::drive::fs: impl Fs
+crate::drive::fs: impl Fs :: pub fn access(&self, ino: u64, mask: i32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot>
+crate::drive::fs: impl Fs :: pub fn attr(&self, ino: u64, e: &Entry) -> FileAttr
+crate::drive::fs: impl Fs :: pub fn backend(&self) -> &Arc<dyn Backend>
+crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
+crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
+crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
+crate::drive::fs: impl Fs :: pub fn drop_unused_scratches(&self)
+crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
+crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
+crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>
+crate::drive::fs: impl Fs :: pub fn fsync(&self, fh: u64) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn getattr(&self, ino: u64) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn getxattr(&self, ino: u64, name: &OsStr) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn ino(&self, k: &Key) -> u64
+crate::drive::fs: impl Fs :: pub fn kept_dir(&self) -> &Path
+crate::drive::fs: impl Fs :: pub fn known(&self, k: &Key) -> Option<u64>
+crate::drive::fs: impl Fs :: pub fn known_entry(&self, tree: &Tree, n: &Node) -> Option<(u64, String)>
+crate::drive::fs: impl Fs :: pub fn known_node(&self, n: &Node) -> Option<u64>
+crate::drive::fs: impl Fs :: pub fn listxattr(&self, ino: u64) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn locked(&self)
+crate::drive::fs: impl Fs :: pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs
+crate::drive::fs: impl Fs :: pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)>
+crate::drive::fs: impl Fs :: pub fn read(&self, fh: u64, offset: u64, size: u32) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>>
+crate::drive::fs: impl Fs :: pub fn refuse_link(&self) -> Errno
+crate::drive::fs: impl Fs :: pub fn release(&self, fh: u64) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn revoked(&self)
+crate::drive::fs: impl Fs :: pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>>
+crate::drive::fs: impl Fs :: pub fn set_size(&self, ino: u64, size: u64, fh: Option<u64>, pid: u32) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn snap(&self) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn swap(&self, s: Snap) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32>
+crate::drive::fs: impl Inodes
+crate::drive::fs: impl Key
+crate::drive::fuse: impl Filesystem for Fuse
+crate::drive::linux: impl AppBackend
+crate::drive::linux: impl Backend for AppBackend
+crate::drive::linux: impl Drop for Uploading
+crate::drive::linux: impl HeldSpaces
+crate::drive::linux: impl HeldSpaces :: pub fn due(&self, every: Duration) -> bool
+crate::drive::linux: impl HeldSpaces :: pub fn forget(&self)
+crate::drive::linux: impl HeldSpaces :: pub fn get(&self) -> Arc<Spaces>
+crate::drive::linux: impl HeldSpaces :: pub fn keep(&self, s: Spaces, still: impl FnOnce() -> bool) -> bool
+crate::drive::linux: impl Linux
+crate::drive::linux: impl Linux :: pub fn status(&self, on: bool) -> Value
+crate::drive::linux: impl std::io::Read for Uploading
+crate::drive::read: impl Chunked for FilePlan
+crate::drive::read: impl Chunked for commonty_accounts_keys::content::SharedFile
+crate::drive::read: impl Kept
+crate::drive::read: impl Kept :: pub fn bytes_of(&self, file: &Id) -> u64
+crate::drive::read: impl Kept :: pub fn clear(&self)
+crate::drive::read: impl Kept :: pub fn clear_unknown(&self)
+crate::drive::read: impl Kept :: pub fn drop_file(&self, file: &Id)
+crate::drive::read: impl Kept :: pub fn found(&self, file: &Id, plan: &dyn Chunked)
+crate::drive::read: impl Kept :: pub fn new(dir: &Path) -> Kept
+crate::drive::read: impl ReadErr
+crate::drive::read: impl ReadErr :: pub fn io(e: std::io::Error) -> ReadErr
+crate::drive::read: impl Source
+crate::drive::read: impl Source :: pub fn covering(&self, offset: u64, len: u64) -> std::ops::Range<usize>
+crate::drive::read: impl Source :: pub fn len(&self) -> u64
+crate::drive::read: impl Source :: pub fn new(plan: Arc<dyn Chunked>, file: Id) -> Source
+crate::drive::read: impl std::fmt::Display for ReadErr
+crate::drive::scratch: impl Below for Scratch
+crate::drive::scratch: impl Drop for Scratch
+crate::drive::scratch: impl Scratch
+crate::drive::scratch: impl Scratch :: pub fn durable(&self) -> Option<(String, String)>
+crate::drive::scratch: impl Scratch :: pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>) -> Result<Arc<Scratch>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn reader(self: &Arc<Self>) -> ScratchReader
+crate::drive::scratch: impl Scratch :: pub fn set_durable(&self, item: Option<(String, String)>)
+crate::drive::scratch: impl Scratch :: pub fn settle(&self) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn size(&self) -> u64
+crate::drive::scratch: impl Scratch :: pub fn sync(&self) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn truncate(&self, size: u64) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn waits_on_boxes(&self) -> bool
+crate::drive::scratch: impl Scratch :: pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn writers(&self) -> u32
+crate::drive::scratch: impl Scratch :: pub fn writing(&self, on: bool)
+crate::drive::scratch: impl std::io::Read for ScratchReader
+crate::drive::walk_load: impl Backend for Quiet
+crate::drive::walk_load: impl PieceStore for Slow
+crate::drive::walk_load: impl Slow
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: AllowInSettings
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: NeedsFuse
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: Ready
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: DeleteThem
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: OpenFolder
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: OpenSystemSettings
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: PutBack
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: Retry { space: Option<String>, name: String }
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: SaveMine { space: String, name: String }
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: TryAgain
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: Unlocked
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub changed: u64
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub deleted: u64
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub program: String
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub upto: u64
+crate::drive_notes: pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<String>) -> Result<Value, String>
+crate::drive_notes: pub fn mass(app: &AppHandle, held: Option<Mass>)
+crate::drive_notes: pub fn not_photo(app: &AppHandle, name: &str)
+crate::drive_notes: pub fn offline_open(app: &AppHandle, name: &str)
+crate::drive_notes: pub fn on_answer(hook: Hook)
+crate::drive_notes: pub fn open_at_lock(app: &AppHandle, names: Vec<String>)
+crate::drive_notes: pub fn open_locked(app: &AppHandle, name: Option<&str>)
+crate::drive_notes: pub fn restoring(app: &AppHandle, at: Option<(u64, u64)>)
+crate::drive_notes: pub fn setup(app: &AppHandle, s: Option<Setup>)
+crate::drive_notes: pub fn status(device: &commonty_app_device::device::Device, v: Value) -> Value
+crate::drive_notes: pub fn sync_error(app: &AppHandle, space: Option<&str>, name: &str, why: Option<&str>)
+crate::drive_notes: pub fn syncing(app: &AppHandle, space: Option<&str>, name: &str, pct: Option<u8>)
+crate::drive_notes: pub fn view() -> Value
+crate::drive_notes: pub fn view_only(app: &AppHandle, space: &str, space_name: &str, name: &str)
+crate::drive_notes: pub fn view_only_refused(app: &AppHandle, space: &str, space_name: &str, name: &str)
+crate::drive_notes: pub fn waiting(app: &AppHandle, space: Option<&str>, name: &str, on: bool)
+crate::drive_notes: pub type Hook = Arc<dyn Fn(&AppHandle, Answer) + Send + Sync>
+crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::frametest: pub fn on() -> bool
+crate::frametest: pub fn run(app: tauri::AppHandle)
+crate::frametest: pub fn seen_status()
+crate::frametest: pub fn start()
+crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
+crate::headless: pub fn display_number(display: &str) -> Option<u32>
+crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
+crate::headless: pub fn isolate() -> Option<PathBuf>
+crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
+crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
+crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
+crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
+crate::livecheck: impl T
+crate::livecheck: pub fn device(dir: &Path) -> Device
+crate::livecheck: pub fn frame(action: &Value) -> Result<Value, String>
+crate::livecheck: pub fn on() -> bool
+crate::livecheck: pub fn run(app: tauri::AppHandle)
+crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
+crate::livecheck: pub fn seen_status()
+crate::livecheck: pub fn start()
+crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
+crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
+crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
+crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
+crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::services: pub fn register()
+crate::services: pub mod prelude
+crate::services::prelude: pub use commonty_app_computers::prelude::*
+crate::services::prelude: pub use commonty_app_games::prelude::*
+crate::services::prelude: pub use commonty_app_git::prelude::*
+crate::services::prelude: pub use commonty_app_mail::prelude::*
+crate::services::prelude: pub use commonty_app_movies::prelude::*
+crate::services::prelude: pub use commonty_app_org::prelude::*
+crate::services::prelude: pub use commonty_app_photos::prelude::*
+crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
+crate::smoke: pub fn seen_status()
+crate::smoke: pub fn start()
+crate::tell: pub fn changed(app: &tauri::AppHandle, services: &[&str])
+crate::tell: pub fn feed(app: &tauri::AppHandle, p: &Pending)
+crate::tell: pub fn online(app: &tauri::AppHandle, offline: bool)
+crate::testexit: pub fn end(code: i32) -> !
+crate::testexit: pub fn set(app: &tauri::AppHandle)
+crate::testexit: pub fn stopping() -> bool
+crate::titlebar: #[cfg(not(target_os = "linux"))] pub fn buttons()
+crate::titlebar: #[cfg(target_os = "linux")] pub fn buttons()
+crate::walk: #[cfg(target_os = "android")] pub fn start_android()
+crate::walk: impl commonty_photos_store::Blobs for MemBlobs
+crate::walk: pub const SECTIONS: &[&str]
+crate::walk: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
+crate::walk: pub fn on() -> bool
+crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::walk: pub fn run(app: tauri::AppHandle)
+crate::walk: pub fn start()
+crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
+crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
+crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
+crate::walk_crash: pub fn settings() -> (bool, bool)
+crate::walk_crash: pub fn waiting() -> usize
+crate::walk_crash: pub fn world(v: &Value)
+crate::walk_games: impl Source for Stand
+crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
+crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
+crate::walk_games: pub struct Stand
+crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
+crate::walk_movies: pub fn ready()
+crate::walk_movies: pub fn set(v: &Value)
+crate::walk_org: impl Records for Mem
+crate::webdata: pub const CAP: u64
+crate::webdata: pub fn tidy(identifier: &str)

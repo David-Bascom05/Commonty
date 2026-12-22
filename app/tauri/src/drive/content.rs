@@ -3,7 +3,7 @@
 //! session, the client taken by each call. The Linux layer's commits and the
 //! Files screen's renames, deletions and new folders in a space both go
 //! through it, on every system.
-use crate::device::Device;
+use commonty_app_device::device::Device;
 use commonty_accounts_worker::content::Namespace;
 use commonty_drive::space::{SharedFiles, Spaces as SpacesOpen, NO_FILE};
 use commonty_drive::VersionId;
@@ -55,6 +55,6 @@ impl SpacesOpen for DeviceSpaces<'_> {
         self.0.with_client_mut(|c| if folder { c.delete_folder(path).map(|_| ()) } else { c.delete(path) }.map_err(|e| e.to_string()))
     }
     fn now(&self) -> u64 {
-        crate::device::now()
+        commonty_app_device::device::now()
     }
 }

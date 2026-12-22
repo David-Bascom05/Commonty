@@ -8,7 +8,8 @@
 use super::bookmarks::{self, Places};
 use super::fs::{Backend, Fs, Notice, Res, Snap};
 use super::read::{self, Chunked, Env, Source};
-use crate::device::Device;
+use commonty_app_device::device::Device;
+use commonty_app_org::prelude::*;
 use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
 use commonty_drive::names::System;
@@ -138,7 +139,7 @@ impl Backend for AppBackend {
         super::held_cache(&self.device().dir, |c| c.closed(id), false);
     }
     fn now(&self) -> u64 {
-        crate::device::now()
+        commonty_app_device::device::now()
     }
 }
 
@@ -501,7 +502,7 @@ impl Linux {
     // staged save (storage's staging.rs), so a quit or a crash loses
     // nothing: taken in at the next unlock. While locked too
     fn keep_staged(&self, device: &Device) {
-        keep_staged(&self.fs, &device.storage_dir(), crate::device::now());
+        keep_staged(&self.fs, &device.storage_dir(), commonty_app_device::device::now());
     }
 
     fn drop_staged(&self, device: &Device) {
@@ -510,7 +511,7 @@ impl Linux {
 
     fn commit(&self, device: &Device) {
         let fs = &self.fs;
-        let now = crate::device::now();
+        let now = commonty_app_device::device::now();
         let leftovers = lock(&self.leftovers).as_ref().is_some_and(|l| !l.is_empty());
         let due = !lock(&fs.stage).plan(&fs.snap().tree, now).is_empty();
         if !due && !leftovers && self.found.load(Ordering::SeqCst) {
@@ -568,7 +569,7 @@ impl Linux {
     // the spaces read again every few minutes while unlocked (a grant taken
     // back takes its folder and what was kept of it at the next one)
     fn read_spaces(&self, device: &Device) {
-        if !crate::org::ORGANISATIONS || !self.spaces.due(SPACES_EVERY) {
+        if !commonty_app_org::org::ORGANISATIONS || !self.spaces.due(SPACES_EVERY) {
             return;
         }
         let Some(sitting) = device.session() else { return };
@@ -589,7 +590,7 @@ impl Linux {
     }
 
     fn questions(&self) {
-        let qs = lock(&self.fs.stage).guard.questions(crate::device::now());
+        let qs = lock(&self.fs.stage).guard.questions(commonty_app_device::device::now());
         let mut told = lock(&self.told);
         for q in &qs {
             if !told.contains(q) {
@@ -604,7 +605,7 @@ impl Linux {
     fn cache(&self, device: &Device) {
         let fs = &self.fs;
         let snap = fs.snap();
-        let others = crate::recent::others(device, crate::recent::Who::Drive);
+        let others = commonty_app_device::recent::others(device, "drive");
         let room = super::room(device);
         let Some(fetch) = super::held_cache(&device.dir, |c| cache_turn(fs, c, &snap, room, others), false) else { return };
         let offline = || !device.net.answering_any();

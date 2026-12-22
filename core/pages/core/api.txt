@@ -1,0 +1,244 @@
+# commonty-pages-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod access
+crate: pub mod formula
+crate: pub mod layout
+crate: pub mod seen
+crate: pub mod update
+crate: pub mod view
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AboveOwnLevel
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: GuestAboveEdit
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoSuchBoundary
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotFull
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: ParentCycle
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Level
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Level :: Comment
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Level :: Edit
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Level :: Full
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Level :: View
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Comment
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Create
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Delete
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Edit
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Publish
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Read
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Restrict
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Action :: Share
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Guest
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Person
+crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundaries
+crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundaries :: pub all: BTreeMap<BoundaryId, Boundary>
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary :: pub grants: Vec<Grant>
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary :: pub id: BoundaryId
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary :: pub inherit: bool
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary :: pub owner: Who
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Boundary :: pub parent: Option<BoundaryId>
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub kind: Kind
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub level: Level
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub who: Who
+crate::access: impl Boundaries
+crate::access: impl Boundaries :: pub fn add(&mut self, b: Boundary) -> Result<(), Refused>
+crate::access: impl Boundaries :: pub fn affected(&self, id: &BoundaryId) -> Vec<BoundaryId>
+crate::access: impl Boundaries :: pub fn grant(&mut self, id: &BoundaryId, by: &Who, g: Grant) -> Result<(), Refused>
+crate::access: impl Boundaries :: pub fn holders(&self, id: &BoundaryId) -> BTreeSet<Who>
+crate::access: impl Boundaries :: pub fn kind_of(&self, id: &BoundaryId, who: &Who) -> Kind
+crate::access: impl Boundaries :: pub fn needs_new_epoch(before: &Boundaries, after: &Boundaries, id: &BoundaryId) -> bool
+crate::access: impl Boundaries :: pub fn reach(&self, id: &BoundaryId, who: &Who) -> Option<Level>
+crate::access: impl Boundaries :: pub fn restrict(&mut self, id: &BoundaryId, by: &Who, keep: &[Grant]) -> Result<(), Refused>
+crate::access: impl Boundaries :: pub fn sidebar_parent(&self, id: &BoundaryId, who: &Who) -> Option<BoundaryId>
+crate::access: impl Boundaries :: pub fn ungrant(&mut self, id: &BoundaryId, by: &Who, who: &Who) -> Result<(), Refused>
+crate::access: pub fn allows(level: Option<Level>, kind: Kind, act: Action) -> bool
+crate::access: pub fn from_rung(r: Rung) -> Level
+crate::access: pub fn rung(l: Level) -> Rung
+crate::access: pub type BoundaryId = [u8; 16]
+crate::access: pub type Who = [u8; 32]
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Add
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: And
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Div
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Eq
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Ge
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Gt
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Le
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Lt
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Mul
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Ne
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Or
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Rem
+crate::formula: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Op :: Sub
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Bin(Op, Box<Expr>, Box<Expr>)
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Call(String, Vec<Expr>)
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Current
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Lit(Value)
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Neg(Box<Expr>)
+crate::formula: #[derive(Clone, Debug, PartialEq)] pub enum Expr :: Not(Box<Expr>)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Arity(String)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cycle(String)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: NoProperty(String)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: OutOfSteps
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Syntax(usize)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: TooBig
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: TooDeep
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: TooLong
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Type(&'static str)
+crate::formula: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: UnknownFunction(String)
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: Bool(bool)
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: Date(i64)
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: Empty
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: List(Vec<Value>)
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: Num(f64)
+crate::formula: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Value :: Text(String)
+crate::formula: impl Eval<'_, '_>
+crate::formula: impl Parser
+crate::formula: pub const MAX_DEPTH: usize
+crate::formula: pub const MAX_LIST: usize
+crate::formula: pub const MAX_SOURCE: usize
+crate::formula: pub const MAX_TEXT: usize
+crate::formula: pub const STEPS: u32
+crate::formula: pub fn civil_from_days(z: i64) -> (i64, i64, i64)
+crate::formula: pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64
+crate::formula: pub fn evaluate(e: &Expr, row: &Row) -> Result<Value, Error>
+crate::formula: pub fn evaluate_property(name: &str, row: &Row) -> Result<Value, Error>
+crate::formula: pub fn format_date(ms: i64) -> String
+crate::formula: pub fn parse(src: &str) -> Result<Expr, Error>
+crate::formula: pub fn parse_date(s: &str) -> Option<i64>
+crate::formula: pub fn text_bounded(v: &Value) -> Result<String, Error>
+crate::formula: pub fn text_of(v: &Value) -> String
+crate::formula: pub struct Row<'a>
+crate::formula: pub struct Row<'a> :: pub formulas: &'a BTreeMap<String, Expr>
+crate::formula: pub struct Row<'a> :: pub now_ms: i64
+crate::formula: pub struct Row<'a> :: pub values: &'a BTreeMap<String, Value>
+crate::layout: #[derive(Clone, Debug, Default)] pub struct Flusher
+crate::layout: impl Flusher
+crate::layout: impl Flusher :: pub fn due(&self, now: u64) -> bool
+crate::layout: impl Flusher :: pub fn edited(&mut self, now: u64)
+crate::layout: impl Flusher :: pub fn flushed(&mut self)
+crate::layout: impl Flusher :: pub fn must_now(&self) -> bool
+crate::layout: impl Flusher :: pub fn session_over(&self, now: u64) -> bool
+crate::layout: pub const COMPACT_BYTES: u64
+crate::layout: pub const COMPACT_OBJECTS: usize
+crate::layout: pub const FLUSH_IDLE_MS: u64
+crate::layout: pub const FLUSH_MAX_MS: u64
+crate::layout: pub const KEEP_COVERED_MS: u64
+crate::layout: pub const SESSION_IDLE_MS: u64
+crate::layout: pub fn comment_name(k: &NamingKey, doc: &DocId, device: &DeviceKey, seq: u64) -> String
+crate::layout: pub fn comment_ticket_covers(name: &str) -> bool
+crate::layout: pub fn doc_prefix(k: &NamingKey, doc: &DocId) -> String
+crate::layout: pub fn may_delete_covered(snapshot_stored_ms: u64, now_ms: u64) -> bool
+crate::layout: pub fn should_compact(objects: usize, bytes: u64) -> bool
+crate::layout: pub fn snapshot_name(k: &NamingKey, doc: &DocId, version_hash: &[u8; 32]) -> String
+crate::layout: pub fn update_name(k: &NamingKey, doc: &DocId, device: &DeviceKey, seq: u64) -> String
+crate::layout: pub fn version_name(k: &NamingKey, doc: &DocId, at_ms: u64) -> String
+crate::layout: pub type NamingKey = [u8; 32]
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take :: Again
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take :: New
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take :: TooFar
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: CannotCheck
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Matches
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Older
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Rewritten
+crate::seen: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen
+crate::seen: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct SnapshotClaim
+crate::seen: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct SnapshotClaim :: pub covers: BTreeMap<DeviceKey, u64>
+crate::seen: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct SnapshotClaim :: pub state_hash: [u8; 32]
+crate::seen: impl Seen
+crate::seen: impl Seen :: pub fn covers(&self, claim: &BTreeMap<DeviceKey, u64>) -> bool
+crate::seen: impl Seen :: pub fn gaps(&self) -> Vec<(DeviceKey, u64, u64)>
+crate::seen: impl Seen :: pub fn has(&self, d: &DeviceKey, seq: u64) -> bool
+crate::seen: impl Seen :: pub fn take(&mut self, d: &DeviceKey, seq: u64) -> Take
+crate::seen: impl Seen :: pub fn take_snapshot(&mut self, claim: &BTreeMap<DeviceKey, u64>)
+crate::seen: pub const MAX_AHEAD: u64
+crate::seen: pub fn judge(seen: &Seen, claim: &SnapshotClaim, mine: Option<[u8; 32]>) -> Verdict
+crate::seen: pub fn version_hash(covers: &BTreeMap<DeviceKey, u64>) -> [u8; 32]
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: AfterRevoke
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: Ahead
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: Backdated
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: BadSignature
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: BelowLevel
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: BodyMismatch
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: ForeignPeer
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: GuestCreates
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: NotListed
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: TooLarge
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: WrongDoc
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refusal :: WrongKind
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind :: Comments
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind :: Database
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind :: Inbox
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind :: Page
+crate::update: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum DocKind :: Sidebar
+crate::update: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub at: u64
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub body_hash: [u8; 32]
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub body_len: u64
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub device: DeviceKey
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub doc: DocId
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub kind: DocKind
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Header :: pub seq: u64
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub header: Header
+crate::update: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub sig: [u8; 64]
+crate::update: impl Header
+crate::update: impl Ledger
+crate::update: impl Ledger :: pub fn last_at(&self, d: &DeviceKey) -> u64
+crate::update: impl Ledger :: pub fn last_seq(&self, d: &DeviceKey) -> u64
+crate::update: impl Ledger :: pub fn revoked(&mut self, d: &DeviceKey)
+crate::update: impl Ledger :: pub fn took(&mut self, h: &Header)
+crate::update: pub const MAX_LIVE: usize
+crate::update: pub const MAX_UPDATE: usize
+crate::update: pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, rec: &impl Record, ledger: &Ledger) -> Result<(), Refusal>
+crate::update: pub fn needs(k: DocKind) -> Action
+crate::update: pub fn pack(s: &Signed, body: &[u8]) -> Vec<u8>
+crate::update: pub fn peer_id(device: &DeviceKey, doc: &DocId) -> u64
+crate::update: pub fn seal(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], key: &SigningKey) -> Signed
+crate::update: pub fn seal_with(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], device: DeviceKey, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Signed
+crate::update: pub fn unpack(bytes: &[u8]) -> Result<(Signed, &[u8]), Refusal>
+crate::update: pub struct Read<'a>
+crate::update: pub struct Read<'a> :: pub creates_pages: bool
+crate::update: pub struct Read<'a> :: pub peers: &'a[u64]
+crate::update: pub trait Record
+crate::update: pub trait Record :: fn level_at(&self, device: &DeviceKey, at: u64) -> Option<(Level, Kind)>
+crate::update: pub trait Record :: fn now_at(&self) -> u64
+crate::update: pub trait Record :: fn revoked_at(&self, device: &DeviceKey) -> Option<u64>
+crate::update: pub type DeviceKey = [u8; 32]
+crate::update: pub type DocId = [u8; 16]
+crate::update::sig: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 64], D::Error>
+crate::update::sig: pub fn serialize<S: Serializer>(v: &[u8; 64], s: S) -> Result<S::Ok, S::Error>
+crate::view: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct View
+crate::view: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct View :: pub filter: Option<Filter>
+crate::view: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct View :: pub group_by: Option<String>
+crate::view: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct View :: pub sorts: Vec<Sort>
+crate::view: #[derive(Clone, Debug, PartialEq)] pub struct Group
+crate::view: #[derive(Clone, Debug, PartialEq)] pub struct Group :: pub key: Value
+crate::view: #[derive(Clone, Debug, PartialEq)] pub struct Group :: pub rows: Vec<RowId>
+crate::view: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sort
+crate::view: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sort :: pub descending: bool
+crate::view: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sort :: pub prop: String
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Above { prop: String, value: Value }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: All { of: Vec<Filter> }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Any { of: Vec<Filter> }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Below { prop: String, value: Value }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Contains { prop: String, text: String }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Empty { prop: String }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: Is { prop: String, value: Value }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: IsNot { prop: String, value: Value }
+crate::view: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Filter :: NotEmpty { prop: String }
+crate::view: pub fn compute(rows: &BTreeMap<RowId, Values>, manual: &[RowId], view: &View) -> Vec<Group>
+crate::view: pub fn matches(f: &Filter, v: &Values) -> bool
+crate::view: pub fn order(a: Option<&Value>, b: Option<&Value>) -> Ordering
+crate::view: pub type RowId = String
+crate::view: pub type Values = BTreeMap<String, Value>

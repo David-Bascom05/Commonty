@@ -5,7 +5,8 @@
 //! (what each name is on this device, renames, deletions, new folders,
 //! Trash) and the drive's notes (drive_notes.rs); and each system's layer
 //! (Linux: FUSE at ~/Commonty, `linux.rs`).
-use crate::device::Device;
+use commonty_app_device::device::Device;
+use commonty_app_org::prelude::*;
 use commonty_drive::cache::{Cache, Pins, Room};
 use commonty_drive::names::System;
 use commonty_drive::tree::{self, File, Id, Kind, Sources, Space, Tree};
@@ -139,8 +140,8 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Pins::default(),
             Err(e) => return Err(e.to_string()),
         };
-        let mut cache = Cache::new(crate::recent::budget(device), pins);
-        cache.set_others(crate::recent::others(device, crate::recent::Who::Drive));
+        let mut cache = Cache::new(commonty_app_device::recent::budget(device), pins);
+        cache.set_others(commonty_app_device::recent::others(device, "drive"));
         admit(&device.dir, read_at, Held { key, cache })?;
     }
     let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
@@ -275,7 +276,7 @@ pub(crate) fn forget(dir: &Path) {
 
 /// "Space for recent things" changed, or what the other recent caches hold.
 pub(crate) fn recap(device: &Device) {
-    let (b, others) = (crate::recent::budget(device), crate::recent::others(device, crate::recent::Who::Drive));
+    let (b, others) = (commonty_app_device::recent::budget(device), commonty_app_device::recent::others(device, "drive"));
     if let Some(h) = held().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&device.dir) {
         h.cache.set_budget(b);
         h.cache.set_others(others);
@@ -286,6 +287,35 @@ pub(crate) fn recap(device: &Device) {
 /// pinned files are not counted
 pub(crate) fn recent_held(device: &Device) -> u64 {
     held().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |h| h.cache.recent_bytes())
+}
+
+// the drive's part in the device's own work (commonty_app_device::hooks)
+struct Hooks;
+
+impl commonty_app_device::hooks::Service for Hooks {
+    fn forget_keys(&self, dir: &Path) {
+        forget(dir);
+    }
+    fn forget(&self, device: &Device) {
+        forget(&device.dir);
+    }
+    fn held(&self, device: &Device) -> u64 {
+        recent_held(device)
+    }
+    fn synced(&self, device: &Device, client: &commonty_storage::client::Client) {
+        synced(device, client);
+    }
+    fn take_staged(&self, client: &mut commonty_storage::client::Client) {
+        take_staged(client);
+    }
+    fn revoked(&self) {
+        revoked();
+    }
+}
+
+/// The drive told what the device does (services.rs)
+pub(crate) fn register() {
+    commonty_app_device::hooks::register("drive", &Hooks);
 }
 
 // a space's files as the drive builds them
@@ -388,8 +418,8 @@ fn with_room(device: &Device, mut v: Value) -> Value {
     let r = room(device);
     v["free"] = json!(r.free);
     v["total"] = json!(r.total);
-    v["recent"] = json!(crate::recent::used(device));
-    v["budget"] = json!(crate::recent::budget(device));
+    v["recent"] = json!(commonty_app_device::recent::used(device));
+    v["budget"] = json!(commonty_app_device::recent::budget(device));
     v["on"] = json!(device.settings().drive);
     v
 }
@@ -475,7 +505,14 @@ pub(crate) fn space_change_on(spaces: &dyn commonty_drive::space::Spaces, record
     }
 }
 
-impl Device {
+/// The Files screen's drive actions, on the device
+pub(crate) trait DriveExt {
+    fn space_rung(&self, record: &str) -> Result<(String, bool), String>;
+    fn space_change(&self, app: &tauri::AppHandle, record: &str, change: Option<SpaceChange>, name: &str) -> Result<Value, String>;
+    fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String>;
+}
+
+impl DriveExt for Device {
     // the space's name, and whether the person may change its files
     fn space_rung(&self, record: &str) -> Result<(String, bool), String> {
         let orgs = self.org(&commonty_app_core::org::Org::List)?;
@@ -504,7 +541,7 @@ impl Device {
         }
     }
 
-    pub fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String> {
+    fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String> {
         // the notes need no unlock: names only, held in memory
         match action {
             Action::Notes => return Ok(crate::drive_notes::view()),
