@@ -13,7 +13,19 @@ use commonty_monty::route::Route;
 use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
 use commonty_monty::types::{AppState, Registry};
 use serde::Deserialize;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+/// The places, tours and actions of the apps this build has, from every app's
+/// own manifest (`commonty-monty-all`), built once. A registry that does not
+/// validate shows nothing rather than half of it.
+fn live_registry() -> Registry {
+    static LIVE: OnceLock<Registry> = OnceLock::new();
+    LIVE.get_or_init(|| match commonty_monty_all::live() {
+        Ok(r) => commonty_monty::adapt::registry(&r.available(&commonty_monty_all::space())),
+        Err(_) => Registry::default(),
+    })
+    .clone()
+}
 
 pub struct Inner {
     session: Option<Session>,
@@ -100,7 +112,6 @@ fn now() -> u64 {
 }
 
 fn env<'a>(settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
-    // the registry comes from the apps' manifests once they are wired in
     Env {
         backend: &NoRuntime,
         route: Route::Device,
@@ -125,7 +136,7 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
     let inner = &mut *guard;
     let t = now();
     let settings = Settings::default();
-    let registry = Registry::default();
+    let registry = live_registry();
     if let Req::Face(f) = &req {
         let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
         let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };

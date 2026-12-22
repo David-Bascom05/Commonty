@@ -1374,6 +1374,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-monty",
+ "commonty-monty-all",
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
@@ -2152,6 +2153,22 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-all"
+version = "0.1.0"
+dependencies = [
+ "commonty-git-monty",
+ "commonty-mail",
+ "commonty-monty",
+ "commonty-monty-api",
+ "commonty-monty-docs",
+ "commonty-monty-w5",
+ "commonty-monty-w8",
+ "commonty-monty-w9",
+ "commonty-pages-monty",
+ "commonty-projects-monty",
 ]
 
 [[package]]

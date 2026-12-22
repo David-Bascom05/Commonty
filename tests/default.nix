@@ -706,15 +706,11 @@ in
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
+  # Monty's one registry: every app's manifest together, the absent apps quiet
+  monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
   # the screens' side of what an app publishes to Monty: control marks, the state hook
   monty-ui =
     pkgs.runCommand "monty-ui-test"
-
-  # what Settings, Devices and the other W9 apps publish to Monty
-  monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
-  # the window's side of W9: where its places are, and the state Settings and Home share
-  monty-w9-ui =
-    pkgs.runCommand "monty-w9-ui-test"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
       }
@@ -724,22 +720,15 @@ in
         HOME=$TMPDIR node --test monty.test.mjs
         touch $out
       '';
-
-  # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
-  monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
-
-  # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
-  monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
-  # what an app publishes to Monty: manifest, state, index, validators, the contract kit
-  monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
-
-  # what Projects publishes to Monty: manifest, state, index, phrasings
-  projects-monty = pkgs.callPackage ../core/projects/monty/package.nix { runTests = true; };
-  # what Pages publishes to Monty: manifest, state, index, phrasings
-  pages-monty = pkgs.callPackage ../core/pages/monty/package.nix { runTests = true; };
-
-  monty-w8 = pkgs.callPackage ../core/monty/w8/package.nix { runTests = true; };
-
+  # what Settings, Devices and the other W9 apps publish to Monty
+  monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
+  # the window's side of W9: where its places are, and the state Settings and Home share
+  monty-w9-ui =
+    pkgs.runCommand "monty-w9-ui-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
         mkdir -p kit screens
         cp ${../app/web/kit/monty.js} kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
@@ -749,6 +738,14 @@ in
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs
         touch $out
       '';
+  # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
+  monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
+  # what Projects publishes to Monty: manifest, state, index, phrasings
+  projects-monty = pkgs.callPackage ../core/projects/monty/package.nix { runTests = true; };
+  # what Pages publishes to Monty: manifest, state, index, phrasings
+  pages-monty = pkgs.callPackage ../core/pages/monty/package.nix { runTests = true; };
+  # what Passwords, Music, Dictation and the AI app publish to Monty
+  monty-w8 = pkgs.callPackage ../core/monty/w8/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds

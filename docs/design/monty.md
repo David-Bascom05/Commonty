@@ -1366,6 +1366,9 @@ above; what is left:
 
 ## Built and not yet
 
+**All of Monty on one branch** ("Monty: the guide in every app", merged from every workstream's top pull request). One registry, `core/monty/all` (`commonty-monty-all`), gathers every app's manifest, validates them together (one manifest per app, every place a routine names exists, every action a known request) and hands the app only the apps this build has (`live()`); `app/tauri/src/monty.rs` reads it through W1's adapter. The manifests of Passwords, Music, Dictation, the AI app, Pages and Projects are built and tested but their apps are not on main, so they are left out of the live registry and show nothing; the day an app lands its name leaves `NOT_YET` and nothing else changes. With no model chosen, Monty offers search, places and tours and says plainly that he cannot answer, because no model runs yet. What is left out, and why, is listed in the pull request.
+
+
 Built (workstream 2): `core/monty/api` (`commonty-monty-api`): the manifest,
 place, control, action, routine and step types, namespaced ids, `AppState`
 with its sanitising (caps, unlisted fields dropped, origin and share taken from
@@ -1379,8 +1382,7 @@ screens' `data-monty` marks and `monty.state()` hook
 (`app/web/kit/monty.js`). Its tests are the Nix checks `monty-api` and
 `monty-ui`.
 
-Not yet: the decision, the panel, the routines engine, memory, the face, the
-evaluation set and the service manifests, which are the other workstreams.
+Not yet from W2: nothing; changes to its types come from the other workstreams' first round, by W2's own pull request.
 
 Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/screens/settings/monty.js`):
 
@@ -1394,7 +1396,7 @@ Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/sc
 Not yet:
 
 - no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
-- the apps' manifests (W5 to W9), so the app's registry is empty until they land
+- the live registry is the apps' manifests together (`commonty-monty-all`): an app that is not in the build stays quiet, see the paragraph above
 - the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
 
 
@@ -1525,22 +1527,6 @@ the coverage check and the real help pages (PR 3); the real embedder and the tun
 
 
 
-Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/screens/settings/monty.js`):
-
-- the decision: opaque shuffled codes, the grammar, the prompt with foreign text only in escaped blocks, parse and second validation, the margin check, the decision route rule (and the fall back to a helper or the member's own box for more power), the persona
-- W2's registry, state, index and routines read through one adapter (`adapt.rs`); routines engine (interrupt, resume, preconditions, timeouts, branches)
-- the action gate and ask book, connector tools as actions, hand-off bookkeeping (context, big-model ask, 2 s watchdog, call cap), the chat store, the session that wires them, the debug view
-- memory (on by default, member's words only, retrieval, route ticks) and corrections (few-shot, private check, a share preview shown before anything is sent), both kept in the member's own files (`monty/memory.json`, `monty/corrections.json`; one file each, rewritten on a change)
-- the face scheduler (eyes, sleepy, hats, birthday, tuck and peek, reduced motion), the hidden 24 by 52 tuck arrow, the organisation switch
-- the `monty` window command, the corner button, the panel, the chip, and Settings, Monty (the memory switch, the list, edit, delete)
-
-Not yet:
-
-- no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
-- the apps' manifests (W5 to W9), so the app's registry is empty until they land
-- the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
-
-Nothing is built. This page is the design.
 
 ### W9 (Settings, Backups, Network, Devices, Computers, Games, Home)
 

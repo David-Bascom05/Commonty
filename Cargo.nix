@@ -523,6 +523,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty-all" = rec {
+      packageId = "commonty-monty-all";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-all";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-monty-api" = rec {
       packageId = "commonty-monty-api";
       build = internal.buildRustCrateWithFeatures {
@@ -5152,6 +5162,10 @@ rec {
             packageId = "commonty-monty";
           }
           {
+            name = "commonty-monty-all";
+            packageId = "commonty-monty-all";
+          }
+          {
             name = "commonty-movies-convert";
             packageId = "commonty-movies-convert";
           }
@@ -8204,6 +8218,58 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-monty-all" = rec {
+        crateName = "commonty-monty-all";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/all; };
+        libName = "commonty_monty_all";
+        dependencies = [
+          {
+            name = "commonty-git-monty";
+            packageId = "commonty-git-monty";
+          }
+          {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
+            name = "commonty-monty-docs";
+            packageId = "commonty-monty-docs";
+          }
+          {
+            name = "commonty-monty-w5";
+            packageId = "commonty-monty-w5";
+          }
+          {
+            name = "commonty-monty-w8";
+            packageId = "commonty-monty-w8";
+          }
+          {
+            name = "commonty-monty-w9";
+            packageId = "commonty-monty-w9";
+          }
+          {
+            name = "commonty-pages-monty";
+            packageId = "commonty-pages-monty";
+          }
+          {
+            name = "commonty-projects-monty";
+            packageId = "commonty-projects-monty";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
           }
         ];
 
