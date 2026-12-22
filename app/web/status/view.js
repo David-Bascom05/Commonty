@@ -129,3 +129,19 @@ export function incidentList(v) {
 export const notices = (v) => v.notices.map((n) => h('p', { class: 'st-notice', role: 'note', text: `Planned work, ${date(n.from)} ${clock(n.from)} to ${clock(n.to)}. ${n.words}` }));
 
 export const METHOD = 'Share of the time we listened that it worked. Planned work counts too.';
+
+// the app's screens, by the row that speaks for each
+const ROW_OF = { Files: 'files', Photos: 'photos', Movies: 'movies', Mail: 'mail', Git: 'git', Games: 'computers', Computers: 'computers' };
+// a kept answer older than this says nothing about now
+export const STALE = 2 * 3600;
+
+// What the app shows outside the status page: a mark on the person's picture
+// while something is down, and words only when what they are using (a screen's
+// `service`) is down or slow
+export function marks(v, service, now) {
+  if (!v || now - v.at > STALE) return { mark: false, words: null };
+  const mark = v.services.some((s) => s.state === 'down');
+  const row = v.services.find((s) => s.service === ROW_OF[service]);
+  const bad = row && (row.state === 'down' || row.state === 'slow');
+  return { mark, words: bad ? said(row).join('. ') || `${rowName(row.service)} is ${row.state}` : null };
+}

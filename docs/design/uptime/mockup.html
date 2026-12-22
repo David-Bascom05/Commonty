@@ -13,16 +13,19 @@
   .bar label { display: inline-flex; gap: 6px; align-items: center; }
   main { max-width: 760px; margin: 0 auto; padding: var(--s6) var(--s4) var(--s14); display: flex; flex-direction: column; gap: var(--s6); }
   .brand { margin: 0; font-weight: 800; font-size: 18px; }
+  #app-bar c-header { position: relative; z-index: 2; }
+  .banner { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; background: var(--wait-bg); color: var(--wait-ink); font-size: 14px; font-weight: 600; }
 </style>
 <script type="module" src="mockup.js"></script>
 </head>
 <body>
 <div class="bar">
   <span>Mockup, made-up data.</span>
-  <label>Page <select id="page"><option value="public">status.commonty.org</option><option value="app">App: Status</option><option value="admin">App: Admin, box health</option></select></label>
+  <label>Page <select id="page"><option value="public">status.commonty.org</option><option value="menu">App: the menu under your picture</option><option value="using">App: something you are using is down</option><option value="app">App: Status</option><option value="admin">App: Settings, Admin, box health</option></select></label>
   <label>Now <select id="now"><option value="good">All working</option><option value="trouble">Trouble</option><option value="silent">Status page down</option></select></label>
   <label>Look <select id="look"><option value="">This device’s</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </div>
+<div id="app-bar"></div>
 <main id="page-body"></main>
 </body>
 </html>

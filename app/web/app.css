@@ -54,3 +54,8 @@ body.frame-app #view { overflow: auto; }
 
 /* a crash report, exactly as it would be sent (crash.js) */
 .crash-ask .crash-report { margin: 12px 0 0; padding: 12px 14px; max-height: 320px; overflow: auto; border-radius: var(--r-sm); background: var(--panel); font: 12px/18px var(--mono); color: var(--ink-2); white-space: pre-wrap; word-break: break-all; }
+
+/* Status, from the menu under the person's picture (screens/status) */
+.status-screen { width: 100%; max-width: 760px; margin: 0 auto; padding: var(--s6) var(--s4) var(--s14); }
+.status-screen .page-title { margin-bottom: var(--s5); }
+.box-health { margin-top: var(--s6); }

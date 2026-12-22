@@ -9,7 +9,7 @@ import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
 import { networkTab } from "./network.js";
-import { statusTab } from "./status.js";
+import { boxHealth } from "../status/status.js";
 import { mineOn } from "../../apps.js";
 
 let lastTab = "account";
@@ -247,7 +247,8 @@ function admin() {
   return el("div", { className: "tab" },
     section("Invites", el("div", { className: "card" }, f, problem, open)),
     section("Members", members),
-    fleetBoxes());
+    fleetBoxes(),
+    boxHealth());
 }
 
 const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;
@@ -613,11 +614,10 @@ export const settings = {
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
-    if (status.account) tabs.push({ key: "status", label: "Status", icon: "check" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware", "storage", "status"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware", "storage"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
@@ -626,7 +626,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, network: networkTab, status: statusTab, admin, hardware, storage: storageTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, network: networkTab, admin, hardware, storage: storageTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

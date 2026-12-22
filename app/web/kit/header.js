@@ -8,7 +8,8 @@ import { Kit, el, icon, prop } from "./dom.js";
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
 // its menu the person's own space, then families, then organisations;
 // without it the bar is as before.
-// Fires: home, search (detail: the text), settings, lock, space (detail: an id)
+// `setMark`: a small mark on the initial while something is down
+// Fires: home, search (detail: the text), status, settings, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -34,12 +35,13 @@ class Header extends Kit {
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, item("Status", "status"), item("Settings", "settings"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
     const me = this.opt("me", true) !== false && this.opt("me") !== "false";
     this.meButton.hidden = !me;
+    this.showMark();
     this.append(left, mid, el("span", { className: "end" }, searchOpen, pill, me ? this.meButton : null, me ? this.menu : null));
     this.classList.toggle("no-search", this.opt("search", true) === false);
     mid.hidden = this.opt("search", true) === false;
@@ -49,6 +51,17 @@ class Header extends Kit {
       document.addEventListener("pointerdown", (e) => { if (!this.contains(e.target)) { this.close(); this.closeSpaces(); } });
       document.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.close(); this.closeSpaces(); } });
     }
+  }
+  setMark(on) {
+    this._mark = Boolean(on);
+    this.showMark();
+  }
+  // without building the bar again, which would close an open menu
+  showMark() {
+    if (!this.meButton) return;
+    this.meButton.classList.toggle("trouble", Boolean(this._mark));
+    this.meButton.ariaLabel = `${this.opt("name", "Account")}${this._mark ? ", something is down" : ""}`;
+    this.menu.querySelector("button").classList.toggle("trouble", Boolean(this._mark));
   }
   // the space switcher: the current space as a pill, and a menu of every
   // one, grouped (a group with none in it has no heading)

@@ -22,6 +22,8 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
+import * as statusScreens from "./screens/status/status.js";
+import { marks, read } from "./status/view.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
@@ -59,6 +61,7 @@ const screens = {
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
+  ...statusScreens.screens,
   ...computerScreens.screens,
   ...imageScreens.screens,
   ...org.screens,
@@ -90,6 +93,7 @@ export function go(name, params = {}) {
   }
   renderBanner();
   renderOffline();
+  renderTrouble();
   const view = $("view");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
@@ -108,7 +112,7 @@ export function hasScreen(name) { return Boolean(screens[name]); }
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || ["Settings", "Status"].includes(screen.service)) return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -188,8 +192,33 @@ export async function refresh() {
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  lookAtStatus();
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
+}
+
+// the status page's answer as this device kept it (the app asks for a new one
+// hourly and when the page is opened): a mark on the person's picture while
+// something is down, and a banner only on a screen of what is affected
+let services = null;
+export function heard(view) {
+  services = view;
+  renderTrouble();
+}
+function lookAtStatus() {
+  if (!status?.unlocked) return;
+  invoke("service_status", { action: { do: "kept" } }).then((v) => { services = read(v); renderTrouble(); }).catch(() => {});
+}
+setInterval(lookAtStatus, 60000);
+function renderTrouble() {
+  const inApp = current?.screen.frame === "app";
+  const { mark, words } = marks(services, current?.screen.service, Math.floor(Date.now() / 1000));
+  $("header").setMark?.(inApp && mark);
+  const b = $("trouble");
+  b.hidden = !inApp || !words;
+  if (b.hidden) return;
+  b.replaceChildren(el("span", { text: `${words}.` }),
+    el("c-button", { label: "See status", variant: "quiet", size: "tiny", onclick: () => go("status") }));
 }
 
 // a service does not answer: the app says when, and when it is back
@@ -369,6 +398,7 @@ header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
 });
+header.addEventListener("status", () => go("status"));
 header.addEventListener("settings", () => go("settings"));
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);

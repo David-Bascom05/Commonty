@@ -1,7 +1,9 @@
 // The clickable mockup: the pages' own drawing code on made-up data
+import '../../../app/web/kit/button.js';
+import '../../../app/web/kit/header.js';
 import '../../../app/web/kit/row.js';
 import '../../../app/web/kit/toggle.js';
-import { h, headline, incidentList, METHOD, notices, serviceRows } from '../../../app/web/status/view.js';
+import { h, headline, incidentList, marks, METHOD, notices, serviceRows } from '../../../app/web/status/view.js';
 import { healthPage, statusPage } from '../../../app/web/status/page.js';
 import { COMMONTY, PARTS, ROWS } from '../../../app/web/status/words.js';
 
@@ -66,6 +68,19 @@ const health = (kind) => ({
 });
 
 const alerts = { games: false };
+
+// the app's own header: the mark, the menu, and the banner where it applies
+function appBar(page, v) {
+  const bar = document.getElementById('app-bar');
+  if (page === 'public') { bar.replaceChildren(); return; }
+  const service = { menu: 'Commonty', using: 'Files', app: 'Status', admin: 'Settings' }[page];
+  const { mark, words } = marks(v, service, now);
+  const header = document.createElement('c-header');
+  header.update({ service, name: 'david', search: false });
+  header.setMark(mark);
+  bar.replaceChildren(header, ...(page === 'using' && words ? [h('div', { class: 'banner' }, h('span', { text: `${words}.` }), h('a', { href: '?page=app&now=trouble', text: 'See status', style: 'color: inherit' }))] : []));
+  if (page === 'menu') header.open();
+}
 const $ = (id) => document.getElementById(id);
 
 function draw() {
@@ -73,7 +88,12 @@ function draw() {
   if (look) document.documentElement.dataset.theme = look;
   else delete document.documentElement.dataset.theme;
   const v = view(kind);
-  if (page === 'app') $('page-body').replaceChildren(statusPage(v, { things: things(kind), alerts, change: (k, on) => { alerts[k] = on; }, now }));
+  appBar(page, v);
+  if (page === 'menu' || page === 'using') $('page-body').replaceChildren(h('h2', { class: 'st-h', text: page === 'menu' ? 'Home' : 'Files' }),
+    h('p', { class: 'st-none', text: page === 'menu'
+      ? 'A dot on your picture while something is down. Status is in its menu; it is not an app.'
+      : 'A line at the top only where what you are using is affected.' }));
+  else if (page === 'app') $('page-body').replaceChildren(statusPage(v, { things: things(kind), alerts, change: (k, on) => { alerts[k] = on; }, now }));
   else if (page === 'admin') $('page-body').replaceChildren(healthPage(health(kind)));
   else {
     const head = headline(v);

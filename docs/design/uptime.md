@@ -8,7 +8,7 @@ issues; the page is built from that, and outside checks confirm it.
 | Page | Who | Shows | From |
 |---|---|---|---|
 | status.commonty.org | anyone | Commonty and each app, 90 days, past incidents | the status Worker |
-| the app, Settings, Status | members | the same, and **Your things** | the status Worker; the member's own lists |
+| the app, Status, in the menu under the person's picture | members | the same, and **Your things** | the status Worker; the member's own lists |
 | the app, Settings, Admin | admins | each box, what is wrong, its history | the alerts Worker, from the reports boxes already send |
 
 A clickable mockup with made-up data, drawn by the pages' own code:
@@ -216,6 +216,15 @@ David switches on (nothing runs before):
 GitHub runs schedules late at busy times and stops them after 60 days without
 repository activity. A check hosted anywhere else would be a new service: not
 added without David's word.
+
+## In the app
+
+Status is not an app (David, 2026-12-22): no tile on Home. It is an entry in
+the menu under the person's picture, above Settings, and opens inside the app.
+While any row is down the picture carries a small dot. A banner shows only on a
+screen whose own row is down or slow (Files, Photos, Movies, Mail, Git, and
+Computers or Games); Home shows none. An answer older than two hours marks
+nothing. The admins' box health is under Settings, Admin.
 
 ## Your things
 
