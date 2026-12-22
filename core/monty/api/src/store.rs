@@ -33,7 +33,10 @@ impl Default for IndexStore {
 
 impl IndexStore {
     pub fn new() -> IndexStore {
-        IndexStore { sets: BTreeMap::new(), off: BTreeSet::new() }
+        IndexStore {
+            sets: BTreeMap::new(),
+            off: BTreeSet::new(),
+        }
     }
 
     /// The per-app switch, Settings, Monty, "Monty knows this app's items". An
@@ -50,14 +53,22 @@ impl IndexStore {
 
     /// The switch starts at the manifest's default (`IndexSpec::default_on`).
     pub fn enabled(&self, m: &Manifest) -> bool {
-        m.index.offered() && (m.index.default_on || self.sets.keys().any(|(a, _)| a == &m.app)) && !self.off.contains(&m.app)
+        m.index.offered()
+            && (m.index.default_on || self.sets.keys().any(|(a, _)| a == &m.app))
+            && !self.off.contains(&m.app)
     }
 
     /// Replace one app's items in one space with what its provider returned.
     /// The items are checked first: a bad item refuses the whole set, so the
     /// index never holds what the validators would refuse. Passwords has no
     /// index to offer, so nothing of it can get in.
-    pub fn replace(&mut self, m: &Manifest, space: &str, items: Vec<IndexItem>, lim: &Limits) -> Result<(), Vec<Problem>> {
+    pub fn replace(
+        &mut self,
+        m: &Manifest,
+        space: &str,
+        items: Vec<IndexItem>,
+        lim: &Limits,
+    ) -> Result<(), Vec<Problem>> {
         if self.off.contains(&m.app) {
             return Ok(());
         }
@@ -71,7 +82,10 @@ impl IndexStore {
 
     /// Everything the member has in one space, from the apps that are on.
     pub fn items<'a>(&'a self, space: &'a str) -> impl Iterator<Item = &'a IndexItem> {
-        self.sets.iter().filter(move |((_, s), _)| s == space).flat_map(|(_, v)| v.iter())
+        self.sets
+            .iter()
+            .filter(move |((_, s), _)| s == space)
+            .flat_map(|(_, v)| v.iter())
     }
 
     pub fn len(&self) -> usize {
@@ -83,22 +97,31 @@ impl IndexStore {
     }
 
     pub fn to_sealed(&self, sealer: &dyn Sealer) -> Vec<u8> {
-        let rows: Vec<(&str, &str, &Vec<IndexItem>)> =
-            self.sets.iter().map(|((a, s), v)| (a.as_str(), s.as_str(), v)).collect();
+        let rows: Vec<(&str, &str, &Vec<IndexItem>)> = self
+            .sets
+            .iter()
+            .map(|((a, s), v)| (a.as_str(), s.as_str(), v))
+            .collect();
         let json = serde_json::json!({ "off": self.off, "sets": rows });
         sealer.seal(json.to_string().as_bytes())
     }
 
     pub fn from_sealed(sealed: &[u8], sealer: &dyn Sealer) -> Result<IndexStore, Problem> {
         let bad = |m: &str| Problem::new(Code::BadItem, "index", m);
-        let plain = sealer.open(sealed).ok_or_else(|| bad("the index could not be opened"))?;
+        let plain = sealer
+            .open(sealed)
+            .ok_or_else(|| bad("the index could not be opened"))?;
         #[derive(serde::Deserialize)]
         struct Disk {
             off: BTreeSet<String>,
             sets: Vec<(String, String, Vec<IndexItem>)>,
         }
-        let d: Disk = serde_json::from_slice(&plain).map_err(|_| bad("the index is not readable"))?;
-        let mut s = IndexStore { sets: BTreeMap::new(), off: d.off };
+        let d: Disk =
+            serde_json::from_slice(&plain).map_err(|_| bad("the index is not readable"))?;
+        let mut s = IndexStore {
+            sets: BTreeMap::new(),
+            off: d.off,
+        };
         for (a, sp, v) in d.sets {
             s.sets.insert((a, sp), v);
         }

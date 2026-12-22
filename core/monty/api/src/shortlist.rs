@@ -46,21 +46,19 @@ fn tokens(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Keyword score: each query word counts once for a title hit (a prefix
-/// counts too) and a little for a description hit.
-fn keyword(q: &[String], title: &[String], desc: &[String]) -> f32 {
-    let mut s = 0.0;
-    for w in q {
-        if title.iter().any(|t| t == w) {
-            s += 2.0;
-        } else if w.len() >= 2 && title.iter().any(|t| t.starts_with(w.as_str())) {
-            s += 1.2;
-        }
-        if desc.iter().any(|t| t == w) {
-            s += 0.5;
-        }
+/// How well one query word matches: a title word, a title prefix, or a word
+/// of the description.
+fn word_hit(w: &str, title: &[String], desc: &[String]) -> f32 {
+    let mut h = 0.0;
+    if title.iter().any(|t| t == w) {
+        h += 2.0;
+    } else if w.len() >= 2 && title.iter().any(|t| t.starts_with(w)) {
+        h += 1.2;
     }
-    s / (q.len().max(1) as f32 * 2.0)
+    if desc.iter().any(|t| t == w) {
+        h += 0.5;
+    }
+    h
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
@@ -87,15 +85,44 @@ pub fn shortlist<'a>(
         return vec![];
     }
     let qv = embedder.map(|e| e.embed(query));
-    let mut hits: Vec<Hit> = store
+    let docs: Vec<(&IndexItem, Vec<String>, Vec<String>)> = store
         .items(space)
-        .filter_map(|item| {
-            let k = keyword(&q, &tokens(&item.title), &tokens(&item.description));
+        .map(|i| (i, tokens(&i.title), tokens(&i.description)))
+        .collect();
+    // a word most things have ("folder") says little; a rare one says a lot
+    let n = docs.len().max(1) as f32;
+    let weights: Vec<f32> = q
+        .iter()
+        .map(|w| {
+            let df = docs
+                .iter()
+                .filter(|(_, t, d)| word_hit(w, t, d) > 0.0)
+                .count() as f32;
+            (1.0 + n / (1.0 + df)).ln()
+        })
+        .collect();
+    let wsum: f32 = weights.iter().sum::<f32>().max(f32::MIN_POSITIVE);
+    let mut hits: Vec<Hit> = docs
+        .iter()
+        .filter_map(|(item, t, d)| {
+            let k = q
+                .iter()
+                .zip(&weights)
+                .map(|(w, wt)| wt * word_hit(w, t, d))
+                .sum::<f32>()
+                / (wsum * 2.0);
             let e = match (&qv, embedder) {
-                (Some(qv), Some(e)) => cosine(qv, &e.embed(&format!("{} {}", item.title, item.description))),
+                (Some(qv), Some(e)) => cosine(
+                    qv,
+                    &e.embed(&format!("{} {}", item.title, item.description)),
+                ),
                 _ => 0.0,
             };
-            let score = if embedder.is_some() { 0.6 * k + 0.4 * e } else { k };
+            let score = if embedder.is_some() {
+                0.6 * k + 0.4 * e
+            } else {
+                k
+            };
             // nothing in common is not a candidate, however many items there are
             (k > 0.0 || e > 0.35).then_some(Hit { item, score })
         })
