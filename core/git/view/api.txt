@@ -1,0 +1,179 @@
+# commonty-git-view: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub binary: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub commit: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub id: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub language: Option<&'static str>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub path: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub reference: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub size: u64
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub text: Option<String>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub truncated: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Commit
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Commit :: pub message: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Commit :: pub summary: CommitSummary
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitDiff
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitDiff :: pub commit: Commit
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitDiff :: pub files: Vec<FileDiff>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitDiff :: pub truncated: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitList
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitList :: pub commits: Vec<CommitSummary>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitList :: pub next: Option<String>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub author: Person
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub committer: Person
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub id: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub parents: Vec<String>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub summary: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub additions: u32
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub binary: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub deletions: u32
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub hunks: Vec<Hunk>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub old_path: Option<String>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub path: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub status: &'static str
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub truncated: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk :: pub header: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk :: pub lines: Vec<Line>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub kind: &'static str
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub new: Option<u32>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub old: Option<u32>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub text: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Person
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Person :: pub email: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Person :: pub name: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Person :: pub time: i64
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RefInfo
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RefInfo :: pub commit: CommitSummary
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RefInfo :: pub conflict_of: Option<String>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RefInfo :: pub name: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Tree
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Tree :: pub commit: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Tree :: pub entries: Vec<TreeEntry>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Tree :: pub path: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Tree :: pub reference: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub id: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub kind: &'static str
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub mode: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub name: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub path: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct TreeEntry :: pub size: Option<u64>
+crate: #[derive(Debug, PartialEq)] pub enum Error
+crate: #[derive(Debug, PartialEq)] pub enum Error :: Bad(String)
+crate: #[derive(Debug, PartialEq)] pub enum Error :: Failed(String)
+crate: #[derive(Debug, PartialEq)] pub enum Error :: NotFound(String)
+crate: impl Repo
+crate: impl Repo :: pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob>
+crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
+crate: impl Repo :: pub fn commit_count(&self, commit: ObjectId) -> R<usize>
+crate: impl Repo :: pub fn commit_diff(&self, id: &str) -> R<CommitDiff>
+crate: impl Repo :: pub fn commits(&self, reference: Option<&str>, default_branch: &str, path: &str, limit: Option<usize>, after: Option<&str>) -> R<CommitList>
+crate: impl Repo :: pub fn files(&self, commit: ObjectId, most: usize) -> R<Vec<(String, ObjectId, u64)>>
+crate: impl Repo :: pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>>
+crate: impl Repo :: pub fn object(&self, id: ObjectId) -> R<Vec<u8>>
+crate: impl Repo :: pub fn open(path: &Path) -> R<Repo>
+crate: impl Repo :: pub fn path_id(&self, commit: ObjectId, path: &str) -> R<Option<ObjectId>>
+crate: impl Repo :: pub fn paths(&self, reference: Option<&str>, default_branch: &str) -> R<Vec<String>>
+crate: impl Repo :: pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>>
+crate: impl Repo :: pub fn reachable(&self, commit: ObjectId) -> R<bool>
+crate: impl Repo :: pub fn readme(&self, reference: Option<&str>, default_branch: &str) -> R<Option<Blob>>
+crate: impl Repo :: pub fn refs(&self, prefix: &str) -> R<Vec<(String, ObjectId)>>
+crate: impl Repo :: pub fn resolve(&self, reference: Option<&str>, default_branch: &str) -> R<(String, ObjectId)>
+crate: impl Repo :: pub fn summary(&self, id: ObjectId) -> R<CommitSummary>
+crate: impl Repo :: pub fn tree(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Tree>
+crate: impl std::fmt::Display for Error
+crate: pub const DEFAULT_LIMIT: usize
+crate: pub const MOST_FILES: usize
+crate: pub const MOST_LIMIT: usize
+crate: pub const MOST_LINES: usize
+crate: pub const MOST_TEXT: usize
+crate: pub fn as_text(bytes: &[u8]) -> Option<&str>
+crate: pub fn clean_path(path: &str) -> R<Vec<String>>
+crate: pub fn language(path: &str) -> Option<&'static str>
+crate: pub fn unified(old: &str, new: &str) -> (Vec<Hunk>, u32, u32, bool)
+crate: pub mod search
+crate: pub struct Repo
+crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets
+crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub languages: BTreeMap<String, usize>
+crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub owners: BTreeMap<String, usize>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub card: Card
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub commit: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub languages: BTreeMap<String, u64>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub path_terms: BTreeMap<String, Vec<u32>>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub paths: Vec<String>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct RepoIndex :: pub terms: BTreeMap<String, Vec<(u32, u32)>>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub branches: usize
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub clone_url: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub commits: usize
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub conflicts: Vec<String>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub default_branch: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub description: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub fork_of: Option<String>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub language: Option<String>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub name: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub owner: String
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub public: bool
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub tags: usize
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub topics: Vec<String>
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub updated: i64
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub lines: Vec<HitLine>
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub owner: String
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub path: String
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub reference: String
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub repo: String
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHit :: pub score: f64
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHits
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHits :: pub facets: Facets
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHits :: pub hits: Vec<CodeHit>
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHits :: pub page: usize
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CodeHits :: pub total: usize
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct HitLine
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct HitLine :: pub number: u32
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct HitLine :: pub ranges: Vec<[u32; 2]>
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct HitLine :: pub text: String
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHit
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHit :: pub card: Card
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHit :: pub score: f64
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHits
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHits :: pub facets: Facets
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHits :: pub hits: Vec<RepoHit>
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHits :: pub page: usize
+crate::search: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct RepoHits :: pub total: usize
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub lang: Option<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub owner: Option<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub path: Option<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub phrases: Vec<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub repo: Option<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub topic: Option<String>
+crate::search: #[derive(Debug, Default, Clone, PartialEq)] pub struct Query :: pub words: Vec<String>
+crate::search: #[derive(Default)] pub struct Index
+crate::search: #[derive(Default)] pub struct Index :: pub repos: BTreeMap<(String, String), RepoIndex>
+crate::search: impl Card
+crate::search: impl Card :: pub fn same_base(&self, other: &Card) -> bool
+crate::search: impl Index
+crate::search: impl Index :: pub fn code(&self, q: &str, page: usize, open: &dyn Fn(&str, &str) -> Option<Repo>) -> CodeHits
+crate::search: impl Index :: pub fn forget(owner: &str, name: &str, dir: &Path)
+crate::search: impl Index :: pub fn load(dir: &Path) -> Index
+crate::search: impl Index :: pub fn load_one(dir: &Path, owner: &str, name: &str) -> Option<RepoIndex>
+crate::search: impl Index :: pub fn put(&mut self, ix: RepoIndex)
+crate::search: impl Index :: pub fn remove(&mut self, owner: &str, name: &str)
+crate::search: impl Index :: pub fn repos(&self, q: &str, page: usize, now: i64) -> RepoHits
+crate::search: impl Index :: pub fn save(ix: &RepoIndex, dir: &Path) -> std::io::Result<()>
+crate::search: impl RepoIndex
+crate::search: impl RepoIndex :: pub fn build(repo: &Repo, card: Card, commit: gix::ObjectId) -> Result<RepoIndex, crate::Error>
+crate::search: impl RepoIndex :: pub fn key(&self) -> (String, String)
+crate::search: pub const MOST_FILE: u64
+crate::search: pub const MOST_FILES: usize
+crate::search: pub const MOST_TEXT: u64
+crate::search: pub const PAGE: usize
+crate::search: pub fn lines_matching(text: &str, q: &Query) -> Vec<HitLine>
+crate::search: pub fn parse_query(q: &str) -> Query
+crate::search: pub fn tokens(text: &str) -> Vec<String>

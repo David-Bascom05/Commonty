@@ -1,0 +1,43 @@
+//! The app's device (docs/design/app.md): its key store, signing in, the
+//! storage client while unlocked, the lock, the settings, the boxes and the
+//! live change feed. Every service of the app (commonty-app-photos, -movies,
+//! -mail, -git, -computers, -org, -updater) is built on it and adds to it
+//! through an extension trait; the device names none of them (hooks.rs)
+pub mod account;
+pub mod accountkey;
+pub mod allowance;
+#[cfg(target_os = "android")]
+pub mod android;
+pub mod apps;
+pub mod boxes;
+pub mod control;
+pub mod crash;
+pub mod device;
+pub mod devkey;
+pub mod feed;
+pub mod guest_words;
+pub mod gitlocal;
+pub mod hooks;
+pub mod net;
+pub mod notify;
+pub mod online;
+pub mod ownership;
+pub mod plans;
+pub mod played;
+pub mod privnet;
+pub mod reads;
+pub mod shared;
+pub mod signin;
+
+// what the end-to-end tests of the device and its services share
+#[cfg(all(any(test, feature = "testing"), unix))]
+pub mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod thread_cpu;
+// the admin's command runs on Linux and Mac only
+#[cfg(all(test, unix))]
+mod e2e;
+#[cfg(all(test, unix))]
+mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod e2e_close;

@@ -1233,6 +1233,7 @@ fn reads_rank_boxes_by_measured_round_trips() {
     assert!(n.distance(1) < n.distance(2));
     // measured round trips move the order; an answer replaces the penalty
     n.latency.note(2, 10);
+    assert_eq!(n.latency.get(2), Some(10));
     for _ in 0..50 {
         n.latency.note(1, 1_000_000);
     }

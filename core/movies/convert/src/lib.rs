@@ -11,3 +11,4 @@ pub mod plan;
 pub mod segments;
 pub mod sandbox;
 pub mod serve;
+pub mod still;

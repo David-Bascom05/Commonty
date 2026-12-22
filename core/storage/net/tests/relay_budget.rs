@@ -8,7 +8,7 @@
 // not need the relay at all.
 use commonty_storage::keys::KeySigner;
 use commonty_storage_net::reach::Book;
-use commonty_storage_net::relay_budget::{Caps, RelayBudget};
+use commonty_storage_net::relay_budget::{RelayBudget, BOX};
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::wire::Op;
 use ed25519_dalek::SigningKey;
@@ -55,13 +55,10 @@ fn store(url: &str, to: [u8; 32], budget: &Arc<RelayBudget>) -> RemoteStore {
     RemoteStore::new(to, me, vec![Route::Relay(url.to_string())]).with_budget(budget.clone())
 }
 
-// the minute's cap here, well above what one test's frames need
-const CAPS: Caps = Caps { minute: 50, day: 60 };
-
 #[test]
 fn a_new_box_among_old_ones_keeps_the_cloudflare_relay_within_its_budget() {
     // the relay failing: one frame, then it is left alone
-    let budget = Arc::new(RelayBudget::new(CAPS));
+    let budget = Arc::new(RelayBudget::new(BOX));
     let (url, seen) = relay(503);
     let s = store(&url, [2; 32], &budget);
     for _ in 0..1000 {
@@ -70,19 +67,20 @@ fn a_new_box_among_old_ones_keeps_the_cloudflare_relay_within_its_budget() {
     assert_eq!(seen.load(Ordering::SeqCst), 1, "a failing relay asked again");
     // the relay answering, but nothing a box signed (an old peer): at most
     // the minute's budget, however hard repair tries
-    let budget = Arc::new(RelayBudget::new(CAPS));
+    let budget = Arc::new(RelayBudget::new(BOX));
     let (url, seen) = relay(200);
     let s = store(&url, [2; 32], &budget);
     for _ in 0..1000 {
         assert!(s.call(Op::Get, "o/00/pieces/x", 0, 0, vec![]).is_err());
     }
+    // the thousand tries may straddle one turn of the minute, never two
     let n = seen.load(Ordering::SeqCst);
-    assert!(n <= CAPS.minute as usize * 2, "{n} frames through the relay");
+    assert!(n <= BOX.minute as usize * 2, "{n} frames through the relay");
     let (sent, refused) = budget.counts();
-    assert!(sent <= u64::from(CAPS.day) && refused >= 900, "{sent} sent, {refused} refused");
+    assert_eq!((sent, sent + refused), (n as u64, 1000), "every try is a frame counted or a refusal here");
     // one box away (the relay answers 502 for it): that box is left alone,
     // and frames for the others still go
-    let budget = Arc::new(RelayBudget::new(CAPS));
+    let budget = Arc::new(RelayBudget::new(BOX));
     let away_box = hex::encode([2u8; 32]);
     let (url, seen) = relay_for(move |path| if path.ends_with(&away_box) { 502 } else { 200 });
     let gone = store(&url, [2; 32], &budget);
@@ -91,10 +89,10 @@ fn a_new_box_among_old_ones_keeps_the_cloudflare_relay_within_its_budget() {
     }
     assert_eq!(seen.load(Ordering::SeqCst), 1, "an away box asked again");
     let there = store(&url, [4; 32], &budget);
-    for _ in 0..10 {
+    for _ in 0..5 {
         let _ = there.call(Op::Free, "", 0, 0, vec![]);
     }
-    assert_eq!(seen.load(Ordering::SeqCst), 11, "one away box held up the relay for the others");
+    assert_eq!(seen.load(Ordering::SeqCst), 6, "one away box held up the relay for the others");
 }
 
 // what an old box hands out as its book: records with addresses and a
