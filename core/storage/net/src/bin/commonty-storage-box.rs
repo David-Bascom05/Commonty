@@ -3,6 +3,7 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::Error;
 use commonty_storage_net::config::{load_or_make_key, BoxConfig};
 use commonty_storage_net::disks::{DiskServers, Handle, Watched};
+use commonty_storage_net::remote::RemoteStore;
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::{describe, direct, relay, Repairer};
@@ -47,6 +48,14 @@ enum Command {
     /// entries signed with its key (the box's settings' worker_key); fails
     /// when the Worker or its key is not known or its answer does not read
     Peers,
+    /// The `serving` entry of the box report (docs/design/uptime.md), as the
+    /// server last wrote it: fails when there is none fresh
+    Serving,
+}
+
+/// where the server keeps what it found of itself, beside its key
+fn serving_path(cfg: &BoxConfig) -> PathBuf {
+    cfg.key_file.with_file_name("serving.json")
 }
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
@@ -102,6 +111,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             for b in commonty_storage_net::arbiter::fleet_boxes(base, &key).map_err(Error::Refused)? {
                 println!("{}", b.name);
             }
+        }
+        Command::Serving => {
+            let kept = commonty_storage_net::serving::read(&serving_path(&cfg), commonty_storage_net::wire::now())
+                .ok_or_else(|| Error::Refused("the server has not checked itself lately".into()))?;
+            println!("{kept}");
         }
         Command::Repair => {
             let (store, key) = open(&cfg)?;
@@ -230,6 +244,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             // one daemon: its disks share peer observations and one repair allowance
             let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::default());
             let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
+            let serving = Arc::new(commonty_storage_net::serving::Serving::default());
+            let checked = stores.first().and_then(|(_, s)| s.clone());
             for (d, store) in stores {
                 let Some(store) = store else {
                     servers.push((d, None));
@@ -275,7 +291,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
                 };
-                servers.push((d, Some(s)));
+                servers.push((d, Some(s.with_serving(serving.clone()))));
                 repairers.push((d, dcfg, repairer, state));
             }
             // each disk's repair sees the box's other disks as places of their own
@@ -674,6 +690,42 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game));
+            }
+            // how this box is at what it serves (serving.rs): its store
+            // checked, and the other boxes tried as a device would reach them,
+            // up to where a login is needed
+            if let Some(store) = checked {
+                let (cfg, listed, link, key, serving) = (cfg.clone(), listed.clone(), link.clone(), key.clone(), serving.clone());
+                std::thread::spawn(move || loop {
+                    let now = commonty_storage_net::wire::now();
+                    let found = commonty_storage_net::serving::check(store.as_ref(), now);
+                    let me = key.verifying_key().to_bytes();
+                    let reached: Vec<(String, bool)> = listed
+                        .boxes()
+                        .iter()
+                        .filter(|b| b.key != me)
+                        .take(8)
+                        .map(|b| {
+                            let routes = commonty_storage_net::service::routes_to(&cfg, link.is_some(), &b.key, &b.addrs);
+                            let remote = RemoteStore::new(b.key, Arc::new(key.clone()), routes);
+                            let remote = match &link {
+                                Some(l) => remote.with_link(l.clone()),
+                                None => remote,
+                            };
+                            // a box with no TPM binding answers so: it was reached
+                            let answered = match remote.binding() {
+                                Ok(_) => true,
+                                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                            };
+                            (b.name.clone(), answered)
+                        })
+                        .collect();
+                    let report = serving.report(found, &reached, now);
+                    if let Err(e) = commonty_storage_net::serving::save(&serving_path(&cfg), &report) {
+                        eprintln!("serving: {e}");
+                    }
+                    std::thread::sleep(Duration::from_secs(300));
+                });
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

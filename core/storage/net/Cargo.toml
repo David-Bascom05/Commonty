@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-storage = { path = "../store" }
+# what this box says of the services it serves (serving.rs)
+commonty-status = { path = "../../status" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
 commonty-accounts-worker = { path = "../../accounts/worker" }

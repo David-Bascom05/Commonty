@@ -212,6 +212,27 @@ in
     touch $out
   '';
 
+  # the box report's `serving` check (docs/design/uptime.md)
+  report-serving = pkgs.runCommand "report-serving" { nativeBuildInputs = [ pkgs.gnused pkgs.jq ]; } ''
+    REPORT=${../os/base/alerts/report.sh}
+    sed -n '/^serving() {/,/^}/p' "$REPORT" > serving.sh
+    mkdir -p bin
+    printf '#!/bin/sh\n[ "$1" = serving ] || exit 2\n[ -e "$ANSWER" ] || exit 1\ncat "$ANSWER"\n' > box
+    # only "cat" finds the unit unless DOWN is set
+    printf '#!/bin/sh\n[ "$1" = is-active ] && [ -n "$DOWN" ] && exit 3\nexit 0\n' > bin/systemctl
+    chmod +x box bin/systemctl
+    export PATH=$PWD/bin:$PATH STORAGE=1 STORAGE_BOX=$PWD/box ANSWER=$PWD/answer COMPUTE= MOVIES= DOWN=
+    . ./serving.sh
+    jq -cn '{serving: [("files","photos","movies","network") | {service: ., errors: []}], reached: [["attic", true]]}' > answer
+    serving | jq -e '.name == "serving" and .ok and [.serving[].service] == ["files","photos","network"] and .reached == [["attic",true]]'
+    MOVIES=1 serving | jq -e '[.serving[].service] == ["files","photos","movies","network"]'
+    # a server that says nothing fresh is a failed check, never silence
+    ANSWER=$PWD/none serving | jq -e '.serving[0].errors == [{kind:"own",of:"check-piece-failed"}] and .serving[2].errors == []'
+    COMPUTE=1 serving | jq -e '.serving[-1] == {service:"computers",errors:[]}'
+    STORAGE= COMPUTE=1 DOWN=1 serving | jq -e '.serving == [{service:"computers",errors:[{kind:"own",of:"compute-stopped"}]}] and .reached == []'
+    touch $out
+  '';
+
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./docs-links.py} ${self} > $out
@@ -600,6 +621,9 @@ in
         cp ${../workers/alerts/serving.js} repo/workers/alerts/serving.js
         cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
         cp ${../fleet/workers.json} repo/fleet/workers.json
+        cp ${../workers/status/deploy.sh} repo/workers/status/deploy.sh
+        mkdir -p repo/.github/workflows
+        cp ${../.github/workflows/status.yml} repo/.github/workflows/status.yml
         cp ${../docs/internal/cloudflare-budget.md} repo/docs/internal/cloudflare-budget.md
         HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match

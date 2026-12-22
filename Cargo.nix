@@ -7650,6 +7650,10 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-status";
+            packageId = "commonty-status";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

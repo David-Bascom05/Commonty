@@ -229,7 +229,7 @@ struct Members {
 
 // the ways to a box: the transport first, then where it answers on a
 // shared network, then the Cloudflare relay
-fn routes_to(cfg: &BoxConfig, linked: bool, pk: &Key, addrs: &[String]) -> Vec<Route> {
+pub fn routes_to(cfg: &BoxConfig, linked: bool, pk: &Key, addrs: &[String]) -> Vec<Route> {
     let mut routes = Vec::new();
     if linked {
         let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(*pk));

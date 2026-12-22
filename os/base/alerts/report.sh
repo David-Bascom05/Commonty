@@ -8,7 +8,8 @@
 # settings name no other box storing with it, STORAGE_PEERS the program that
 # lists the storing boxes the storage Worker signed (asked when
 # STORAGE_ALONE=1), RESTARTS (how many in an hour is "keeps
-# restarting"), SHED (a file: each service that may be shed, and what covers
+# restarting"), STORAGE_BOX (the storage program, asked what it serves),
+# MOVIES=1, COMPUTE=1 where the box runs those, SHED (a file: each service that may be shed, and what covers
 # it while it is down).
 dir=/boot/commonty/unlock
 [ -e "$dir/enrolled" ] || exit 0
@@ -108,6 +109,28 @@ restart() {
   fi
 }
 
+# What this box says of the services it runs (docs/design/uptime.md): the
+# storage server's own check of itself, and whether the computers' service
+# runs. A storing box with nothing fresh from its server says its check failed
+serving() {
+  local said='{"serving":[],"reached":[]}' services='["files","photos","network"]' computers
+  [ "${MOVIES:-}" != 1 ] || services='["files","photos","movies","network"]'
+  if [ "${STORAGE:-}" = 1 ]; then
+    if ! said=$("$STORAGE_BOX" serving 2>/dev/null) || [ -z "$said" ]; then
+      said=$(jq -cn --argjson s "$services" '{serving: [$s[] | {service: ., errors:
+        (if . == "network" then [] else [{kind: "own", of: "check-piece-failed"}] end)}], reached: []}')
+    fi
+    said=$(jq -c --argjson s "$services" '.serving |= map(select(.service as $n | $s | index($n)))' <<<"$said")
+  fi
+  # with no key of the controller's set, the box has no computers' service
+  if [ "${COMPUTE:-}" = 1 ] && systemctl cat commonty-compute.service >/dev/null 2>&1; then
+    computers='[]'
+    systemctl is-active --quiet commonty-compute.service || computers='[{"kind":"own","of":"compute-stopped"}]'
+    said=$(jq -c --argjson e "$computers" '.serving += [{service: "computers", errors: $e}]' <<<"$said")
+  fi
+  jq -c '{name: "serving", ok: true, detail: ""} + .' <<<"$said"
+}
+
 checks() {
   local missing=
   for pool in $POOLS; do
@@ -184,6 +207,7 @@ checks() {
   if [ -z "$again" ]; then check restarting true; else check restarting false "keeps restarting: $again"; fi
 
   if [ "${STORAGE:-}" = 1 ]; then storage; fi
+  if [ "${STORAGE:-}" = 1 ] || [ "${COMPUTE:-}" = 1 ]; then serving; fi
 }
 
 checks | jq -cs . | tr -d '\n' >"$work/report"

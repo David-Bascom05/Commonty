@@ -96,6 +96,8 @@ pub struct PieceServer {
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
     binding: Option<(String, u64, String)>,
+    // where pieces read and written are counted (serving.rs)
+    serving: Option<Arc<crate::serving::Serving>>,
     // which of the box's data disks this serves (disks.rs)
     disk: u64,
     // every disk of the box, for the Disks question (disks.rs); None: this one
@@ -236,6 +238,7 @@ impl PieceServer {
             staged_limit,
             arbiter: None,
             binding: None,
+            serving: None,
             disk: 0,
             all_disks: None,
             feed: std::sync::OnceLock::new(),
@@ -368,6 +371,11 @@ impl PieceServer {
 
     pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer {
         self.shared = Some(shared);
+        self
+    }
+
+    pub fn with_serving(mut self, serving: Arc<crate::serving::Serving>) -> PieceServer {
+        self.serving = Some(serving);
         self
     }
 
@@ -555,6 +563,10 @@ impl PieceServer {
 
     fn answer(&self, req: &Request) -> Answer {
         let a = self.answer_now(req);
+        if let Some(serving) = self.serving.as_ref().filter(|_| matches!(req.op, Op::Get | Op::Put)) {
+            // Failed is this box's own fault; anything else is an answer
+            serving.note(req.op == Op::Put, a.status == Status::Failed, now());
+        }
         if a.status == Status::Ok && matches!(req.op, Op::Put | Op::Delete) {
             if let Some(feed) = self.feed.get() {
                 feed.stored(&req.name, &req.body);

@@ -2083,6 +2083,7 @@ dependencies = [
  "commonty-games-core",
  "commonty-movies-convert",
  "commonty-network",
+ "commonty-status",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-transport",

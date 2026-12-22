@@ -36,6 +36,10 @@ let
       STORAGE_PEERS = lib.optionalString (
         config.commonty.storage.enable && config.commonty.storage.worker != null
       ) "${config.commonty.storage.package}/bin/commonty-storage-box";
+      # what the box runs of the services members use (docs/design/uptime.md)
+      STORAGE_BOX = lib.optionalString config.commonty.storage.enable "${config.commonty.storage.package}/bin/commonty-storage-box";
+      MOVIES = lib.optionalString (config.commonty.movies.enable or false) "1";
+      COMPUTE = lib.optionalString (config.commonty.compute.enable or false) "1";
       RESTARTS = toString config.commonty.alerts.restarts;
       # the services that may be shed, and what covers each while it is down
       SHED = toString (

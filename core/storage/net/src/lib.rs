@@ -29,6 +29,7 @@ pub mod removed;
 pub mod remote;
 pub mod resource;
 pub mod server;
+pub mod serving;
 pub mod shared;
 pub mod service;
 pub mod status;
