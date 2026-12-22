@@ -16,6 +16,9 @@ pub enum Lifecycle {
     Departing,
     Revoked,
 }
+fn no_home<S: serde::Serializer>(_: &serde::de::IgnoredAny, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str("")
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
@@ -31,10 +34,15 @@ pub struct Node {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub origins: BTreeMap<u64, String>,
-    /// A home this box was once said to be in, read from older state and
-    /// dropped: the controller keeps no home for a box and places nothing
-    /// spread over homes (docs/design/addresses.md, Copies across homes)
-    #[serde(default, skip_serializing, rename = "home")]
+    /// A home this box was once said to be in: read from older state and
+    /// dropped. The controller keeps no home for a box and places nothing
+    /// spread over homes (docs/design/addresses.md, Copies across homes).
+    /// Written as an empty name, the same for every box, only so that the
+    /// controller before this one still opens the state: it must be possible
+    /// to go back to it when this one is broken. TO REMOVE one release on
+    /// (addresses.md, Mixed releases, "What goes in a later pull request"),
+    /// when no controller that needs it can be wanted back
+    #[serde(default, rename = "home", serialize_with = "no_home")]
     pub legacy_home: serde::de::IgnoredAny,
     pub architecture: String,
     pub capabilities: Vec<String>,

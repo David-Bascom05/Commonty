@@ -296,10 +296,14 @@ class Declaration(unittest.TestCase):
         self.assertEqual(doc["release_keys"], self.fleet["releaseKeys"])
         self.assertEqual(doc["pins"], [{"home": "kept"}])
         self.assertEqual(list(doc), ["control", "release_keys", "pins"])
-        # a pinned box's home goes, and nothing else of it
+        # a pinned box's home is emptied, and nothing else of it; the field
+        # stays for the controller before this one, and is not made up
         live = {"text": json.dumps({"pins": [{"node": {"id": 1, "home": "house"}, "origins": {}}]})}
         sent, _ = workers.resolve(spec, self.fleet, REPO, live)
-        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1}, "origins": {}}])
+        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1, "home": ""}, "origins": {}}])
+        live = {"text": json.dumps({"pins": [{"node": {"id": 1}}]})}
+        sent, _ = workers.resolve(spec, self.fleet, REPO, live)
+        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1}}])
         self.assertNotIn("text", decided)
 
     def test_cis_release_key_reaches_no_worker_that_cannot_check_provenance(self):

@@ -296,6 +296,17 @@ Worker, for as long as any of them is about:
 - Without `ALLOWANCE_SEED` the users Worker gives and checks no tokens, so
   no box takes a copy it must be paid for; the release train says so and
   goes on.
+- Going back. The controller can be put back to 0.46, or to any version
+  since, as long as nothing newer than that version is in its state: it opens
+  what this one saved (`control-way-back` builds the released one and runs it
+  on such a state). For that alone each box is written with `home`, empty, and
+  the train empties the name in the pinned boxes' settings instead of taking
+  it out. The older controller then takes all boxes for one home: what stands
+  stays where it is, a lost copy goes to the first box with room, never to one
+  that has a copy, but possibly into the same home as the other, and it says
+  "reduced redundancy: every instance in one home" throughout, whether it is
+  so or not. The storage Worker cannot go back once boxes took its dated list
+  (docs/internal/releases.md, Workers).
 - Older devices read every home as unknown from the storage Worker and
   spread pieces over boxes, as they do for boxes of no known home.
 
@@ -303,7 +314,9 @@ What goes in a later pull request, once every box runs this release: the
 storage Worker's stripe leases and v2 receipts, the fallback to them
 (`arbiter.rs`, `stripe_lease_name`), `Receipt::stripe`, and the uncounted
 "bad" answer; the controller's own placement of replicated services, its
-probes and `copies:boxes`; 7490 in `tunnel_port`; the agent's `remembered`
+probes and `copies:boxes`; the empty `home` it writes for each box
+(`Node::legacy_home`, `no_home`), the emptied one in the pins (`workers.py`)
+and `control-way-back`; 7490 in `tunnel_port`; the agent's `remembered`
 and `read_by_0_46`; `arbiter::legacy_reach`; the `released` flake input and
 `storage-mixed`.
 

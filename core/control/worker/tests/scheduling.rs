@@ -899,6 +899,9 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
     // the canary (docs/design/addresses.md, Tests): the controller's saved
     // state holds no home, no network source and no address-derived value
     let saved = serde_json::to_string(&e).unwrap();
+    // (`home` is written as an empty name for the controller before this one,
+    // scheduler.rs, legacy_home: the name alone, never a home)
+    let saved = saved.replace("\"home\":\"\"", "");
     for word in ["\"home\"", "\"source\"", "\"network\"", "observed", "198.51.100"] {
         assert!(!saved.contains(word), "{word} in the controller's state");
     }
@@ -1576,7 +1579,7 @@ fn replicated_services_are_placed_by_the_boxes_never_the_controller() {
     e.reconcile(101).unwrap();
     assert!(mail_on(&e).is_empty());
     let saved = serde_json::to_string(&e.state).unwrap();
-    assert!(!saved.contains("\"home\""), "a home in the controller's state");
+    assert!(!saved.replace("\"home\":\"\"", "").contains("\"home\""), "a home in the controller's state");
 }
 
 // Mixed releases (docs/design/addresses.md, Mixed releases): boxes change release one at a
@@ -1703,6 +1706,34 @@ fn a_placement_is_let_go_only_on_the_boxs_own_signed_word_and_comes_back() {
     // rolled back (a release forward in number, back in what it runs)
     send_release(&mut e, &c, &d, 1, &release(4, false), &contracts, 104).unwrap();
     assert_eq!(settle(&mut e, 104), vec![1, 2], "the box that went back is placed again");
+}
+
+// There must be a way back when this controller turns out broken: the state it
+// writes opens in the one before it. This writes one with boxes of both
+// kinds, a placement on each of 0.46's, a job and a home older state had; the
+// file beside opens.rs holds it to the byte, and the released controller is
+// built with both and run on it (tests/default.nix, control-way-back). WAY_BACK=write writes it anew
+#[test]
+fn a_state_written_now_opens_in_the_controller_before() {
+    let (mut e, c) = setup();
+    with_mail(&mut e);
+    e.state.nodes.get_mut(&3).unwrap().capabilities = vec![PLACES_COPIES.into()];
+    e.reconcile(100).unwrap();
+    assert_eq!(mail_on(&e).len(), 2);
+    submit(&mut e, &c, 33, 100);
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    // a home that older state had is not carried on
+    let node = store.records.values().find(|r| r.contains("\"home\":\"\"")).expect("no box has the field").clone();
+    assert!(store.records.values().all(|r| !r.contains("\"home\"") || r.contains("\"home\":\"\"")));
+    let with: Node = serde_json::from_str(&node.replace("\"home\":\"\"", "\"home\":\"house of ann\"")).unwrap();
+    assert!(!serde_json::to_string(&with).unwrap().contains("house"));
+    let now = serde_json::to_string_pretty(&serde_json::json!({ "root": store.root, "records": store.records })).unwrap() + "\n";
+    if std::env::var("WAY_BACK").as_deref() == Ok("write") {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/way-back/state.json"), &now).unwrap();
+        return;
+    }
+    assert_eq!(include_str!("way-back/state.json"), now, "the state changed: WAY_BACK=write, and control-way-back must still pass");
 }
 
 // Where a public site is sent while both kinds run: to a box of 0.46 only

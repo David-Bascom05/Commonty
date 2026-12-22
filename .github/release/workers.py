@@ -94,10 +94,13 @@ def resolve(spec, fleet, repo, live):
             doc[key] = fleet[field]
             decided[key] = fleet[field]
         # a pinned box once carried a name for its home: which boxes share
-        # one is not Cloudflare's to hold (docs/design/addresses.md)
+        # one is not Cloudflare's to hold (docs/design/addresses.md). Emptied
+        # and not taken out: the controller before this one does not read a
+        # pin without the field, and it must be possible to go back to it.
+        # Take it out with Node::legacy_home (core/control/worker/scheduler.rs)
         for pin in doc.get("pins", []):
-            if isinstance(pin, dict) and isinstance(pin.get("node"), dict):
-                pin["node"].pop("home", None)
+            if isinstance(pin, dict) and isinstance(pin.get("node"), dict) and "home" in pin["node"]:
+                pin["node"]["home"] = ""
         out["text"] = json.dumps(doc)
     return out, decided
 
