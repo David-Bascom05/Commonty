@@ -11,6 +11,7 @@
 pub mod answer;
 pub mod bundle;
 pub mod chunk;
+pub mod coverage;
 pub mod eval;
 pub mod help;
 pub mod index;

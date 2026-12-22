@@ -16,6 +16,7 @@ pub struct PageInfo {
     pub section: String,
     pub description: String,
     pub routine: Option<String>,
+    pub covers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +72,7 @@ impl Bundle {
                 section: p.section.clone(),
                 description: p.description.clone(),
                 routine: p.routine.clone(),
+                covers: p.covers.clone(),
             })
             .collect();
         let chunks = pages.iter().flat_map(|p| chunk_page(p, max_chunk_bytes)).collect();
@@ -113,6 +115,7 @@ impl Bundle {
             put(&p.section);
             put(&p.description);
             put(p.routine.as_deref().unwrap_or(""));
+            put(&p.covers.join(","));
         }
         put("--chunks--");
         for c in &self.chunks {
