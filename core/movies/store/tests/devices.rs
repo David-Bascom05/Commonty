@@ -205,3 +205,25 @@ fn a_record_that_cannot_be_read_is_kept_and_nothing_is_freed() {
     assert_eq!(b.get(&format!("movies/v/{v}")).unwrap(), b"half a rec");
     assert_eq!(w.originals(), 1);
 }
+
+// one entry that does not come, or does not read, stops nothing else, and is
+// read once it can be
+#[test]
+fn one_bad_entry_does_not_stop_the_rest() {
+    let mut w = world();
+    w.look(1);
+    let (t, v) = (w.title.clone(), w.video.clone());
+    let (b, m) = &mut w.devices[0];
+    m.change_title(b, &t, |x| x.name = "New name".into()).unwrap();
+    let name = format!("movies/v/{v}");
+    let good = b.get(&name).unwrap();
+    b.put(&name, b"half a rec").unwrap();
+    w.sync();
+    assert_eq!(w.look(1).titles[&t].name, "New name");
+    assert_eq!(w.devices[1].1.unread(), 1);
+    assert!(w.devices[1].1.library().videos.contains_key(&v), "as it was last read");
+    w.devices[0].0.put(&name, &good).unwrap();
+    w.sync();
+    w.look(1);
+    assert_eq!(w.devices[1].1.unread(), 0);
+}

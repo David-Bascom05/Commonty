@@ -182,6 +182,7 @@ pub struct Photos {
     stamps: BTreeMap<String, String>,
     seen_marks: BTreeMap<String, i64>,
     last_weekly: i64,
+    unread: usize,
 }
 
 /// What a freeing pass did.
@@ -488,7 +489,7 @@ impl Photos {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
+        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -533,6 +534,9 @@ impl Photos {
 
     pub fn library(&self) -> &Library { &self.lib }
 
+    /// Entries, albums and packs the last refresh could not read
+    pub fn unread(&self) -> usize { self.unread }
+
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
     pub fn local(&self, name: &str) -> Option<Vec<u8>> { self.disk.get(&format!("local/{name}")) }
@@ -547,8 +551,11 @@ impl Photos {
 
     /// Take the account's library from storage: entries changed since this
     /// device last looked (conflicting copies: the later), albums, and every
-    /// grid pack this device lacks.
+    /// grid pack this device lacks. One that does not come, or does not
+    /// read, stops nothing else: it stays as last seen, is counted in
+    /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
+        let mut unread = 0;
         let listed = b.list("photos/e/")?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -562,7 +569,10 @@ impl Photos {
             if copies.iter().all(|(n, s)| self.stamps.get(n) == Some(s)) { continue; }
             let mut best: Option<Item> = None;
             for (name, stamp) in &copies {
-                let item: Item = serde_json::from_slice(&b.get(name)?).map_err(|e| e.to_string())?;
+                let item: Item = match read_json(b, name) {
+                    Ok(item) => item,
+                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread += 1; continue; }
+                };
                 if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
@@ -574,8 +584,15 @@ impl Photos {
         self.stamps.retain(|n, _| listed.iter().any(|(m, _)| m == n));
         let mut albums = BTreeMap::new();
         for (name, _) in b.list("photos/a/")? {
-            let a: core::Album = serde_json::from_slice(&b.get(&name)?).map_err(|e| e.to_string())?;
-            albums.insert(name.trim_start_matches("photos/a/").to_string(), a);
+            let id = name.trim_start_matches("photos/a/").to_string();
+            match read_json::<core::Album>(b, &name) {
+                Ok(a) => { albums.insert(id, a); }
+                Err(e) => {
+                    eprintln!("photos: {name} not read: {e}");
+                    unread += 1;
+                    if let Some(a) = self.lib.albums.remove(&id) { albums.insert(id, a); }
+                }
+            }
         }
         self.lib.albums = albums;
         if let Ok(bytes) = b.get("photos/settings") {
@@ -596,7 +613,15 @@ impl Photos {
             if self.packs.stamps.get(name) == Some(stamp) {
                 for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
             } else {
-                let ids = Self::pack_ids(b, name)?;
+                let ids = match Self::pack_ids(b, name) {
+                    Ok(ids) => ids,
+                    Err(e) => {
+                        eprintln!("photos: {name} not read: {e}");
+                        unread += 1;
+                        for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
+                        continue;
+                    }
+                };
                 // an older version kept no stamps: its copy is kept when it
                 // holds the same pictures, else it is old
                 let same = self.packs.stamps.is_empty() && self.recent.get(name).is_some_and(|have| pack::table(&have).is_ok_and(|t| t.iter().map(|(i, _)| *i).eq(ids.iter().copied())));
@@ -609,6 +634,7 @@ impl Photos {
             packs.stamps.insert(name.clone(), stamp.clone());
         }
         self.packs = packs;
+        self.unread = unread;
         self.save()
     }
 
@@ -1181,6 +1207,8 @@ impl Photos {
     pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
+        // an entry not read may be the one that refers to a marked original
+        if self.unread > 0 { return Err("some of the library could not be read, so nothing is freed".into()); }
         let referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
         let mut marks = Vec::new();
         for (name, _) in b.list("photos/gone/")? {
@@ -1225,3 +1253,7 @@ impl Photos {
 
 #[cfg(test)]
 mod tests;
+
+fn read_json<T: serde::de::DeserializeOwned>(b: &dyn Blobs, name: &str) -> Result<T, String> {
+    serde_json::from_slice(&b.get(name)?).map_err(|e| e.to_string())
+}

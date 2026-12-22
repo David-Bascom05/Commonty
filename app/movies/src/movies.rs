@@ -1103,6 +1103,8 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
         "converts": converts,
+        // entries the last refresh could not read (tried again by the page)
+        "unread": m.unread(),
         "space": space,
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
         "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted },

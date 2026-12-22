@@ -728,3 +728,26 @@ fn raw_files_get_pictures_from_their_own_preview() {
     assert!(!one.has_tile(&x));
     assert!(one.raw_picture(&b, &x).unwrap().is_none());
 }
+
+#[test]
+fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    let name = entry_name(&a[0]);
+    let good = b.get(&name).unwrap();
+    b.put(&name, b"half an ent").unwrap();
+    one.change(&b, &a[1], T + 1, |l| l.favourite(&a[1], true)).unwrap();
+    two.refresh(&b).unwrap();
+    assert_eq!(two.unread(), 1);
+    assert!(two.library().get(&a[1]).unwrap().favourite, "the others are read");
+    assert!(two.library().get(&a[0]).is_some(), "as it was last read");
+    assert!(two.gc(&b, T + GRACE).is_err(), "it may refer to a marked original");
+    b.put(&name, &good).unwrap();
+    two.refresh(&b).unwrap();
+    assert_eq!(two.unread(), 0);
+    two.gc(&b, T + GRACE).unwrap();
+}

@@ -155,6 +155,7 @@ crate::library: impl Photos :: pub fn settle(&self)
 crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
+crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
 crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>

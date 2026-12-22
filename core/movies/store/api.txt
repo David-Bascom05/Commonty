@@ -68,6 +68,7 @@ crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usiz
 crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String>
 crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn trash_days(&self) -> u32
+crate: impl Movies :: pub fn unread(&self) -> usize
 crate: impl Movies :: pub fn video_plan(&self, video: &str, start: u64, len: u64) -> Result<Range, String>
 crate: impl Movies :: pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate: impl Movies :: pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String>

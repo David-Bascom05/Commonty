@@ -102,6 +102,10 @@ test (`core/movies/store/tests/devices.rs`):
   nothing referring to them. A record not read, or clocks that disagree, free
   nothing (as Photos).
 
+An entry that does not come, or does not read, stops nothing else: it stays
+as last read, the page says one could not be read, and asks again by itself.
+Nothing is freed while any record is unread. Photos' refresh does the same.
+
 ## Names
 
 Copied from the old system's `shelf.js` (M2), and tested on the same names:

@@ -187,6 +187,8 @@ pub struct Movies {
     // counts every change made here, so a refresh read without the
     // library held knows whether it is still the latest word
     changes: AtomicU64,
+    // what the last refresh could not read
+    unread: std::collections::BTreeSet<String>,
 }
 
 /// What `refresh` read from storage, without the library held: listed
@@ -198,6 +200,7 @@ pub struct Fetched {
     trash: Option<Vec<u8>>,
     prefs: Option<Prefs>,
     records: Vec<(String, String, Vec<u8>)>,
+    failed: Vec<String>,
 }
 
 /// What a refresh starts from: the stamps this device has read, and how
@@ -239,7 +242,7 @@ impl Movies {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let recent = Recent::new(dir, key, recent, commonty_photos_store::cache::MOVIES)?;
-        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0) })
+        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default() })
     }
 
     /// The recent cache's cap changed: what is past it goes now.
@@ -274,6 +277,9 @@ impl Movies {
 
     /// Take the library from storage (what changed since this device last
     /// looked), and the person's own records of it from theirs.
+    /// Entries the last refresh could not read: tried again at the next one
+    pub fn unread(&self) -> usize { self.unread.len() }
+
     pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
         let f = Self::fetch(self.snapshot(), b, mine)?;
         self.apply(f)?;
@@ -290,11 +296,16 @@ impl Movies {
     pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String> {
         let mut lists = Vec::new();
         let mut got = BTreeMap::new();
+        // entries that did not come: the rest are read, these tried again next time
+        let mut failed = Vec::new();
         for (prefix, kind) in [("movies/t/", 0u8), ("movies/v/", 1), ("movies/m/", 2)] {
             let listed = folded(b, prefix, record::join).0?;
             for (name, stamp) in &listed {
                 if !ok_name(&name[prefix.len()..]) || from.stamps.get(name) == Some(stamp) { continue; }
-                got.insert(name.clone(), b.get(name)?);
+                match b.get(name) {
+                    Ok(bytes) => { got.insert(name.clone(), bytes); }
+                    Err(e) => { eprintln!("movies: {name} not read: {e}"); failed.push(name.clone()); }
+                }
             }
             lists.push((kind, listed));
         }
@@ -304,15 +315,19 @@ impl Movies {
         let mut records = Vec::new();
         for (name, stamp) in folded(mine.0, &prefix, record::join_progress).0? {
             if !ok_name(&name[prefix.len()..]) || from.stamps.get(&name) == Some(&stamp) { continue; }
-            records.push((name.clone(), stamp, mine.0.get(&name)?));
+            match mine.0.get(&name) {
+                Ok(bytes) => records.push((name.clone(), stamp, bytes)),
+                Err(e) => { eprintln!("movies: {name} not read: {e}"); failed.push(name.clone()); }
+            }
         }
-        Ok(Fetched { from, lists, got, trash, prefs, records })
+        Ok(Fetched { from, lists, got, trash, prefs, records, failed })
     }
 
     /// What `fetch` read, taken in. False, and nothing taken, when this
     /// device changed the library since: the caller reads again.
     pub fn apply(&mut self, f: Fetched) -> Result<bool, String> {
         if f.from.changes != self.changes.load(Ordering::SeqCst) || f.from.space != self.space { return Ok(false); }
+        let mut unread: std::collections::BTreeSet<String> = f.failed.into_iter().collect();
         for (kind, listed) in f.lists {
             let prefix = ["movies/t/", "movies/v/", "movies/m/"][usize::from(kind)];
             let mut seen = std::collections::BTreeSet::new();
@@ -321,12 +336,13 @@ impl Movies {
                 if !ok_name(&id) { continue; }
                 seen.insert(id.clone());
                 let Some(bytes) = f.got.get(&name) else { continue };
-                match kind {
-                    0 => { if let Ok(t) = serde_json::from_slice::<Title>(bytes) { if t.id == id { self.local.lib.titles.insert(id, t); } } }
-                    1 => { if let Ok(v) = serde_json::from_slice::<Video>(bytes) { if v.id == id { self.local.lib.videos.insert(id, v); } } }
-                    _ => { if let Ok(d) = serde_json::from_slice::<Details>(bytes) { self.local.details.insert(id, d); } }
-                }
-                self.local.stamps.insert(name, stamp);
+                let read = match kind {
+                    0 => serde_json::from_slice::<Title>(bytes).ok().filter(|t| t.id == id).map(|t| self.local.lib.titles.insert(id, t)).is_some(),
+                    1 => serde_json::from_slice::<Video>(bytes).ok().filter(|v| v.id == id).map(|v| self.local.lib.videos.insert(id, v)).is_some(),
+                    _ => serde_json::from_slice::<Details>(bytes).ok().map(|d| self.local.details.insert(id, d)).is_some(),
+                };
+                // one that does not read as its record is looked at again
+                if read { self.local.stamps.insert(name, stamp); } else { unread.insert(name); }
             }
             // gone from storage: gone here
             match kind {
@@ -339,13 +355,16 @@ impl Movies {
         if let Some(p) = f.prefs { self.local.prefs = p; }
         let prefix = progress::Personal::prefix(&self.space).ok_or("not a space")?;
         for (name, stamp, bytes) in f.records {
-            if let Ok(r) = serde_json::from_slice::<Record>(&bytes) {
-                let title = name[prefix.len()..].to_string();
-                let merged = match self.local.records.get(&title) { Some(here) => here.merge(&r), None => r };
-                self.local.records.insert(title, merged);
-            }
+            let Ok(r) = serde_json::from_slice::<Record>(&bytes) else {
+                unread.insert(name);
+                continue;
+            };
+            let title = name[prefix.len()..].to_string();
+            let merged = match self.local.records.get(&title) { Some(here) => here.merge(&r), None => r };
+            self.local.records.insert(title, merged);
             self.local.stamps.insert(name, stamp);
         }
+        self.unread = unread;
         self.save()?;
         Ok(true)
     }
@@ -854,7 +873,10 @@ impl Movies {
                 seen.insert(id.clone());
                 let held = if prefix == "movies/t/" { self.local.lib.titles.contains_key(&id) } else { self.local.lib.videos.contains_key(&id) };
                 if held && self.local.stamps.get(&name) == Some(&stamp) { continue; }
-                let bytes = b.get(&name)?;
+                let bytes = match b.get(&name) {
+                    Ok(bytes) => bytes,
+                    Err(e) => { eprintln!("movies: {name} not read: {e}"); whole = false; continue; }
+                };
                 let read = if prefix == "movies/t/" {
                     serde_json::from_slice::<Title>(&bytes).ok().filter(|t| t.id == id).map(|t| self.local.lib.titles.insert(id, t)).is_some()
                 } else {
