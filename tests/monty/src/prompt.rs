@@ -45,6 +45,14 @@ fn shown(origin: Origin, text: &str) -> String {
     }
 }
 
+/// Benchmark option (`monty-bench --stable-prefix`): shuffle the places,
+/// actions and routines once per registry instead of once per message, so the
+/// cached prefix is the same text and a real engine's prompt cache hits. The
+/// accuracy runs on a CPU depend on it; whether the product may do it is
+/// monty.md's Threats 2 against its Latency, a question for W1 (the codes
+/// still differ between sessions and registry versions).
+pub static STABLE_PREFIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct Prompt {
     /// parts 1 to 3: the same for many messages, cached by the engine
     pub prefix: String,
@@ -77,7 +85,11 @@ fn item_line(code: &str, i: &Item) -> String {
 
 pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], seed: u64) -> Prompt {
     let paused = case.routine.as_ref().is_some_and(|r| r.paused);
-    let table = CodeTable::build(reg, shortlist, seed, &case.id, paused);
+    let table = if STABLE_PREFIX.load(std::sync::atomic::Ordering::Relaxed) {
+        CodeTable::build_keyed(reg, shortlist, seed, &reg.name, &case.id, paused)
+    } else {
+        CodeTable::build(reg, shortlist, seed, &case.id, paused)
+    };
     let mut prefix = String::new();
     prefix.push_str(PERSONA);
     prefix.push_str("\n\n");

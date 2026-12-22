@@ -82,6 +82,7 @@ crate::codes: #[derive(Clone, Debug)] pub struct CodeTable :: pub services: Vec<
 crate::codes: impl CodeTable
 crate::codes: impl CodeTable :: pub fn action(&self, code: &str) -> Option<&String>
 crate::codes: impl CodeTable :: pub fn build(reg: &Registry, shortlist: &[Item], seed: u64, key: &str, routine_paused: bool) -> CodeTable
+crate::codes: impl CodeTable :: pub fn build_keyed(reg: &Registry, shortlist: &[Item], seed: u64, list_key: &str, item_key: &str, routine_paused: bool) -> CodeTable
 crate::codes: impl CodeTable :: pub fn code_of_action(&self, id: &str) -> Option<&str>
 crate::codes: impl CodeTable :: pub fn code_of_item(&self, id: &str) -> Option<&str>
 crate::codes: impl CodeTable :: pub fn code_of_place(&self, id: &str) -> Option<&str>
@@ -240,6 +241,7 @@ crate::prompt: pub const PERSONA: &str
 crate::prompt: pub fn approx_tokens(s: &str) -> usize
 crate::prompt: pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], seed: u64) -> Prompt
 crate::prompt: pub fn data_block(origin: &str, text: &str) -> String
+crate::prompt: pub static STABLE_PREFIX: std::sync::atomic::AtomicBool
 crate::prompt: pub struct Prompt
 crate::prompt: pub struct Prompt :: pub dynamic: String
 crate::prompt: pub struct Prompt :: pub prefix: String

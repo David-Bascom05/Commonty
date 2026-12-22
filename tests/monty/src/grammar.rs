@@ -16,10 +16,15 @@ fn jq(s: &str) -> String {
     q(&format!("\"{s}\""))
 }
 
+/// a rule name llama.cpp accepts: letters, digits and dashes only
+fn ident(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
 fn alts(v: &[String]) -> String {
     if v.is_empty() {
         // matches nothing
-        "[^\\x00-\\x{10FFFF}]".to_string()
+        "[^\\x00-\\U0010FFFF]".to_string()
     } else {
         v.join(" | ")
     }
@@ -50,7 +55,7 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
                     if !kinds.contains(&kind.as_str()) {
                         ok = false;
                     }
-                    format!("item_{}", kind.replace('-', "_"))
+                    format!("item-{}", ident(kind))
                 }
                 ParamType::Text { max } => {
                     if !texts.contains(max) {
@@ -62,7 +67,7 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
                 ParamType::Int { lo, hi } => {
                     if hi - lo <= 100 {
                         let vals: Vec<String> = (*lo..=*hi).map(|n| q(&n.to_string())).collect();
-                        let name = format!("int_{}_{}", lo.to_string().replace('-', "m"), hi);
+                        let name = format!("int-{}-{}", lo.to_string().replace('-', "m"), hi);
                         if !ints.contains(&name) {
                             extra.push_str(&format!("{name} ::= {}\n", vals.join(" | ")));
                             ints.push(name.clone());
@@ -73,7 +78,7 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
                     }
                 }
                 ParamType::Enum { values } => {
-                    let name = format!("enum_{}_{}", code, p.name.replace('-', "_"));
+                    let name = format!("enum-{}-{}", code, ident(&p.name));
                     extra.push_str(&format!("{name} ::= {}\n", alts(&values.iter().map(|v| jq(v)).collect::<Vec<_>>())));
                     name
                 }
@@ -83,15 +88,15 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
             continue;
         }
         let list = if args.is_empty() { q("[]") } else { format!("\"[\" {} \"]\"", args.join(" \",\" ")) };
-        do_rules.push(format!("do_{code}"));
-        alt_rules.push(format!("alt_{code}"));
-        extra.push_str(&format!("do_{code} ::= {} {list}\n", q(&format!("{{\"k\":\"do\",\"a\":\"{code}\",\"x\":"))));
-        extra.push_str(&format!("alt_{code} ::= {} {list} \"}}\"\n", q(&format!("{{\"a\":\"{code}\",\"x\":"))));
+        do_rules.push(format!("do-{code}"));
+        alt_rules.push(format!("alt-{code}"));
+        extra.push_str(&format!("do-{code} ::= {} {list}\n", q(&format!("{{\"k\":\"do\",\"a\":\"{code}\",\"x\":"))));
+        extra.push_str(&format!("alt-{code} ::= {} {list} \"}}\"\n", q(&format!("{{\"a\":\"{code}\",\"x\":"))));
     }
     for kind in &kinds {
         let vals: Vec<String> =
             table.items.iter().filter(|(_, i)| &i.kind == kind).map(|(c, _)| jq(c)).collect();
-        extra.push_str(&format!("item_{} ::= {}\n", kind.replace('-', "_"), alts(&vals)));
+        extra.push_str(&format!("item-{} ::= {}\n", ident(kind), alts(&vals)));
     }
     for n in &texts {
         extra.push_str(&format!("text{n} ::= \"\\\"\" tc{{0,{n}}} \"\\\"\"\n"));
@@ -110,7 +115,7 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
     g.push_str(&format!("altgo ::= {} place ( \",\\\"i\\\":\" item )? \"}}\"\n", q("{\"p\":")));
     g.push_str(&format!("run ::= {} routine \"}}\"\n", q("{\"k\":\"run\",\"r\":")));
     if do_rules.is_empty() {
-        g.push_str("do ::= [^\\x00-\\x{10FFFF}]\n");
+        g.push_str("do ::= [^\\x00-\\U0010FFFF]\n");
     } else {
         g.push_str(&format!("do ::= ( {} ) ( \",\\\"alt\\\":\" altdo )? \"}}\"\n", do_rules.join(" | ")));
         g.push_str(&format!("altdo ::= {}\n", alt_rules.join(" | ")));
@@ -234,20 +239,17 @@ impl P<'_> {
             'n' => '\n',
             'r' => '\r',
             't' => '\t',
-            'x' => {
+            // llama.cpp's escapes: \xNN, \uNNNN, \UNNNNNNNN (not \x{...})
+            'x' | 'u' | 'U' => {
+                let digits = match c {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
                 let mut v = 0u32;
-                if self.peek() == Some('{') {
+                for _ in 0..digits {
+                    v = v * 16 + self.peek().ok_or("short hex escape")?.to_digit(16).ok_or("bad hex")?;
                     self.i += 1;
-                    while self.peek() != Some('}') {
-                        v = v * 16 + self.peek().ok_or("bad \\x{}")?.to_digit(16).ok_or("bad hex")?;
-                        self.i += 1;
-                    }
-                    self.i += 1;
-                } else {
-                    for _ in 0..2 {
-                        v = v * 16 + self.peek().ok_or("bad \\x")?.to_digit(16).ok_or("bad hex")?;
-                        self.i += 1;
-                    }
                 }
                 char::from_u32(v).ok_or("bad code point")?
             }

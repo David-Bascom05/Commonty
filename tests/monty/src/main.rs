@@ -102,6 +102,15 @@ fn real() -> Result<ExitCode, String> {
     if !problems.is_empty() {
         return Ok(ExitCode::FAILURE);
     }
+    let mut suite = suite;
+    // a saved run of part of the set (monty-bench --every K) scores the cases it has
+    if let Some(f) = spec.strip_prefix("scripted:") {
+        let t = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        let have = Scripted::from_jsonl(f, &t)?.outputs;
+        if cmd != "gate" && cmd != "record" {
+            suite.cases.retain(|c| have.contains_key(&c.id));
+        }
+    }
     let d = decider(&spec)?;
     let outcomes = run(&suite, d.as_ref(), seed)?;
     let rep = report(&outcomes);
