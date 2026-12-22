@@ -314,19 +314,26 @@ not repack it, and it unpacks the same two rows of weights again for every two
 columns of the batch. At 2048 by 120,818 it is about a quarter of the
 instructions of checking a token on the CPU.
 
-`0002-cpu-q6k-batch-kernel.patch` unpacks two rows once and multiplies them by
-up to 16 columns: **5.1 an instruction at 16 columns, 4.1 at 8**, against
-2.2. It runs for batches of 8 or more (`GGML_CPU_COMMONTY=0` keeps ggml's
-path) and, like ggml's i8mm kernels, only in a build with `+i8mm`. It does
-nothing when the GPU takes the output layer. The two repacked paths have room
-too and are left as they are.
+Two kernels take the two largest, for batches of 8 or more, in builds with
+`+i8mm` and without SVE for the second (`GGML_CPU_COMMONTY=0` keeps ggml's
+paths):
+
+| Patch | Product | Batch 8 | 16 | 32 | ggml |
+| --- | --- | --- | --- | --- | --- |
+| `0002-cpu-q6k-batch-kernel.patch` | Q6_K, not repacked | 4.1 | 5.1 | 5.1 | 2.2 |
+| `0003-cpu-q4k-batch-kernel.patch` | Q4_K, repacked | 6.7 | 7.8 | 8.4 | 5.8 |
+
+Both unpack the weights once for many columns or rows of the batch, where
+ggml unpacks them again for every two or four. Neither does anything for what
+the GPU takes. The repacked Q6_K layers are left as ggml has them.
 
 **Correctness** (`test-cpu-kernels.cpp`, Nix check `translate-kernels-cpu`,
-emulated): 227 cases, rows and columns around the tiles' edges, through
-`ggml_mul_mat` with threads and alone, each answer the same to the bit as the
-arithmetic redone in the test, with every input and output ending at a page
-that faults. A short translation with the real model, emulated, gave the same
-words with the kernel on and off.
+emulated): 324 cases, rows and columns around the tiles' edges, through
+`ggml_mul_mat` with threads and alone. The kernels' answers are the same to
+the bit as the arithmetic redone in the test (the rows left over from a
+multiple of four stay ggml's), and every input and output of a kernel called
+alone ends at a page that faults. A short translation with the real model,
+emulated, gave the same words with the kernels on and off.
 
 ### The phone runs
 
@@ -377,14 +384,14 @@ for c in 0 1 2; do
   adb pull $D/gpu$c.json .
 done
 
-# 5. the CPU: right answers on the phone's cores, then the output layer's time,
-#    ours and ggml's, on one thread and on four
+# 5. the CPU: right answers on the phone's cores, then the output layer's time
+#    and the widest Q4_K product, ours and ggml's, on one thread and on four
 adb shell "cd $D && ./test-cpu-kernels | tail -20"
 for t in 1 4; do for c in 0 1; do adb shell "cd $D && echo COMMONTY=$c; GGML_CPU_COMMONTY=$c ./test-cpu-kernels --time $t"; sleep 60; done; done
 ```
 
-The default for Arm becomes 2 only if runs 2 to 4 beat 1 and run 1 passes. The
-CPU's kernel stays only if run 5 passes and it is faster.
+The default for Arm becomes 2 only if runs 2 to 4 beat 1 and run 1 passes. Each of
+the CPU's kernels stays only if run 5 passes and it is faster.
 
 ## The screen, inside Dictation
 
@@ -552,7 +559,7 @@ Built: the session, the policies, the clocked benchmark and its scores, the
 engines over llama-server and over any program, the drafting decoder, its
 proof, and the test-set fetcher.
 
-The GPU batch kernels and the CPU's output-layer kernel (Batch kernels) are
+The GPU and CPU batch kernels (Batch kernels) are
 built and checked on a software driver and an emulated CPU.
 
 Not yet: anything on a phone; a voice (its times are assumed); recognition

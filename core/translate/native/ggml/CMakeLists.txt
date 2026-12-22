@@ -16,9 +16,10 @@ if(KERNELS_GPU)
     target_link_libraries(test-kernels PRIVATE ggml ggml-cpu ggml-vulkan)
 endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-    # the CPU's batch kernel, which needs i8mm
+    # the CPU's batch kernels, which need i8mm
     add_executable(test-cpu-kernels test-cpu-kernels.cpp)
     target_include_directories(test-cpu-kernels PRIVATE ${LLAMA}/ggml/src ${LLAMA}/ggml/src/ggml-cpu)
     target_link_libraries(test-cpu-kernels PRIVATE ggml ggml-cpu)
-    target_link_options(test-cpu-kernels PRIVATE -Wl,--wrap=ggml_commonty_q6_K_q8_K)
+    target_link_options(test-cpu-kernels PRIVATE
+        -Wl,--wrap=ggml_commonty_q6_K_q8_K -Wl,--wrap=ggml_commonty_gemm_q4_K_8x8_q8_K)
 endif()
