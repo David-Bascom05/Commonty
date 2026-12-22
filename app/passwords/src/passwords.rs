@@ -310,9 +310,6 @@ impl PasswordsExt for Device {
             Some("status") => view(p, self.settings().passwords),
             Some("turn") => {
                 let on = action["on"].as_bool().ok_or("on or off")?;
-                if on && !commonty_passwords::SUPPORTED {
-                    return Err("Passwords is not on this system yet".into());
-                }
                 self.change_settings(|s| s.passwords = on)?;
                 if on {
                     p.start_if_set_up();

@@ -149,7 +149,7 @@ fn status_now() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
-            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1 },
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
@@ -164,7 +164,7 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "apps": ["mail", "files", "photos", "movies", "git", "games", "passwords"],
         "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
 }
@@ -415,6 +415,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "games" => crate::walk_games::games(&args["action"]),
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
@@ -1584,6 +1585,18 @@ fn desktop() -> Vec<Step> {
         s("ComputerStart", "__w.click('.cp-acts button', 'Start'); window.__cp.starting = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.starting === 'Starting…' && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && [...document.querySelectorAll('.cp-acts > button')].some((b) => b.textContent === 'Stop' && !b.disabled)"),
         s("ComputerTrash", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Delete'); setTimeout(() => __w.click('.c-popup-foot button.danger', 'Delete'), 200); }, 200)", "=document.querySelectorAll('.cp-trash c-row').length === 2 && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputerPurge", "document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); setTimeout(() => __w.click('.cp-trash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.cp-trash c-row').length === 1"),
+        // Passwords (docs/design/passwords.md): off, the tile is not on Home; turned on in Settings it
+        // is there at once (no lock and unlock between); opening it needs no Bitwarden app set up:
+        // the device's own check, then the item, and its one-time code read on the page
+        s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
+        s("PasswordsTurnOn", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true' && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Stay open after unlock') && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Bitwarden apps')"),
+        s("PasswordsTile", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsOpen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over form c-button')"),
+        s("PasswordsCode", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank'"),
+        s("PasswordsSettingsAgain", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true'"),
+        s("PasswordsTurnOff", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
+        s("PasswordsTileGone", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -1662,7 +1675,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -1677,6 +1690,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
     ("Computers", "computers"),
+    ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
 ];
 

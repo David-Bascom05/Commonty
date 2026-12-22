@@ -188,7 +188,10 @@ function detail(page, r) {
       ring.style.setProperty("--p", `${(t.left / t.period) * 100}%`);
       setTimeout(tick, 1000);
     };
-    tick();
+    // the first read waits for the code to be on the page: the item is built before it is drawn
+    let tries = 0;
+    const begin = () => { if (code.isConnected) tick(); else if (++tries < 120) requestAnimationFrame(begin); };
+    begin();
     rows.push(field("one-time password", el("span", { className: "pw-otp" }, code, ring), pill("Copy", () => copy(code.textContent.replace(" ", ""), "Code"))));
   }
   for (const p of login.fido2Credentials ?? []) rows.push(field("passkey", el("span", { className: "pw-value", text: `Saved on this item · ${p.rpId ?? ""}` })));
@@ -415,7 +418,8 @@ export const passwords = {
     const page = el("div", { className: "pw" });
     redraw(page);
     ask({ do: "status" }).then((s) => {
-      if (!s.on || !s.setUp) { go("settings", { tab: "passwords" }); return; }
+      // turned on is enough: the Bitwarden apps are set up apart, by those who want them
+      if (!s.on) { go("settings", { tab: "passwords" }); return; }
       if (s.open) load(page).catch(fail);
       else unlockOver(page);
     }).catch(fail);

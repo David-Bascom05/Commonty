@@ -20,6 +20,7 @@ mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_passwords;
 mod walk_crash;
 mod walk_movies;
 

@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast, take } from "../../app.js";
+import { invoke, fail, toast, take, refresh } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -71,14 +71,13 @@ export function passwordsTab() {
   // Passwords settings (David's design, 2026-12-20): one column
   const main = (s) => {
     const toggle = el("c-toggle", { label: "Passwords on this device", checked: s.on });
-    toggle.addEventListener("change", (e) => act({ do: "turn", on: e.detail }));
+    toggle.addEventListener("change", async (e) => {
+      await act({ do: "turn", on: e.detail });
+      // the page's copy of the setting (Home's tile follows it) is read again at once, on or off
+      await refresh().catch(fail);
+    });
     const list = [el("c-row", { icon: "password", title: "Passwords on this device", end: toggle })];
-    if (s.on && !s.setUp) {
-      const setUp = el("c-row", { icon: "laptop", title: "Bitwarden apps", action: "Set up" });
-      setUp.onaction = () => act({ do: "setUp" }, "Set up");
-      list.push(setUp);
-    }
-    if (s.on && s.setUp) {
+    if (s.on) {
       const stay = el("select", { ariaLabel: "Stay open after unlock" }, ...STAY.map(([m, words]) => el("option", { value: String(m), text: words, selected: s.minutes === m })));
       stay.addEventListener("change", async () => {
         try { await invoke("set_setting", { name: "passwordsMinutes", value: Number(stay.value) }); toast("Saved"); }
@@ -101,10 +100,17 @@ export function passwordsTab() {
         });
         list.push(el("c-row", { icon: "key", title: "Unlock with fingerprint", meta: "Your fingerprint first, then your PIN as ever", end: fp }));
       }
-      const n = s.signedIn.length;
-      const apps = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: s.running ? (n ? `${n} signed in` : "None signed in") : s.problem ?? "Stopped", action: "Open" });
-      apps.onaction = () => { page = "apps"; draw(last); };
-      list.push(apps);
+      // the Bitwarden apps are apart from keeping passwords: set up only by those who want them
+      if (s.supported && !s.setUp) {
+        const setUp = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: "Fill in passwords in Bitwarden's apps and browser extensions", action: "Set up" });
+        setUp.onaction = () => act({ do: "setUp" }, "Set up");
+        list.push(setUp);
+      } else if (s.setUp) {
+        const n = s.signedIn.length;
+        const apps = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: s.running ? (n ? `${n} signed in` : "None signed in") : s.problem ?? "Stopped", action: "Open" });
+        apps.onaction = () => { page = "apps"; draw(last); };
+        list.push(apps);
+      }
       const imp = el("c-row", { icon: "upload", title: "Import and export", meta: "From Chrome, Firefox, Bitwarden, 1Password, KeePass and others", action: "Open" });
       imp.onaction = () => { page = "import"; draw(last); };
       list.push(imp);
@@ -244,11 +250,8 @@ export function passwordsTab() {
   };
   const draw = (s) => {
     last = s;
-    if (!s.supported) {
-      body.replaceChildren(el("div", { className: "empty", text: "Not on this system yet" }));
-      return;
-    }
-    if (page !== "main" && !(s.on && s.setUp)) page = "main";
+    if (page === "apps" && !(s.on && s.setUp)) page = "main";
+    if (page === "import" && !s.on) page = "main";
     body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : main(s)));
   };
   ask({ do: "status" }).then(draw).catch((e) => {

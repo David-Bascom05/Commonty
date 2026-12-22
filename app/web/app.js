@@ -182,9 +182,9 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();
