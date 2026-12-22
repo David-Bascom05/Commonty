@@ -26,11 +26,12 @@ now, then the key's own limits.
 | Action | Rung the maker needs |
 | --- | --- |
 | list, read, fetch | Read |
-| comment, open a pull request | Comment |
-| add, overwrite, delete; create, push, force-push or delete a branch; merge | Write |
+| comment or review, edit or close a pull request or issue, approve, open a pull request | Comment |
+| add, overwrite, delete; create, push, force-push or delete a branch; merge (queueing is merging); set a check on a commit | Write |
 
 No action needs Manage or Owner, so no key shares, changes settings, or
-deletes a bucket or repository.
+deletes a bucket or repository. Setting a check and approving count as risky:
+either can unblock a merge.
 
 ## Two ways to know a program
 
