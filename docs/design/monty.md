@@ -1366,4 +1366,18 @@ above; what is left:
 
 ## Built and not yet
 
-Nothing is built. This page is the design.
+Built (workstream 2): `core/monty/api` (`commonty-monty-api`): the manifest,
+place, control, action, routine and step types, namespaced ids, `AppState`
+with its sanitising (caps, unlisted fields dropped, origin and share taken from
+the schema, `never` fields stripped, foreign text noticed), the validators
+(namespacing, forbidden account actions, effect floors per request,
+places-only apps such as Passwords, routine steps naming published things,
+grammar-safe parameters), the contract kit, the fixtures
+(`files+git+settings@v3`, Passwords, a large one), the mock app and the
+`monty-debug` tool; the device's index store and the shortlist; and the
+screens' `data-monty` marks and `monty.state()` hook
+(`app/web/kit/monty.js`). Its tests are the Nix checks `monty-api` and
+`monty-ui`.
+
+Not yet: the decision, the panel, the routines engine, memory, the face, the
+evaluation set and the service manifests, which are the other workstreams.

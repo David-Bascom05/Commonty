@@ -142,3 +142,28 @@ pub fn leaks_never(s: &crate::state::AppState) -> bool {
         .iter()
         .any(|a| s.view(*a).fields.iter().any(|f| f.share == Share::Never))
 }
+
+/// Phrasings per published id in the evaluation set (monty.md, Evaluation):
+/// every place, routine and action has at least `min`. `counts` is the set's
+/// count by id; the evaluation set itself is W3's.
+pub fn check_phrasings(
+    m: &crate::manifest::Manifest,
+    counts: &std::collections::HashMap<String, usize>,
+    min: usize,
+) -> Vec<Problem> {
+    let ids = m
+        .places
+        .iter()
+        .map(|x| x.id.as_str())
+        .chain(m.routines.iter().map(|x| x.id.as_str()))
+        .chain(m.actions.iter().map(|x| x.id.as_str()));
+    ids.filter(|id| counts.get(*id).copied().unwrap_or(0) < min)
+        .map(|id| {
+            Problem::new(
+                Code::MissingDescription,
+                id,
+                format!("fewer than {min} phrasings in the evaluation set"),
+            )
+        })
+        .collect()
+}

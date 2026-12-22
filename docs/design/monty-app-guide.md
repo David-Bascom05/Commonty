@@ -43,5 +43,18 @@ Develop against `mock::MockApp` and the fixture registries
 `monty-debug` tool prints what a registry publishes and the "Monty can see"
 chip: `cargo run -p commonty-monty-api --bin monty-debug -- files+git+settings chip`.
 
+8. On the screen (`app/web/kit/monty.js`): mark each published control with
+   `mark(element, "files.share-button")` (it sets `data-monty` and refuses a
+   bad id), and register the page's state with `monty.state(() => ({...}))`;
+   keep the returned function and call it when the screen goes away. The shell
+   asks for the state when the member sends a message or opens the panel,
+   never on a timer. Screens that share nothing register nothing. An app's own
+   test holds `markedIds(page)` to the manifest's controls.
+9. The index: your provider's items go to `IndexStore::replace(manifest,
+   space, items, limits)`, which refuses a set with a bad item. The store is
+   sealed with the catalog's sealer (`to_sealed`), scoped to a space, with one
+   switch per app (`set_enabled`). `shortlist(store, query, space, 12,
+   embedder)` returns the candidates for the decision model.
+
 A change to a type in this crate is a change to a promise: it is made by the
 W2 workstream, in a pull request that names every dependent (ci.md).
