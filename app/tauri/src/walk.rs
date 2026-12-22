@@ -1583,6 +1583,13 @@ fn desktop() -> Vec<Step> {
         s("ComputerStart", "__w.click('.cp-acts button', 'Start'); window.__cp.starting = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.starting === 'Starting…' && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && [...document.querySelectorAll('.cp-acts > button')].some((b) => b.textContent === 'Stop' && !b.disabled)"),
         s("ComputerTrash", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Delete'); setTimeout(() => __w.click('.c-popup-foot button.danger', 'Delete'), 200); }, 200)", "=document.querySelectorAll('.cp-trash c-row').length === 2 && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputerPurge", "document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); setTimeout(() => __w.click('.cp-trash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.cp-trash c-row').length === 1"),
+        // Backups is one page of the account menu with Back (device-backups.md):
+        // the devices on the left in their groups, this computer's backups on the right
+        s("BackupsPage", "__w.menu('Backups')", "=[...document.querySelectorAll('.bk-list .group')].map((g) => g.textContent).join() === 'Computers,Phones,Old devices' && document.querySelectorAll('.btable .br[data-id]').length >= 3 && !document.querySelector('c-sidenav')"),
+        // the size comes first, nothing is uploaded before it is answered
+        s("BackupsSizeFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        s("BackupsRecentlyDeleted", "__w.click('.bk-list .dev.small')", "=document.querySelector('.bk-list .dev.small.on')"),
+        s("BackupsBack", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
