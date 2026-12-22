@@ -689,3 +689,50 @@ fn add_lyrics_are_bound_to_the_add_and_a_stale_view_purges_nothing() {
     fresh.refresh(&fam, &Mine(&Mem::default()), &standing, later).unwrap();
     assert!(fresh.track(&first).is_none() && fresh.track(&second).is_some());
 }
+
+// T19: a kept file is read by a handle holding that file's own key alone: no
+// library, no storage. Another file's parts never open under it, and a
+// dropped cache (T15) leaves it nothing.
+#[test]
+fn t19_a_kept_file_plays_from_its_own_key_alone() {
+    use commonty_music_core::source::RangeSource;
+    let d = tempfile::tempdir().unwrap();
+    let mem = Mem::default();
+    let mut m = own(d.path(), 1);
+    let (one, two) = (bytes(5 << 20, 1), bytes(5 << 20, 2));
+    let (a, b) = (add(&mut m, &mem, &one, None, "One"), add(&mut m, &mem, &two, None, "Two"));
+    let lib = Seen::new(&mem);
+    // not kept: no offline file
+    assert!(m.offline_file(&a, Quality::Original).is_none());
+    let mut objects = Vec::new();
+    for id in [&a, &b] {
+        let o = m.download_start(&lib, id, Quality::Original, "g", 1, 1 << 30).unwrap();
+        let mut i = 0;
+        // a half-kept file is not offline yet
+        assert!(m.offline_file(id, Quality::Original).is_none());
+        while !m.download_part(&lib, &o, i).unwrap() { i += 1; }
+        m.download_done(&o).unwrap();
+        objects.push(o);
+    }
+    let file = m.offline_file(&a, Quality::Original).expect("whole");
+    assert_eq!(file.size(), one.len() as u64);
+    // storage cut off and the library gone: the handle still reads, across parts
+    lib.off.store(true, Ordering::SeqCst);
+    let mut got = vec![0u8; 3000];
+    let at = (4 << 20) - 1500;
+    assert_eq!(file.read_at(at, &mut got).unwrap(), 3000);
+    assert_eq!(got, one[at as usize..at as usize + 3000]);
+    let mut end = vec![0u8; 100];
+    assert_eq!(file.read_at(one.len() as u64 - 40, &mut end).unwrap(), 40);
+    // another object's part put where this one's is does not open under this key
+    let flat = |o: &str, i: u64| format!("{}_{i}", o.bytes().map(|c| if c.is_ascii_alphanumeric() || c == b'-' { c as char } else { '_' }).collect::<String>());
+    let parts = d.path().join("parts");
+    let own_part = parts.join(flat(&objects[0], 1));
+    std::fs::copy(parts.join(flat(&objects[1], 1)), &own_part).unwrap();
+    let fresh = m.offline_file(&a, Quality::Original).unwrap();
+    assert!(fresh.read_at(at, &mut got).is_err(), "another file's part opened under this file's key");
+    // the cache dropped: the old handle's key opens nothing, and no new one is made
+    m.drop_cache().unwrap();
+    assert!(file.read_at(0, &mut got).is_err());
+    assert!(m.offline_file(&a, Quality::Original).is_none());
+}

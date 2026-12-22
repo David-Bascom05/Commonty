@@ -18,7 +18,7 @@ use commonty_music_core::entry::{Track, TrackRef};
 use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
-use commonty_music_store::{Blobs, Mine, Music, Quality};
+use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -84,18 +84,42 @@ impl FileHandle for Handle {
     }
 }
 
-/// The open library as the player's maker of queue items.
+/// A file kept whole on this device, read with its own key alone: it plays
+/// with storage out of reach and with Commonty locked (T19).
+struct Kept(Arc<OfflineFile>);
+impl FileHandle for Kept {
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+}
+
+/// What a locked device has in place of storage: nothing.
+struct NoStorage;
+impl Backend for NoStorage {
+    fn range(&self, _: &str, _: Quality, _: u64, _: u64) -> Result<(Vec<u8>, u64), String> { Err("Commonty is locked".into()) }
+}
+
+/// The open library as the player's maker of queue items. A track kept
+/// whole here plays from its kept parts; `offline_only` makes no item of
+/// any other (what a lock leaves the player).
 pub(crate) struct Maker {
     pub(crate) lib: Arc<RwLock<Music>>,
     pub(crate) backend: Arc<dyn Backend>,
+    pub(crate) offline_only: bool,
 }
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
-        let handle = |q| -> Arc<dyn FileHandle> { Arc::new(Handle { backend: self.backend.clone(), track: r.id.clone(), q }) };
-        Ok(Item { track_ref: r.clone(), original: handle(Quality::Original), small: track.small.is_some().then(|| handle(Quality::Small)), track })
+        let handle = |q| -> Option<Arc<dyn FileHandle>> {
+            match lib.offline_file(&r.id, q) {
+                Some(f) => Some(Arc::new(Kept(Arc::new(f)))),
+                None if self.offline_only => None,
+                None => Some(Arc::new(Handle { backend: self.backend.clone(), track: r.id.clone(), q })),
+            }
+        };
+        let original = handle(Quality::Original).ok_or_else(|| PlayError::Unsupported("not kept on this device".into()))?;
+        let small = if track.small.is_some() { handle(Quality::Small) } else { None };
+        Ok(Item { track_ref: r.clone(), original, small, track })
     }
 }
 
@@ -141,8 +165,48 @@ fn refused(r: Refused) -> String {
 /// The device locked: nothing plays and no key stays in the player. (Playing
 /// on while locked, within the queue, is not wired in the app yet.)
 pub(crate) fn forget(device: &Device) {
-    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.lock_out(); }
+    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir).map(|o| o.lib);
+    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
+}
+
+/// Commonty locked. A queue whose every track is kept whole on this device
+/// is given offline handles (each holds one file's key) and plays on, within
+/// the queue; any other queue is dropped with its keys and the player stops.
+pub(crate) fn lock_player(p: &Player, lib: Option<Arc<RwLock<Music>>>) {
+    if p.status().locked { return; }
+    let snap = p.snapshot();
+    let kept = lib.filter(|_| !snap.queue.is_empty()).and_then(|lib| {
+        let q = LockedQueue::build(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true }, &snap.queue).ok()?;
+        p.restore(q, &snap).ok()
+    });
+    if kept.is_some() { p.lock(); } else { p.lock_out(); }
+}
+
+/// The smart cache keeps what is queued (the playing track first), behind
+/// the window: each in turn, within the cap, so a lock finds it whole.
+fn keep_queue(app: tauri::AppHandle, lib: Arc<RwLock<Music>>, ids: Vec<String>) {
+    std::thread::spawn(move || {
+        use tauri::Manager;
+        let device = app.state::<Device>();
+        let store = Store(&device);
+        let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
+        let _ = lib.write().unwrap_or_else(|e| e.into_inner()).cache_queue(&refs);
+        for id in &ids {
+            if device.unlocked_here().is_err() { return; }
+            let now = crate::device::now() as i64;
+            let object = lib.write().unwrap_or_else(|e| e.into_inner())
+                .cache_start(&store, id, Quality::Original, now, commonty_music_store::CACHE_PHONE, CacheAsk { jamendo: false, in_queue: true });
+            let Ok(Some(object)) = object else { continue };
+            let mut i = 0;
+            loop {
+                if device.unlocked_here().is_err() { return; }
+                match lib.read().unwrap_or_else(|e| e.into_inner()).download_part(&store, &object, i) {
+                    Ok(false) => i += 1,
+                    _ => break,
+                }
+            }
+        }
+    });
 }
 
 // ---- what the window sees ----------------------------------------------
@@ -316,6 +380,10 @@ impl Device {
     pub fn music(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
+        // unlocked again: the player takes every control, the open library the proof
+        if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true }); }
+        }
         let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
         match action["do"].as_str() {
             Some("open") => {
@@ -335,9 +403,10 @@ impl Device {
             Some("play") => {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
                 let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
-                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend() }, &refs).map_err(|e| e.to_string())?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, action["start"].as_u64().unwrap_or(0) as usize).map_err(refused)?;
+                keep_queue(app.clone(), o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
                 Ok(status_json(&p))
             }
             Some("control") => {
@@ -456,10 +525,10 @@ mod tests {
     }
 
     // a one-second mono tone as a WAV file
-    fn wav(rate: u32, seconds: u32) -> Vec<u8> {
+    fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
         let n = rate * seconds;
         let mut d = Vec::new();
-        for i in 0..n { d.extend_from_slice(&(((i as f64 * 0.05).sin() * 8000.0) as i16).to_le_bytes()); }
+        for i in 0..n { d.extend_from_slice(&(((i as f64 * pitch).sin() * 8000.0) as i16).to_le_bytes()); }
         let mut w = Vec::new();
         w.extend_from_slice(b"RIFF");
         w.extend_from_slice(&(36 + d.len() as u32).to_le_bytes());
@@ -493,7 +562,7 @@ mod tests {
     fn an_imported_file_is_in_the_library_and_plays_through_the_player() {
         let d = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();
-        std::fs::write(src.path().join("tone.wav"), wav(8000, 2)).unwrap();
+        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
         std::fs::write(src.path().join("broken.mp3"), b"not music at all, not a bit of it").unwrap();
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
@@ -511,7 +580,7 @@ mod tests {
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
         let p = Player::new(Box::new(out), 7).unwrap();
         let refs = vec![TrackRef::new(ME, &done.added[0])];
-        let q = LockedQueue::build(&Maker { lib: lib.clone(), backend }, &refs).unwrap();
+        let q = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false }, &refs).unwrap();
         p.set_queue(q, 0).unwrap();
         clock.run_ms(500);
         let s = p.status();
@@ -520,9 +589,70 @@ mod tests {
         // another library's track is never made into an item
         let other = TrackRef::new("someone", "x");
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
-        assert!(Maker { lib, backend }.item(&other).is_err());
+        assert!(Maker { lib, backend, offline_only: false }.item(&other).is_err());
         // a lock drops the queue and its keys
         p.lock_out();
         assert!(p.status().locked && p.status().track.is_none());
+    }
+
+    // T19: a queue kept whole on this device plays on, within the queue, once
+    // Commonty locks; a queue with anything else in it stops and holds no key
+    #[test]
+    fn a_queue_kept_whole_plays_on_when_locked_and_any_other_stops() {
+        use commonty_music_store::CacheAsk;
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("a.wav"), wav(8000, 8, 0.05)).unwrap();
+        std::fs::write(src.path().join("b.wav"), wav(8000, 8, 0.09)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&mut lib.write().unwrap(), &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 2, "{done:?}");
+        let keep = |id: &str| {
+            let mut m = lib.write().unwrap();
+            let o = m.cache_start(&*mem, id, Quality::Original, 1, 1 << 30, CacheAsk::default()).unwrap().unwrap();
+            let mut i = 0;
+            while !m.download_part(&*mem, &o, i).unwrap() { i += 1; }
+        };
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
+        let queue = |ids: &[String]| {
+            let refs: Vec<TrackRef> = ids.iter().map(|i| TrackRef::new(ME, i)).collect();
+            LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false }, &refs).unwrap()
+        };
+        // both kept: the lock leaves the player playing, with the controls a lock allows
+        keep(&done.added[0]);
+        keep(&done.added[1]);
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        p.set_queue(queue(&done.added), 0).unwrap();
+        clock.run_ms(300);
+        let before = p.status().position_ms;
+        lock_player(&p, Some(lib.clone()));
+        // storage is gone from here on: the handles read their own parts
+        let s = p.status();
+        assert!(s.locked && s.playing && s.track.is_some(), "{s:?}");
+        clock.run_ms(500);
+        assert!(p.status().position_ms > before, "playing on while locked");
+        assert!(p.next().is_ok() && p.seek(100).is_ok());
+        p.pause();
+        assert!(!p.status().playing);
+        assert_eq!(p.set_shuffle(true), Err(Refused::Locked));
+        assert_eq!(p.set_queue(queue(&done.added), 0).err(), Some(Refused::Locked));
+        // another queue, one track of it not kept: the lock drops it
+        std::fs::write(src.path().join("c.wav"), wav(8000, 8, 0.2)).unwrap();
+        let more = import_files(&mut lib.write().unwrap(), &*mem, &[src.path().join("c.wav")], 100, &|_| {});
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let q = Player::new(Box::new(out), 7).unwrap();
+        q.set_queue(queue(&[done.added[0].clone(), more.added[0].clone()]), 0).unwrap();
+        clock.run_ms(100);
+        lock_player(&q, Some(lib.clone()));
+        let s = q.status();
+        assert!(s.locked && s.track.is_none() && !s.playing, "{s:?}");
+        // and a lock with no library open drops everything too
+        let (out, _clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+        let r = Player::new(Box::new(out), 7).unwrap();
+        r.set_queue(queue(&done.added), 0).unwrap();
+        lock_player(&r, None);
+        assert!(r.status().locked && r.status().track.is_none());
     }
 }

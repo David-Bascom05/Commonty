@@ -957,11 +957,15 @@ Settings with its way back), and Music in Settings, Apps and on Home.
 
 Not yet, and what each waits for:
 
-- **Playing while locked.** The store's file handles still go through the
-  open library, so at a lock the player is stopped and its queue dropped
-  (`music::forget`). T19's promise (play on within the current queue, one
-  file key per handle) needs the store to hand out handles that hold only a
-  file's own key; the player's side is built and tested (`LockedQueue`).
+- **Playing while locked** is built for what is kept whole on this device.
+  Each stored object's parts are sealed under a key of their own (made from
+  the cache key and the object's name); the app keeps the queue in the smart
+  cache behind the window, and at a lock a queue every track of which is
+  kept is given handles that hold one file's key each (`OfflineFile`) and
+  plays on within the queue. A queue with a track not yet kept is dropped
+  at the lock, with its keys, and the player stops. Tests: the store's
+  `t19_a_kept_file_plays_from_its_own_key_alone`, the app's
+  `a_queue_kept_whole_plays_on_when_locked_and_any_other_stops`.
 - **A family library.** The store and Service::Music in accounts are
   ready; the app opens the person's own library only. The organisation's
   Open change and the space switch are to wire as Movies' are.

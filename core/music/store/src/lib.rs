@@ -253,6 +253,12 @@ const STATE: &str = "music/state";
 fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn random_id() -> Result<String, String> { Ok(hex_of(&commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?)) }
 fn name(l: Option<Library>) -> Result<String, String> { l.map(|l| l.as_str().to_string()).ok_or_else(|| "not a name".into()) }
+/// The key one stored object's parts are sealed under: made from the cache
+/// key and the object's name, so holding it opens that object and no other
+/// (T19), and a fresh cache key (T15) makes every older one open nothing.
+fn part_key(cache_key: &[u8; 32], object: &str) -> [u8; 32] {
+    *blake3::keyed_hash(&blake3::derive_key("commonty music part key v1", cache_key), object.as_bytes()).as_bytes()
+}
 fn part_name(object: &str, i: u64) -> String { format!("{object}#{i}") }
 fn opening_name(object: &str) -> String { format!("{object}#h") }
 fn block_name(object: &str, i: u64) -> String { format!("{object}@{i}") }
@@ -261,7 +267,9 @@ pub struct Music {
     // the index and pictures, under the device's own key
     disk: Disk,
     // downloads, the smart cache and openings, under the cache key
-    parts: Disk,
+    // each stored object's parts are sealed under a key of their own, made
+    // from this one (`part_key`), so a handle holds one file's key and no more
+    cache_key: [u8; 32],
     parts_dir: PathBuf,
     art: Memory,
     // whole blocks read lately, decrypted, in memory only
@@ -287,10 +295,10 @@ impl Music {
         if !names::ok_id(space) || !names::ok_id(me) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
         let parts_dir = dir.join("parts");
-        let parts = Disk::new(&parts_dir, cache_key)?;
+        std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let standing = Standing { role: None, rung: None, rights: Default::default() };
-        Ok(Music { disk, parts, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
+        Ok(Music { disk, cache_key, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
             space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0) })
     }
 
@@ -306,6 +314,28 @@ impl Music {
     fn save(&self) -> Result<(), String> {
         self.changes.fetch_add(1, Ordering::SeqCst);
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
+    }
+
+    // this object's parts on this device
+    fn parts(&self, object: &str) -> Disk {
+        // the directory was made at open; a failure here shows as a part missing
+        Disk::new(&self.parts_dir, part_key(&self.cache_key, object)).unwrap_or_else(|_| Disk::new(&std::env::temp_dir(), [0; 32]).expect("temp dir"))
+    }
+
+    /// A kept track's file as the player reads it with this device locked
+    /// or no storage at all: every part of the copy for `q` is here, sealed
+    /// under that object's own key, which is all the handle holds. None
+    /// unless the copy is a download or in the smart cache, and whole.
+    pub fn offline_file(&self, track: &str, q: Quality) -> Option<OfflineFile> {
+        let t = self.track(track)?;
+        let object = match (q, &t.small) {
+            (Quality::Small, Some(c)) => name(Library::small(c)).ok()?,
+            _ => name(Library::original(&t.original)).ok()?,
+        };
+        let size = self.local.downloads.get(&object).map(|d| d.size).or_else(|| self.local.cached.get(&object).map(|c| c.size))?;
+        let parts = self.parts(&object);
+        if !(0..size.div_ceil(PART)).all(|i| parts.has(&part_name(&object, i))) { return None; }
+        Some(OfflineFile { dir: self.parts_dir.clone(), key: part_key(&self.cache_key, &object), object, size, last: Mutex::new(None) })
     }
 
     fn writable(b: &dyn Blobs) -> Result<(), String> {
@@ -826,7 +856,7 @@ impl Music {
         if let Some(hit) = self.blocks.get(&key) { return Ok(hit); }
         let p = i * READ / PART;
         if self.local.downloads.contains_key(object) || self.local.cached.contains_key(object) {
-            if let Some(part) = self.parts.get(&part_name(object, p)) {
+            if let Some(part) = self.parts(object).get(&part_name(object, p)) {
                 let s = (i * READ - p * PART) as usize;
                 if s < part.len() {
                     let got = Arc::new(part[s..(s + READ as usize).min(part.len())].to_vec());
@@ -836,7 +866,7 @@ impl Music {
             }
         }
         if i == 0 {
-            if let Some(h) = self.parts.get(&opening_name(object)) {
+            if let Some(h) = self.parts(object).get(&opening_name(object)) {
                 let got = Arc::new(h);
                 self.blocks.put(&key, got.clone());
                 return Ok(got);
@@ -869,9 +899,9 @@ impl Music {
     /// device under the cache key, so a play starts with no network.
     pub fn warm(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(), String> {
         let (object, _) = self.stored(b, track, q)?;
-        if self.parts.has(&opening_name(&object)) { return Ok(()); }
+        if self.parts(&object).has(&opening_name(&object)) { return Ok(()); }
         let first = self.block(b, &object, 0)?;
-        self.parts.put(&opening_name(&object), &first)
+        self.parts(&object).put(&opening_name(&object), &first)
     }
 
     fn object_size(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String> {
@@ -904,14 +934,14 @@ impl Music {
         let parts = size.div_ceil(PART);
         if i >= parts { return Ok(true); }
         let n = part_name(object, i);
-        if !self.parts.has(&n) {
+        if !self.parts(object).has(&n) {
             let want = PART.min(size - i * PART);
             let mut bytes = Vec::with_capacity(want as usize);
             for blk in (i * PART / READ)..((i * PART + want).div_ceil(READ)) {
                 bytes.extend_from_slice(&b.get_range(object, blk * READ, READ)?);
             }
             if bytes.len() as u64 != want { return Err("a part cut short".into()); }
-            self.parts.put(&n, &bytes)?;
+            self.parts(object).put(&n, &bytes)?;
         }
         Ok(i + 1 == parts)
     }
@@ -937,7 +967,9 @@ impl Music {
 
     fn drop_parts(&self, object: &str, size: u64) {
         if self.local.downloads.contains_key(object) || self.local.cached.contains_key(object) { return; }
-        for i in 0..size.div_ceil(PART) { self.parts.remove(&part_name(object, i)); }
+        let parts = self.parts(object);
+        for i in 0..size.div_ceil(PART) { parts.remove(&part_name(object, i)); }
+        parts.remove(&opening_name(object));
         for i in 0..size.div_ceil(READ) { self.blocks.forget(&block_name(object, i)); }
     }
 
@@ -1002,7 +1034,7 @@ impl Music {
             for e in rd.flatten() { let _ = std::fs::remove_file(e.path()); }
         }
         let fresh = commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?;
-        self.parts = Disk::new(&self.parts_dir, fresh)?;
+        self.cache_key = fresh;
         self.blocks = Memory::new(64 << 20);
         self.local.downloads.clear();
         self.local.cached.clear();
@@ -1082,5 +1114,44 @@ impl Music {
         Self::put_json(mine.0, n.as_str(), &merged)?;
         self.local.own.settings = self.local.own.settings.merge(&merged);
         self.save()
+    }
+}
+
+/// One kept file, whole on this device: reads its audio from its parts with
+/// the one key it was given and nothing else (no storage, no library).
+pub struct OfflineFile {
+    dir: PathBuf,
+    key: [u8; 32],
+    object: String,
+    // the stored object's length, kept header included
+    size: u64,
+    last: Mutex<Option<(u64, Arc<Vec<u8>>)>>,
+}
+
+impl OfflineFile {
+    fn part(&self, i: u64) -> std::io::Result<Arc<Vec<u8>>> {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((n, p)) = last.as_ref() { if *n == i { return Ok(p.clone()); } }
+        let disk = Disk::new(&self.dir, self.key).map_err(std::io::Error::other)?;
+        let p = Arc::new(disk.get(&part_name(&self.object, i)).ok_or_else(|| std::io::Error::other("a part does not open"))?);
+        *last = Some((i, p.clone()));
+        Ok(p)
+    }
+}
+
+impl commonty_music_core::source::RangeSource for OfflineFile {
+    fn size(&self) -> u64 { self.size.saturating_sub(kept::HEAD as u64) }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut done = 0;
+        while done < buf.len() && at + (done as u64) < self.size() {
+            let abs = kept::HEAD as u64 + at + done as u64;
+            let (i, off) = (abs / PART, (abs % PART) as usize);
+            let part = self.part(i)?;
+            if off >= part.len() { return Err(std::io::Error::other("a part cut short")); }
+            let n = (buf.len() - done).min(part.len() - off);
+            buf[done..done + n].copy_from_slice(&part[off..off + n]);
+            done += n;
+        }
+        Ok(done)
     }
 }
