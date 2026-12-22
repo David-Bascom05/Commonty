@@ -2402,6 +2402,8 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     assert_eq!(c.finish_streaming_edit(&progress).unwrap(),target,"lost response retry must be idempotent");
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");
+}
+
 // The Files drive's space store (core/drive space.rs) on real shared
 // content: a Write member's files made, renamed and deleted through it land
 // in the namespace and another member reads them; a save over a version
@@ -2413,7 +2415,6 @@ mod drive_space {
     use commonty_accounts_worker::content::Namespace;
     use commonty_drive::space::{version_id, SharedFiles, SpaceStore, Spaces, NO_FILE};
     use commonty_drive::store::{DriveStore, Spot, StageId, StoreError};
-    use commonty_storage::boxes::MemStore;
     use std::cell::RefCell;
     use std::collections::HashMap;
 
@@ -2509,7 +2510,7 @@ mod drive_space {
         let mut writer = w.honest("ravi", ravi, key(12));
         let mut reader = w.honest("rita", rita, key(22));
         settle(&mut [&mut owner, &mut writer, &mut reader], &w.record);
-        let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+        let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], home: Some(i as u64 + 1), region: Some(1), store: retaining_store(&w, 32 << 20) }).collect();
         let owner = Member { d: RefCell::new(owner), account: w.david, way: key(2), boxes: &boxes };
         let writer = Member { d: RefCell::new(writer), account: ravi, way: key(12), boxes: &boxes };
         let reader = Member { d: RefCell::new(reader), account: rita, way: key(22), boxes: &boxes };
