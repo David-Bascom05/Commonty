@@ -31,6 +31,59 @@ fn join(from: &World, root: &Path) {
     c.sync().unwrap();
 }
 
+// a repository with a pull request, an issue, a tag, a release and a check,
+// and what the owner reads of them
+fn planted(w: &World) -> Vec<(Value, Value)> {
+    ask(w, json!({ "do": "create", "repo": "garden", "public": false }));
+    w.push_example("garden").unwrap();
+    w.push_branch("garden", "beans").unwrap();
+    let pr = ask(w, json!({ "do": "newPull", "repo": "garden", "title": "Beans", "base": "main", "head": "beans" }))["number"].as_u64().unwrap();
+    ask(w, json!({ "do": "comment", "repo": "garden", "number": pr, "text": "In rows." }));
+    let issue = ask(w, json!({ "do": "newIssue", "repo": "garden", "title": "Slugs" }))["number"].as_u64().unwrap();
+    w.push_tag("garden", "v1").unwrap();
+    ask(w, json!({ "do": "releaseNew", "repo": "garden", "tag": "v1", "name": "First beans", "notes": "Sow in May." }));
+    let head = ask(w, json!({ "do": "issue", "repo": "garden", "number": pr }))["revisions"][0]["head"].as_str().unwrap().to_string();
+    crate::e2e_queue::check(w, &head, 1, commonty_ci_workflow::checks::Conclusion::Success);
+    let shown = ask(w, json!({ "do": "issue", "repo": "garden", "number": pr }));
+    assert_eq!(shown["checks"][0]["name"], "test", "{shown}");
+    let asked = [
+        json!({ "do": "commits", "repo": "garden" }),
+        json!({ "do": "issue", "repo": "garden", "number": pr }),
+        json!({ "do": "issue", "repo": "garden", "number": issue }),
+        json!({ "do": "releases", "repo": "garden" }),
+    ];
+    asked.into_iter().map(|q| (q.clone(), ask(w, q))).collect()
+}
+
+#[test]
+fn the_recovery_key_alone_brings_a_repository_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().join("first");
+    let w = World::at(&first, "david").unwrap();
+    let had = planted(&w);
+    let key = std::fs::read_to_string(first.join("recovery-key")).unwrap();
+    // every device gone: only the boxes' folders and the key on paper stay
+    std::fs::remove_dir_all(w.storage()).unwrap();
+    std::fs::remove_dir_all(first.join("git")).unwrap();
+
+    let second = tmp.path().join("second");
+    let storage = World { root: second.clone(), username: "david".into() }.storage();
+    let mut c = Client::recover(&storage, "new phone", &key).unwrap();
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&first.join(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
+    }
+    c.sync().unwrap();
+    let mut s = commonty_git::device::Settings::read(&storage);
+    s.username = Some("david".into());
+    s.write(&storage).unwrap();
+
+    let r = World::at(&second, "david").unwrap();
+    ask(&r, json!({ "do": "refresh", "repo": "garden" }));
+    for (q, was) in had {
+        assert_eq!(ask(&r, q.clone()), was, "{q}");
+    }
+}
+
 #[test]
 fn a_new_device_reads_the_repository_and_its_talk_from_the_boxes() {
     let tmp = tempfile::tempdir().unwrap();

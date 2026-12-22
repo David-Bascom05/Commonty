@@ -32,7 +32,7 @@ fn garden(w: &World) {
 
 // the run of the check "test" on `commit`, assigned by this device to a box
 // of its own, concluding so
-fn check(w: &World, commit: &str, run_id: u64, conclusion: Conclusion) {
+pub(crate) fn check(w: &World, commit: &str, run_id: u64, conclusion: Conclusion) {
     let mut c = Client::open(&w.storage()).unwrap();
     let device = c.device_key();
     let runner = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
