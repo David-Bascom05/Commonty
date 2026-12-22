@@ -74,10 +74,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
         # no test job writes anything another run reads: the tests that run
         # as root on the runner hold no such token (.github/vm-plan.py)
-        for job in ("vm", "vm-windows"):
+        for job in ("vm", "vm-windows", "list"):
             self.assertNotIn("upload-artifact", js[job])
             self.assertNotIn("checks: write", js[job])
-        self.assertIn("      checks: write\n", js["list"])
         self.assertNotIn("checks: write", text.split("\njobs:\n", 1)[0])
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
@@ -132,21 +131,12 @@ class Workflows(unittest.TestCase):
             if name == "vm.yml":
                 self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
                 text = text.replace(jobs(text)["vm-windows"], "")
-                # main alone, on a tree the queue's own run passed, does not
-                # run the matrix again (.github/proven.py): the one place a
-                # VM test result is not this run's own
-                proven = '          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then\n'
-                self.assertEqual(text.count(proven), 1)
-                self.assertIn("    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.checks != '[]'\n", jobs(text)["vm"])
                 # and a run whose every test passed before as this very
                 # derivation (.github/vm-plan.py), the job with nothing to run
                 stood = '            test "$VM" = skipped\n'
                 self.assertEqual(text.count(stood), 1)
                 self.assertIn('          if [ "$ran" = 0 ]; then\n' + stood, text)
                 text = text.replace(stood, "")
-                self.assertIn("            proven=$(python3 .github/proven.py \"$tree\" vm vm)\n", jobs(text)["changes"])
-                self.assertIn('          if [ "$MAIN" = true ]; then\n', jobs(text)["changes"])
-                text = text.replace(proven, "")
             text = text.lower()
             for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
                 self.assertNotIn(word, text, name)

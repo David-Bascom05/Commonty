@@ -28,71 +28,59 @@ def gate_script():
 
 class Gate(unittest.TestCase):
     def gate(self, **env):
-        base = {"CHANGES": "success", "NEEDED": "true", "PROVEN": "false", "BASE_PROVEN": "false",
-                "TREE": "t" * 40, "MAIN": "false", "LIST": "success", "VM": "success",
+        base = {"CHANGES": "success", "NEEDED": "true", "MAIN": "false", "LIST": "success", "VM": "success",
                 "RAN": '["a","b"]', "PROVEN_BY": "{}", "TOTAL": "2", "NIGHTLY": "false"}
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "out")
             open(out, "w").close()
             r = subprocess.run(["bash", "-e", "-c", gate_script()], capture_output=True, text=True,
                                env={**os.environ, **base, **env, "GITHUB_OUTPUT": out, "RUNNER_TEMP": d})
-            proved = "prove=true" in open(out).read()
-        return r.returncode == 0, proved
+        return r.returncode == 0
 
-    def test_main_on_a_proven_tree_passes_without_running_and_proves_nothing_new(self):
-        self.assertEqual(self.gate(MAIN="true", PROVEN="true", VM="skipped"), (True, False))
+    def test_every_test_that_ran_passed(self):
+        self.assertTrue(self.gate())
+        self.assertTrue(self.gate(MAIN="true"))
+        for vm in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate(VM=vm), vm)
+        self.assertFalse(self.gate(LIST="failure", VM="skipped"))
 
-    def test_a_merge_the_queue_did_not_test_runs_everything_on_main(self):
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="skipped")[0], False)
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="success"), (True, True))
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="failure")[0], False)
-
-    def test_only_main_may_pass_on_a_proof(self):
-        self.assertEqual(self.gate(MAIN="false", PROVEN="true", VM="skipped")[0], False)
-
-    def test_the_queue_proves_what_it_ran(self):
-        self.assertEqual(self.gate(), (True, True))
-        self.assertEqual(self.gate(VM="failure")[0], False)
-        self.assertEqual(self.gate(VM="cancelled")[0], False)
-        self.assertEqual(self.gate(LIST="failure", VM="skipped")[0], False)
-
-    def test_a_change_no_vm_test_reads_proves_its_tree_only_on_a_proven_base(self):
-        self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped"), (True, False))
-        self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped", BASE_PROVEN="true"), (True, True))
+    def test_a_change_no_vm_test_reads_passes_the_queue_never_main(self):
+        self.assertTrue(self.gate(NEEDED="false", LIST="skipped", VM="skipped"))
+        self.assertFalse(self.gate(NEEDED="false", LIST="skipped", VM="skipped", MAIN="true"))
 
     def test_a_test_that_passed_as_this_very_derivation_is_not_run_again(self):
         some = {"RAN": '["a"]', "PROVEN_BY": '{"b": "https://x/runs/1"}'}
-        self.assertEqual(self.gate(**some), (True, True))
-        self.assertEqual(self.gate(**some, VM="failure")[0], False)
+        self.assertTrue(self.gate(**some))
+        self.assertFalse(self.gate(**some, VM="failure"))
         every = {"RAN": "[]", "PROVEN_BY": '{"a": "u", "b": "u"}', "VM": "skipped"}
-        self.assertEqual(self.gate(**every), (True, True))
-        self.assertEqual(self.gate(**every, MAIN="true"), (True, True))
+        self.assertTrue(self.gate(**every))
+        self.assertTrue(self.gate(**every, MAIN="true"))
 
     def test_every_test_runs_or_stands_on_a_proof(self):
-        self.assertEqual(self.gate(RAN='["a"]')[0], False)
-        self.assertEqual(self.gate(RAN="[]", VM="skipped")[0], False)
+        self.assertFalse(self.gate(RAN='["a"]'))
+        self.assertFalse(self.gate(RAN="[]", VM="skipped"))
 
     def test_the_nightly_run_never_stands_on_a_proof(self):
-        self.assertEqual(self.gate(MAIN="true", NIGHTLY="true", RAN='["a"]', PROVEN_BY='{"b": "u"}')[0], False)
-        self.assertEqual(self.gate(MAIN="true", NIGHTLY="true"), (True, True))
+        self.assertFalse(self.gate(MAIN="true", NIGHTLY="true", RAN='["a"]', PROVEN_BY='{"b": "u"}'))
+        self.assertTrue(self.gate(MAIN="true", NIGHTLY="true"))
 
     def test_a_failed_changes_job_fails(self):
-        self.assertEqual(self.gate(CHANGES="failure")[0], False)
+        self.assertFalse(self.gate(CHANGES="failure"))
 
 
 class Plan(unittest.TestCase):
     """.github/vm-plan.py: a test stands on an earlier pass only of its very
-    derivation, in a run made by main's code, as that run's own list job
-    recorded it and its own matrix job passed"""
+    derivation, as evaluated here at that run's commit, in a run of main's
+    code whose own matrix job passed; nothing a run wrote is read"""
 
     DRV = "/nix/store/" + "a" * 32 + "-vm-test-run-access.drv"
     OTHER = "/nix/store/" + "b" * 32 + "-vm-test-run-access.drv"
-    RUNNER = {"image": "ubuntu24 20261215.1", "kernel": "6.11.0-1018-azure", "zfs": "2.2.2"}
 
     def setUp(self):
         spec = importlib.util.spec_from_file_location("vm_plan", GITHUB / "vm-plan.py")
         self.m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.m)
+        self.evaluated = []
 
     class G:
         def __init__(self, landed=False, same=False):
@@ -111,43 +99,49 @@ class Plan(unittest.TestCase):
         r.update(over)
         return r
 
-    def record(self, drv=None, container=False, run=7, app="github-actions", external="7", runner=None):
-        summary = json.dumps({"run": run, "drvs": {"access": {"drv": drv or self.DRV, "container": container}},
-                              "runner": runner or self.RUNNER})
-        return {"name": "vm-drvs", "app": {"slug": app}, "external_id": external, "output": {"summary": summary}}
-
     def job(self, conclusion="success", attempt=1, run=7, sha="c" * 40, name="vm (access)"):
         return {"name": name, "conclusion": conclusion, "run_attempt": attempt, "run_id": run, "head_sha": sha}
 
-    def plan(self, run, jobs, checks=None, g=None, container=False, mode="proofs"):
-        checks = [self.record(container=container)] if checks is None else checks
+    def plan(self, runs, jobs, g=None, there=None, container=False, mode="proofs"):
+        if isinstance(runs, dict):
+            runs = [runs]
+        there = there if there is not None else {"access": {"drv": self.DRV, "container": container}}
 
         def get(path):
             if "/workflows/vm.yml/runs" in path:
-                return {"workflow_runs": [run]}
-            if "/check-runs" in path:
-                return {"check_runs": checks}
+                return {"workflow_runs": runs}
             if "/jobs" in path:
-                return {"jobs": jobs}
-            raise AssertionError(path)
+                rid = int(path.split("/runs/")[1].split("/")[0])
+                return {"jobs": jobs.get(rid, []) if isinstance(jobs, dict) else jobs}
+            # artifacts and check runs are never read: anything a workflow
+            # wrote (the reviewer's forged vm-drvs check run) counts for nothing
+            raise AssertionError(f"read {path}")
+
+        def evaluate_(sha, checks):
+            self.evaluated.append((sha, tuple(checks)))
+            return there
         drvs = {"access": {"drv": self.DRV, "container": container}}
-        return self.m.plan(drvs, mode, get, g or self.G(landed=True), self.RUNNER)
+        return self.m.plan(drvs, mode, get, g or self.G(landed=True), evaluate_)
 
     def test_a_pass_in_a_run_of_main_s_code_counts(self):
         for g in (self.G(landed=True), self.G(same=True)):
             self.assertEqual(self.plan(self.run_(), [self.job()], g=g)["proven"], {"access": "https://x/runs/7"})
         main = self.run_(head_branch="main", event="push", triggering_actor={"login": "David-Bascom05"})
-        self.assertEqual(self.plan(main, [self.job()], g=self.G())["run"], [])
+        self.assertEqual(self.plan(main, [self.job()], g=self.G(landed=True))["run"], [])
+        # a branch called main decides nothing: only the commit does
+        self.assertEqual(self.plan(main, [self.job()], g=self.G())["run"], ["access"])
 
     def test_a_queue_run_with_its_own_edited_workflow_counts_for_nothing(self):
-        # neither landed nor main's .github: whatever it printed or recorded
+        # neither landed nor main's .github: whatever it printed, uploaded or recorded
         self.assertEqual(self.plan(self.run_(), [self.job()], g=self.G())["run"], ["access"])
+        self.assertEqual(self.evaluated, [])
 
-    def test_a_record_of_a_drv_never_built_here_counts_for_nothing(self):
-        self.assertEqual(self.plan(self.run_(), [self.job()], checks=[self.record(drv=self.OTHER)])["run"], ["access"])
-        for forged in [self.record(app="someone"), self.record(external="8"), self.record(run=8)]:
-            self.assertEqual(self.plan(self.run_(), [self.job()], checks=[forged])["run"], ["access"], forged)
-        self.assertEqual(self.plan(self.run_(), [self.job()], checks=[])["run"], ["access"])
+    def test_the_drv_is_evaluated_here_never_taken_from_a_run(self):
+        # a drv the run claims, recorded anywhere, is never read: only the
+        # evaluation at its commit; a different drv there runs the test
+        self.assertEqual(self.plan(self.run_(), [self.job()], there={"access": {"drv": self.OTHER, "container": False}})["run"], ["access"])
+        self.assertEqual(self.evaluated, [("c" * 40, ("access",))])
+        self.assertEqual(self.plan(self.run_(), [self.job()], there={})["run"], ["access"])
 
     def test_only_this_run_s_own_matrix_job_counts(self):
         self.assertEqual(self.plan(self.run_(path=".github/workflows/app.yml"), [self.job()])["run"], ["access"])
@@ -159,25 +153,43 @@ class Plan(unittest.TestCase):
             self.assertEqual(self.plan(run, [self.job()])["run"], ["access"], run)
 
     def test_the_latest_attempt_decides(self):
-        failed_then_passed = [self.job("failure", 1), self.job("success", 2)]
-        self.assertEqual(self.plan(self.run_(), failed_then_passed)["run"], [])
-        passed_then_failed = [self.job("success", 1), self.job("failure", 2)]
-        self.assertEqual(self.plan(self.run_(), passed_then_failed)["run"], ["access"])
+        self.assertEqual(self.plan(self.run_(), [self.job("failure", 1), self.job("success", 2)])["run"], [])
+        self.assertEqual(self.plan(self.run_(), [self.job("success", 1), self.job("failure", 2)])["run"], ["access"])
 
-    def test_a_container_test_needs_the_same_runner(self):
-        self.assertEqual(self.plan(self.run_(), [self.job()], container=True)["run"], [])
-        other = dict(self.RUNNER, image="ubuntu24 20270101.1")
-        self.assertEqual(self.plan(self.run_(), [self.job()], checks=[self.record(container=True, runner=other)],
-                                   container=True)["run"], ["access"])
+    def test_a_container_test_always_runs(self):
+        self.assertEqual(self.plan(self.run_(), [self.job()], container=True)["run"], ["access"])
+        self.assertEqual(self.evaluated, [])
+
+    def test_few_candidates_one_evaluation_a_commit(self):
+        main_old = self.run_(id=5, head_branch="main", event="push", head_sha="e" * 40)
+        main_new = self.run_(id=6, head_branch="main", event="push", head_sha="f" * 40)
+        queue = self.run_(id=7)
+        jobs = {5: [self.job(run=5, sha="e" * 40)], 6: [self.job(run=6, sha="f" * 40)], 7: [self.job()]}
+        class G:
+            def landed(self, sha):
+                return sha in ("e" * 40, "f" * 40)
+
+            def same_code(self, sha):
+                return True
+        # newest first: main_new is the landed candidate, evaluated alone
+        out = self.plan([queue, main_new, main_old], jobs, g=G())
+        self.assertEqual(list(out["proven"]), ["access"])
+        self.assertEqual(self.evaluated, [("f" * 40, ("access",))])
 
     def test_the_nightly_run_and_a_dispatch_by_hand_run_everything(self):
         self.assertEqual(self.plan(self.run_(), [self.job()], mode="all")["run"], ["access"])
 
-    def test_an_unreadable_proof_runs_the_test(self):
+    def test_an_error_on_the_way_runs_the_test(self):
         def get(path):
             raise RuntimeError("gh: 401")
         drvs = {"access": {"drv": self.DRV, "container": False}}
-        self.assertEqual(self.m.plan(drvs, "proofs", get, self.G(landed=True), self.RUNNER)["run"], ["access"])
+        self.assertEqual(self.m.plan(drvs, "proofs", get, self.G(landed=True), lambda s, c: {})["run"], ["access"])
+
+        def broken(sha, checks):
+            raise SystemExit("evaluation failed")
+        out = self.m.plan(drvs, "proofs", lambda p: {"workflow_runs": [self.run_()]} if "runs?" in p else {"jobs": [self.job()]},
+                          self.G(landed=True), broken)
+        self.assertEqual(out["run"], ["access"])
 
 
 class Code(unittest.TestCase):

@@ -4,26 +4,21 @@
 # A test is its derivation: the same .drv has the same inputs, so a test
 # whose drv passed before, in a run whose code we trust, is not run again.
 #   vm-plan.py eval '<json list of checks>'   {check: {drv, container}}, a few checks a process
-#   vm-plan.py record <drvs.json>             the check run the list job leaves: what it evaluated
 #   vm-plan.py plan <drvs.json> <mode>        mode: proofs (queue, main) | all (nightly, by hand)
 #                                             prints {"run": [...], "proven": {check: run url}}
 #
-# What a proof is, and what is trusted (vm.yml runs main's copy of this file):
-# - a run of vm.yml in this repository, on main (a push, the nightly, a
-#   dispatch) or on a queue branch the queue dispatched;
-# - whose commit landed (an ancestor of main), or whose .github is byte for
-#   byte main's: a run made by code that is main's code, never a pull
-#   request's own edited workflow or script;
-# - which drv each test was is that run's list job's `vm-drvs` check run,
-#   written with a token only the list job holds (checks: write), never by
-#   a test job: the tests that run as root on the runner hold no token that
-#   writes anything another run reads, and no artifact is believed;
-# - the job is that run's own matrix job for the test, matched by run id and
-#   commit, its latest attempt, and it passed;
-# - a container test (tests/lib/box-container.nix, outside the Nix sandbox)
-#   counts only when the proof run's runner image, kernel and ZFS module
-#   were this run's.
-# A proof that cannot be read means the test runs.
+# A proof rests on two things alone, neither written by a workflow:
+# - GitHub's own data on a run of vm.yml in this repository, on main (a push,
+#   the nightly, a dispatch) or on a queue branch the queue dispatched, whose
+#   commit has landed (an ancestor of main) or holds main's .github byte for
+#   byte; and that run's own matrix job for the test, matched by run id and
+#   commit, passed at its latest attempt;
+# - the test's drv evaluated here and now at that run's commit, with main's
+#   copy of this file, equal to the drv this run wants.
+# Nothing a run wrote is believed: no artifact, no check run, nothing a test
+# job printed. A container test (tests/lib/box-container.nix) runs outside
+# the Nix sandbox, on the runner's kernel and ZFS module, which GitHub's data
+# does not tell: it always runs. Any error on the way means the test runs.
 import json
 import os
 import subprocess
@@ -31,8 +26,6 @@ import sys
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 QUEUE_BOT = "github-actions[bot]"
-ACTIONS_APP = "github-actions"
-RECORD = "vm-drvs"
 # the runs looked at for proofs, newest first
 RECENT = int(os.environ.get("VM_PLAN_RECENT", "40"))
 # checks a nix process evaluates: all of them at once took over 12 GB
@@ -58,22 +51,13 @@ def evaluate(checks, flake=".#checks.x86_64-linux"):
         names = " ".join(json.dumps(c) for c in checks[i:i + CHUNK])
         expr = ("cs: builtins.listToAttrs (map (n: { name = n; value = { drv = cs.${n}.drvPath; "
                 "container = cs.${n} ? config && cs.${n}.config.containers != { }; }; }) [ " + names + " ])")
-        r = subprocess.run(["nix", "eval", "--json", flake, "--apply", expr], capture_output=True, text=True)
+        # the evaluated code is a change's own: no token in its environment
+        env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        r = subprocess.run(["nix", "eval", "--json", flake, "--apply", expr], capture_output=True, text=True, env=env)
         if r.returncode:
             raise SystemExit(f"evaluating {names}: {r.stderr.strip()[-2000:]}")
         out.update(json.loads(r.stdout))
     return out
-
-
-def facts():
-    """what a container test runs on besides its derivation"""
-    try:
-        with open("/sys/module/zfs/version") as f:
-            zfs = f.read().strip()
-    except OSError:
-        zfs = "none"
-    return {"image": f"{os.environ.get('ImageOS', '')} {os.environ.get('ImageVersion', '')}",
-            "kernel": os.uname().release, "zfs": zfs}
 
 
 def genuine(run):
@@ -106,23 +90,9 @@ class Git:
 
 
 def trusted(run, g):
+    """main's code made it: decided on its commit, never on a branch's name"""
     sha = run.get("head_sha") or ""
-    return run.get("head_branch") == "main" or g.landed(sha) or g.same_code(sha)
-
-
-def recorded(run, get):
-    """the drvs the proof run's list job evaluated, from its own check run"""
-    checks = get(f"repos/{REPO}/commits/{run['head_sha']}/check-runs?check_name={RECORD}&per_page=100")["check_runs"]
-    for c in checks:
-        if (c.get("app") or {}).get("slug") != ACTIONS_APP or c.get("external_id") != str(run["id"]):
-            continue
-        try:
-            rec = json.loads((c.get("output") or {}).get("summary") or "")
-        except ValueError:
-            continue
-        if rec.get("run") == run["id"] and isinstance(rec.get("drvs"), dict):
-            return rec
-    return None
+    return bool(sha) and (g.landed(sha) or g.same_code(sha))
 
 
 def passed(run, get):
@@ -140,42 +110,61 @@ def passed(run, get):
     return {n[4:-1] for n, j in latest.items() if j.get("conclusion") == "success"}
 
 
-def proofs(drvs, get=api, g=None, runner=None):
-    """check -> url of a trusted run in which that very drv passed"""
+def at(sha, checks, evaluate_=None):
+    """the checks' drvs at a commit, evaluated here from that commit's flake"""
+    if evaluate_:
+        return evaluate_(sha, checks)
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+    return evaluate(checks, f"git+file://{root}?rev={sha}#checks.x86_64-linux")
+
+
+def proofs(drvs, get=api, g=None, evaluate_=None):
+    """check -> url of a run of main's code whose own job passed that very drv.
+    Candidates are few: for each test the newest run on main that ran and
+    passed it, then the newest landed or main's-code queue run; each commit
+    is evaluated once, for all the tests it may prove"""
     g = g or Git()
-    runner = runner if runner is not None else facts()
-    found = {}
+    wanted = {c for c, d in drvs.items() if not d["container"]}
     runs = get(f"repos/{REPO}/actions/workflows/vm.yml/runs?status=completed&per_page={RECENT}")["workflow_runs"]
+    picks = {}  # check -> [main run, queue run], newest first
     for run in runs:
-        if len(found) == len(drvs):
-            break
         try:
             if not genuine(run) or not trusted(run, g):
                 continue
-            rec = recorded(run, get)
-            if not rec:
-                continue
-            ok = passed(run, get)
+            ok = passed(run, get) & wanted
         except (RuntimeError, KeyError, ValueError, TypeError) as e:
             print(f"::warning::run {run.get('id')} not read: {e}", file=sys.stderr)
             continue
-        for check, d in drvs.items():
-            if check in found or check not in ok:
+        # a landed commit first (main's own runs), then one with main's code
+        slot = 0 if g.landed(run["head_sha"]) else 1
+        for check in ok:
+            picks.setdefault(check, [None, None])
+            if picks[check][slot] is None:
+                picks[check][slot] = run
+    found = {}
+    for slot in (0, 1):
+        need = {}
+        for check, two in picks.items():
+            if check not in found and two[slot] is not None:
+                need.setdefault(two[slot]["id"], (two[slot], set()))[1].add(check)
+        for run, checks in need.values():
+            try:
+                there = at(run["head_sha"], sorted(checks), evaluate_)
+            except (SystemExit, RuntimeError, ValueError, KeyError) as e:
+                print(f"::warning::{run['head_sha'][:12]} not evaluated, its tests run: {e}", file=sys.stderr)
                 continue
-            r = rec["drvs"].get(check) or {}
-            if r.get("drv") != d["drv"] or bool(r.get("container")) != bool(d["container"]):
-                continue
-            if d["container"] and rec.get("runner") != runner:
-                continue
-            found[check] = run.get("html_url") or f"https://github.com/{REPO}/actions/runs/{run['id']}"
+            for check in checks:
+                d = there.get(check) or {}
+                if d.get("drv") == drvs[check]["drv"] and not d.get("container"):
+                    found[check] = run.get("html_url") or f"https://github.com/{REPO}/actions/runs/{run['id']}"
     return found
 
 
-def plan(drvs, mode, get=api, g=None, runner=None):
+def plan(drvs, mode, get=api, g=None, evaluate_=None):
     proven = {}
     if mode == "proofs":
         try:
-            proven = proofs(drvs, get, g, runner)
+            proven = proofs(drvs, get, g, evaluate_)
         except (RuntimeError, KeyError, ValueError) as e:
             print(f"::warning::earlier passes not read, every test runs: {e}", file=sys.stderr)
     return {"run": [c for c in sorted(drvs) if c not in proven], "proven": proven}
@@ -185,14 +174,6 @@ def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "eval":
         print(json.dumps(evaluate(json.loads(args[0]))))
-    elif cmd == "record":
-        with open(args[0]) as f:
-            drvs = json.load(f)
-        run = int(os.environ["GITHUB_RUN_ID"])
-        print(json.dumps({"name": RECORD, "head_sha": os.environ["GITHUB_SHA"], "external_id": str(run),
-                          "status": "completed", "conclusion": "neutral",
-                          "output": {"title": f"the VM tests' derivations, run {run}",
-                                     "summary": json.dumps({"run": run, "drvs": drvs, "runner": facts()})}}))
     elif cmd == "plan":
         with open(args[0]) as f:
             drvs = json.load(f)

@@ -37,13 +37,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # the artifacts and runs behind a proof (.github/proven.py)
-      actions: read
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
-      tree: ${{ steps.proven.outputs.tree }}
-      proven: ${{ steps.proven.outputs.proven }}
-      base_proven: ${{ steps.proven.outputs.base_proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,32 +58,6 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # Main does not run again what the merge queue just passed: a tree
-      # proven for the VM tests (a proven-vm-<tree>-vm artifact from vm.yml's
-      # own successful run on main or the queue's dispatch of that very
-      # tree, .github/proven.py) is not tested again on main. A merge the queue
-      # did not test has no proof, and main runs everything. A queue run
-      # whose change no VM test reads proves its tree only when the main it
-      # is built on was proven
-      - id: proven
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # a push to main, or the queue's dispatch on main after merging (a
-          # base); a dispatch by hand on main runs everything
-          MAIN: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.base != '') }}
-          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
-          NEEDED: ${{ steps.changes.outputs.vm }}
-          BASE: ${{ inputs.base }}
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          proven=false base_proven=false
-          if [ "$MAIN" = true ]; then
-            proven=$(python3 .github/proven.py "$tree" vm vm)
-          elif [ "$QUEUE" = true ] && [ "$NEEDED" != true ]; then
-            base_proven=$(python3 .github/proven.py "$(git rev-parse "$BASE^{tree}")" vm vm)
-          fi
-          echo "tree $tree: proven $proven, its base proven $base_proven"
-          { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
 
   list:
     needs: changes
@@ -96,12 +65,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # the last runs' times (.github/vm-order.py), and the earlier runs a
-      # test may have passed in (.github/vm-plan.py)
+      # the last runs' times (.github/vm-order.py), and GitHub's own record
+      # of the earlier runs a test may have passed in (.github/vm-plan.py)
       actions: read
-      # the record of what this run evaluated (vm-drvs), which later runs
-      # read: this job's token alone may write it, never a test job's
-      checks: write
     outputs:
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
@@ -110,12 +76,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # every commit, whole: an earlier run's commit is evaluated here
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # A test already passed as this very derivation in a genuine run is
-      # not run again (.github/vm-plan.py): in the queue's runs and main's.
+      # A test already passed as this very derivation in a run of main's
+      # code is not run again (.github/vm-plan.py): in the queue's runs and
+      # main's. A container test always runs. Only main's copies of the
+      # scripts run here with the token (read-only); the change's own code is
+      # only evaluated, with no token in its environment
       # The nightly run and a dispatch by hand run every test, and main on a
       # tree the queue proved runs none (changes, proven)
       - id: list
@@ -125,12 +94,11 @@ jobs:
           MODE: >-
             ${{ ((github.event_name == 'workflow_dispatch' && inputs.base != '') || github.event_name == 'push')
             && 'proofs' || 'all' }}
-          TREE_PROVEN: ${{ needs.changes.outputs.proven }}
         run: |
           set -euo pipefail
           # a NixOS test has a driver; nothing else of a check is evaluated
           # (a name can fail to evaluate where the attribute set does not)
-          checks=$(nix eval --json .#checks.x86_64-linux --apply \
+          checks=$(env -u GH_TOKEN nix eval --json .#checks.x86_64-linux --apply \
             'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
           echo "$checks" | jq -r '.[]'
           [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
@@ -142,15 +110,11 @@ jobs:
           [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
           echo "total=$(echo "$checks" | jq length)" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
-          if [ "$TREE_PROVEN" = true ]; then
-            echo "checks=[]" >> "$GITHUB_OUTPUT"
-            echo "proven={}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           # main's own copy of the plan decides, never a change's: a change to
           # anything under .github runs every test
           git fetch -q origin main
           git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
+          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
           if ! git diff --quiet origin/main HEAD -- .github; then
             echo "this change touches .github: every test runs"
             MODE=all
@@ -159,23 +123,18 @@ jobs:
           s=$(date +%s)
           python3 "$RUNNER_TEMP/vm-plan.py" eval "$checks" > "$RUNNER_TEMP/drvs.json"
           echo "evaluated $(echo "$checks" | jq length) tests in $(( $(date +%s) - s )) s"
-          # a container test's proof holds the runner's kernel and ZFS module
-          if jq -e 'any(.[]; .container)' "$RUNNER_TEMP/drvs.json" >/dev/null; then sudo modprobe zfs; fi
-          # what this run evaluated, for later runs: main's and the queue's
-          if [ "$GITHUB_REF" = refs/heads/main ] || { [[ "$GITHUB_REF" = refs/heads/queue/* ]] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
-            python3 "$RUNNER_TEMP/vm-plan.py" record "$RUNNER_TEMP/drvs.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null
-          fi
+          s=$(date +%s)
           python3 "$RUNNER_TEMP/vm-plan.py" plan "$RUNNER_TEMP/drvs.json" "$MODE" > "$RUNNER_TEMP/plan.json"
+          echo "looked for earlier passes in $(( $(date +%s) - s )) s"
           echo "proven=$(jq -c .proven "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
           # the longest first, so the slowest never starts last
-          checks=$(python3 .github/vm-order.py "$(jq -c .run "$RUNNER_TEMP/plan.json")")
+          checks=$(python3 "$RUNNER_TEMP/vm-order.py" "$(jq -c .run "$RUNNER_TEMP/plan.json")")
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
   vm:
     needs: [changes, list]
-    # main does not test again what the merge queue proved on this very
-    # tree, nor any run a test that passed as this very derivation
-    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.checks != '[]'
+    # no run tests again what passed as this very derivation
+    if: needs.list.outputs.checks != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -319,9 +278,6 @@ jobs:
       - env:
           CHANGES: ${{ needs.changes.result }}
           NEEDED: ${{ needs.changes.outputs.vm }}
-          PROVEN: ${{ needs.changes.outputs.proven }}
-          BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
-          TREE: ${{ needs.changes.outputs.tree }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
@@ -331,23 +287,15 @@ jobs:
           TOTAL: ${{ needs.list.outputs.total }}
           NIGHTLY: ${{ github.event_name == 'schedule' }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED), list: $LIST, vm: $VM"
           test "$CHANGES" = success
-          # what this run passed, for later runs of the same tree
-          proof() { echo "$TREE" > "$RUNNER_TEMP/tree"; echo "prove=true" >> "$GITHUB_OUTPUT"; }
           # a change no VM test reads passes the queue's gate; main runs
           # every VM test
           if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
             echo "no VM test reads this change"
-            if [ "$BASE_PROVEN" = true ]; then proof; fi
             exit 0
           fi
           test "$LIST" = success
-          # main, on a tree the merge queue's own run passed: nothing again
-          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then
-            echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
-            exit 0
-          fi
           # every test ran here or passed as this very derivation before
           [ -n "$RAN" ] || RAN='[]'
           [ -n "$PROVEN_BY" ] || PROVEN_BY='{}'
@@ -367,14 +315,6 @@ jobs:
           else
             test "$VM" = success
           fi
-          proof
-        id: gate
-      - if: steps.gate.outputs.prove == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-vm-${{ needs.changes.outputs.tree }}-vm
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
 
   # the nightly run failed: loud, an issue for whoever looks next
   nightly-failed:
