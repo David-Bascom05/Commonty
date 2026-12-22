@@ -18,7 +18,8 @@
   # /etc/next/bin/switch-to-configuration
   older ? [ ],
   # all boxes in the first home, finding each other only by what the storage
-  # Worker and the boxes say, at the relay's real caps
+  # Worker and the boxes say, at the relay's real caps for a clock 60 times
+  # as fast (timeScale, repairEvery: a round every 5 s, not every 5 minutes)
   flat ? false,
   # seconds between reads of the signed boxes list, an hour as on a box when
   # null (transport.md); 60 is the least either release takes
@@ -425,7 +426,7 @@ in
           REMOVED_GRACE = "60";
           # this relay bills nobody, and the test sends whole files and
           # repairs every five seconds through it (the caps: worker.js RELAY_BOX)
-          RELAY_SCALE = if flat then "1" else "1000";
+          RELAY_SCALE = if flat then "60" else "1000";
           FAKE_CF = builtins.toJSON (
             lib.mapAttrs' (_: b: lib.nameValuePair b.ip seenAs.${toString b.home}) boxes
           );

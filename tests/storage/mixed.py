@@ -3,9 +3,7 @@
 # under this one with the same rows, then updated in place one at a time.
 # In each state every box in turn is lost and its pieces are rebuilt, each
 # once, by whichever kind of box the rule picks: under either Worker both
-# kinds must have rebuilt some, and every file reads. All that time no box of
-# this release passes the Cloudflare relay's budget
-# (core/storage/net/src/relay_budget.rs, BOX).
+# kinds must have rebuilt some, and every file reads.
 import base64
 import json
 import re
@@ -21,8 +19,6 @@ other = str(nix["other_owner"])
 older = set(cast(list[str], nix["older"]))
 by_key = {b["key"]: n for n, b in boxes.items()}
 tpm: dict[str, str] = {}
-# the relay's cap for a box, a minute (relay_budget.rs, BOX)
-MINUTE = 10
 
 
 def until(what, check, timeout=300):
@@ -162,17 +158,36 @@ def rebuilds(twice, lost=frozenset()):
                 show(name[:64])
 
 
-# after a sync of both owners: by every box's newest record of each stripe,
-# each piece is on one box
-def one_copy_each():
-    laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
-    newest: dict[str, tuple[int, list[tuple[int, int, int]]]] = {}
-    for n in named:
-        for whose in (owner, other):
-            for bundle, rec in records(n, whose).items():
-                if rec[0] > newest.get(bundle, (-1, []))[0]:
-                    newest[bundle] = rec
-    return bool(newest) and all(len({i for i, _, _ in h}) == len({(i, p) for i, p, _ in h}) for _, h in newest.values())
+# After a box is back, one of the two copies of each rebuilt piece goes: both
+# owners' devices sync once with every box there, and each box drops its copy
+# at its next round. Three syncs and two minutes at most, said how many it
+# took; more is a fault, with who holds what
+SYNCS = 3
+CLEARED = 120
+
+
+def one_copy_each(name):
+    began, twice = time.time(), {}
+    for sync in range(1, SYNCS + 1):
+        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+        # two rounds of every box, and the slowest seen under load (20 s)
+        for _ in range(7):
+            newest: dict[str, tuple[int, list[tuple[int, int, int]]]] = {}
+            for n in named:
+                for whose in (owner, other):
+                    for bundle, rec in records(n, whose).items():
+                        if rec[0] > newest.get(bundle, (-1, []))[0]:
+                            newest[bundle] = rec
+            twice = {b: h for b, (_, h) in newest.items() if len({i for i, _, _ in h}) < len({(i, p) for i, p, _ in h})}
+            if newest and not twice:
+                print(f"one copy of each piece after {name}: {sync} sync(s), {time.time() - began:.0f} s")
+                assert time.time() - began < CLEARED, "too slow"
+                return
+            time.sleep(5)
+    for bundle in twice:
+        print(f"  still on two boxes: a piece of {bundle}")
+        show(bundle)
+    faults.append(f"{len(twice)} stripe(s) with a piece on two boxes, {SYNCS} syncs after {name} was back")
 
 
 # one box lost: every piece it held is on another within the deadline, each
@@ -210,8 +225,7 @@ def lose(name, synced=True):
     named[name].succeed("systemctl start commonty-storage")
     named[name].wait_for_open_port(7480)
     if synced:
-        # one of the two copies goes once a device has synced with both there
-        until(f"one copy of each piece after {name}", one_copy_each)
+        one_copy_each(name)
     else:
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
     return did
@@ -233,7 +247,7 @@ def doubles_go():
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
         m.succeed("systemctl start commonty-storage")
         m.wait_for_open_port(7480)
-        until(f"one copy of each piece after {name}", one_copy_each)
+        one_copy_each(name)
     until("quiet", settled)
 
 
@@ -255,12 +269,14 @@ def lost_in_turn(worker, kinds, which=None, synced=True):
     all_read()
     if not synced:
         doubles_go()
-    minutes = (time.time() - at) / 60 + 1
+    # what each asked of the relay, for the record: a box holds itself to its
+    # budget on a relay that bills (https), which this one is not, so that is
+    # proved in core/storage/net/tests/net.rs
+    # (a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget)
+    minutes = (time.time() - at) / 60
     for n, b in boxes.items():
         sent = relayed().get(b["ip"], 0) - start.get(b["ip"], 0)
-        print(f"{worker} Worker, {n} ({'0.46' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes")
-        if n not in older:
-            assert sent <= MINUTE * minutes, f"{n} passed the relay's budget: {sent} frames"
+        print(f"{worker} Worker, {n} ({'0.46' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes, {minutes:.0f} hours of a box's rounds")
 
 
 for m in [*named.values(), cloud, laptop]:
