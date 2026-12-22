@@ -266,6 +266,26 @@ in
       );
       gone = builtins.filter (n: !(builtins.pathExists (./. + "/${n}.nix"))) (builtins.attrNames shipped);
       inherit (testPkgs.commontyTestBuild) unshared;
+      full =
+        let
+          with' = storedPin: pkgs.callPackage ../core/ci/images/ubuntu-full { inherit storedPin; };
+          none = with' null;
+          pin = recipe: {
+            inherit recipe;
+            sha256 = pkgs.lib.fixedWidthString 64 "0" "";
+            parts = [
+              {
+                url = "https://example.invalid/github.qcow2.part-000";
+                hash = pkgs.lib.fakeHash;
+              }
+            ];
+          };
+        in
+        {
+          inherit none;
+          fake = with' (pin none.recipe);
+          stale = with' (pin "/nix/store/another.drv");
+        };
     in
     assert moved == [ ] || throw "tests/default.nix's packagesFrom differs from flake.nix: ${toString moved}";
     assert gone == [ ] || throw "no such VM test, listed as shipped: ${toString gone}";
@@ -284,6 +304,13 @@ in
       "derive"
       "zeroize"
     ]);
+    # the full image's stored disk (core/ci/images/ubuntu-full): a box's image
+    # never reads it, and the test takes it only for the very recipe it was
+    # made from
+    assert full.fake.image.drvPath == full.none.image.drvPath;
+    assert full.none.testImage.drvPath == full.none.image.drvPath;
+    assert full.stale.testImage.drvPath == full.none.image.drvPath;
+    assert full.fake.testImage.drvPath != full.none.image.drvPath;
     pkgs.writeText "vm-builds" (builtins.concatStringsSep "\n" (builtins.attrNames shipped));
 
   # every admin key is a release key: readers of the users log check a
