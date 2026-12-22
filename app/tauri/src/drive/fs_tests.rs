@@ -234,7 +234,9 @@ impl World {
     }
     pub(super) fn commit(&mut self, after: u64) {
         let now = self.later(after);
-        commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
+        let r = commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
+        // as the Android surface takes it in before the listing after it
+        super::provider::made_here(&mut self.fs.docs(), &r);
         drop_staged(&self.fs, &self.dir.path().join("dev"));
         self.refresh();
     }
@@ -1054,7 +1056,9 @@ impl World {
     // a commit with Acme still in the tree afterwards
     fn commit_space(&mut self, after: u64, rung: Rung) {
         let now = self.later(after);
-        commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
+        let r = commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
+        // as the Android surface takes it in before the listing after it
+        super::provider::made_here(&mut self.fs.docs(), &r);
         drop_staged(&self.fs, &self.dir.path().join("dev"));
         self.with_space(Some(rung));
     }
