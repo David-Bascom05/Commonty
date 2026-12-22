@@ -7,6 +7,8 @@ use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Index};
 use commonty_mail::summary::Checks;
 use commonty_storage::client::Client;
+use commonty_storage::keys::seal_to;
+use serde::{Deserialize, Serialize};
 use commonty_storage::merged::{self, Mergeable, Merged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -45,8 +47,95 @@ impl Mergeable for Training {
     }
 }
 
+/// What a person is told when the list or a message is not readable here yet:
+/// no file name or hash, which go to the log
+pub(crate) const BEHIND: &str = "Your mail is still catching up with your other devices. Try again in a moment.";
+
 fn kept(path: &str, e: commonty_storage::Error) -> String {
-    format!("{path} cannot be read right now ({e}); it is kept as it is, so try again once this device has synced")
+    eprintln!("mail: {path} cannot be read and is left as it is: {e}");
+    BEHIND.into()
+}
+
+/// This device's last good copy of the list, sealed to its key, and the
+/// entries it took in while the list could not be read
+#[derive(Default, Serialize, Deserialize)]
+struct Last {
+    // the versions `index` was read from
+    at: String,
+    index: Index,
+    pending: Vec<Entry>,
+}
+
+fn load_last(c: &Client, file: &Path) -> Last {
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| c.device_key().unseal(&b).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_last(c: &Client, file: &Path, last: &Last) {
+    let sealed = serde_json::to_vec(last)
+        .map_err(|e| e.to_string())
+        .and_then(|b| seal_to(&c.device_key().seal_public(), &b).map_err(|e| e.to_string()));
+    // whole or not at all: a half-written copy would be none
+    let part = file.with_extension("part");
+    if let Err(e) = sealed.and_then(|b| std::fs::write(&part, b).and_then(|()| std::fs::rename(&part, file)).map_err(|e| e.to_string())) {
+        eprintln!("mail: this device's copy of the list not kept: {e}");
+    }
+}
+
+/// The list to show: every version merged, else (not readable here yet) the
+/// last one this device had. True when it is that older one
+pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
+    let mut last = load_last(c, file);
+    let (mut index, behind) = match read_index(c) {
+        Ok((index, _)) => {
+            let at = c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect::<String>();
+            if last.at != at {
+                (last.at, last.index) = (at, index.clone());
+                save_last(c, file, &last);
+            }
+            (index, false)
+        }
+        Err(_) => (std::mem::take(&mut last.index), true),
+    };
+    for e in last.pending {
+        index.add(e);
+    }
+    without_deleted(c, &mut index);
+    (index, behind)
+}
+
+/// Kept on this device until the list can be written: `keep` adds them then
+pub(crate) fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
+    let mut last = load_last(c, file);
+    for e in entries {
+        if last.pending.iter().all(|p| p.id != e.id) {
+            last.pending.push(e);
+        }
+    }
+    save_last(c, file, &last);
+}
+
+/// The list to write on, with what was taken in while it could not be read
+pub(crate) fn caught_up(c: &mut Client, file: &Path) -> Result<(Index, Merged<List>), String> {
+    let (mut index, from) = read_index(c)?;
+    let mut last = load_last(c, file);
+    if last.pending.is_empty() {
+        return Ok((index, from));
+    }
+    let mut added = false;
+    for e in last.pending.drain(..) {
+        added |= index.add(e);
+    }
+    if !added {
+        save_last(c, file, &last);
+        return Ok((index, from));
+    }
+    write_index(c, &from, &index)?;
+    save_last(c, file, &last);
+    read_index(c)
 }
 
 /// The list and what it was read from, to write over
@@ -75,14 +164,11 @@ pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
     Ok(read_filter(c)?.0)
 }
 
-/// The list as shown: merged, without the messages the member deleted
-pub(crate) fn index_of(c: &Client) -> Result<Index, String> {
-    let mut index = read_index(c)?.0;
+fn without_deleted(c: &Client, index: &mut Index) {
     let gone = c.deleted_under("mail/");
     if !gone.is_empty() {
         index.entries.retain(|e| !gone.contains(&message_file(e)));
     }
-    Ok(index)
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left

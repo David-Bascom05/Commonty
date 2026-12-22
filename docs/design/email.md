@@ -113,6 +113,13 @@ one: every message and label of both, read if read on either, "not spam"
 over "spam". Releases before this one cannot delete a list entry, so a
 message missing from one copy is never a deletion.
 
+When the newest list is not readable on a device yet (it is still only on the
+other one), it shows the last list it had, with one quiet line saying so, and
+holds new mail until the list can be written; box copies stay until then. That
+copy is sealed to the device's key. A person is never shown a file name or a
+hash. A device that has never read the list shows it empty, with the same line.
+
+
 ## "You have mail" on phones
 
 - A phone is locked whenever the phone is (app.md), so it cannot ask the

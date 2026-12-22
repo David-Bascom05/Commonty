@@ -70,7 +70,7 @@ fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
 }
 
 fn entry(c: &Client, id: &str) -> Entry {
-    index_of(c).unwrap().entries.into_iter().find(|e| e.id == id).expect("in the list")
+    index_at(c).unwrap().entries.into_iter().find(|e| e.id == id).expect("in the list")
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn an_older_release_beside_a_new_one_loses_no_message_and_no_mark() {
     sync(&mut d);
     // the old release shows one side alone, the new ones all of it
     for c in &d {
-        assert_eq!(index_of(c).unwrap().entries.len(), 3);
+        assert_eq!(index_at(c).unwrap().entries.len(), 3);
     }
     settle(&mut d[0]).unwrap();
     sync(&mut d);
@@ -146,7 +146,7 @@ fn an_older_release_beside_a_new_one_loses_no_message_and_no_mark() {
 fn a_list_that_cannot_be_read_is_an_error_and_is_kept() {
     let (_dir, mut d) = devices(1);
     d[0].put(INDEX, b"{\"entries\":[{").unwrap();
-    assert!(index_of(&d[0]).is_err());
+    assert!(index_at(&d[0]).is_err());
     assert!(read_index(&d[0]).is_err());
     assert!(settle(&mut d[0]).is_ok(), "one version: nothing to fold in");
     assert!(repair(&mut d[0], "ann@commonty.org").is_err());
@@ -181,7 +181,7 @@ fn repair_puts_lost_entries_back_as_read_and_never_a_deleted_message() {
     settle(&mut d[2]).unwrap();
     sync(&mut d);
     for c in &d {
-        let index = index_of(c).unwrap();
+        let index = index_at(c).unwrap();
         assert_eq!(index.entries.len(), 3);
         assert_eq!(index.unread(), 0, "old mail is not new");
         assert_eq!(entry(c, &a.id).labels, ["kept"]);
@@ -207,7 +207,7 @@ fn a_deleted_message_does_not_come_back_by_a_merge() {
     settle(&mut d[0]).unwrap();
     sync(&mut d);
     for c in &d {
-        assert!(index_of(c).unwrap().entries.iter().all(|x| x.id != e.id));
+        assert!(index_at(c).unwrap().entries.iter().all(|x| x.id != e.id));
     }
 }
 
@@ -238,7 +238,7 @@ fn the_filter_keeps_both_devices_marks() {
 fn the_repair_runs_once_and_again_only_if_the_list_shrinks() {
     let (dir, mut d) = devices(1);
     let marker = dir.path().join("repaired");
-    let held = |d: &[Client]| index_of(&d[0]).unwrap().entries.len();
+    let held = |d: &[Client]| index_at(&d[0]).unwrap().entries.len();
     let run = |d: &mut [Client]| {
         let listed = read_index(&d[0]).unwrap().0.entries.len();
         repair_when_due(&mut d[0], &marker, "ann@commonty.org", listed)
@@ -271,8 +271,44 @@ fn fifty_thousand_messages_read_and_mark_quickly() {
     let (_, from) = read_index(&d[0]).unwrap();
     write_index(&mut d[0], &from, &index).unwrap();
     let t = std::time::Instant::now();
-    assert_eq!(index_of(&d[0]).unwrap().entries.len(), 50_000);
+    assert_eq!(index_at(&d[0]).unwrap().entries.len(), 50_000);
     edit(&mut d[0], &template.id, |e| e.read = true);
     // unoptimised test builds: a release build is several times faster
     assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+}
+
+fn index_at(c: &Client) -> Result<Index, String> {
+    let mut index = read_index(c)?.0;
+    without_deleted(c, &mut index);
+    Ok(index)
+}
+
+// the newest list not readable here (only on another device): this device's
+// last copy is shown, searchable, and new mail goes in once it can
+#[test]
+fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
+    let (dir, mut d) = devices(1);
+    let file = dir.path().join("last.sealed");
+    let first = take(&mut d[0], 1);
+    assert_eq!(shown(&d[0], &file).0.entries.len(), 1);
+    let good = d[0].get(INDEX).unwrap();
+    tick(&mut d[0]);
+    d[0].put(INDEX, b"not here yet").unwrap();
+    let (index, behind) = shown(&d[0], &file);
+    assert!(behind);
+    assert_eq!(index.entries[0].subject, "message 1");
+    let said = read_index(&d[0]).err().unwrap();
+    assert!(!said.contains("mail/") && !said.contains(&first.hash), "{said}");
+    let mut new = first.clone();
+    (new.id, new.received) = ("new".into(), 9);
+    hold(&d[0], &file, [new]);
+    assert_eq!(shown(&d[0], &file).0.entries.len(), 2);
+    assert!(caught_up(&mut d[0], &file).is_err());
+    assert_eq!(d[0].get(INDEX).unwrap(), b"not here yet", "not written over");
+    assert!(!std::fs::read(&file).unwrap().windows(9).any(|w| w == b"message 1"), "sealed");
+    tick(&mut d[0]);
+    d[0].put(INDEX, &good).unwrap();
+    assert_eq!(caught_up(&mut d[0], &file).unwrap().0.entries.len(), 2);
+    assert_eq!(index_at(&d[0]).unwrap().entries.len(), 2);
+    assert!(load_last(&d[0], &file).pending.is_empty());
 }
