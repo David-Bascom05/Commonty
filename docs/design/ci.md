@@ -946,11 +946,25 @@ How it works:
 ### How a merge is allowed
 
 Main requires one check, `queue-tested`, from GitHub Actions (app 15368),
-and no longer requires branches to be up to date. The driver creates it on
-a pull request's head only after the comparison above, just before merging,
+and no longer requires branches to be up to date. The driver sets it on a
+pull request's head only after the comparison above, just before merging,
 and turns it red if the merge then fails, or if it finds one left green by a
 driver that stopped in between. So a pull request can merge only as the
 queue merges it, onto the main it tested against.
+
+It is set as a commit status, by GitHub Actions' own token, with a check run
+of the same name beside it for the pull request's page. The status is what
+protection reads: a check run the API makes is filed under the commit's
+oldest GitHub Actions check suite, and when that suite is a workflow's run
+since superseded on the same commit (a draft's run, before "ready for
+review" started another) protection does not see it and answers that
+`queue-tested` "is expected" (#392, 2026-12-22, fifteen tries). A status
+belongs to no suite. The source pinned to GitHub Actions still holds: a
+status someone sets with a personal token is from no app, and counts for
+nothing. If GitHub still answers "is expected", the queue does not try
+again every pass: it takes the pull request out, its status red, with the
+tested commit and tree and the main it was tested on, for a person to
+merge by hand while main has not moved.
 
 It is as strict as before: then, main required its checks on the pull
 request's merge with an up-to-date main, which is the tree that landed.
@@ -963,8 +977,8 @@ after merging. Weighed and not taken:
 - Keeping the gate checks required on the pull request's head: they would
   be of the pull request's own run, against a main since moved, and would
   hold merges back on runs the queue already repeated.
-- A commit status: anyone with write access can set one with a personal
-  token; a check run with an app pinned can only come from a workflow here.
+- A check run alone (as first built): GitHub files it in a suite it picks,
+  and protection does not see one in a superseded run's suite (above).
 
 ### Tokens and threat model
 
@@ -979,7 +993,8 @@ proofs.yml   contents: read
 deps.yml     contents: read
 check.yml    contents: read
 queue.yml    nothing at the top; its one job: contents, pull-requests,
-             issues, actions and checks write. Optional QUEUE_TOKEN secret
+             issues, actions, checks and statuses write. Optional
+             QUEUE_TOKEN secret
 queue-label.yml  nothing at the top; its one job: actions write, no secret
 ```
 
