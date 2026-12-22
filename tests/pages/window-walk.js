@@ -14,6 +14,7 @@ srv.listen(0, async () => {
     window.__sent = [];
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
       if (cmd === 'status') return { setUp:true, unlocked:true, username:'david', account:{}, apps:['pages'], settings:{apps:{}}, organisations:false };
+      if (cmd === 'list_things') return [{ name: 'Trip/plan.pdf', namespace: null, size: 10, time: 1 }];
       if (cmd === 'pages') { const a = args.action; window.__sent.push(a);
         if (a.do==='open') return { tree: pagesData.tree, spaces: pagesData.spaces };
         if (a.do==='edit') { for (const e of a.edits) if (e.do==='mark') { const bl = blocks[a.page].find(q=>q.id===e.block); bl.spans = e.on ? [{text:bl.text.slice(0,e.start),marks:[]},{text:bl.text.slice(e.start,e.end),marks:[e.key]},{text:bl.text.slice(e.end),marks:[]}].filter(s=>s.text) : undefined; } return {}; }
@@ -63,6 +64,10 @@ srv.listen(0, async () => {
   if (!(await pg.locator('.cthread:has-text("Looks good")').count())) { console.log('FAIL comments'); process.exitCode = 1; }
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-comments.png' });
   await pg.click('.cpanel .dbx');
+  await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'b' }); }); await pg.waitForSelector('.tail');
+  await pg.click('.tail'); await pg.keyboard.type('/file'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.c-popup .fcard');
+  await pg.click('.c-popup .fcard'); await pg.waitForSelector('.filecard .fcard:has-text("plan.pdf")');
+  await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }

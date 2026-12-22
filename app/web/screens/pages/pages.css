@@ -124,3 +124,9 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
 .calrow { border: 0; border-radius: 4px; padding: 2px 6px; background: var(--navy); color: #fff; font: 12px var(--sans); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .dbrel { min-height: 64px; }
 .blk .txt code { font: .92em var(--mono, monospace); background: var(--panel); border-radius: 4px; padding: 1px 4px; }
+.filecard { align-items: center; gap: 6px; }
+.fcard { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 14px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); cursor: pointer; text-align: left; }
+.fcard:hover:not(:disabled) { background: var(--panel); }
+.fcard:disabled { color: var(--ink-4); cursor: default; }
+.fcard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpick { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }

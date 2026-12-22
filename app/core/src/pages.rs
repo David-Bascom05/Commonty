@@ -602,7 +602,11 @@ impl Pages {
             Some("set_prop") => {
                 let b = self.real(id, s("block")?);
                 let key = s("key")?;
-                if !["checked", "language"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace"].contains(&key) { return Err("unknown property".into()); }
+                // a file's name and where it is: short text, nothing else
+                if matches!(key, "name" | "namespace") && !e["value"].as_str().is_some_and(|v| v.len() <= 1_000) && !e["value"].is_null() {
+                    return Err("a name is text".into());
+                }
                 self.page_doc(page)?.set_block_prop(&b, key, &e["value"]).map_err(err)?;
             }
             Some("add_block") => {
@@ -670,7 +674,7 @@ mod db;
 mod comments;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -688,6 +692,9 @@ fn block_json(b: &Block) -> Value {
     })).collect();
     if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
+    for k in ["name", "namespace"] {
+        if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
+    }
     v
 }
 
@@ -1037,6 +1044,19 @@ mod tests {
         for bad in [json!({ "do": "mark", "block": b, "start": 0, "end": 1, "key": "link" }), json!({ "do": "mark", "block": b, "start": 3, "end": 1, "key": "bold" }),
             json!({ "do": "mark", "block": "nope", "start": 0, "end": 1, "key": "bold" })] {
             assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad.clone()] })).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_embedded_by_name() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "file" }, { "do": "set_prop", "block": b, "key": "name", "value": "Trip/plan.pdf" },
+            { "do": "set_prop", "block": b, "key": "namespace", "value": null }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["type"].as_str(), r["blocks"][0]["name"].as_str()), (Some("file"), Some("Trip/plan.pdf")));
+        for bad in [json!({ "do": "set_prop", "block": b, "key": "name", "value": 5 }), json!({ "do": "set_prop", "block": b, "key": "name", "value": "x".repeat(1_001) })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad.clone()] })).is_err());
         }
     }
 

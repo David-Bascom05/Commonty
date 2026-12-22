@@ -24,6 +24,7 @@ export const KINDS = [
   { type: "quote", label: "Quote", hint: "> " },
   { type: "code", label: "Code", hint: "```" },
   { type: "divider", label: "Divider", hint: "---" },
+  { type: "file", label: "File from Files", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left
@@ -406,6 +407,17 @@ function importer(section) {
 // ---- the page's blocks ----
 
 function blockEl(b, mirror, index, focusAt) {
+  if (b.type === "file") {
+    return el("div", { className: "blk filecard", dataset: { id: b.id } },
+      el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
+        icon("file", 18), el("span", { className: "fname", text: b.name ? b.name.slice(b.name.lastIndexOf("/") + 1) : "No file chosen", title: b.name ?? "" })),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const text = el("div", { className: `txt ${b.type}`, contentEditable: "plaintext-only", spellcheck: true,
     role: "textbox", ariaLabel: KINDS.find((k) => k.type === b.type)?.label ?? "Text", ariaMultiline: "true",
@@ -563,6 +575,29 @@ function onKey(e, b, text, mirror, focusAt) {
 const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t.textContent.length : t.textContent.indexOf("\n"));
 const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
 
+// the account's files, to choose one to embed
+async function pickFile(b, mirror) {
+  let things;
+  try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
+  const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search files", autofocus: true });
+  const list = el("div", { className: "fpick" });
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    const hits = things.filter((t) => !t.name.startsWith(".commonty/") && t.name.toLowerCase().includes(q)).slice(0, 100);
+    list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
+      b.name = t.name;
+      b.namespace = t.namespace ?? null;
+      send({ do: "set_prop", block: b.id, key: "name", value: t.name });
+      send({ do: "set_prop", block: b.id, key: "namespace", value: b.namespace });
+      p.close();
+      redrawBlocks(mirror, null, 0);
+    } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
+  };
+  find.oninput = draw;
+  const p = popup({ title: "Choose a file", body: el("div", { className: "dbform" }, find, list) });
+  draw();
+}
+
 // ---- the slash menu ----
 
 let menu = null;
@@ -605,6 +640,7 @@ function pick(k) {
   }
   b.type = k.type;
   send({ do: "set_type", block: b.id, type: k.type });
+  if (k.type === "file") pickFile(b, mirror);
   redrawBlocks(mirror, b.id, 0);
 }
 
