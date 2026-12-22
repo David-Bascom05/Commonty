@@ -1366,4 +1366,17 @@ above; what is left:
 
 ## Built and not yet
 
-Nothing is built. This page is the design.
+Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`):
+
+- the decision: opaque shuffled codes, the grammar, the prompt with foreign text only in escaped blocks, parse and second validation, the margin check, the decision route rule, the persona
+- routines engine (interrupt, resume, preconditions, timeouts), the action gate and ask book, hand-off bookkeeping (context, big-model ask, 2 s watchdog, call cap), the chat store, the session that wires them
+- memory (on by default, member's words only, retrieval, route ticks), corrections (few-shot, private check, share offer), the face scheduler (eyes, sleepy, hats, birthday, tuck and peek, reduced motion) and the hidden 24 by 52 tuck arrow, the organisation switch
+- the `monty` window command, the corner button, the panel and the "Monty can see" chip
+
+Not yet:
+
+- no model runs: the app has no runtime job, so a message answers "no model" and the panel offers the lists. `commonty-monty`'s `types.rs` and `backend.rs` stand in for W2's crate and the runtime's `Generate`
+- the real registry (manifests of the apps), so places, routines and actions are empty in the app
+- memory and corrections are kept in memory only: sealed storage in the member's space, the Settings, Monty page, the Connectors row and the profile's birthday wait for the device-sealed store (W2) and the AI app
+- the router rule is a function (`route.rs`) for ai.md's router to call, not yet called
+- Expand into the AI app, connector tools, the debug command, voice mode (it will call the same `send`)
