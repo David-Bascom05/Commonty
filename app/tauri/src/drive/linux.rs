@@ -203,11 +203,13 @@ pub(crate) struct Spaces {
 /// client in hand: the catalog alone
 #[cfg(test)]
 pub(crate) fn snapshot(c: &Client, unlocked: bool) -> Snap {
-    snapshot_with(c, unlocked, &Spaces::default())
+    snapshot_with(c, unlocked, &Spaces::default(), &[])
 }
 
-/// The same with the spaces as last read
-pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap {
+/// The same with the spaces as last read, and what became of the versions
+/// the stage holds (`seen`: `Stage::versions`)
+pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces, seen: &[VersionId]) -> Snap {
+    let became = seen.iter().filter_map(|v| Some((*v, c.became(*v).filter(|w| w != v)?))).collect();
     let files = c.list().into_iter().map(commonty_drive::client::file).collect();
     let folders = c.folders().into_iter().map(String::into_bytes).collect();
     // the Photos folder's files come with their own step
@@ -221,7 +223,7 @@ pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap
     } else {
         Default::default()
     };
-    Snap { tree: Arc::new(tree), plans, unlocked, shared }
+    Snap { tree: Arc::new(tree), plans, unlocked, shared, became }
 }
 
 /// A file a shared namespace holds: its name, size, time, version and reader
@@ -541,7 +543,8 @@ impl Linux {
             }
             lock(&fs.stage).finish(b, now)
         });
-        let done = device.with_client_lent(|client| Ok((report, snapshot_with(client, true, &spaces))));
+        let seen = lock(&fs.stage).versions();
+        let done = device.with_client_lent(|client| Ok((report, snapshot_with(client, true, &spaces, &seen))));
         let Ok((report, snap)) = done else { return };
         if !self.found.swap(true, Ordering::SeqCst) {
             // the chunks kept before a restart, found by the plans
@@ -591,7 +594,8 @@ impl Linux {
                 for (s, why) in refused {
                     self.fs.backend().tell(refused_notice(s, why));
                 }
-                if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces))) {
+                let seen = lock(&self.fs.stage).versions();
+                if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces, &seen))) {
                     self.take(snap);
                 }
             }
@@ -965,7 +969,8 @@ pub(crate) fn synced(device: &Device, c: &Client) {
         return;
     }
     let spaces = l.spaces.get();
-    l.take(snapshot_with(c, device.session().is_some(), &spaces));
+    let seen = lock(&l.fs.stage).versions();
+    l.take(snapshot_with(c, device.session().is_some(), &spaces, &seen));
 }
 
 /// Locked: the plans and their keys go; names stay listed

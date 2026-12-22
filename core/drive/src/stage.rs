@@ -557,6 +557,8 @@ pub struct Stage {
     // each version a commit made here replaced, and with what: a file opened
     // before its save landed still names the one before
     mine: HashMap<(u64, u64), VersionId>,
+    // and every version whose bytes were saved from here
+    made: HashSet<(u64, u64)>,
     // a batch was taken and not finished
     out: bool,
     pub guard: Guard,
@@ -1176,6 +1178,9 @@ impl Stage {
             let Some(next) = base.and_then(|b| self.mine.get(&key(b))) else { break };
             base = Some(*next);
         }
+        // opened while it was only staged here, and saved from here since:
+        // what is there is what they saw, not another's
+        let base = base.or_else(|| stored_as(tree, &s, Kind::File).and_then(|n| n.version).filter(|v| self.made.contains(&key(*v))));
         let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
         let Some(Local::File { file: Some(n), base: had, moved, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { return Ok(out) };
         let at = self.overlay.files.get(&n).map(|f| f.at.clone());
@@ -1812,6 +1817,10 @@ impl Stage {
     }
 
     fn landed(&mut self, t: &Todo, op: &Op, made: &Made, now: u64) {
+        // a rename's version may carry another device's bytes: only a save's
+        if let (Op::Put { .. }, Some(v)) = (op, made.version) {
+            self.made.insert(key(v));
+        }
         match (op, made.version) {
             (Op::Put { at, base, .. }, Some(v)) => {
                 if let Some(b) = base {

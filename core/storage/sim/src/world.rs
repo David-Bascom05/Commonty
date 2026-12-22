@@ -837,6 +837,7 @@ impl<'r> World<'r> {
             Root::Own => !dev.mixed,
             Root::Space(_) => !touched.contains(&base(s.clone())),
         };
+        let stayed = |s: &Spot, x: Content| later.iter().any(|(_, to, _, gone)| *gone && to == s) && showed(s, x);
         let mut wrong = None;
         for (s, (c, _)) in dev.view.files.iter().filter(|(s, _)| covered(s) && !litter(s.name(), false)) {
             // a conflict copy takes the name itself once the other goes
@@ -849,7 +850,7 @@ impl<'r> World<'r> {
             });
             // saved on what the person saw where another's newer one had
             // arrived by then: that keeps the name, this one is beside it
-            let beside = rows.get(s).is_some_and(|r| r.iter().any(|x| theirs(x.0))) && rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(s) && r.iter().any(|x| x.0 == *c));
+            let beside = rows.get(s).is_some_and(|r| r.iter().any(|x| theirs(x.0) || stayed(s, x.0))) && rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(s) && r.iter().any(|x| x.0 == *c));
             if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) && !moved_on && !beside {
                 let held = rows.get(s).map(|r| r.iter().map(|x| x.0.id).collect::<Vec<_>>());
                 wrong = Some(format!("{} should hold content {}, the store has {held:?}", show(s), c.id));
@@ -858,7 +859,6 @@ impl<'r> World<'r> {
         }
         if wrong.is_none() {
             let was_conflict = |s: &Spot, c: Content| dev.view.files.iter().any(|(v, f)| f.0 == c && unconflicted(v).as_ref() == Some(s));
-            let stayed = |s: &Spot, x: Content| later.iter().any(|(_, to, _, gone)| *gone && to == s) && showed(s, x);
             let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(s, x.0);
             let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| unshown(s, x)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));

@@ -132,7 +132,7 @@ fn start_load() -> Result<(), String> {
     c.sync().map_err(|e| e.to_string())?;
     c.reclaim_cache();
     let fs = Arc::new(Fs::new(&dir.join("drive"), Arc::new(Quiet)));
-    fs.swap(snapshot_with(&c, true, &Spaces::default()));
+    fs.swap(snapshot_with(&c, true, &Spaces::default(), &[]));
     slow.store(true, Ordering::SeqCst);
     PENDING.store(FILES as u64, Ordering::SeqCst);
     for i in 0..FILES {
