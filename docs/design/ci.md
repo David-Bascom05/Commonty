@@ -444,9 +444,11 @@ Decided 2026-12-07 (David):
   archive's files from the snapshot of the moment they were fetched);
   everything else (API answers, moving links such as aka.ms or `latest`,
   indexes, git packs) comes from one bundle, published once and pinned by
-  its hash in the lock. A request the recording never saw is answered 404
-  and listed with the stage's results (PowerShell Gallery's speculative
-  paging and telemetry posts so far). The disk is a chain of qcow2 layers,
+  its hash in the lock. An OData page past one recorded empty (PowerShell
+  Gallery's paging, whose look-ahead depends on timing) is answered with
+  that empty page, as the gallery would answer it. Any other request the
+  recording never saw is answered 404 and listed with the stage's results
+  (telemetry posts so far). The disk is a chain of qcow2 layers,
   one per stage of the template (`plan.sh`), each compressed and over the
   one before, so a change late in the template rebuilds only the stages
   from there; the last stage is ours (`commonty.sh`): the executor's guest
@@ -1065,22 +1067,82 @@ before the queue:
 
 Decided 2026-12-14, replacing the laptop gate of 2026-12-07: GitHub is the
 gate for the VM tests (`vm-test-run-*` checks: a test box, and in the CI
-tests a job VM inside it). They run on the repository's own KVM runner, not
-on GitHub's runners, and pass or fail like any check
-([repository-ci.md](repository-ci.md), VM tests). Nothing is advisory or
-inconclusive.
+tests a job VM inside it). Since #311 (2026-12-17) they run on GitHub's own
+runners, one job a test, and pass or fail like any check
+([repository-ci.md](repository-ci.md), VM tests, which also has what makes
+a job VM inside the test box slow on GitHub's AMD runners). Nothing is
+advisory or inconclusive.
 
-Why not GitHub's own runners, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
-9V74) are Hyper-V guests, so the job VM is three levels of virtualization
-deep. The test box sees SVM with nested paging, TSC scaling and VMCB clean
-bits, `kvm_amd` loads with nested virtualization on, and the box's clock is
-stable, yet the job VM runs at a crawl: its QEMU used 4 minutes 40 seconds
-of CPU in its 5-minute limit and its kernel was still in early boot after
-two minutes. The same test passes in about a minute on GitHub's Intel
-runners (Xeon 6975P-C), on the former build PC (Intel) and on the AMD laptop (bare
-metal, two levels). The slowdown is in the runner's hypervisor, outside
-anything the test or the executor sets; the CPU model QEMU gives the job
-made no difference.
+## Units and their promises
+
+Decided by David 2026-12-20: "Things get split properly and only evaluated
+when promises change and we test them to make sure they are upheld. We then
+cache the build of each OS and thing that is currently on main, and update
+when PRs merge to main so that they always build against most recent."
+
+- A unit is a crate of the workspace. The app is split the same way: the
+  window's crate (`app/tauri`, `commonty-app`) only wires together the
+  device (`app/device`, `commonty-app-device`: the key store, signing in,
+  the storage client, the lock, settings, boxes, the feed) and one crate a
+  service (`app/photos`, `app/movies`, `app/mail`, `app/git`,
+  `app/computers`, `app/games`, `app/org`, `app/updater`). A service adds
+  to the device through an extension trait (`PhotosExt`, ...); the device
+  names no service and calls them through `commonty_app_device::hooks`,
+  which the window registers before it starts (`services.rs`).
+- A unit's promises are its public API and its contract tests:
+  - `api.txt` beside its `Cargo.toml`: every public item, one a line,
+    sorted, written from the source by `.github/api.py` (no build, no
+    library). Bodies, private items and comments are not part of it. The
+    changes job runs `api.py --check`: a change to a unit's public API that
+    does not update its `api.txt` fails, so the file is always the code's.
+  - `tests/contract.rs`: the unit's promises as tests through its public
+    API, one promise a test, named as the promise.
+  - its `Cargo.toml` and `build.rs`, which decide what dependents get.
+- What a pull request runs (`.github/units.py`, tests in
+  `.github/tests/test_units.py`):
+  - the tests of every unit it touches (a file inside the crate's folder,
+    or a file the crate reads from outside it: `fleet/fleet.json`,
+    `workers/mail`, `app/tauri/tauri.conf.json`);
+  - when it changes a unit's promises, the tests of every unit that depends
+    on it, all the way up the cargo graph (dev-dependencies included);
+    otherwise those dependents are skipped;
+  - the walk's sections of what it touches (below);
+  - everything, when it changes the workspace's `Cargo.toml` or
+    `Cargo.lock`, or CI's own rules.
+- Main runs everything on every push, and the release gate keeps requiring
+  every system green on the released commit. A pull request that ran less
+  than everything proves nothing for the merge: only a full run leaves a
+  `proven-app-<tree>-<job>` artifact.
+- An internal change that breaks a dependent anyway is a promise that was
+  never written down: main catches it, and the fix is a contract test.
+
+```
+change                                      runs
+a unit's src, not its api.txt               that unit's tests (+ its walk sections)
+a unit's api.txt, tests/contract*.rs,       that unit and every unit above it
+  Cargo.toml or build.rs
+app/web/screens/<service>/                  the walk's <service> section
+other app/web, app/isolation, walk.rs,      the whole walk
+  app/tauri outside the walk's fixtures
+app/tauri/src/walk_<service>.rs             the walk's <service> section
+Cargo.toml, Cargo.lock, .github/            everything
+docs, *.md                                  nothing
+```
+
+### The walk in sections
+
+The walk (`app/tauri/src/walk.rs`, `--walk`) is split into sections: a
+short shell (signing up, Home, the offline banner, locking and unlocking,
+the empty states) and one section a service: `mail`, `photos`, `movies`,
+`files`, `git`, `settings`, `games`, `computers`, `org`. A step belongs to
+the section of the last boundary at or before it (`DESKTOP_SECTIONS`,
+`PHONE_SECTIONS`); `WALK_SECTIONS=photos,git` walks the shell and those
+sections in the walk's order (with any section they need, `NEEDS`), unset
+the whole walk. Each section starts from Home or from a screen it opens
+itself, so it holds alone; `NEEDS` names the one that relies on another's
+steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
+`units.py`: the device is `settings` and `files`, app-core every section)
+and its pages (`SCREENS`).
 
 ## Required proofs
 

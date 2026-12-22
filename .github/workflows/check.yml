@@ -1,8 +1,8 @@
 # One flake check at one commit: the GitHub lane beside the laptop
 # (ghbuild <worktree> <check>). The commit comes as a scratch branch
-# ci/<rev>, deleted again when the run ends. A VM test (a NixOS test) runs
-# on the repository's own KVM runner, like vm.yml; anything else on a free
-# GitHub runner. Only people who can write to the repository can dispatch it
+# ci/<rev>, deleted again when the run ends. It runs on a GitHub runner, a VM
+# test (a NixOS test) with KVM like vm.yml. Only people who can write to the
+# repository can dispatch it
 name: check
 run-name: check ${{ inputs.check }} ${{ inputs.rev }}
 
@@ -20,55 +20,55 @@ permissions:
   contents: read
 
 jobs:
-  kind:
-    runs-on: ubuntu-latest
-    outputs:
-      vm: ${{ steps.kind.outputs.vm }}
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
     steps:
+      - env:
+          CHECK: ${{ inputs.check }}
+        run: '[[ "$CHECK" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "::error::not a check name: $CHECK"; exit 1; }'
+      - name: KVM for the build users
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.rev }}
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - id: kind
-        env:
-          CHECK: ${{ inputs.check }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$CHECK" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "::error::not a check name: $CHECK"; exit 1; }
-          echo "vm=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? driverInteractive')" >> "$GITHUB_OUTPUT"
-
-  check:
-    needs: kind
-    # GitHub's AMD runners nest KVM three levels deep and VM tests crawl
-    # there (docs/design/ci.md, VM tests of this repository)
-    runs-on: ${{ needs.kind.outputs.vm == 'true' && fromJSON('["self-hosted","linux","kvm"]') || 'ubuntu-latest' }}
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.rev }}
-          persist-credentials: false
-      # the KVM runner has its own Nix and store (.github/runner/setup.sh)
-      # install-nix-action opens /dev/kvm to the build users (enable_kvm)
-      - if: runner.environment == 'github-hosted'
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
-            max-jobs = 1
-            cores = 2
-            http-connections = 8
+            http-connections = 32
             fallback = true
       # No GitHub Actions cache: magic-nix-cache saved every store path a
       # run built as a cache of its own, 4,347 of the repository's 4,351
       # (docs/design/ci.md, Caches from main). nixpkgs comes from
       # cache.nixos.org; our own outputs are built here
-      - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
+      #
+      # a test whose box is a container runs its driver as root, as vm.yml does
+      - id: kind
         env:
           CHECK: ${{ inputs.check }}
-        shell: bash
-        # once: a failure is the answer. --fallback builds locally whatever a
-        # cache cannot give, in this same run
-        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1
+        run: |
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
+      - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
+        if: steps.kind.outputs.container != 'true'
+        env:
+          CHECK: ${{ inputs.check }}
+        # once: a failure is the answer
+        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - name: ${{ inputs.check }}, the box a container
+        if: steps.kind.outputs.container == 'true'
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          sudo modprobe zfs
+          sudo mkdir -p /var/lib/commonty-test-zfs
+          sudo apt-get install -y -qq systemd-container
+          nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
+          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+          sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
+            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"

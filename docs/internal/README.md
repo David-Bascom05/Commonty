@@ -88,8 +88,8 @@ Code, tests and OS use the same areas.
 Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 `nix flake check -L`.
 
-VM tests gate on GitHub: the `vm` workflow runs every one on the
-repository's own KVM runner, and its `required` job is a required check
+VM tests gate on GitHub: the `vm` workflow runs each one in a job of its own
+on GitHub's runners, and its `vm-required` job is a required check
 ([repository-ci.md, VM tests](../design/repository-ci.md#vm-tests)).
 
 | Name               | Shows                                         |

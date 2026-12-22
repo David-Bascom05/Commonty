@@ -29,7 +29,7 @@ trap 'kill $swtpm 2>/dev/null || true' EXIT
 for _ in $(seq 100); do [ -S "$work/tpm.sock" ] && break; sleep 0.1; done
 timeout "${TIMEOUT:-1800}" "$QEMU_DIR/qemu-system-x86_64" -no-user-config -nodefaults -display none -no-reboot \
   -monitor "unix:$work/monitor,server,nowait" -device VGA \
-  -machine q35,smm=on,accel=kvm -cpu host -global driver=cfi.pflash01,property=secure,value=on \
+  -machine q35,smm=on,accel=kvm -cpu host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi -global driver=cfi.pflash01,property=secure,value=on \
   -smp 2 -m 3328M \
   -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE" \
   -drive "if=pflash,format=raw,unit=1,file=$work/vars.fd" \

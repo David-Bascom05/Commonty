@@ -1,5 +1,7 @@
-# The installed host adapter launches a real nested KVM guest with an encrypted
+# The installed host adapter launches a real KVM guest with an encrypted
 # overlay. The owner fixture supplies real signatures and encrypted Git content.
+# The box is a container on the test's host (tests/lib/box-container.nix), so
+# the job's VM runs on the host's KVM beside it, not nested inside it.
 {
   inputs,
   self,
@@ -38,12 +40,8 @@ let
   # the box has joined; private jobs need a permit signed with it
   owner = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 in {
-  nodes.box = { config, ... }: {
-    imports = [ ../../os/services/ci ./zfs-spool.nix ];
-    virtualisation.memorySize = if memoryMiB > 2048 then memoryMiB + 2048 else 4096;
-    virtualisation.cores = 2;
-    virtualisation.qemu.options = [ "-cpu host" ];
-    boot.kernelModules = [ "kvm-intel" "kvm-amd" ];
+  containers.box = { config, ... }: {
+    imports = [ ../../os/services/ci ./zfs-spool.nix ../lib/box-container.nix ];
     environment.systemPackages = [ executor fixture pkgs.git pkgs.python3 pkgs.jq pkgs.curl ];
     commonty.ci = {
       enable = true;

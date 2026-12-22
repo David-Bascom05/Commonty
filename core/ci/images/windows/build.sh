@@ -18,6 +18,9 @@
 #     disk whose manifest carries this key's MAC: stage.ps1)
 #   OUT (disk.qcow2, status.txt)  MEMORY  CPUS  DISK  SECRET_DIR (in memory)
 set -euo pipefail
+# the executor's Windows CPU (core/ci/executor/src/vm.rs, WINDOWS_CPU): no
+# VMX/SVM, so no VBS hypervisor in Windows, and Hyper-V's enlightenments
+WINDOWS_CPU=host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi
 umask 077
 secret=$(mktemp -d "${SECRET_DIR:-/run}/commonty-windows.XXXXXX")
 tpm=$(mktemp -d)
@@ -83,7 +86,7 @@ for _ in $(seq 100); do [ -S "$tpm/sock" ] && break; sleep 0.1; done
 [ -n "${PRESS_KEY:-}" ] && (for _ in $(seq 20); do sleep 1; echo "sendkey ret" | "$SOCAT" - "UNIX-CONNECT:$tpm/monitor" >/dev/null 2>&1 || true; done) &
 # Setup restarts the machine several times: the disk boots first once it
 # has Windows, the media until then; the machine ends when Windows powers off
-timeout "${TIMEOUT:-10800}" "$QEMU_DIR/qemu-system-x86_64" -machine q35,smm=on,accel=kvm -cpu host \
+timeout "${TIMEOUT:-10800}" "$QEMU_DIR/qemu-system-x86_64" -machine q35,smm=on,accel=kvm -cpu "$WINDOWS_CPU" \
   -smp "${CPUS:-2}" -m "${MEMORY:-4096}" -nodefaults -display none \
   -monitor "unix:$tpm/monitor,server,nowait" -device VGA \
   -global driver=cfi.pflash01,property=secure,value=on \
