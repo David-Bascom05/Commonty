@@ -66,8 +66,14 @@ crate::account: pub const RECOVERY_CHECK_DAYS: u64
 crate::account: pub const USERS_LOG_FILE: &str
 crate::account: pub enum Pending
 crate::account: pub enum Pending :: Hold { secret: Zeroizing<[u8; 16]>, name: String, until: u64, root: Option<Box<(Keys, Vec<u8>)>>, guest: bool}
-crate::account: pub enum Pending :: Joining { name: String, code: String}
+crate::account: pub enum Pending :: Joining(Box<add::Waiting>)
 crate::account: pub enum Pending :: None
+crate::account: pub use add::Offering
+crate::account::add: impl Device
+crate::account::add: impl Offering
+crate::account::add: impl Waiting
+crate::account::add: pub struct Offering
+crate::account::add: pub struct Waiting
 crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
@@ -79,11 +85,13 @@ crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
+crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(count: usize)
 crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
+crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -231,6 +239,7 @@ crate::device: pub struct Device :: pub in_front: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub key_gone: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub locking: std::sync::atomic::AtomicUsize
 crate::device: pub struct Device :: pub net: Net
+crate::device: pub struct Device :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Device :: pub online: crate::online::Online
 crate::device: pub struct Device :: pub passkey: Option<Box<dyn Authenticator>>
 crate::device: pub struct Device :: pub passkey_ok: std::sync::OnceLock<bool>
@@ -482,6 +491,7 @@ crate::signin: impl Speaker for Speak<'_>
 crate::signin: pub const BOUND: &str
 crate::signin: pub const DEFAULT_URL: &str
 crate::signin: pub const FLEET: &str
+crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>

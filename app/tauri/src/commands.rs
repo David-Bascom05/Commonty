@@ -332,12 +332,25 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     device.activity();
     #[cfg(target_os = "android")]
     {
-        let text = commonty_app_device::android::scan("The code on the new device")?;
-        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "that is not a device's code".to_string())
+        let text = commonty_app_device::android::scan("Point the camera at the code")?;
+        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "That is not a Commonty code.".to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
         Err("no camera to read the code with here".into())
+    }
+}
+
+/// The code of a `commonty.org/add` link the app was opened with, once
+#[tauri::command(async)]
+pub fn opened_code() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
     }
 }
 

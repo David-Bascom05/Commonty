@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
 
 pub mod account;
+pub mod adding;
 pub mod boxes;
 pub mod catalog;
 pub mod cli;

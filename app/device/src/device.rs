@@ -76,6 +76,8 @@ pub struct Device {
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
     pub replacing: Mutex<Option<Replacing>>,
+    /// a code for adding a device, shown or read here
+    pub offering: Mutex<Option<crate::account::Offering>>,
     // a new recovery key for a lost one, shown and not yet typed back
     pub asking: Mutex<Option<(Keys, u64, Vec<u8>)>>,
     // the users log as last checked
@@ -199,6 +201,7 @@ impl Device {
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
+            offering: Mutex::new(None),
             asking: Mutex::new(None),
             seen: Mutex::new(None),
             security,

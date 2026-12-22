@@ -2183,6 +2183,17 @@ impl Client {
         code: &str,
         mailbox: Option<Arc<dyn PieceStore>>,
     ) -> Result<Approved, Error> {
+        self.approve_only(code, mailbox, None)
+    }
+
+    // The same, taking only the request of the key the person was shown: one
+    // put in its place afterwards is refused (adding.rs)
+    pub fn approve_only(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+        only: Option<Key>,
+    ) -> Result<Approved, Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
@@ -2204,6 +2215,11 @@ impl Client {
                 if !req.mac_ok(&secret) {
                     return Err(Error::Tampered(
                         "the join request was changed on its way: approve nothing, ask again",
+                    ));
+                }
+                if only.is_some_and(|k| k != req.sign) {
+                    return Err(Error::Tampered(
+                        "another device's request took the place of the one you saw: approve nothing, show a new code",
                     ));
                 }
                 // a key once removed from the account never comes back: an
@@ -5714,12 +5730,12 @@ impl Ranker for Flat {
     }
 }
 
-const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
+pub(crate) const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
 const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
 const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
 const JOIN_BOXES: &str = "commonty storage 2026-12 join boxes mac";
 
-fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
+pub(crate) fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
 }
 
@@ -5736,21 +5752,25 @@ pub fn join_code(secret: &[u8; 16]) -> String {
     crate::keys::grouped(&crate::keys::base32(&b))
 }
 
+// Either code: the new device's long one (a 128-bit secret) or the short one
+// a signed-in device shows (adding.rs), each with its check byte
 pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
     let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let bytes = crate::keys::unbase32(&clean)
         .ok_or_else(|| Error::Refused("that code has a letter it cannot have".into()))?;
-    if bytes.len() != 17 {
+    let Some((&check, body)) = bytes.split_last().filter(|(_, b)| b.len() == 16 || b.len() == crate::adding::SHORT)
+    else {
         return Err(Error::Refused(
             "that code is the wrong length: type all of it".into(),
         ));
-    }
-    let mut secret = [0u8; 16];
-    secret.copy_from_slice(&bytes[..16]);
-    if blake3::hash(&secret).as_bytes()[0] != bytes[16] {
+    };
+    if blake3::hash(body).as_bytes()[0] != check {
         return Err(Error::Refused("that code has a typo".into()));
     }
-    Ok(secret)
+    Ok(match <[u8; 16]>::try_from(body) {
+        Ok(secret) => secret,
+        Err(_) => crate::adding::widen(body),
+    })
 }
 
 // What a new device posts on a box, asking to join: its keys, its name and a
@@ -5776,7 +5796,7 @@ impl JoinRequest {
         *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
     }
 
-    fn mac_ok(&self, secret: &[u8; 16]) -> bool {
+    pub(crate) fn mac_ok(&self, secret: &[u8; 16]) -> bool {
         // compared as BLAKE3 outputs: Hash's == is constant-time
         blake3::Hash::from(JoinRequest::mac_for(
             secret,
@@ -5799,7 +5819,7 @@ impl JoinRequest {
         w.buf
     }
 
-    fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
+    pub(crate) fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
         let mut r = crate::codec::Reader::new(b);
         if r.raw(8)? != b"CTYJOIN3" {
             return Err(Error::Corrupt("join request"));
@@ -6032,6 +6052,19 @@ pub fn request_join_in(
     key: &dyn DeviceKey,
     mailbox: &dyn PieceStore,
 ) -> Result<String, Error> {
+    let secret: [u8; 16] = random_bytes()?;
+    request_join_under(dir, name, &secret, key, mailbox)?;
+    Ok(join_code(&secret))
+}
+
+// The same under a secret already chosen (the code a signed-in device shows)
+pub(crate) fn request_join_under(
+    dir: &Path,
+    name: &str,
+    secret: &[u8; 16],
+    key: &dyn DeviceKey,
+    mailbox: &dyn PieceStore,
+) -> Result<JoinRequest, Error> {
     if set_up(dir) {
         return Err(Error::Refused(format!(
             "{} is already set up",
@@ -6039,26 +6072,25 @@ pub fn request_join_in(
         )));
     }
     private_dir(dir)?;
-    let secret: [u8; 16] = random_bytes()?;
     let device = u64::from_le_bytes(random_bytes::<8>()?);
     let (public, sign) = (key.seal_public(), key.public());
     let mut tag = [0u8; 16];
-    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
+    tag.copy_from_slice(&join_key(secret, JOIN_TAG)[..16]);
     let req = JoinRequest {
         device,
         name: name.to_string(),
         public,
         sign,
         tag,
-        mac: JoinRequest::mac_for(&secret, device, name, &public, &sign),
+        mac: JoinRequest::mac_for(secret, device, name, &public, &sign),
     };
     let mut w = Writer::default();
     w.u64(device);
     w.str(name);
-    w.raw(&secret);
+    w.raw(secret);
     atomic_write(dir, "joining", &w.buf, None)?;
-    mailbox.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
-    Ok(join_code(&secret))
+    mailbox.put(&join_name(&join_key(secret, JOIN_TAG)), &req.encode())?;
+    Ok(req)
 }
 
 // where in the mailbox this device's request is, by the code it showed
@@ -6084,6 +6116,19 @@ pub fn finish_join_in(
     key: Arc<dyn DeviceKey>,
     mailbox: &dyn PieceStore,
     connect: &Connect<'_>,
+) -> Result<(Client, String), Error> {
+    finish_join_as(dir, key, mailbox, connect, None)
+}
+
+// The same when the new device already knows whose account it is joining
+// (the users log's, for the name the code carried): another owner's approval
+// is refused before anything is written
+pub fn finish_join_as(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+    expect: Option<Key>,
 ) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
@@ -6121,6 +6166,11 @@ pub fn finish_join_in(
     if blake3::Hash::from(answer_mac(&secret, &req, &owner, sealed)) != blake3::Hash::from(mac) {
         return Err(Error::Tampered(
             "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    if expect.is_some_and(|e| e != owner) {
+        return Err(Error::Tampered(
+            "the approval is another account's, not the one that showed this code: refused",
         ));
     }
     let bmac: [u8; 32] = boxes[..32]
@@ -6203,10 +6253,12 @@ pub fn finish_join_in(
     for n in [
         format!("{jname}.answer"),
         format!("{jname}.boxes"),
+        format!("{jname}.way"),
         jname.clone(),
     ] {
         let _ = mailbox.delete(&n);
     }
+    crate::adding::clear(&secret, mailbox);
     let _ = fs::remove_file(dir.join("joining"));
     if let Err(e) = c.sync() {
         eprintln!("first sync: {e}");

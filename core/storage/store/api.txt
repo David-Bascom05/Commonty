@@ -17,6 +17,7 @@ crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub fn note_change(path: &std::path::Path)
 crate: pub mod account
+crate: pub mod adding
 crate: pub mod boxes
 crate: pub mod catalog
 crate: pub mod cli
@@ -150,6 +151,35 @@ crate::account: pub const MOST_SEALS: usize
 crate::account: pub fn newer(mine: &Account, theirs: &Account) -> bool
 crate::account: pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: Option<&Key>) -> bool
 crate::account: pub type Unseal<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, Error> + 'a
+crate::adding: #[derive(Clone)] pub struct Ask
+crate::adding: #[derive(Clone)] pub struct Asking
+crate::adding: #[derive(Clone)] pub struct Asking :: pub kind: Kind
+crate::adding: #[derive(Clone)] pub struct Asking :: pub name: String
+crate::adding: #[derive(Clone)] pub struct Asking :: pub sign: Key
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Linux
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Mac
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Phone
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unknown
+crate::adding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Windows
+crate::adding: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Offer
+crate::adding: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Offer :: pub name: String
+crate::adding: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Offer :: pub owner: Key
+crate::adding: impl Asking
+crate::adding: impl Asking :: pub fn older(&self) -> bool
+crate::adding: impl Kind
+crate::adding: impl Kind :: pub fn words(self) -> &'static str
+crate::adding: pub const TAKEN: &str
+crate::adding: pub fn answer(ask: &Ask, offer: &Offer, mailbox: &dyn PieceStore) -> Result<Option<String>, Error>
+crate::adding: pub fn ask(dir: &Path, code: Option<&str>, name: &str, kind: Kind, key: &dyn DeviceKey, mailbox: &dyn PieceStore) -> Result<(Ask, String), Error>
+crate::adding: pub fn challenge(code: &str, asking: &Asking, mailbox: &dyn PieceStore) -> Result<(), Error>
+crate::adding: pub fn check(code: &str, asking: &Asking, offer: &Offer, mailbox: &dyn PieceStore) -> Result<Option<String>, Error>
+crate::adding: pub fn is_short_code(code: &str) -> bool
+crate::adding: pub fn look(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Asking>, Error>
+crate::adding: pub fn new_short_code() -> Result<String, Error>
+crate::adding: pub fn post_offer(code: &str, offer: &Offer, mailbox: &dyn PieceStore) -> Result<(), Error>
+crate::adding: pub fn read_offer(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Offer>, Error>
+crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
@@ -456,6 +486,7 @@ crate::client: impl Client :: pub fn add_box(&mut self, path: &Path, region: &st
 crate::client: impl Client :: pub fn add_member(&mut self, name: &str, sign: Key, seal: Key) -> Result<u64, Error>
 crate::client: impl Client :: pub fn approve(&mut self, code: &str) -> Result<(String, String), Error>
 crate::client: impl Client :: pub fn approve_in(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>) -> Result<Approved, Error>
+crate::client: impl Client :: pub fn approve_only(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>, only: Option<Key>) -> Result<Approved, Error>
 crate::client: impl Client :: pub fn attach(&mut self, place: u64, region: &str, home: &str, name: &str, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64>
 crate::client: impl Client :: pub fn clean_strays(&mut self) -> usize
@@ -579,6 +610,7 @@ crate::client: pub const KEEP_TOTAL_MAX: u64
 crate::client: pub const LOG_LIMIT: u64
 crate::client: pub const PIN_FOR: u64
 crate::client: pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error>
+crate::client: pub fn finish_join_as(dir: &Path, key: Arc<dyn DeviceKey>, mailbox: &dyn PieceStore, connect: &Connect<'_>, expect: Option<Key>) -> Result<(Client, String), Error>
 crate::client: pub fn finish_join_in(dir: &Path, key: Arc<dyn DeviceKey>, mailbox: &dyn PieceStore, connect: &Connect<'_>) -> Result<(Client, String), Error>
 crate::client: pub fn finish_join_with(dir: &Path, store: Arc<dyn PieceStore>, reopen: &dyn Fn(Access) -> Option<Arc<dyn PieceStore>>) -> Result<(Client, String), Error>
 crate::client: pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Option<Key>) -> bool

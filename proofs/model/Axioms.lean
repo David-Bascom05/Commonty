@@ -222,6 +222,12 @@ import Network
 #print axioms Storage.Membership.removed_never_served
 
 -- accounts (docs/design/accounts.md, What is proved)
+#print axioms Accounts.AddDevice.admit_needs_press
+#print axioms Accounts.AddDevice.admitted_was_shown
+#print axioms Accounts.AddDevice.expired_admits_nothing
+#print axioms Accounts.AddDevice.one_per_code
+#print axioms Accounts.AddDevice.shown_code_needs_number
+#print axioms Accounts.AddDevice.number_fixed_before_theirs
 #print axioms Accounts.name_safe
 #print axioms Accounts.validName_bytes
 #print axioms Accounts.Log.names_unique
