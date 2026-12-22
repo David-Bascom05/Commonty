@@ -46,6 +46,12 @@ struct World {
 
 impl World {
     fn new() -> World {
+        World::under(Kind::Work)
+    }
+
+    /// `Personal`: the space under the account's own record, as the app makes
+    /// a bucket; else under an organisation's.
+    fn under(kind: Kind) -> World {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let fleet = Speaker::public(&key(200));
         let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
@@ -69,8 +75,11 @@ impl World {
             .unwrap();
         let way = FileDeviceKey::from_secret([2; 32]).signing_key();
         let owner = users.sign_up(&key(1), "ann", &key(5), &way, None).unwrap();
-        let organisation = users.found(&owner, &way, "acme").unwrap();
-        let record = users.access_create(&owner, &way, &organisation, Kind::Work).unwrap();
+        let whose = match kind {
+            Kind::Personal => owner,
+            _ => users.found(&owner, &way, "acme").unwrap(),
+        };
+        let record = users.access_create(&owner, &way, &whose, kind).unwrap();
         let mut ring = KeyRing::new(fleet, owner, Arc::new(way.clone()));
         ring.publish(&transport).unwrap();
         for _ in 0..3 {
@@ -120,7 +129,7 @@ impl Spaces for Held {
         vec![DOCS]
     }
 
-    fn open(&self, bucket: &Bucket, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed> {
+    fn open(&self, bucket: &Bucket, _writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed> {
         if *bucket != DOCS || self.0.cut.load(Ordering::SeqCst) {
             return Err(Failed::Unavailable);
         }
@@ -230,5 +239,18 @@ fn unreachable_is_said_and_nothing_changes() {
     assert_eq!(store.delete(&DOCS, "a"), Err(Failed::Unavailable));
     assert_eq!(store.list(&DOCS, "", "", 1), Err(Failed::Unavailable));
     world.cut.store(false, Ordering::SeqCst);
+    assert_eq!(store.get(&DOCS, "a").unwrap().unwrap().data.as_slice(), b"one");
+}
+
+#[test]
+fn an_accounts_own_record_holds_a_bucket_too() {
+    let world = Arc::new(World::under(Kind::Personal));
+    let store = Files(Held(world.clone()));
+    // an empty space exists once something is committed to it
+    world.content(|c| {
+        c.commit().unwrap();
+    });
+    assert_eq!(store.list(&DOCS, "", "", 1), Ok(Vec::new()));
+    assert_eq!(store.put(&DOCS, "a", object(b"one", "e1", "k"), &Expect::Absent), Ok(true));
     assert_eq!(store.get(&DOCS, "a").unwrap().unwrap().data.as_slice(), b"one");
 }

@@ -5810,6 +5810,14 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-buckets-files";
+            packageId = "commonty-buckets-files";
+          }
+          {
             name = "commonty-ci-client";
             packageId = "commonty-ci-client";
           }

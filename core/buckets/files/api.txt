@@ -6,4 +6,4 @@ crate: pub const OWN: &str
 crate: pub struct Files<S>(pub S)
 crate: pub trait Spaces: Send + Sync
 crate: pub trait Spaces: Send + Sync :: fn buckets(&self) -> Vec<Bucket>
-crate: pub trait Spaces: Send + Sync :: fn open(&self, bucket: &Bucket, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>
+crate: pub trait Spaces: Send + Sync :: fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>

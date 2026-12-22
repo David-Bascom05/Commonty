@@ -6,6 +6,7 @@ crate: pub mod account
 crate: pub mod accountkey
 crate: pub mod apps
 crate: pub mod boxes
+crate: pub mod buckets
 crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
@@ -105,6 +106,12 @@ crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), St
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
 crate::boxes: pub fn settle(c: &mut Client)
+crate::buckets: impl Device
+crate::buckets: impl Device :: pub fn bucket_make(self: &Arc<Self>, local: &Local, name: &str) -> Result<(), String>
+crate::buckets: impl Device :: pub fn buckets_local(self: &Arc<Self>) -> Result<Local, String>
+crate::buckets: impl Keep for Kept
+crate::buckets: impl Own
+crate::buckets: impl Spaces for Own
 crate::control: #[derive(Serialize)] pub struct AdminBox
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String

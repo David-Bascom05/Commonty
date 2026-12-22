@@ -9,6 +9,7 @@ pub mod accountkey;
 pub mod android;
 pub mod apps;
 pub mod boxes;
+pub mod buckets;
 pub mod control;
 pub mod crash;
 pub mod device;

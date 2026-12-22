@@ -1560,6 +1560,8 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
+ "commonty-buckets",
+ "commonty-buckets-files",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",

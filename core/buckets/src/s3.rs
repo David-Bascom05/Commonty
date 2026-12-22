@@ -163,7 +163,9 @@ pub struct Keys {
 pub struct Server {
     pub store: Arc<dyn Store>,
     /// Bucket names to things.
-    pub buckets: BTreeMap<String, Thing>,
+    pub buckets: RwLock<BTreeMap<String, Thing>>,
+    /// When each key was last let do something: the time and nothing else.
+    pub used: Mutex<BTreeMap<String, u64>>,
     pub keys: RwLock<Keys>,
     pub place: Place,
     /// Asks what the key list's head is now (the users Worker's signed word);
@@ -271,7 +273,8 @@ impl Server {
         head: impl Fn() -> Option<Head> + Send + Sync + 'static) -> Server {
         Server {
             store,
-            buckets,
+            buckets: RwLock::new(buckets),
+            used: Mutex::default(),
             keys: RwLock::default(),
             place,
             head: Box::new(head),
@@ -340,8 +343,7 @@ impl Server {
                 _ => Err(UNSUPPORTED),
             };
         }
-        // an unknown bucket is answered as a forbidden one
-        let thing = *self.buckets.get(req.bucket).ok_or(DENIED)?;
+        let thing = self.thing(req.bucket)?;
         if req.name.is_empty() {
             return self.on_bucket(ctx, &thing, req);
         }
@@ -376,6 +378,11 @@ impl Server {
         }
     }
 
+    /// An unknown bucket is answered as a forbidden one.
+    fn thing(&self, bucket: &str) -> Result<Thing, Error> {
+        self.buckets.read().unwrap_or_else(|p| p.into_inner()).get(bucket).copied().ok_or(DENIED)
+    }
+
     fn permit(&self, ctx: &Ctx, action: Bucket, thing: &Thing, part: &str, adds: u64, frees: u64) -> Result<Permit<Bucket>, Error> {
         let pending: usize = {
             let uploads = lock(&self.uploads);
@@ -391,7 +398,10 @@ impl Server {
         };
         let ask = Ask { key: ctx.key, action, thing: *thing, part, adds, frees };
         match check(&ctx.checker, &ask, &now).map_err(refused)? {
-            Answer::Go(permit) => Ok(permit),
+            Answer::Go(permit) => {
+                lock(&self.used).insert(ctx.key.into(), ctx.time);
+                Ok(permit)
+            }
             // nobody is at an S3 client to be asked
             Answer::Ask(_) => Err(refused(No::Refused(Refused::Level))),
         }
@@ -479,7 +489,7 @@ impl Server {
             return Err(UNSUPPORTED);
         }
         let (bucket, name) = source.trim_start_matches('/').split_once('/').ok_or(ARGUMENT)?;
-        let thing = *self.buckets.get(bucket).ok_or(DENIED)?;
+        let thing = self.thing(bucket)?;
         let permit = self.permit(ctx, Bucket::Read, &thing, name, 0, 0)?;
         let o = service::get(&*self.store, &permit)?.ok_or(NO_KEY)?;
         if req.header("x-amz-copy-source-if-match").is_some_and(|t| !etags(t, &o.etag))
@@ -648,6 +658,8 @@ impl Server {
     fn buckets_listed(&self, ctx: &Ctx) -> Reply {
         let found: String = self
             .buckets
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
             .iter()
             .filter(|(_, thing)| self.permit(ctx, Bucket::Find, thing, "", 0, 0).is_ok())
             .map(|(name, _)| format!("<Bucket>{}{}</Bucket>", element("Name", name), element("CreationDate", &dates(0).1)))

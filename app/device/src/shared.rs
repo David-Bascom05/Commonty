@@ -31,7 +31,7 @@ impl Speaker for Way {
 }
 
 impl Device {
-    fn create_shared_namespace(&self,record:&str,service:&str)->Result<Namespace,String>{
+    pub(crate) fn create_shared_namespace(&self,record:&str,service:&str)->Result<Namespace,String>{
         let creation=commonty_accounts_keys::content::Creation::new(record,service)?;
         let namespace=creation.namespace();
         let sealed=self.with_client(|client|creation.seal_local(client.device_key().as_ref()))?;

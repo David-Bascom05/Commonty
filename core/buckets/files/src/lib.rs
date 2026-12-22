@@ -25,8 +25,9 @@ const TRIES: usize = 4;
 pub trait Spaces: Send + Sync {
     /// Every bucket served.
     fn buckets(&self) -> Vec<Bucket>;
-    /// Opens the bucket's space afresh and hands it to `f`.
-    fn open(&self, bucket: &Bucket, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>;
+    /// Opens the bucket's space afresh and hands it to `f`. `writing`: `f`
+    /// commits.
+    fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>;
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -100,10 +101,10 @@ fn name_ok(name: &str) -> bool {
 pub struct Files<S>(pub S);
 
 impl<S: Spaces> Files<S> {
-    fn with<T>(&self, bucket: &Bucket, f: impl FnOnce(&mut Content<'_>) -> Result<T, Failed>) -> Result<T, Failed> {
+    fn with<T>(&self, bucket: &Bucket, writing: bool, f: impl FnOnce(&mut Content<'_>) -> Result<T, Failed>) -> Result<T, Failed> {
         let mut f = Some(f);
         let mut answer = Err(Failed::Unavailable);
-        self.0.open(bucket, &mut |content| {
+        self.0.open(bucket, writing, &mut |content| {
             if let Some(f) = f.take() {
                 answer = f(content);
             }
@@ -114,7 +115,7 @@ impl<S: Spaces> Files<S> {
 
 impl<S: Spaces> Store for Files<S> {
     fn get(&self, bucket: &Bucket, name: &str) -> Result<Option<Object>, Failed> {
-        self.with(bucket, |content| {
+        self.with(bucket, false, |content| {
             let Some(kept) = View::read(content)?.kept(name) else { return Ok(None) };
             let data = content.get(name).map_err(|_| Failed::Unavailable)?;
             Ok(Some(Object {
@@ -132,7 +133,7 @@ impl<S: Spaces> Store for Files<S> {
             return Err(Failed::Name);
         }
         for again in 0..TRIES {
-            let done = self.with(bucket, |content| {
+            let done = self.with(bucket, true, |content| {
                 let mut view = View::read(content)?;
                 let there = view.kept(name);
                 // an earlier try landed and its answer was lost
@@ -170,7 +171,7 @@ impl<S: Spaces> Store for Files<S> {
 
     fn delete(&self, bucket: &Bucket, name: &str) -> Result<(), Failed> {
         for _ in 0..TRIES {
-            let done = self.with(bucket, |content| {
+            let done = self.with(bucket, true, |content| {
                 let view = View::read(content)?;
                 let Some(kept) = view.kept(name) else { return Ok(()) };
                 content.remove(name).map_err(|_| Failed::Unavailable)?;
@@ -185,7 +186,7 @@ impl<S: Spaces> Store for Files<S> {
     }
 
     fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed> {
-        self.with(bucket, |content| {
+        self.with(bucket, false, |content| {
             let view = View::read(content)?;
             let from = if after < prefix { prefix } else { after };
             Ok(view
@@ -202,7 +203,7 @@ impl<S: Spaces> Store for Files<S> {
     fn stored_by(&self, key: &str) -> Result<u64, Failed> {
         let mut total = 0u64;
         for bucket in self.0.buckets() {
-            total += self.with(&bucket, |content| {
+            total += self.with(&bucket, false, |content| {
                 let view = View::read(content)?;
                 let mine = view.files.keys().filter_map(|n| view.kept(n)).filter(|k| k.writer == key);
                 Ok(mine.map(|k| k.size).sum::<u64>())

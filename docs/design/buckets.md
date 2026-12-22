@@ -176,25 +176,30 @@ s3fs (FUSE), and the sites domain's DNS records.
 
 ## Built and not yet
 
-Built (`core/buckets`):
+Built:
 
 - The S3 interface above, signature version 4, every request checked against
-  a limited key, over a `Store` trait with a store in memory. Tested with the
-  AWS CLI, rclone and restic over loopback.
-- Public serving (`public.rs`): the signed list, the order with its 10 s
-  freshness, chunks checked against their hashes before they are sent, ranges,
-  conditions, caching, the page sandbox, listing, the per-address and monthly
-  limits, admin takedown. Nix reads a public bucket as a binary cache. A test
-  for each threat (`tests/public.rs`).
+  a limited key (`core/buckets`). Tested with the AWS CLI, rclone and restic
+  over loopback.
+- The store over Files (`core/buckets/files`): a bucket is a shared space,
+  each change one commit; a write that raced another is done again on the new
+  head. Tested over the real keys and commits, with the Worker and boxes in
+  memory.
+- The S3 address on this computer (`local.rs`, and `app/device/src/buckets.rs`
+  for the device): buckets under the account's own record, keys made, replaced
+  and stopped, the state sealed to the device, last use as a time.
+- Public serving (`public.rs`): the signed list, the order, chunks checked
+  against their hashes, ranges, conditions, caching, the page sandbox, listing,
+  limits, admin takedown. Nix reads a public bucket as a binary cache.
+- The users Worker orders key lists and public lists (`/v1/ordered`).
 
-Not yet: the store over Files, so the crash and two-writer promises above are
-of the trait only; the device making the list and the users Worker giving the
-order; a box running any of it; the report path; automatic checks; the app's
-loopback address; the screens (a clickable mockup is
-`mockups/buckets.html`); s3fs; the link-speed budget, on real boxes; buckets in the
-simulator. The public list is one list, not pages yet. The monthly cap is
-counted in memory, so a restart starts it again. Behind a tunnel every reader
-has the tunnel's address until the box's wiring passes the real one in memory.
-Nix was tested over HTTP; HTTPS is the box's tunnel. Open multipart uploads
-are held in memory, so a restart drops them and the program starts the upload
-again. An S3 request's body is held whole, at most 128 MiB a part.
+Not yet: the app's commands and screens (a clickable mockup is
+`mockups/buckets.html`); the device making the public list; a box running any
+of it; the report path and automatic checks; s3fs; the link-speed budget, on
+real boxes; buckets in the simulator. A write over Files opens the space
+afresh up to three times, so many small files are far slower than the budget,
+which holds for the store in memory only. The public list is one list, not
+pages. The monthly cap is counted in memory. Behind a tunnel every reader has
+the tunnel's address until the box's wiring passes the real one in memory.
+Open multipart uploads are held in memory. An S3 request's body is held whole,
+at most 128 MiB a part.
