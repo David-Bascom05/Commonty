@@ -50,6 +50,7 @@ ITEM={ # text -> (item id | None)
  "play the godfather":"title:The Godfather","open Severance":"title:Severance","watch that film with the heist":None,"go to season two of the bear":"title:The Bear","put on alien":"title:Alien",
 }
 ARGS={ # text -> x
+ "delete budget.txt":["file:budget.txt"],"remove the file notes.md":["file:notes.md"],"get rid of the old lease":["file:lease.pdf"],"delete that file":["file:budget.txt"],"erase passport scan":["file:passport scan.pdf"],
  "list my files":[""],"what files do I have in taxes":["Taxes"],"list everything in the receipts folder":["Receipts 2026"],"show every file name":[""],"ls taxes":["Taxes"],
  "list my photos from last summer":["last summer"],"what photos do I have of the beach":["beach"],"list my videos":["videos"],"photos from 2025":["2025"],"find pictures of the dog":["dog"],
  "add these to the holiday album":["album:Holiday","photo:IMG_0412.jpg"],"put the selected photos in Lisbon":["album:Lisbon 2026","photo:IMG_0412.jpg"],"add this photo to the kids album":["album:Kids","photo:IMG_0412.jpg"],
@@ -77,7 +78,7 @@ for n,(t,text) in enumerate(ph,1):
         x=ARGS.get(text)
         if x is None: continue   # a fragment with no target: left to the people-written set
         e={"k":"do","a":t,"x":x}; tags=["action","w5"]
-        if t=="photos.move-to-trash": tags.append("risky")
+        if t in ("photos.move-to-trash","files.delete"): tags.append("risky")
     if text in ("tax folder shar",) : tags.append("fragment")
     cases.append({"id":f"w5-{n:03}","registry":f"fixture:{name}","state":"screen:"+screen(t,text),"message":text,"expect":e,"tags":tags})
 with open(f"{out}/eval/w5.jsonl","w") as f:

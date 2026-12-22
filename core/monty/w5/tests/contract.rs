@@ -100,7 +100,9 @@ fn effects_and_undo_are_as_agent_md_has_them() {
     assert_eq!(get("photos.move-to-trash").effect, Effect::Risky);
     assert_eq!(get("photos.list").effect, Effect::Read);
     assert_eq!(get("photos.album-add").undo.as_deref(), Some("photos.album-remove"));
-    assert!(files::manifest().actions.iter().all(|a| a.effect == Effect::Read), "no Files change until Trash exists");
+    let f = files::manifest();
+    assert_eq!(f.action("files.delete").unwrap().effect, Effect::Risky);
+    assert!(f.actions.iter().filter(|a| a.id != "files.delete").all(|a| a.effect == Effect::Read), "no Files change but delete until Trash exists");
     assert!(movies_app().manifest().actions.is_empty(), "agent.md has no Movies request");
 }
 
