@@ -1440,6 +1440,30 @@ fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
     w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
 }
 
+// an account already above its allowance (a smaller one since, a box taken
+// away) loses nothing but new saves: it reads, moves, deletes and syncs, and
+// a new device of it reads everything
+#[test]
+fn an_account_above_its_allowance_still_reads_deletes_and_syncs() {
+    let mut w = world(3);
+    let (one, two) = (data(2_000_000, 31), data(1_000_000, 32));
+    w.c.put("one.bin", &one).unwrap();
+    w.c.put("two.bin", &two).unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    w.c.limit = Some(w.c.kept_bytes() / 4);
+    assert!(w.c.put("three.bin", &data(200_000, 33)).is_err());
+    assert_eq!(w.c.get("one.bin").unwrap(), one);
+    // what is kept already may be saved again
+    w.c.put("one again.bin", &one).unwrap();
+    w.c.delete("one.bin").unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    assert!(w.c.get("one.bin").is_err());
+    assert_eq!(w.c.get("one again.bin").unwrap(), one);
+    assert_eq!(w.c.get("two.bin").unwrap(), two);
+}
+
 // with retention, a deleted file's bytes are kept for their 90 days and still
 // count against a declared allowance: deleting does not make room to save past it
 #[test]

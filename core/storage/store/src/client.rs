@@ -3169,7 +3169,7 @@ impl Client {
                 .filter(|p| !self.has_chunk(&p.id))
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
-            if self.kept_bytes().saturating_add(adding) > limit {
+            if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
                 return Err(Error::Refused("this account's storage allowance is full".into()));
             }
         }
