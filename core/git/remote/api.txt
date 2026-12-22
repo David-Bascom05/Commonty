@@ -85,6 +85,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: L
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryPicker
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibrarySave { definition: String, visibility: Option<commonty_ci_workflow::library::Visibility>, note: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryUpdate { name: String, reference: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LineComment { owner: Option<String>, repo: String, number: u64, path: String, line: u32, start: Option<u32>, old: bool, text: String, reply: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Merge { repo: String, number: u64, method: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: NewBranch { repo: String, name: String, from: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: NewForkPull { repo: String, title: String, body: String, base: String, head: String, draft: bool}
@@ -97,6 +98,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: P
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Packages { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Paths { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Public { path: String, query: BTreeMap<String, String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PullDiff { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Queue { repo: String, number: u64, on: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueuePass { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueueSetting { repo: String, depth: Option<u8>, checks: Vec<String>}

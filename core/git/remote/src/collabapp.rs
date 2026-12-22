@@ -247,6 +247,7 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
                 "dismissed": r.dismissed.as_ref().map(|d| text(d)),
             }))
             .collect::<Vec<_>>());
+        v["queued"] = json!(t.queued.as_ref().map(|(head, since)| json!({ "head": hex(head), "since": since })));
         v["merged"] = json!(t.merged.as_ref().map(|m| json!({ "by": who(names, &m.by), "time": m.time, "commit": hex(&m.commit) })));
         if let Some(l) = last {
             v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));

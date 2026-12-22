@@ -182,3 +182,27 @@ fn a_candidate_that_is_not_the_merge_of_its_parents_never_lands() {
     assert_ne!(out["steps"][0]["commit"], forged.as_str());
     assert_eq!(main_tip(&w), before);
 }
+
+#[test]
+fn a_pull_requests_diff_and_line_conversations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let n = pull(&w, "beans");
+    let diff = ask(&w, json!({ "do": "pullDiff", "repo": "garden", "number": n }));
+    assert!(diff["diff"].as_str().unwrap().contains("+Beans in rows, a hand apart."), "{diff}");
+    assert_eq!(diff["truncated"], false);
+    ask(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "path": "docs/beans.md", "line": 1, "text": "How far?" }));
+    let first = ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }))["comments"][0].clone();
+    assert_eq!((first["line"]["path"].as_str(), first["line"]["line"].as_u64()), (Some("docs/beans.md"), Some(1)), "{first}");
+    let id = first["id"].as_str().unwrap().to_string();
+    ask(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": id, "text": "A hand." }));
+    ask(&w, json!({ "do": "setIssue", "repo": "garden", "number": n, "field": "resolve", "key": id, "value": "on" }));
+    let after = ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }))["comments"].clone();
+    assert_eq!(after.as_array().unwrap().len(), 2, "{after}");
+    assert!(after.to_string().contains(&format!("\"reply\":\"{id}\"")), "{after}");
+    assert!(after.as_array().unwrap().iter().any(|c| c["id"] == id.as_str() && c["resolved"] == true), "{after}");
+    // a reply to nothing is refused
+    assert!(crate::git::action(json!({ "do": "lineComment", "repo": "garden", "number": n, "text": "x" })).is_err());
+    assert!(refused(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": "00", "text": "x" })).len() > 1);
+}

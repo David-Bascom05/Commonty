@@ -648,8 +648,8 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let s = |k: &str| action.get(k).and_then(serde_json::Value::as_str);
     let what = s("do").ok_or("not an action")?;
     let (writes, merges) = match what {
-        "issues" | "issue" => (false, false),
-        "newIssue" | "newPull" | "comment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "issues" | "issue" | "pullDiff" => (false, false),
+        "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
         "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
         "merge" | "queueSetting" => (true, true),
         _ => return Err(format!("{what:?} is not something programs do")),

@@ -955,7 +955,10 @@ fn owned(r: &str) -> (Option<String>, String) {
 const TALK_USAGE: &str = "commonty pr list <repo> [--state open|closed]
 commonty pr view <repo> <number>
 commonty pr create <repo> --title <text> --head <branch> [--base <branch>] [--body <text>] [--draft]
-commonty pr comment <repo> <number> --body <text>
+commonty pr list|issue list also take --search <text>, --label <name>, --author <name>
+commonty pr comment <repo> <number> --body <text> [--path <file> --line <n> [--start <n>] [--old] | --reply <comment id>]
+commonty pr resolve <repo> <number> <comment id>
+commonty pr diff <repo> <number>
 commonty pr review <repo> <number> approve | changes | comment [--body <text>]
 commonty pr edit <repo> <number> [--title <text>] [--body <text>] [--add-label <name>] [--remove-label <name>] [--state open|done|notPlanned]
 commonty pr merge <repo> <number> [--method merge|squash|rebase]   (asked in the app)
@@ -965,7 +968,7 @@ commonty queue <repo> [run | on --checks a,b [--depth <n>] | off]";
 
 // The actions a `pr`, `issue` or `queue` command asks the app for, in order
 fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
-    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth"])?;
+    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth", "path", "line", "start", "reply", "label", "author", "search"])?;
     let named_or = |k: &str, or: &str| named.get(k).cloned().unwrap_or_else(|| or.to_string());
     let need = |k: &str| named.get(k).cloned().ok_or(format!("--{k} is needed"));
     let number = |s: &String| s.trim_start_matches('#').parse::<u64>().map_err(|_| format!("{s}: not a number"));
@@ -998,6 +1001,22 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
         // the app refuses `owner` here: a pull request opens in one's own
         "create" if pull => vec![at(json!({ "do": "newPull", "repo": repo, "title": need("title")?, "head": need("head")?, "base": named_or("base", "main"), "body": named_or("body", ""), "draft": named.contains_key("draft") }))],
         "create" => vec![at(json!({ "do": "newIssue", "repo": repo, "title": need("title")?, "body": named_or("body", "") }))],
+        "comment" if pull && (named.contains_key("path") || named.contains_key("reply")) => {
+            let mut v = json!({ "do": "lineComment", "repo": repo, "number": n()?, "text": need("body")?, "old": named.contains_key("old") });
+            match named.get("reply") {
+                Some(id) => v["reply"] = json!(id),
+                None => {
+                    v["path"] = json!(need("path")?);
+                    v["line"] = json!(number(&need("line")?)?);
+                    if let Some(s) = named.get("start") {
+                        v["start"] = json!(number(s)?);
+                    }
+                }
+            }
+            vec![at(v)]
+        }
+        "resolve" if pull => vec![at(json!({ "do": "setIssue", "repo": repo, "number": n()?, "field": "resolve", "key": plain.get(3).ok_or("which comment?")?, "value": "on" }))],
+        "diff" if pull => vec![at(json!({ "do": "pullDiff", "repo": repo, "number": n()? }))],
         "comment" => vec![at(json!({ "do": "comment", "repo": repo, "number": n()?, "text": need("body")? }))],
         "review" if pull => {
             let verdict = plain.get(3).ok_or("approve, changes or comment?")?;
@@ -1045,6 +1064,19 @@ fn code(message: &str) -> &'static str {
     }
 }
 
+// A list narrowed on this side: its items with `--search` in their title,
+// with `--label`, by `--author`
+fn narrow(mut list: Value, args: &[String]) -> Value {
+    let Ok((_, named)) = flags(args, &["search", "label", "author", "state"]) else { return list };
+    let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) else { return list };
+    items.retain(|i| {
+        named.get("search").is_none_or(|s| i["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&s.to_lowercase())))
+            && named.get("label").is_none_or(|l| i["labels"].as_array().is_some_and(|ls| ls.iter().any(|x| x == l.as_str())))
+            && named.get("author").is_none_or(|a| i["author"] == a.as_str())
+    });
+    list
+}
+
 // `pr`, `issue` and `queue`: each action's answer as JSON, a failure as
 // `{"error":{"code","message"}}`
 fn talk(what: &str, args: &[String]) -> ExitCode {
@@ -1053,7 +1085,7 @@ fn talk(what: &str, args: &[String]) -> ExitCode {
             let req = Request::GitTalk { action };
             req.check()?;
             let v = Client::connect(Service::Git)?.call(&req)?;
-            println!("{}", safe(&v.to_string()));
+            println!("{}", safe(&narrow(v, args).to_string()));
         }
         Ok(())
     };
@@ -1111,6 +1143,10 @@ mod tests {
             ("pr", "create tool --title T --head fix", false),
             ("pr", "comment tool #4 --body hi", false),
             ("pr", "review tool 4 approve", false),
+            ("pr", "comment tool 4 --path src/a.rs --line 3 --body why", false),
+            ("pr", "comment tool 4 --reply 00 --body because", false),
+            ("pr", "resolve tool 4 00", false),
+            ("pr", "diff tool 4", false),
             ("pr", "edit tool 4 --title T --add-label bug", false),
             ("pr", "merge tool 4", true),
             ("pr", "queue tool 4", true),
@@ -1135,6 +1171,14 @@ mod tests {
         assert!(talk_actions("issue", &words("merge tool 4")).is_err());
         assert!(Request::GitTalk { action: json!({ "do": "delete", "repo": "tool" }) }.check().is_err());
         assert!(Request::GitTalk { action: json!({ "do": "comment", "repo": "../x" }) }.check().is_err());
+    }
+
+    #[test]
+    fn a_list_is_narrowed_by_title_label_and_author() {
+        let list = || json!({ "items": [{ "title": "Plant Beans", "labels": ["pest"], "author": "ann" }, { "title": "Water", "labels": [], "author": "bo" }] });
+        for (args, left) in [("list t", 2), ("list t --search beans", 1), ("list t --label pest", 1), ("list t --author bo", 1), ("list t --author bo --label pest", 0)] {
+            assert_eq!(narrow(list(), &words(args))["items"].as_array().unwrap().len(), left, "{args}");
+        }
     }
 
     #[test]

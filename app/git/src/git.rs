@@ -83,6 +83,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
+        | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
         // a saved image and an entry's settings need no git
@@ -112,6 +113,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Packages { .. }
         | Action::PackageSave { .. }
         | Action::Images { .. }
+        | Action::PullDiff { .. }
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }

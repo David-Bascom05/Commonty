@@ -472,7 +472,7 @@ running app with Developer settings on. Every command prints the app's JSON
 on standard output.
 
 ```
-commonty pr list|view|create|comment|review|edit|merge|queue|unqueue <repo> ...
+commonty pr list|view|create|comment|resolve|review|diff|edit|merge|queue|unqueue <repo> ...
 commonty issue list|view|create|comment|edit <repo> ...
 commonty queue <repo> [run | on --checks a,b [--depth n] | off]
 commonty git checks <repo> <commit>
@@ -483,9 +483,12 @@ failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
 the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 `failed`. Codes stay; messages may change.
 
-Not yet: waiting for a change without polling (the change feed), diffs, line
-comments, logs and re-runs of a job by these commands, and use without the
-app unlocked (Limited keys).
+A comment may be on a line of the change, or a reply in such a conversation.
+Lists narrow by title, label and author. A diff is of one's own repository.
+
+Not yet: waiting for a change without polling (the change feed), logs and
+re-runs of a job by these commands, and use without the app unlocked (Limited
+keys). Line conversations have no screen.
 
 ### Limited keys: Git's side
 
