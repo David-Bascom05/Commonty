@@ -89,3 +89,9 @@
 .ai-route { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
 .ai-route input { width: 16px; height: 16px; accent-color: var(--green); }
 .ai-route input:disabled + span { color: var(--ink-off); }
+
+/* a narrow window: the choice of where its data may go takes its own line */
+@media (max-width: 520px) {
+  .ai-conn { flex-wrap: wrap; }
+  .ai-conn .ai-pick { order: 3; flex: 1 0 100%; max-width: none; }
+}
