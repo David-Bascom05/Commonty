@@ -49,6 +49,8 @@ mod e2e_guests;
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
+#[cfg(all(test, unix))]
+mod e2e_saves;
 mod net;
 mod online;
 mod oslock;
