@@ -96,8 +96,12 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # the last runs' times, for the order (.github/vm-order.py)
+      # the last runs' times (.github/vm-order.py), and the earlier runs a
+      # test may have passed in (.github/vm-plan.py)
       actions: read
+      # the record of what this run evaluated (vm-drvs), which later runs
+      # read: this job's token alone may write it, never a test job's
+      checks: write
     outputs:
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
@@ -106,6 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       # A test already passed as this very derivation in a genuine run is
@@ -141,13 +147,25 @@ jobs:
             echo "proven={}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # main's own copy of the plan decides, never a change's: a change to
+          # anything under .github runs every test
+          git fetch -q origin main
+          git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
+          if ! git diff --quiet origin/main HEAD -- .github; then
+            echo "this change touches .github: every test runs"
+            MODE=all
+          fi
           # each test's derivation, a few tests an evaluation
           s=$(date +%s)
-          python3 .github/vm-plan.py eval "$checks" > "$RUNNER_TEMP/drvs.json"
+          python3 "$RUNNER_TEMP/vm-plan.py" eval "$checks" > "$RUNNER_TEMP/drvs.json"
           echo "evaluated $(echo "$checks" | jq length) tests in $(( $(date +%s) - s )) s"
           # a container test's proof holds the runner's kernel and ZFS module
           if jq -e 'any(.[]; .container)' "$RUNNER_TEMP/drvs.json" >/dev/null; then sudo modprobe zfs; fi
-          python3 .github/vm-plan.py plan "$RUNNER_TEMP/drvs.json" "$MODE" > "$RUNNER_TEMP/plan.json"
+          # what this run evaluated, for later runs: main's and the queue's
+          if [ "$GITHUB_REF" = refs/heads/main ] || { [[ "$GITHUB_REF" = refs/heads/queue/* ]] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
+            python3 "$RUNNER_TEMP/vm-plan.py" record "$RUNNER_TEMP/drvs.json" | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null
+          fi
+          python3 "$RUNNER_TEMP/vm-plan.py" plan "$RUNNER_TEMP/drvs.json" "$MODE" > "$RUNNER_TEMP/plan.json"
           echo "proven=$(jq -c .proven "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
           # the longest first, so the slowest never starts last
           checks=$(python3 .github/vm-order.py "$(jq -c .run "$RUNNER_TEMP/plan.json")")
@@ -199,7 +217,6 @@ jobs:
           CHECK: ${{ matrix.check }}
         run: |
           echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-          echo "drv=$(nix eval --raw ".#checks.x86_64-linux.$CHECK.drvPath")" >> "$GITHUB_OUTPUT"
       - name: The host of a box container
         if: steps.kind.outputs.container == 'true'
         run: |
@@ -224,28 +241,6 @@ jobs:
             systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
       - if: always()
         run: df -h /
-      # The proof: this test passed as this very derivation (evaluated here,
-      # in this run) on this runner, for later runs to stand on
-      # (.github/vm-plan.py). Written by main's runs and the queue's alone,
-      # the only ones a later run believes
-      - id: proof
-        if: >-
-          github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/queue/') && inputs.base != '')
-        env:
-          CHECK: ${{ matrix.check }}
-          DRV: ${{ steps.kind.outputs.drv }}
-          CONTAINER: ${{ steps.kind.outputs.container }}
-        run: |
-          name=$(python3 .github/vm-plan.py key "$DRV" "$CONTAINER")
-          jq -n --arg check "$CHECK" --arg drv "$DRV" --arg sha "$GITHUB_SHA" '{check: $check, drv: $drv, commit: $sha}' > "$RUNNER_TEMP/proof.json"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "$CHECK passed as $DRV: $name"
-      - if: steps.proof.outputs.name != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ${{ steps.proof.outputs.name }}
-          path: ${{ runner.temp }}/proof.json
-          retention-days: 90
 
   vm-windows:
     needs: list

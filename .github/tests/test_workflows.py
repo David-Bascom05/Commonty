@@ -71,12 +71,14 @@ class Workflows(unittest.TestCase):
         strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    needs: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", "\n" + j.split("\n", 1)[1])
         # never on the queue's runs, which wait for the whole run
         self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
-        # the gating job alone keeps its proofs (the Windows tests run on
-        # main every time): its derivation's line and the proof's steps
-        proofless = lambda j: re.sub(r"\n          echo \"drv=.*", "", j.split("      # The proof:", 1)[0])
-        self.assertIn("      # The proof:", js["vm"])
-        self.assertNotIn("proof", js["vm-windows"])
-        self.assertEqual(strip(proofless(js["vm"])), strip(js["vm-windows"]))
+        self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
+        # no test job writes anything another run reads: the tests that run
+        # as root on the runner hold no such token (.github/vm-plan.py)
+        for job in ("vm", "vm-windows"):
+            self.assertNotIn("upload-artifact", js[job])
+            self.assertNotIn("checks: write", js[job])
+        self.assertIn("      checks: write\n", js["list"])
+        self.assertNotIn("checks: write", text.split("\njobs:\n", 1)[0])
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -115,6 +117,13 @@ class Workflows(unittest.TestCase):
             for line in (WORKFLOWS / f"{name}.yml").read_text().splitlines():
                 if re.match(r"\s*(- )?if:.*workflow_dispatch", line):
                     self.assertIn("inputs.base", line, f"{name}.yml: {line.strip()}")
+
+    # the plan is main's own code, and a change to .github runs every test
+    def test_a_change_never_decides_its_own_skips(self):
+        lst = jobs((WORKFLOWS / "vm.yml").read_text())["list"]
+        self.assertIn('git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"', lst)
+        self.assertIn("if ! git diff --quiet origin/main HEAD -- .github; then", lst)
+        self.assertNotIn("python3 .github/vm-plan.py", lst)
 
     def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
         for name in ["check.yml", "vm.yml"]:

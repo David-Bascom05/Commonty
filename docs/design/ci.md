@@ -1004,17 +1004,32 @@ How it works:
   from commit to commit (checked on 32 tests across #430: nothing of a git
   revision, the whole source or a date reaches one). The list job evaluates
   every test's drv in the run itself, a few tests a `nix eval` (all at once
-  took over 12 GB), and each test job evaluates its own again. A test job
-  that passes leaves `proven-vmtest-<drv hash>`, in main's runs and the
-  queue's only; a container test (`tests/lib/box-container.nix`, run as root
-  outside the Nix sandbox) adds a hash of the runner image, the kernel and
-  the ZFS module, so a new runner image runs it. A proof counts only from
-  `vm.yml` itself, in this repository, on main or on a queue branch the
-  queue dispatched (GitHub Actions' own token), and only when that run's own
-  job for the test passed; a proof that cannot be read means the test runs.
-  The queue's runs and main's stand on proofs; a dispatch by hand runs
-  every test. `vm-required` lists what ran and, for each test that did not,
-  the run it passed in. The Windows tests keep running on main every time.
+  took over 12 GB), and records them in a `vm-drvs` check run, the one
+  thing its token may write (`checks: write`, which no test job holds: the
+  tests that run as root on the runner have no token that writes anything
+  another run reads, and no artifact is believed). A test stands on an
+  earlier pass only when all of this holds:
+  - the run was `vm.yml` itself, in this repository, on main (a push, the
+    nightly, a dispatch) or on a queue branch the queue dispatched;
+  - its commit has landed (an ancestor of main), or its `.github` is main's
+    byte for byte: a run made by main's code, never by a pull request's
+    own edited workflow or script;
+  - that run's own `vm-drvs` record (GitHub Actions' app, its run id) names
+    this very drv for the test;
+  - that run's own matrix job for the test (its run id and commit), at its
+    latest attempt, passed;
+  - for a container test (`tests/lib/box-container.nix`, run as root outside
+    the Nix sandbox), the runner image, kernel and ZFS module were this
+    run's: a new runner image runs it.
+  The plan is always main's copy (`git show origin/main:.github/vm-plan.py`),
+  and a change to anything under `.github` runs every test. A proof that
+  cannot be read means the test runs. The queue's runs and main's stand on
+  proofs; a dispatch by hand runs every test. `vm-required` lists what ran
+  and, for each test that did not, the run it passed in. The Windows tests
+  keep running on main every time. What is still trusted: GitHub's API
+  (runs, jobs, check runs) and the commits main holds; a pull request's own
+  queue run still runs its own edited workflow, as before, but nothing it
+  writes lets another run leave a test out.
 - Every VM test on main once a night (`schedule`), none standing on a proof
   and none on the tree's: a flake that passed once, or a change outside the
   derivations (the runner, a server a test reaches), shows there. Its
