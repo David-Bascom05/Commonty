@@ -36,7 +36,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", vm)
         self.assertIn("fail-fast: false", vm)
         # a bounded share of the account's runners, so other runs are not starved
-        self.assertIn("max-parallel: 6", vm)
+        self.assertIn("max-parallel: 3", vm)
         self.assertIn("max-parallel: 1", jobs((WORKFLOWS / "vm.yml").read_text())["vm-windows"])
         self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)

@@ -89,9 +89,9 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # six at a time: the whole matrix at once took every runner the
+      # three at a time: the whole matrix at once took every runner the
       # account has, and the other workflows' runs waited behind it
-      max-parallel: 6
+      max-parallel: 3
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     steps:

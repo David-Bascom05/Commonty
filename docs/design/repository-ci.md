@@ -300,7 +300,7 @@ Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
-six at a time (`max-parallel: 6`, `fail-fast: false`, each job at most 150
+three at a time (`max-parallel: 3`, `fail-fast: false`, each job at most 150
 minutes: the whole matrix at once, about 45 jobs, took every runner the
 account has and starved every other workflow, 2026-12-22); its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
