@@ -12,7 +12,7 @@
 use commonty_backup::snapshot::Snapshot;
 use commonty_backup::store::{BackupStore, ChunkCheck, ChunkId, ChunkRef};
 use commonty_backup::{Error, Result};
-use commonty_storage::backup::{BackupId, Check, SessionId};
+use commonty_storage::client::{BackupId, Check, SessionId};
 use commonty_storage::catalog::ChunkRef as StoreRef;
 use commonty_storage::client::Client;
 use commonty_storage::crypto::Compression;
