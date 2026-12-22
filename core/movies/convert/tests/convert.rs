@@ -60,7 +60,7 @@ fn plans_for_link_and_hardware() {
     let url = "http://127.0.0.1:9/abc/v";
     let a = args(url, "mkv", Encoder::Software, Target::COPY, 61.5, None, None).unwrap();
     let s = a.join(" ");
-    assert!(s.contains("-protocol_whitelist http,tcp -f matroska -ss 61.500 -i http://127.0.0.1:9/abc/v"));
+    assert!(s.contains("-protocol_whitelist http,tcp -multiple_requests 1 -f matroska -ss 61.500 -i http://127.0.0.1:9/abc/v"));
     assert!(s.contains("-c:v libx264"));
     assert!(s.contains("frag_keyframe+empty_moov+default_base_moof"));
     assert!(s.ends_with("pipe:1"));
