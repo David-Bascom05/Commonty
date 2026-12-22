@@ -178,6 +178,35 @@ impl Client {
         self.rename_file(from, to, base)
     }
 
+    /// What became of a version of a file: itself while it is still there,
+    /// or the one it was saved over by or renamed to, followed to the
+    /// newest. None where it was deleted, or where it cannot be told which
+    /// of two the file went on as
+    pub fn became(&self, was: VersionId) -> Option<VersionId> {
+        let all = &self.cat.index.versions;
+        let mut v = all.iter().find(|v| v.id == was)?;
+        for _ in 0..all.len() {
+            if !self.parents.contains(&v.id) {
+                return (!v.deleted && !contains_id(&self.cat.index.forgotten, &v.id)).then_some(v.id);
+            }
+            let (mut saved, mut removed): (Vec<&Version>, Vec<&Version>) = (vec![], vec![]);
+            for c in all.iter().filter(|c| c.parent == Some(v.id) && c.path == v.path) {
+                if c.deleted { removed.push(c) } else { saved.push(c) }
+            }
+            v = match (saved[..].len(), removed[..].len()) {
+                (1, 0) => saved[0],
+                // a rename: the deletion and, next from the same device,
+                // the same file under its new name
+                (0, 1) => {
+                    let next = VersionId { device: removed[0].id.device, seq: removed[0].id.seq + 1 };
+                    all.iter().find(|n| n.id == next && !n.deleted && n.content == v.content && n.path != v.path)?
+                }
+                _ => return None,
+            };
+        }
+        None
+    }
+
     /// The version a listed name holds now, a conflict copy's too
     pub fn version_at(&self, name: &str) -> Option<VersionId> {
         self.resolve(name).ok().map(|v| v.id)

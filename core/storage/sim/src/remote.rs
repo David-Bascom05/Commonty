@@ -143,6 +143,27 @@ impl Replica {
         }
     }
 
+    // what became of a version (client's drive.rs became)
+    pub fn became(&self, was: VersionId) -> Option<VersionId> {
+        let all = &self.index.versions;
+        let mut v = all.iter().find(|v| v.id == was)?;
+        for _ in 0..all.len() {
+            if !self.parents.contains(&v.id) {
+                return (!v.deleted && self.index.forgotten.binary_search(&v.id).is_err()).then_some(v.id);
+            }
+            let (removed, saved): (Vec<&Version>, Vec<&Version>) = all.iter().filter(|c| c.parent == Some(v.id) && c.path == v.path).partition(|c| c.deleted);
+            v = match (saved.len(), removed.len()) {
+                (1, 0) => saved[0],
+                (0, 1) => {
+                    let next = VersionId { device: removed[0].id.device, seq: removed[0].id.seq + 1 };
+                    all.iter().find(|n| n.id == next && !n.deleted && n.content == v.content && n.path != v.path)?
+                }
+                _ => return None,
+            };
+        }
+        None
+    }
+
     pub fn resolve(&self, name: &str) -> Option<&Version> {
         match self.head_of(name.as_bytes()) {
             Some(v) if !v.deleted => Some(v),

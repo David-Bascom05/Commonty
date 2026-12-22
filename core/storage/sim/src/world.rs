@@ -114,9 +114,10 @@ struct Device {
     space_seen: usize,
     // how far the view is of the space's changes
     looked: usize,
-    // files this device moved since its view was taken, and what each
-    // was moved over
-    moved: Vec<(Content, Option<Content>)>,
+    // files this device moved since its view was taken and where to, and
+    // what the folder showed at the names those moves touched
+    moved: Vec<(Content, Spot, bool)>,
+    showed: Vec<(Spot, Content)>,
     trouble: Trouble,
     skew: i64,
     // every content this device has shown or saved
@@ -191,7 +192,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), unclosed: Vec::new() })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), showed: Vec::new(), unclosed: Vec::new() })
             .collect();
         let mut w = World {
             now: T0,
@@ -221,6 +222,13 @@ impl<'r> World<'r> {
         let files = dev.space.iter().map(|(p, (c, t))| File { path: p.clone().into_bytes(), version: Some(version_id(c.bytes_hash(), *t)), size: c.len, time: *t, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
+        if let Some(r) = dev.own.replica() {
+            for v in dev.stage.versions() {
+                if let Some(w) = r.became(v).filter(|w| *w != v) {
+                    dev.stage.tell(v, w);
+                }
+            }
+        }
         dev.stage.listed(&dev.tree, self.now);
     }
 
@@ -245,6 +253,7 @@ impl<'r> World<'r> {
         dev.space_mixed = false;
         dev.looked = dev.space_seen;
         dev.moved.clear();
+        dev.showed.clear();
     }
 
     fn read_space(&mut self, d: usize) {
@@ -374,6 +383,7 @@ impl<'r> World<'r> {
         if ok {
             let dev = &mut self.devices[d];
             if let Some((old, _)) = dev.view.files.insert(s.clone(), (c, seen.and_then(|f| f.1))) {
+                dev.showed.push((s.clone(), old));
                 self.live.remove(&old);
             }
             dev.known.insert(c);
@@ -398,8 +408,10 @@ impl<'r> World<'r> {
 
     fn moved(&mut self, d: usize, from: &Spot, to: &Spot) {
         let dev = &mut self.devices[d];
-        let over = dev.view.files.get(to).map(|f| f.0);
-        dev.moved.extend(dev.view.files.get(from).map(|f| (f.0, over)));
+        for s in [from, to] {
+            dev.showed.extend(dev.view.files.get(s).map(|f| (s.clone(), f.0)));
+        }
+        dev.moved.extend(dev.view.files.get(from).map(|f| (f.0, to.clone(), matches!(from.root, Root::Space(_)))));
         // a hold goes with the file, as the stage moves it
         for o in dev.open.iter_mut().filter(|o| *o == from) {
             *o = to.clone();
@@ -415,6 +427,7 @@ impl<'r> World<'r> {
         if let Some((old, _)) = self.devices[d].view.files.remove(s) {
             self.live.remove(&old);
             self.past.insert(s.clone(), old);
+            self.devices[d].showed.push((s.clone(), old));
         }
     }
 
@@ -785,9 +798,12 @@ impl<'r> World<'r> {
             return Ok(());
         }
         let moved = self.devices[d].moved.clone();
-        let later: Vec<(Content, Option<Content>, Vec<Content>, bool)> = moved.into_iter().map(|(c, over)| {
+        let later: Vec<(Content, Spot, Vec<Content>, bool)> = moved.into_iter().map(|(c, to, shared)| {
             let (newer, gone) = self.later(d, c);
-            (c, over, newer, gone)
+            // a space tells nothing of what became of a version: saved over
+            // by another member, it is not followed, and the move is not made
+            let gone = gone || shared && !newer.is_empty();
+            (c, to, newer, gone)
         }).collect();
         let dev = &self.devices[d];
         let mut rows: BTreeMap<Spot, Vec<(Content, bool)>> = BTreeMap::new();
@@ -809,6 +825,10 @@ impl<'r> World<'r> {
         // they saved over it, or, where they removed it first, the move is
         // not made and what it was to replace stays
         let theirs = |x: Content| later.iter().any(|(_, _, newer, _)| newer.contains(&x));
+        // where a move is not made, its target keeps what storage still has
+        // there: something the folder showed at that name since it was last
+        // compared
+        let showed = |s: &Spot, x: Content| dev.showed.iter().any(|(at, c)| at == s && *c == x);
         let covered = |s: &Spot| match s.root {
             Root::Own => !dev.mixed,
             Root::Space(_) => !touched.contains(&base(s.clone())),
@@ -819,8 +839,8 @@ impl<'r> World<'r> {
             let holds = |s: &Spot| rows.get(s).is_some_and(|r| r.iter().any(|x| x.0 == *c));
             // or another copy's name, as one beside it goes
             let copy = |b: &Spot| holds(b) || rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(b) && r.iter().any(|x| x.0 == *c));
-            let moved_on = later.iter().any(|(was, over, newer, gone)| was == c && match rows.get(s) {
-                Some(r) => r.iter().any(|x| newer.contains(&x.0) || (*gone && Some(x.0) == *over)),
+            let moved_on = later.iter().any(|(was, _, newer, gone)| was == c && match rows.get(s) {
+                Some(r) => r.iter().any(|x| newer.contains(&x.0) || (*gone && showed(s, x.0))),
                 None => *gone,
             });
             if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) && !moved_on {
@@ -831,8 +851,8 @@ impl<'r> World<'r> {
         }
         if wrong.is_none() {
             let was_conflict = |s: &Spot, c: Content| dev.view.files.iter().any(|(v, f)| f.0 == c && unconflicted(v).as_ref() == Some(s));
-            let stayed = |x: Content| later.iter().any(|(_, over, _, gone)| *gone && *over == Some(x));
-            let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(x.0);
+            let stayed = |s: &Spot, x: Content| later.iter().any(|(_, to, _, gone)| *gone && to == s) && showed(s, x);
+            let unshown = |s: &Spot, x: &(Content, bool)| !x.1 && !was_conflict(s, x.0) && covered(s) && !theirs(x.0) && !stayed(s, x.0);
             let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| unshown(s, x)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
         }
