@@ -254,6 +254,160 @@ rewrite or show it exact, measure again. In order of expected gain:
 A step is dropped only when shown unneeded: proved in Lean where it is exact,
 measured on the test set where it changes a result.
 
+## Batch kernels
+
+Why stock llama.cpp checks only 36 to 39 tokens/s on this GPU (llama.cpp
+0.3.38's copy of ggml, read; the phone not yet run):
+
+- The Mali-G715 driver offers cooperative matrices, so ggml uses them: 4x8x8
+  fp16 tiles for quantized weights, with the activations in fp16. It then
+  never takes the int8 dot-product path, which this GPU accelerates.
+- That int8 path (`mul_mmq.comp`) copies both matrices into shared memory
+  first. Mali has no memory of its own for that: shared memory is ordinary
+  memory behind the same caches, so the copy and its barriers buy nothing.
+
+Others' figures for the first, not ours and not yet repeated here: on a
+Pixel 9 Pro Fold, 512-token prompts of Qwen3-0.6B Q4_K_M run at 37 tokens/s
+with cooperative matrices and 212 without (llama.cpp pull request 34771,
+not merged); on a Pixel 9 Pro XL, Llama 3.2 1B Q4_0 goes from 19 to 155
+(llama.cpp issue 30006).
+
+`core/translate/native/ggml/0001-vulkan-mali-batch-kernels.patch` changes
+ggml, chosen by `GGML_VK_COMMONTY`:
+
+| Value | What runs | Default |
+| --- | --- | --- |
+| 0 | ggml as it is | other GPUs |
+| 1 | no cooperative matrices: ggml's own int8 dot-product shaders | Arm GPUs |
+| 2 | and `commonty_mul_mmq.comp` for Q4_K and Q6_K at batches over 4 | never, until the phone shows it is faster |
+
+`commonty_mul_mmq.comp` uses no shared memory, barriers or subgroup
+operations: each invocation reads the weights and activations it multiplies
+and keeps a tile of answers, 2 rows by 4 columns, in registers
+(`GGML_VK_COMMONTY_TILE` changes the tile). **Whether it is faster than
+ggml's int8 shader is not known.** It reads each weight twice and saves a
+copy of everything; only the phone can say which costs more.
+
+Q6_K is there because Q4_K_M is not all Q4_K: in Hy-MT2-1.8B half the
+layers' feed-forward-down and value weights are Q6_K, and so are the token
+embeddings, which are also the output weights. Checking a draft multiplies
+those, 2048 by 120,818, once for every token checked.
+
+**Correctness** (`test-kernels.cpp`, Nix check `translate-kernels`): 88
+matrix products per setting on lavapipe, Mesa's software Vulkan: batches 1
+to 65, rows and K around the tiles' edges, the model's own shapes, several
+batches at once, and zero, constant, outlier, small and large values. Each
+answer is within int8 rounding of ggml's CPU result; our kernels also match
+the arithmetic redone in the test to the last few bits. A translation with
+checked drafts from the patched backend was, on two sentences, the CPU's
+word for word. Speed is never measured there.
+
+With cooperative matrices, unpatched ggml answers wrongly on lavapipe (64 of
+the 88), so setting 0 is not in the check. Nothing says the phone does the
+same, but the runs below look.
+
+Threats: a kernel changes what is said (the test above, and run 1 on the
+phone); a shader reads past a buffer (rows and columns are clamped to the
+last one and ggml's robust access is left on; no test shows it, and the
+validation layer's GPU checks did not notice an overrun planted on purpose).
+
+### The CPU
+
+ggml already multiplies with i8mm on this CPU (the Cortex-X4 and A720), 32
+multiply-adds an instruction in `smmla` alone. Instructions actually executed
+were counted by running ggml, built by clang for Arm, in qemu one instruction
+at a time. These are counts, not times.
+
+| Product | Multiply-adds an instruction | Of 32 |
+| --- | --- | --- |
+| Q4_K, weights repacked 8 wide | 5.8 | 18% |
+| Q6_K, repacked | 3.9 | 12% |
+| Q6_K, not repacked | 2.2 | 7% |
+
+The last is the output layer. Its rows are not a multiple of 8, so ggml does
+not repack it, and it unpacks the same two rows of weights again for every two
+columns of the batch. At 2048 by 120,818 it is about a quarter of the
+instructions of checking a token on the CPU.
+
+Two kernels take the two largest, for batches of 8 or more, in builds with
+`+i8mm` and without SVE for the second (`GGML_CPU_COMMONTY=0` keeps ggml's
+paths):
+
+| Patch | Product | Batch 8 | 16 | 32 | ggml |
+| --- | --- | --- | --- | --- | --- |
+| `0002-cpu-q6k-batch-kernel.patch` | Q6_K, not repacked | 4.1 | 5.1 | 5.1 | 2.2 |
+| `0003-cpu-q4k-batch-kernel.patch` | Q4_K, repacked | 6.7 | 7.8 | 8.4 | 5.8 |
+
+Both unpack the weights once for many columns or rows of the batch, where
+ggml unpacks them again for every two or four. Neither does anything for what
+the GPU takes. The repacked Q6_K layers are left as ggml has them.
+
+**Correctness** (`test-cpu-kernels.cpp`, Nix check `translate-kernels-cpu`,
+emulated): 324 cases, rows and columns around the tiles' edges, through
+`ggml_mul_mat` with threads and alone. The kernels' answers are the same to
+the bit as the arithmetic redone in the test (the rows left over from a
+multiple of four stay ggml's), and every input and output of a kernel called
+alone ends at a page that faults. A short translation with the real model,
+emulated, gave the same words with the kernels on and off.
+
+### The phone runs
+
+Untried: written here without an NDK or a phone. They need the NDK, `glslc`,
+and Vulkan-Headers and SPIRV-Headers for the build machine (the NDK ships no
+`vulkan.hpp`).
+
+```
+pip download --no-deps --no-binary :all: llama-cpp-python==0.3.38
+tar xzf llama_cpp_python-0.3.38.tar.gz
+L=$PWD/llama_cpp_python-0.3.38/vendor/llama.cpp
+for p in core/translate/native/ggml/000*.patch; do patch -p1 -d $L < $p; done
+android="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DCMAKE_BUILD_TYPE=Release
+  -DBUILD_SHARED_LIBS=OFF -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
+  -DGGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm
+  -DVulkan_INCLUDE_DIR=<Vulkan-Headers>/include -DVulkan_GLSLC_EXECUTABLE=$(command -v glslc)
+  -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DSPIRV-Headers_DIR=<SPIRV-Headers>/share/cmake/SPIRV-Headers"
+cmake -S core/translate/native/ggml -B k-android -DLLAMA=$L $android && cmake --build k-android
+cmake -S core/translate/native -B mt-android -DLLAMA=$L $android && cmake --build mt-android --target mt
+cmake -S $L -B llama-android $android && cmake --build llama-android --target llama-bench
+```
+
+With `D=/data/local/tmp/tr` holding what The phone session pushes, and
+`test-kernels` and `test-cpu-kernels` pushed beside it. Battery, screen on, cool between runs.
+
+```
+adb push k-android/test-kernels k-android/test-cpu-kernels mt-android/mt llama-android/bin/llama-bench $D/
+
+# 0. the driver, and that it reports "int dot: 1"
+adb shell "cd $D && ./llama-bench --list-devices"
+
+# 1. right answers, for each setting; then ours to the last bits (this one
+#    fails harmlessly if the driver rounds to fp16 toward zero)
+for c in 0 1 2; do adb shell "cd $D && GGML_VK_COMMONTY=$c ./test-kernels | tail -20"; done
+adb shell "cd $D && GGML_VK_COMMONTY=2 ./test-kernels --strict | tail -20"
+
+# 2. each of the model's products at batches of 8 to 64
+adb shell "cd $D && for c in 0 1 2; do echo COMMONTY=\$c; GGML_VK_COMMONTY=\$c ./test-kernels --time; sleep 60; done"
+adb shell "cd $D && for t in 1x4 4x4 2x8 4x8; do echo TILE=\$t; GGML_VK_COMMONTY=2 GGML_VK_COMMONTY_TILE=\$t ./test-kernels --time; sleep 60; done"
+
+# 3. prompts, the whole model
+adb shell "cd $D && for c in 0 1 2; do echo COMMONTY=\$c; GGML_VK_COMMONTY=\$c ./llama-bench -m models/Hy-MT2-1.8B-Q4_K_M.gguf -ngl 99 -p 8,16,32,64 -n 32 -r 5; sleep 60; done"
+
+# 4. the translator: time a step, and the same words as the CPU's
+for c in 0 1 2; do
+  adb shell "cd $D && GGML_VK_COMMONTY=$c ./translate-bench --data en-zh.jsonl --limit 12 --mt 'cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4 --gpu-layers 99' --out gpu$c.json"
+  adb pull $D/gpu$c.json .
+done
+
+# 5. the CPU: right answers on the phone's cores, then the output layer's time
+#    and the widest Q4_K product, ours and ggml's, on one thread and on four
+adb shell "cd $D && ./test-cpu-kernels | tail -20"
+for t in 1 4; do for c in 0 1; do adb shell "cd $D && echo COMMONTY=$c; GGML_CPU_COMMONTY=$c ./test-cpu-kernels --time $t"; sleep 60; done; done
+```
+
+The default for Arm becomes 2 only if runs 2 to 4 beat 1 and run 1 passes. Each of
+the CPU's kernels stays only if run 5 passes and it is faster.
+
 ## The screen, inside Dictation
 
 Text only; drawings for David come before any screen is built.
@@ -419,6 +573,9 @@ and come after.
 Built: the session, the policies, the clocked benchmark and its scores, the
 engines over llama-server and over any program, the drafting decoder, its
 proof, and the test-set fetcher.
+
+The GPU and CPU batch kernels (Batch kernels) are
+built and checked on a software driver and an emulated CPU.
 
 Not yet: anything on a phone; a voice (its times are assumed); recognition
 that does not start over each step; the threats marked "to write"; the app.
