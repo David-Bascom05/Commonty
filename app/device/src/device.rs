@@ -2208,6 +2208,22 @@ mod tests {
         }
     }
 
+    // closing or quitting right after a save: it goes first, so another
+    // device has it with this one already gone
+    #[test]
+    fn closing_right_after_a_save_sends_it_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        d.save_file("note.txt", b"last words").unwrap();
+        assert!(d.send_before_close(crate::send::BEFORE_CLOSE));
+        d.lock(Why::Asked);
+        b.sync().unwrap();
+        assert_eq!(b.get("note.txt").unwrap(), b"last words");
+    }
+
     #[test]
     fn a_save_with_the_box_away_is_sent_when_it_is_back() {
         let tmp = tempfile::tempdir().unwrap();

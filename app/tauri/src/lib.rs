@@ -136,20 +136,34 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
-            // off the main thread: a program's request under way may
-            // hold the state; programs are cut off at once all the same
-            device.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let app = window.app_handle().clone();
-            std::thread::spawn(move || {
-                let d = app.state::<Device>();
-                d.lock(Why::WindowClosed);
-                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            });
             // with background on, closing hides to the tray, locked
-            if cfg!(desktop) && device.settings().background {
+            let background = cfg!(desktop) && device.settings().background;
+            // on computers the window goes at once and is let go of when
+            // what waits to be sent has gone, or BEFORE_CLOSE has passed
+            #[cfg(desktop)]
+            {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            #[cfg(not(desktop))]
+            let _ = api;
+            let window = window.clone();
+            // off the main thread: a program's request under way may
+            // hold the state
+            std::thread::spawn(move || {
+                let d = app.state::<Device>();
+                d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
+                d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                d.lock(Why::WindowClosed);
+                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                #[cfg(desktop)]
+                if !background {
+                    let _ = window.destroy();
+                }
+                #[cfg(not(desktop))]
+                let _ = (window, background);
+            });
         }
         // other phones: off the screen is closed, as far as the lock goes
         // (Android keeps it for the idle window while the phone is unlocked)
