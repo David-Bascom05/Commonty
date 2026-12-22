@@ -54,7 +54,17 @@ let
       hash = "sha256-pu0+LT7KM8bjtA0FNNRgcEigLWVhkqzO/LeIHOhnkSQ=";
     };
   };
-  disk = vm.diskImageFuns.ubuntu2404x86_64 {
+  # In the VM tests' build (core/test-build) these images are named to sort
+  # before the Rust crates: Nix starts what is ready in name order, and the
+  # root builds on one CPU while the crates can spread over the rest. A box's
+  # image keeps its own names, so its derivations do not change
+  first =
+    drv:
+    if pkgs ? commontyTestBuild then
+      pkgs.lib.overrideDerivation drv (old: { name = "0-${old.name}"; })
+    else
+      drv;
+  disk = first (vm.diskImageFuns.ubuntu2404x86_64 {
     extraPackages = slim;
     size = 16384;
     memSize = 2048;
@@ -80,8 +90,8 @@ let
       chmod +x /tmp/usrmerge/dpkg-deb
       export PATH=/tmp/usrmerge:$PATH
     '';
-  };
-  root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation ({
+  });
+  root = first (vm.runInLinuxImage (pkgs.stdenv.mkDerivation ({
     name = "ubuntu-slim-root";
     diskImage = disk;
     diskImageFormat = "qcow2";
@@ -141,7 +151,7 @@ let
   # the build VM has one CPU unless asked: mksquashfs then compresses the root
   # on one. A VM test's build asks (core/test-build); what a box builds is as
   # it was
-  // lib.optionalAttrs (pkgs ? commontyTestBuild) { enableParallelBuilding = true; }));
+  // lib.optionalAttrs (pkgs ? commontyTestBuild) { enableParallelBuilding = true; })));
   # the engine, inside the Ubuntu root: the store, the executor's files and
   # the job's directory bound in at the same paths
   enter = pkgs.writeShellScript "ubuntu-enter" ''

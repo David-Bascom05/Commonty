@@ -362,6 +362,10 @@ compiling Rust. There are two builds of the same code:
   compiles each once rather than once for each binary. It is an overlay on the
   test's package set; nothing shipped is built through it.
 
+In the test build the Ubuntu slim image's disk and root are also named `0-…`.
+Nix starts what is ready in name order, so they take a build slot before the
+crates rather than after the last one.
+
 A test uses the test build unless [tests/default.nix](../../tests/default.nix)
 lists it in `shipped`, with the reason: the install and releases tests, one
 storage test, one CI test, the full Ubuntu image's test (the image it boots is
