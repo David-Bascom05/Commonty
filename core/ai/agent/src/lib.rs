@@ -6,6 +6,7 @@
 pub mod command;
 pub mod filetools;
 pub mod folder;
+pub mod net;
 use commonty_ai::rules::{check, Decision, Mode, Request, Rules};
 use commonty_ai::runtime::backend::{Message, Part, Role, Tool, ToolCall};
 

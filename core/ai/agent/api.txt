@@ -12,6 +12,7 @@ crate: pub fn run(s: &Session<'_>, model: &mut dyn Model, tools: &mut dyn Tools,
 crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
+crate: pub mod net
 crate: pub struct Session<'a>
 crate: pub struct Session<'a> :: pub max_turns: usize
 crate: pub struct Session<'a> :: pub member: &'a Rules
@@ -46,3 +47,11 @@ crate::folder: impl Folder :: pub fn resolve(&self, p: &str) -> Result<PathBuf, 
 crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result<(), Refused>
 crate::folder: pub const MAX_READ: usize
 crate::folder: pub struct Folder
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Address
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadHost
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoHost
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotHttps
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Port
+crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Userinfo
+crate::net: pub fn domain(url: &str) -> Result<Resource, Refused>
