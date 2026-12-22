@@ -22,6 +22,7 @@ pub mod connectors;
 pub mod context;
 pub mod engine;
 pub mod fit;
+pub mod keep;
 pub mod llama;
 pub mod oai;
 pub mod openai;

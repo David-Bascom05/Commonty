@@ -6,6 +6,7 @@ crate: pub mod connectors
 crate: pub mod context
 crate: pub mod engine
 crate: pub mod fit
+crate: pub mod keep
 crate: pub mod llama
 crate: pub mod oai
 crate: pub mod openai
@@ -237,6 +238,15 @@ crate::fit: pub fn fit(hw: &Hardware, role: Role, list: &ModelList, need: &Need,
 crate::fit: pub fn kv_bytes(m: &Model, context: u32, slots: u32) -> u64
 crate::fit: pub fn memory(m: &Model, f: &ModelFile, context: u32, slots: u32) -> Memory
 crate::fit: pub fn place(hw: &Hardware, role: Role, m: &Model, f: &ModelFile, context: u32, slots: u32, min_speed: f64) -> Option<Fit>
+crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T>
+crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T> :: Missing
+crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T> :: Unreadable
+crate::keep: #[derive(Debug, PartialEq)] pub enum Loaded<T> :: Value(T)
+crate::keep: impl<T> Loaded<T>
+crate::keep: impl<T> Loaded<T> :: pub fn for_view(self, default: T) -> T
+crate::keep: impl<T> Loaded<T> :: pub fn for_write(self, default: T) -> Result<T, String>
+crate::keep: pub fn load<T>(copies: &[Vec<u8>], parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T>
+crate::keep: pub fn merge_provider_keys(a: Vec<Key>, b: Vec<Key>) -> Vec<Key>
 crate::llama: #[derive(Debug, Clone)] pub struct Config
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub binary: PathBuf
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub embedding: bool
@@ -353,6 +363,7 @@ crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct 
 crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Key :: pub id: String
 crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Key :: pub name: String
 crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Key :: pub provider: String
+crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Key :: pub removed: Option<u64>
 crate::provider: #[derive(Clone, PartialEq, Serialize, Deserialize)] pub struct Key :: pub secret: String
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Auth
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Auth :: Bearer

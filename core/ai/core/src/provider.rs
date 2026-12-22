@@ -77,6 +77,10 @@ pub struct Key {
     /// "any other": the base the member typed
     #[serde(default)]
     pub base: Option<String>,
+    /// when it was removed: a removal is kept as a mark with no secret, so
+    /// another device's older copy cannot bring the key back
+    #[serde(default)]
+    pub removed: Option<u64>,
     pub added: u64,
 }
 
@@ -447,7 +451,7 @@ pub(crate) mod tests {
     }
 
     pub fn key(provider: &str) -> Key {
-        Key { id: "k1".into(), provider: provider.into(), name: "mine".into(), secret: "not-a-real-key-0123456789".into(), base: None, added: 1 }
+        Key { id: "k1".into(), provider: provider.into(), name: "mine".into(), secret: "not-a-real-key-0123456789".into(), base: None, removed: None, added: 1 }
     }
 
     fn job() -> Job {

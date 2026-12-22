@@ -8,6 +8,7 @@
 //! from this device, and never to the window, a box or a log.
 use crate::device::{now, Device};
 use commonty_ai::chat::{self, Chat, Meta, Record};
+use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
 use commonty_ai::openai::{self, AppKey};
 use commonty_ai::provider::{self, Http, Key, Request};
@@ -114,10 +115,26 @@ fn str_of(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(String::from)
 }
 
+/// The copies of one path (two devices that changed it before syncing leave
+/// more than one), read, parsed and merged. A path that is not listed is
+/// missing; one that is listed and cannot be read is unreadable, never empty.
+fn load_path<T>(d: &Device, path: &str, parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T> {
+    let copies = d.with_client(|c| {
+        c.list().into_iter().filter(|l| l.path == path).map(|l| c.get(&l.name).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()
+    });
+    match copies {
+        Ok(copies) => keep::load(&copies, parse, merge),
+        Err(_) => Loaded::Unreadable,
+    }
+}
+
 /// What the AI app adds to the device (the device is another crate now)
 pub(crate) trait AiDevice {
-    fn ai_read(&self, path: &str) -> Option<Vec<u8>>;
     fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    fn ai_load_settings(&self) -> Loaded<Settings>;
+    fn ai_load_keys(&self) -> Loaded<Vec<Key>>;
+    fn ai_load_apps(&self) -> Loaded<Vec<AppKey>>;
+    fn ai_load_meta(&self, id: &str) -> Loaded<Meta>;
     fn ai_settings(&self) -> Settings;
     fn ai_keys(&self) -> Vec<Key>;
     fn ai_apps(&self) -> Vec<AppKey>;
@@ -130,8 +147,23 @@ pub(crate) trait AiDevice {
 }
 
 impl AiDevice for Device {
-    fn ai_read(&self, path: &str) -> Option<Vec<u8>> {
-        self.with_client(|c| c.get(path).map_err(|e| e.to_string())).ok()
+    fn ai_load_settings(&self) -> Loaded<Settings> {
+        load_path(self, SETTINGS, |b| serde_json::from_slice::<Settings>(b).ok().map(Settings::clean), |a, b| Settings::merge(&a, &b))
+    }
+
+    fn ai_load_keys(&self) -> Loaded<Vec<Key>> {
+        load_path(self, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys)
+    }
+
+    fn ai_load_apps(&self) -> Loaded<Vec<AppKey>> {
+        load_path(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b))
+    }
+
+    fn ai_load_meta(&self, id: &str) -> Loaded<Meta> {
+        match chat::meta_path(id) {
+            Some(p) => load_path(self, &p, Meta::parse, |a, b| Meta::merge(&a, &b)),
+            None => Loaded::Unreadable,
+        }
     }
 
     fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -142,19 +174,19 @@ impl AiDevice for Device {
     }
 
     fn ai_settings(&self) -> Settings {
-        self.ai_read(SETTINGS).and_then(|b| serde_json::from_slice::<Settings>(&b).ok()).unwrap_or_default().clean()
+        self.ai_load_settings().for_view(Settings::default())
     }
 
     fn ai_keys(&self) -> Vec<Key> {
-        self.ai_read(KEYS).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        self.ai_load_keys().for_view(Vec::new()).into_iter().filter(|k| k.removed.is_none()).collect()
     }
 
     fn ai_apps(&self) -> Vec<AppKey> {
-        self.ai_read(APPS).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        self.ai_load_apps().for_view(Vec::new())
     }
 
     fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
-        let merged = openai::merge_keys(&self.ai_apps(), keys);
+        let merged = openai::merge_keys(&self.ai_load_apps().for_write(Vec::new())?, keys);
         self.ai_write(APPS, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)
     }
 
@@ -185,10 +217,12 @@ impl AiDevice for Device {
         self.with_client(|c| {
             let mut ch = Chat::default();
             for l in c.list().into_iter().filter(|l| l.path.starts_with(&folder) && !l.path.ends_with("/meta")) {
-                if let Some(r) = c.get(&l.path).ok().and_then(|b| Record::parse(&b)) {
-                    if l.path.ends_with(&r.id) {
-                        ch.add(r);
-                    }
+                // a record that cannot be read is an error, not a shorter chat: sending on a
+                // partial history would answer from, and branch off, the wrong thing
+                let bytes = c.get(&l.name).map_err(|e| e.to_string())?;
+                let r = Record::parse(&bytes).ok_or("a message in this chat cannot be read")?;
+                if l.path.ends_with(&r.id) {
+                    ch.add(r);
                 }
             }
             Ok(ch)
@@ -196,7 +230,7 @@ impl AiDevice for Device {
     }
 
     fn ai_meta(&self, id: &str) -> Meta {
-        chat::meta_path(id).and_then(|p| self.ai_read(&p)).and_then(|b| Meta::parse(&b)).unwrap_or_default()
+        self.ai_load_meta(id).for_view(Meta::default())
     }
 
     /// The window's `ai` command
@@ -216,7 +250,7 @@ impl AiDevice for Device {
                 }))
             }
             Some("set") => {
-                let mut s = self.ai_settings();
+                let mut s = self.ai_load_settings().for_write(Settings::default())?;
                 if let Some(w) = action.get("where") {
                     s.where_ = serde_json::from_value::<Where>(w.clone()).map_err(|_| "where AI runs")?;
                 }
@@ -243,7 +277,7 @@ impl AiDevice for Device {
                 }
                 let base = if p.base.is_empty() { Some(provider::base_ok(action["base"].as_str().unwrap_or(""))?.0) } else { None };
                 let name = action["name"].as_str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.to_string());
-                let key = Key { id: chat::new_id(), provider: pid.into(), name, secret, base, added: now() };
+                let key = Key { id: chat::new_id(), provider: pid.into(), name, secret, base, removed: None, added: now() };
                 // checked once with the provider's model list
                 let req = provider::models_request(&key)?;
                 let (status, mut body) = Https.send(&req)?;
@@ -256,14 +290,20 @@ impl AiDevice for Device {
                     });
                 }
                 let models = provider::parse_models(&text);
-                let mut keys = self.ai_keys();
+                // read again just before writing: unreadable stops here, nothing is written over it
+                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
                 keys.push(key.clone());
                 self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "key": key.view(), "models": models }))
             }
             Some("removeKey") => {
                 let id = action["id"].as_str().ok_or("which key")?;
-                let keys: Vec<Key> = self.ai_keys().into_iter().filter(|k| k.id != id).collect();
+                // a removal is kept as a mark, so another device's older copy cannot bring the key back
+                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
+                for k in keys.iter_mut().filter(|k| k.id == id) {
+                    k.removed = Some(now());
+                    k.secret.clear();
+                }
                 self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "ok": true }))
             }
@@ -292,7 +332,7 @@ impl AiDevice for Device {
             }
             Some("rename") | Some("pin") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
-                let mut m = self.ai_meta(id);
+                let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
                 if let Some(t) = action["title"].as_str() {
                     m.title = t.trim().chars().take(120).collect();
                 }
@@ -327,7 +367,7 @@ impl AiDevice for Device {
                 }
                 let secret = openai::new_key();
                 let k = AppKey { id: chat::new_id(), name, hash: openai::key_hash(&secret), limit, daily_cap: action["dailyCap"].as_u64(), made: now(), revoked: None, last_used: None, last_program: None };
-                let mut all = self.ai_apps();
+                let mut all = self.ai_load_apps().for_write(Vec::new())?;
                 all.push(k.clone());
                 self.ai_keep_apps(&all)?;
                 // shown once, never kept
@@ -335,7 +375,7 @@ impl AiDevice for Device {
             }
             Some("revokeApp") => {
                 let id = action["id"].as_str().ok_or("which app")?;
-                let mut all = self.ai_apps();
+                let mut all = self.ai_load_apps().for_write(Vec::new())?;
                 for k in all.iter_mut().filter(|k| k.id == id) {
                     k.revoked = Some(now());
                 }
@@ -374,8 +414,8 @@ impl AiDevice for Device {
         };
         let parent = str_of(action, "parent").filter(|p| chat::id_ok(p));
         let regenerate = action["regenerate"].as_bool().unwrap_or(false);
-        let mut ch = self.ai_chat(&chat_id).unwrap_or_default();
-        let mut meta = self.ai_meta(&chat_id);
+        let mut ch = self.ai_chat(&chat_id)?;
+        let mut meta = self.ai_load_meta(&chat_id).for_write(Meta::default())?;
         if let Some(pin) = action.get("pin").filter(|p| !p.is_null()) {
             meta.pin = serde_json::from_value(pin.clone()).map_err(|_| "the pin")?;
         }
