@@ -405,6 +405,12 @@ impl<'r> World<'r> {
     }
 
     fn moved(&mut self, d: usize, from: &Spot, to: &Spot) {
+        // what storage holds at the target now stays there if the move is not made
+        let held = match &to.root {
+            Root::Own => self.devices[d].own.read(&to.path),
+            Root::Space(_) => self.space.files.get(&to.path).map(|f| f.0),
+        };
+        self.devices[d].showed.extend(held.map(|c| (to.clone(), c)));
         let dev = &mut self.devices[d];
         for s in [from, to] {
             dev.showed.extend(dev.view.files.get(s).map(|f| (s.clone(), f.0)));
@@ -841,7 +847,10 @@ impl<'r> World<'r> {
                 Some(r) => r.iter().any(|x| newer.contains(&x.0) || (*gone && showed(s, x.0))),
                 None => *gone,
             });
-            if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) && !moved_on {
+            // saved on what the person saw where another's newer one had
+            // arrived by then: that keeps the name, this one is beside it
+            let beside = rows.get(s).is_some_and(|r| r.iter().any(|x| theirs(x.0))) && rows.iter().any(|(k, r)| unconflicted(k).as_ref() == Some(s) && r.iter().any(|x| x.0 == *c));
+            if !holds(s) && !unconflicted(s).is_some_and(|b| copy(&b)) && !moved_on && !beside {
                 let held = rows.get(s).map(|r| r.iter().map(|x| x.0.id).collect::<Vec<_>>());
                 wrong = Some(format!("{} should hold content {}, the store has {held:?}", show(s), c.id));
                 break;
