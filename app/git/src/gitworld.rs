@@ -158,6 +158,19 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+
+    /// A commit writing `path` on `branch`, pushed
+    pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", branch])?;
+        let to = work.join(path);
+        std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+        std::fs::write(to, text).map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", path])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
 }
 
 /// How long each request to one of the world's boxes takes, in ms (the

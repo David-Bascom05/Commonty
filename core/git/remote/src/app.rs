@@ -233,6 +233,17 @@ pub enum Action {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    // the merge queue (git.md, Merge queue): a pull request in or out, one
+    // pass of it, and its setting (the depth; left out, off)
+    Queue { repo: String, number: u64, on: bool },
+    QueuePass { repo: String },
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -1163,6 +1174,9 @@ impl Local {
                 let m = crate::collabapp::method(&method)?;
                 crate::collabapp::merge(c, self, &h, &repo, number, m)
             }
+            Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
+            Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
+            Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),

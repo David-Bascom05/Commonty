@@ -173,6 +173,10 @@ pub enum Request {
         #[serde(default)]
         default_branch: Option<String>,
     },
+    /// issues, pull requests and the merge queue (git.md, Programs):
+    /// one of the app's actions, only those `talk` names
+    #[serde(rename = "git.talk")]
+    GitTalk { action: serde_json::Value },
     #[serde(rename = "git.delete")]
     GitDelete { repo: String },
     /// the repository's CI runs (docs/design/ci.md, Logs)
@@ -415,6 +419,9 @@ pub enum Risk {
     /// going private without the Git LFS objects no box gives back
     PrivateLosing { repo: String },
     DeleteRepo { repo: String },
+    /// a pull request merged or queued, or the queue's setting changed
+    /// (`number` 0)
+    Merge { repo: String, number: u64 },
     /// a CI run with its log and artifacts
     DeleteRun { repo: String, run: String },
     DeleteRelease { repo: String, tag: String },
@@ -440,7 +447,7 @@ impl Risk {
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
-            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::Merge { repo, .. } | Self::DeleteRun { repo, .. }
             | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. }
             | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
@@ -461,6 +468,8 @@ impl Risk {
                 format!("make {repo} private, losing for good any Git LFS object no box gives back")
             }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
+            Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),
+            Risk::Merge { repo, number } => format!("merge pull request #{number} of {repo}, now or by the queue"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
@@ -626,6 +635,39 @@ pub fn file_name(n: &str) -> Result<(), String> {
     Ok(())
 }
 
+// what a `git.talk` action is: its repository and number, whether it changes
+// anything, whether it merges
+struct Talk {
+    repo: String,
+    number: u64,
+    writes: bool,
+    merges: bool,
+}
+
+fn talk(action: &serde_json::Value) -> Result<Talk, String> {
+    let s = |k: &str| action.get(k).and_then(serde_json::Value::as_str);
+    let what = s("do").ok_or("not an action")?;
+    let (writes, merges) = match what {
+        "issues" | "issue" => (false, false),
+        "newIssue" | "newPull" | "comment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
+        "merge" | "queueSetting" => (true, true),
+        _ => return Err(format!("{what:?} is not something programs do")),
+    };
+    let r = s("repo").ok_or("which repository?")?;
+    repo(r)?;
+    if action.to_string().len() > 128 * 1024 {
+        return Err("too long".into());
+    }
+    // another member's repository is named for reading and talking only
+    if let Some(owner) = s("owner") {
+        if !plain(owner, 39) || merges || matches!(what, "queue" | "queuePass") {
+            return Err("not an owner for this".into());
+        }
+    }
+    Ok(Talk { repo: r.into(), number: action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0), writes, merges })
+}
+
 impl Request {
     pub fn in_owner(self, owner: Option<&str>) -> Self {
         match owner { Some(owner) => Self::GitAt { owner: owner.into(), request: Box::new(self) }, None => self }
@@ -635,7 +677,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
@@ -661,6 +703,7 @@ impl Request {
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey => false,
+            GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
@@ -684,6 +727,7 @@ impl Request {
             GitPublic { .. } => "git.public",
             GitPrivate { .. } => "git.private",
             GitDescribe { .. } => "git.describe",
+            GitTalk { .. } => "git.talk",
             GitDelete { .. } => "git.delete",
             GitRuns { .. } => "git.runs",
             GitChecks { .. } => "git.checks",
@@ -744,6 +788,8 @@ impl Request {
         match self {
             Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
+            // merging, now or by the queue, and the rules the queue sets
+            Request::GitTalk { action } => talk(action).ok().filter(|t| t.merges).map(|t| Risk::Merge { repo: t.repo, number: t.number }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
@@ -780,6 +826,7 @@ impl Request {
                 request.check()
             }
             GitRepos => Ok(()),
+            GitTalk { action } => talk(action).map(drop),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
             | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } | GitActions { repo: r }
             | GitActionUpdates { repo: r } | GitPackages { repo: r } => repo(r),

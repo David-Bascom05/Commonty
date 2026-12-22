@@ -209,6 +209,7 @@ pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_
         deployed: vec![],
         method,
         stacked,
+        queued: false,
     })
 }
 
@@ -244,6 +245,7 @@ pub fn judge(
     if let Some(base) = old.or(default_tip.as_deref()) {
         code_owners(git, base, &mut files, who);
     }
+    let queued = pull.as_ref().is_some_and(|p| p.queued);
     let push = Push {
         refname: refname.as_bytes().to_vec(),
         default_branch: default_branch.as_bytes().to_vec(),
@@ -255,7 +257,7 @@ pub fn judge(
         commits,
         files,
         pull,
-        queued: false,
+        queued,
     };
     let broken = protect::check(&covering, &push);
     if !protect::allowed(&broken) {
@@ -381,11 +383,34 @@ pub fn pull_of(
     // who opened the pull request: its checks count under the rule "a
     // machine the author doesn't own" by the controller's statements
     let author = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull).map(|t| crate::record::hex(&t.author));
+    let runs_of = |c: &str| checks.runs(c, author.as_deref());
+    // The merge queue's move: the merge of the base and a head someone who
+    // may queued, with runs of that very commit that passed. Its checks are
+    // then the ones judged, so only a tested tree counts as queued
+    let thread = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull);
+    let queued = match (thread, &head, merged, base_tip) {
+        (Some(t), Some(head), Some(m), Some(base)) if t.queued_heads.iter().any(|q| crate::record::hex(q) == *head) => {
+            let at = |spec: String| git.rev_parse(&spec).ok();
+            at(format!("{m}^1")).as_deref() == Some(base) && at(format!("{m}^2")).as_deref() == Some(head.as_str()) && at(format!("{m}^3")).is_none()
+        }
+        _ => false,
+    };
+    let tested = match (queued, merged) {
+        (true, Some(m)) => {
+            let results = checks.clone().results();
+            judged_runs(git, &|c| results.runs(c, author.as_deref()), m, merged, base_tip)
+        }
+        _ => vec![],
+    };
+    let queued = tested.iter().any(|r| r.passed);
     let runs = match &head {
-        Some(head) => judged_runs(git, &|c| checks.runs(c, author.as_deref()), head, merged, base_tip),
+        _ if queued => tested,
+        Some(head) => judged_runs(git, &runs_of, head, merged, base_tip),
         None => vec![],
     };
-    pull_facts(fold, acc, number, owner, up_to_date, method, stacked, runs)
+    let mut facts = pull_facts(fold, acc, number, owner, up_to_date, method, stacked, runs)?;
+    facts.queued = queued;
+    Some(facts)
 }
 
 /// The check runs a merging push is judged by: the pull request head's, but

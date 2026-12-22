@@ -20,6 +20,7 @@ crate: pub mod order
 crate: pub mod packages
 crate: pub mod protect
 crate: pub mod pulls
+crate: pub mod queue
 crate: pub mod record
 crate: pub mod releases
 crate: pub mod repo
@@ -96,6 +97,9 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: P
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Packages { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Paths { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Public { path: String, query: BTreeMap<String, String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Queue { repo: String, number: u64, on: bool }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueuePass { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueueSetting { repo: String, depth: Option<u8>, checks: Vec<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Readme { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Refresh { repo: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseDelete { repo: String, tag: String }
@@ -231,9 +235,15 @@ crate::caches: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Cache>
 crate::caches: pub fn lookup(c: &mut dyn Storage, repo: &str, scopes: &[String], key: &str, restore_keys: &[String], version: &str) -> Result<Option<Cache>, String>
 crate::caches: pub fn read(c: &mut dyn Storage, repo: &str, e: &Cache, dest: &Path) -> Result<u64, String>
 crate::caches: pub fn save(c: &mut dyn Storage, repo: &str, scope: &str, key: &str, version: &str, archive: &Path, now: u64, fresh: &Fresh) -> Result<Cache, String>
+crate::checks: #[derive(Clone)] pub struct Held
+crate::checks: #[derive(Clone)] pub struct Held :: pub assigners: BTreeSet<String>
+crate::checks: #[derive(Clone)] pub struct Held :: pub checks: Vec<Check>
+crate::checks: #[derive(Clone)] pub struct Held :: pub owners: Vec<Ownership>
+crate::checks: #[derive(Clone)] pub struct Held :: pub repository: String
 crate::checks: impl Held
 crate::checks: impl Held :: pub fn from_area(area: &mut dyn crate::area::Area, signers: &commonty_storage::keys::Signers, repository: String) -> Held
 crate::checks: impl Held :: pub fn none() -> Held
+crate::checks: impl Held :: pub fn results(mut self) -> Held
 crate::checks: impl Held :: pub fn runs(&self, commit: &str, author: Option<&str>) -> Vec<commonty_git_core::protect::CheckRun>
 crate::checks: pub fn ask_owners(c: &mut dyn Storage, repo: &str, commit: &str, author: &str) -> Result<usize, String>
 crate::checks: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Check>, String>
@@ -241,11 +251,6 @@ crate::checks: pub fn pin_controller(controller: &str, fleet: &str)
 crate::checks: pub fn required(c: &mut dyn Storage, repo: &str, full_name: &str, commit: &str, author: &str, elsewhere: bool) -> Result<Vec<Counted>, String>
 crate::checks: pub fn set_asker(ask: Box<Asker>)
 crate::checks: pub fn store(c: &mut dyn Storage, repo: &str, check: &Check, fresh: &Fresh) -> Result<(), String>
-crate::checks: pub struct Held
-crate::checks: pub struct Held :: pub assigners: BTreeSet<String>
-crate::checks: pub struct Held :: pub checks: Vec<Check>
-crate::checks: pub struct Held :: pub owners: Vec<Ownership>
-crate::checks: pub struct Held :: pub repository: String
 crate::ci: pub const MASK: &[u8]
 crate::ci: pub const SHORTEST_SECRET: usize
 crate::ci: pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Result<(), String>
@@ -555,6 +560,17 @@ crate::pulls: pub fn fork_head_is(local: &Local, repo: &str, number: u64, commit
 crate::pulls: pub fn open_pulls(acc: &Access, fold: &Fold, recs: &[Rec], seen: &Seen) -> Vec<Pull>
 crate::pulls: pub fn pull_head(dir: &std::path::Path) -> Option<String>
 crate::pulls: pub fn queue(c: &mut dyn Storage, local: &Local, repo: &str, names: &dyn Fn(&Key) -> Option<String>, allowance_left: bool, now: u64) -> Result<Vec<JobSpec>, String>
+crate::queue: #[derive(Default)] pub struct Passed
+crate::queue: #[derive(Default)] pub struct Passed :: pub built: Vec<(String, u64, String, String)>
+crate::queue: #[derive(Default)] pub struct Passed :: pub merged: Vec<(String, String, String)>
+crate::queue: #[derive(Default)] pub struct Passed :: pub steps: Vec<Value>
+crate::queue: pub const SETTING: &str
+crate::queue: pub fn branch(number: u64) -> String
+crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
+crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
+crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
+crate::queue: pub fn set_depth(c: &mut dyn Storage, local: &Local, repo: &str, depth: Option<u8>, checks: &[String]) -> Result<Value, String>
+crate::queue: pub fn set_queued(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, on: bool) -> Result<Value, String>
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind :: Artifact
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind :: Log

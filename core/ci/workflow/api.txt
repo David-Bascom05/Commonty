@@ -202,6 +202,7 @@ crate::event: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub owne
 crate::event: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub public: bool
 crate::event: impl Event
 crate::event: impl Event :: pub fn dispatch(repo: &Repo, git_ref: &str, sha: &str, workflow_path: &str, inputs: &BTreeMap<String, String>, actor: &str) -> Event
+crate::event: impl Event :: pub fn merge_group(repo: &Repo, git_ref: &str, sha: &str, base: &str, base_sha: &str, actor: &str, changed: Option<Vec<String>>) -> Event
 crate::event: impl Event :: pub fn other(repo: &Repo, name: &str, action: Option<&str>, default_sha: &str, actor: &str, mut payload: Map<String, Value>) -> Event
 crate::event: impl Event :: pub fn pull_request(repo: &Repo, target: bool, action: &str, number: u64, title: &str, base: &str, base_sha: &str, head: &str, head_sha: &str, head_repo: Option<&Repo>, draft: bool, author: &str, actor: &str, changed: Option<Vec<String>>) -> Event
 crate::event: impl Event :: pub fn push(repo: &Repo, git_ref: &str, before: &str, after: &str, forced: bool, actor: &str, changed: Option<Vec<String>>, commits: Vec<Value>) -> Event

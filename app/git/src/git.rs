@@ -70,7 +70,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Fork { .. }
         | Action::NewForkPull { .. }
         | Action::Merge { .. }
-        | Action::Revise { .. } => true,
+        | Action::Revise { .. }
+        // the queue merges, and judges with git
+        | Action::Queue { .. }
+        | Action::QueuePass { .. }
+        | Action::QueueSetting { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
         | Action::Notifications { .. }

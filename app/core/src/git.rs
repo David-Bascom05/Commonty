@@ -222,6 +222,18 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// a pull request into the merge queue or out of it
+    Queue { repo: String, number: u64, on: bool },
+    /// one pass of the repository's merge queue
+    QueuePass { repo: String },
+    /// the queue's depth; left out, the queue off
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -482,6 +494,11 @@ impl Git {
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Queue { repo: r, number, .. } => repo(r).and(number_ok(*number)),
+            Git::QueuePass { repo: r } => repo(r),
+            Git::QueueSetting { repo: r, depth, checks } => repo(r)
+                .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
+                .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
