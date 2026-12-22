@@ -152,6 +152,85 @@ async fn a_key_the_records_drop_is_refused_from_then_on() {
     assert!(tokio::time::timeout(WAIT, r).await.unwrap().is_err());
 }
 
+// A key the records drop while connections with it are open: every one is
+// closed, the ones it dialled and the ones dialled to it, whatever they
+// speak, while everyone else's stay; it cannot come back, and can once the
+// records name it again
+async fn dropped_while_connected(me: Arc<dyn Transport>, mine: Arc<Roster>, gone: Arc<dyn Transport>, kept: Arc<dyn Transport>) {
+    let to = |t: &Arc<dyn Transport>| t.addr();
+    let mut open: Vec<(Conn, Conn)> = Vec::new();
+    for alpn in [ALPN, OTHER] {
+        // theirs to me, and mine to them
+        let c = gone.dial(&to(&me), alpn).await.unwrap();
+        open.push((c, me.accept().await.unwrap()));
+        let c = me.dial(&to(&gone), alpn).await.unwrap();
+        open.push((c, gone.accept().await.unwrap()));
+    }
+    let k = kept.dial(&to(&me), ALPN).await.unwrap();
+    let k_here = me.accept().await.unwrap();
+    let k2 = me.dial(&to(&kept), OTHER).await.unwrap();
+    let k2_there = kept.accept().await.unwrap();
+    // the one let go is not kept alive by being known
+    let before = open.len();
+    mine.remove(&gone.key());
+    assert_eq!(me.drop_key(&gone.key()), before);
+    for (a, b) in &open {
+        tokio::time::timeout(WAIT, a.closed()).await.expect("a connection stayed open");
+        tokio::time::timeout(WAIT, b.closed()).await.expect("its other end stayed open");
+        assert!(a.open().await.is_err() || b.accept().await.is_err());
+    }
+    assert_eq!(me.drop_key(&gone.key()), 0);
+    let back = async {
+        let c = gone.dial(&to(&me), ALPN).await?;
+        let mut s = c.open().await?;
+        s.send.write_all(b"x").await?;
+        s.send.shutdown().await?;
+        let mut v = vec![];
+        s.recv.read_to_end(&mut v).await?;
+        Ok::<_, Error>(())
+    };
+    assert!(tokio::time::timeout(WAIT, back).await.unwrap().is_err(), "let back in");
+    assert!(me.dial(&to(&gone), ALPN).await.is_err(), "still dialled");
+    exchange(k, k_here).await;
+    exchange(k2, k2_there).await;
+    mine.set(gone.key(), a_box("again"));
+    let c = gone.dial(&to(&me), ALPN).await.unwrap();
+    exchange(c, tokio::time::timeout(WAIT, me.accept()).await.unwrap().unwrap()).await;
+}
+
+const OTHER: &[u8] = b"commonty/test-other/1";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_key_loses_every_open_connection_over_iroh() {
+    let all = || {
+        let r = Roster::new();
+        for n in [21, 22, 23] {
+            r.set(public(n), a_box("box"));
+        }
+        r
+    };
+    let make = |n: u8, roster: Arc<Roster>| {
+        let mut c = Config::new(secret(n), roster);
+        c.alpns = vec![ALPN.to_vec(), OTHER.to_vec()];
+        c.bind = local();
+        IrohTransport::bind(c)
+    };
+    let mine = all();
+    let (me, gone, kept) = (make(21, mine.clone()).await.unwrap(), make(22, all()).await.unwrap(), make(23, all()).await.unwrap());
+    dropped_while_connected(me, mine, gone, kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_key_loses_every_open_connection_in_process() {
+    let (hub, mine, theirs) = (Hub::new(), Roster::new(), Roster::new());
+    for n in [21, 22, 23] {
+        mine.set(public(n), a_box("box"));
+        theirs.set(public(n), a_box("box"));
+    }
+    let node = |n: u8, r: &Arc<Roster>| hub.node(public(n), r.clone(), vec![ALPN.to_vec(), OTHER.to_vec()]);
+    dropped_while_connected(node(21, &mine), mine.clone(), node(22, &theirs), node(23, &theirs)).await;
+}
+
 // a relay as a box runs it: HTTPS with its own certificate, which the
 // nodes are told to trust
 async fn relay() -> (iroh_relay::server::Server, String, Vec<u8>) {

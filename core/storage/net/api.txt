@@ -99,10 +99,10 @@ crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<F
 crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
 crate::arbiter: pub fn lease_name(l: &Lease) -> String
 crate::arbiter: pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>)
-crate::arbiter: pub fn list_dated(text: &str, worker_key: &Key) -> Result<Option<u64>, String>
-crate::arbiter: pub fn list_mark(text: &str) -> Option<String>
+crate::arbiter: pub fn list_mark(boxes: &[FleetBox]) -> String
 crate::arbiter: pub fn list_message(at: u64, mark: &str) -> String
 crate::arbiter: pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
+crate::arbiter: pub fn parse_list(text: &str, worker_key: &Key) -> Result<(Vec<FleetBox>, Option<u64>), String>
 crate::arbiter: pub fn parse_mine_list(text: &str) -> Result<MineRecords, String>
 crate::arbiter: pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>)
 crate::arbiter: pub fn public_ip(ip: &std::net::IpAddr) -> bool
@@ -417,13 +417,8 @@ crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
-crate::link: #[derive(Default)] pub struct Incoming
-crate::link: impl Incoming
-crate::link: impl Incoming :: pub fn dropped(&self, keys: &[Key])
-crate::link: impl Incoming :: pub fn listed(&self, keys: &[Key])
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
-crate::link: impl Link :: pub fn dropped(&self, keys: &[Key])
 crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
 crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
 crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
@@ -431,7 +426,7 @@ crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
 crate::link: impl Trust for BoxTrust
 crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)
-crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>, incoming: Arc<Incoming>)
+crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>)
 crate::link: pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>)
 crate::link: pub const ALPN: &[u8]
 crate::link: pub const PORT: u16
@@ -466,10 +461,11 @@ crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<comm
 crate::listed: impl Listed :: pub fn told(&self, word: String)
 crate::listed: impl Listed :: pub fn word(&self) -> Option<(String, u64)>
 crate::listed: impl Reads
-crate::listed: impl Reads :: pub fn due(&self, now: u64) -> bool
+crate::listed: impl Reads :: pub fn due(&mut self, now: u64) -> bool
 crate::listed: impl Reads :: pub fn heard(&mut self, now: u64, word: &str, mine: Option<&str>)
 crate::listed: impl Reads :: pub fn made(&mut self, now: u64, missing: bool, mine: Option<&str>)
 crate::listed: impl Reads :: pub fn new(every: u64) -> Reads
+crate::listed: pub const DATED: &str
 crate::listed: pub const EARLY: u64
 crate::listed: pub const FILE: &str
 crate::listed: pub const FRESH_FOR: u64

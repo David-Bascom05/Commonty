@@ -1157,6 +1157,18 @@ test('a report is answered with the word of the boxes list, which is dated and s
   const key = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(workerKey.pub, 'hex')]), format: 'der', type: 'spki' });
   assert.ok(edVerify(null, Buffer.from(listMessage(before.at, before.mark)), key, Buffer.from(before.sig, 'hex')));
   assert.deepEqual(await call(boxA, 'report', { report: quiet }), [200, { ok: true, boxes: before.mark }]);
+  // an entry the boxes would leave out is not signed over: they refuse a
+  // list they would take less of, so one odd row must not reach them
+  const kept = env.STORAGE.get('fleet').kept;
+  const all = JSON.parse(env.BOXES);
+  env.BOXES = JSON.stringify({ ...all, 'Bad name': all.a ?? Object.values(all)[0], twin: Object.values(all)[0] });
+  const row = kept.get(`bind:${before.boxes.find((x) => x.key === boxA.pub).name}`);
+  kept.set('bind:Bad name', { ...row, key: 'ee'.repeat(32) });
+  kept.set('bind:twin', { ...row, at: row.at - 1 });
+  assert.deepEqual((await list()).boxes.map((x) => x.name), before.boxes.map((x) => x.name));
+  kept.delete('bind:Bad name');
+  kept.delete('bind:twin');
+  env.BOXES = JSON.stringify(all);
   // b is taken off the fleet: the next answer says another word, b is told
   // nothing, and the list is without it
   const boxes = JSON.parse(env.BOXES);

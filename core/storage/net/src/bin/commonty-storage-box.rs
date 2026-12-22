@@ -465,23 +465,21 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
             }
             // a box the signed list drops is cut off at once: no new connection,
-            // and every open one closed, whichever side opened it
-            let incoming = Arc::new(commonty_storage_net::link::Incoming::default());
+            // and every open one closed, whichever side opened it and whatever
+            // it speaks. What a private network's placements admit is the
+            // router's own (docs/design/compute.md, Networking)
             {
-                let (boxes, incoming, link) = (boxes.clone(), incoming.clone(), link.clone());
+                let (boxes, transport) = (boxes.clone(), transport.clone());
                 listed.on_gone(Arc::new(move |keys| {
-                    for k in keys {
-                        boxes.remove(&commonty_transport::NodeKey(*k));
+                    let keys: Vec<_> = keys.iter().map(|k| commonty_transport::NodeKey(*k)).collect();
+                    for k in &keys {
+                        boxes.remove(k);
                     }
-                    incoming.dropped(keys);
-                    if let Some(l) = &link {
-                        l.dropped(keys);
-                    }
-                    eprintln!("transport: {} box(es) no longer listed, cut off", keys.len());
+                    let n: usize = transport.get().map_or(0, |t| keys.iter().map(|k| commonty_transport::Transport::drop_key(t.as_ref(), k)).sum());
+                    eprintln!("transport: {} box(es) no longer listed, cut off ({n} open connections)", keys.len());
                 }));
             }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
-                let incoming = incoming.clone();
                 let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
                 let (observer, signing) = (observer.clone(), key.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
@@ -518,7 +516,6 @@ fn run(cli: Cli) -> Result<(), Error> {
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));
-                            incoming.listed(&all.iter().map(|b| b.1).collect::<Vec<_>>());
                             if let Some(g) = relay_gate.get() {
                                 g.recheck();
                             }
@@ -807,7 +804,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         });
                     }
                 }
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra, incoming.clone()));
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

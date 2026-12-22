@@ -175,14 +175,21 @@ to members, the fleet's boxes and guests.
   signed URLs) and is started again when its address moves.
 - The boxes list, read again (`core/storage/net/src/listed.rs`, `Reads`).
   A box goes by the storage Worker's signed list and nothing else: it takes
-  a list from the Worker alone, never from another box, and never one the
-  Worker dated before the one it has. It reads the list hourly, and sooner
+  a list from the Worker alone, never from another box. The Worker signs each
+  answer whole, with the time it made it. A box takes such a list whole or
+  not at all, never one dated before any it took, nor more than two minutes
+  ahead of its clock; and once it has taken a dated one, none without a date,
+  as 0.46 answers (so that Worker cannot be put back: docs/internal/
+  releases.md, Workers). It reads the list hourly, and sooner
   - when the Worker's answer to its repair report (every five minutes, at
     the end of a round) says in one word that the list is not the one it has;
   - after 15 minutes without that word (a long round, or quiet mode, which
     stretches rounds to half an hour);
   - 30 seconds after a read that did not name the box itself, as for one that
-    has just joined.
+    has just joined;
+  - when its clock is set. A box whose clock is more than two minutes off is
+    refused by the Worker and the other boxes as it is, and counts no list
+    until the clock is right; it keeps what it knew and is back at that read.
   A read that settles nothing is made again after 30 seconds, doubling to the
   hour. So a box that joins is served by the others, and one that is removed
   is refused by them, about five minutes after the Worker has the new list
@@ -200,11 +207,18 @@ to members, the fleet's boxes and guests.
   It cannot delete anything (an owner's device alone can), and gets no lease:
   the Worker asks its own list at every claim and commit, so it rebuilds
   nothing. When a box reads the new list, it closes every connection with it,
-  whichever side opened it, refuses it from then on, and leaves it out of the
-  reach book, copies and homes; its pieces are rebuilt elsewhere once it has
-  been silent long enough (storage.md, Repair).
-  A box that cannot reach the storage Worker goes by the last list for 24
-  hours (`FRESH_FOR`), so that boxes work through an outage of Cloudflare: a
+  whichever side opened it and whatever it speaks (`Transport::drop_key`),
+  refuses it from then on, and leaves it out of the reach book, copies and
+  homes; its pieces are rebuilt elsewhere once it has been silent long enough
+  (storage.md, Repair).
+- The private networks' packets are the controller's part, not this list's: a
+  box is let in for those alone by the placements the controller signs. Taking
+  a box off the boxes list does not end them, and nothing does both today.
+  Once the controller drops the box (an admin's `Exclude`, or a joined box
+  paused, retired or removed), the other boxes hear of it when they next ask,
+  within 12 hours, and a placement they hold runs out after 36 at the most.
+- A box that cannot reach the storage Worker goes by the last list for 24
+  hours from when the Worker made it (`FRESH_FOR`), so that boxes work through an outage of Cloudflare: a
   removed box that keeps the Worker from a box's reach stays on its list that
   long.
 - Zero new per-message Cloudflare traffic: one signed boxes list a box an

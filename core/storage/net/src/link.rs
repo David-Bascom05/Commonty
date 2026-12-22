@@ -106,54 +106,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None, None, None, None, Vec::new(), Default::default()).await
-}
-
-// The connections other boxes have open to this one, of every protocol, so a
-// box the signed list drops is cut off then and not when it next asks
-// (listed.rs, Gone). A key dropped is refused until the list names it again:
-// a connection let in just before is not missed
-#[derive(Default)]
-pub struct Incoming {
-    held: Mutex<IncomingHeld>,
-}
-
-#[derive(Default)]
-struct IncomingHeld {
-    conns: Vec<(NodeKey, std::sync::Weak<dyn commonty_transport::Connection>)>,
-    gone: std::collections::HashSet<NodeKey>,
-}
-
-impl Incoming {
-    // kept, unless its key was dropped: then closed, and false
-    fn take(&self, conn: &Conn) -> bool {
-        let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        if h.gone.contains(&conn.key()) {
-            conn.close("not in the signed records");
-            return false;
-        }
-        h.conns.retain(|(_, c)| c.strong_count() > 0);
-        h.conns.push((conn.key(), Arc::downgrade(conn)));
-        true
-    }
-
-    pub fn dropped(&self, keys: &[Key]) {
-        let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        h.gone.extend(keys.iter().map(|k| NodeKey(*k)));
-        h.conns.retain(|(k, c)| {
-            if !keys.contains(&k.0) {
-                return true;
-            }
-            if let Some(c) = c.upgrade() {
-                c.close("not in the signed records");
-            }
-            false
-        });
-    }
-
-    pub fn listed(&self, keys: &[Key]) {
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).gone.retain(|k| !keys.contains(&k.0));
-    }
+    serve_all(transport, server, role, feed, None, None, None, None, None, Vec::new()).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -174,9 +127,8 @@ pub async fn serve_all(
     observer: Option<Arc<crate::observe::Observer>>,
     // other protocols, each answered by its own (copies: replica.rs, front.rs)
     extra: Vec<(&'static [u8], Other)>,
-    incoming: Arc<Incoming>,
 ) {
-    serve_all_budget(transport, server, role, feed, convert, network, compute_now, game, observer, extra, incoming, crate::resource::network().clone()).await
+    serve_all_budget(transport, server, role, feed, convert, network, compute_now, game, observer, extra, crate::resource::network().clone()).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -191,13 +143,9 @@ async fn serve_all_budget(
     game: Option<Other>,
     observer: Option<Arc<crate::observe::Observer>>,
     extra: Vec<(&'static [u8], Other)>,
-    incoming: Arc<Incoming>,
     budget: crate::resource::Budget,
 ) {
     while let Some(conn) = transport.accept().await {
-        if conn.peer().kind == Kind::Box && !incoming.take(&conn) {
-            continue;
-        }
         // a key let in only because a private network carries it takes that
         // protocol alone: never storage, the feed or converting
         if commonty_network::only_network(conn.peer(), conn.alpn()) {
@@ -391,16 +339,6 @@ impl Link {
         Ok(c)
     }
 
-    // connections this side opened to boxes the signed list dropped
-    pub fn dropped(&self, keys: &[Key]) {
-        let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
-        for k in keys {
-            if let Some(c) = conns.remove(&NodeKey(*k)) {
-                c.close("not in the signed records");
-            }
-        }
-    }
-
     fn forget(&self, key: &NodeKey) {
         self.conns
             .lock()
@@ -475,7 +413,7 @@ mod admission_tests {
         let client = hub.node(a, roster, vec![]);
         let sink = Arc::new(Sink(AtomicUsize::new(0)));
         let budget = crate::resource::Budget::new(1, 1);
-        let task = tokio::spawn(serve_all_budget(server, sink.clone(), None, None, None, None, None, None, None, Vec::new(), Default::default(), budget.clone()));
+        let task = tokio::spawn(serve_all_budget(server, sink.clone(), None, None, None, None, None, None, None, Vec::new(), budget.clone()));
         let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
         let mut first = conn.open().await.unwrap();
         // Larger than MemTransport's pipe, so completion proves the reader is active.
@@ -514,7 +452,7 @@ mod admission_tests {
         let (started, wait_started) = tokio::sync::oneshot::channel();
         let (finish, wait_finish) = std::sync::mpsc::channel();
         let budget = crate::resource::Budget::new(1, 1);
-        let task = tokio::spawn(serve_all_budget(server, Arc::new(Blocking { started:Mutex::new(Some(started)), finish:Mutex::new(wait_finish) }), None,None,None,None,None,None,None,Vec::new(),Default::default(),budget.clone()));
+        let task = tokio::spawn(serve_all_budget(server, Arc::new(Blocking { started:Mutex::new(Some(started)), finish:Mutex::new(wait_finish) }), None,None,None,None,None,None,None,Vec::new(),budget.clone()));
         let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
         let mut stream = conn.open().await.unwrap();
         stream.send.write_all(b"signed request placeholder").await.unwrap(); stream.send.shutdown().await.unwrap();
@@ -523,63 +461,6 @@ mod admission_tests {
         assert!(budget.frame().is_none());
         finish.send(()).unwrap();
         let _returned = budget.frames.acquire().await.unwrap();
-        task.abort();
-    }
-
-    // A box the signed list drops: the connections it has open are closed,
-    // of storage and of any other protocol, the ones this side opened to it
-    // too, one that comes in the same moment is not let in, and the boxes
-    // still listed keep theirs. Listed again, it is served again.
-    #[tokio::test]
-    async fn a_box_dropped_from_the_list_loses_its_open_connections() {
-        const COPIES: &[u8] = b"commonty/copies/1";
-        let keys = [NodeKey([51; 32]), NodeKey([52; 32]), NodeKey([53; 32])];
-        let [me, gone, kept] = keys;
-        // every node trusts every key here: what is refused is refused by
-        // Incoming, not by a list this test changed first
-        let roster = Roster::new();
-        for key in keys { roster.set(key, Peer { kind: Kind::Box, name: String::new(), owner: String::new() }); }
-        let hub = commonty_transport::mem::Hub::new();
-        let node = |k| hub.node(k, roster.clone(), vec![ALPN.to_vec(), COPIES.to_vec()]);
-        let (server, a, b) = (node(me), node(gone), node(kept));
-        let hold: Other = Arc::new(|c: Conn| Box::pin(async move { c.closed().await; }));
-        let incoming = Arc::new(Incoming::default());
-        let sink = Arc::new(Sink(AtomicUsize::new(0)));
-        let task = tokio::spawn(serve_all(server.clone(), sink.clone(), None, None, None, None, None, None, None, vec![(COPIES, hold)], incoming.clone()));
-        let ask = |c: Conn| async move {
-            let mut s = c.open().await.map_err(|_| ())?;
-            s.send.write_all(b"a request").await.map_err(|_| ())?;
-            s.send.shutdown().await.map_err(|_| ())?;
-            let mut out = Vec::new();
-            s.recv.read_to_end(&mut out).await.map_err(|_| ())
-        };
-        let to = NodeAddr::new(me);
-        let (a1, a2, b1) = (a.dial(&to, ALPN).await.unwrap(), a.dial(&to, COPIES).await.unwrap(), b.dial(&to, ALPN).await.unwrap());
-        ask(a1.clone()).await.unwrap();
-        ask(b1.clone()).await.unwrap();
-        assert_eq!(sink.0.load(Ordering::SeqCst), 2);
-        // one this box opened to it
-        let link = Link::new(tokio::runtime::Handle::current());
-        link.set(server.clone());
-        let mine = link.conn(&NodeAddr::new(gone)).await.unwrap();
-
-        incoming.dropped(&[gone.0]);
-        link.dropped(&[gone.0]);
-        let soon = std::time::Duration::from_secs(5);
-        for c in [&a1, &a2, &mine] {
-            tokio::time::timeout(soon, c.closed()).await.expect("a connection stayed open");
-        }
-        assert!(ask(a1).await.is_err());
-        // straight back in: closed before it is served
-        let again = a.dial(&to, ALPN).await.unwrap();
-        tokio::time::timeout(soon, again.closed()).await.expect("let back in");
-        assert_eq!(sink.0.load(Ordering::SeqCst), 2, "a dropped box was served");
-        ask(b1).await.unwrap();
-        assert_eq!(sink.0.load(Ordering::SeqCst), 3);
-        // bound again by its new key's owner, or put back by the admin
-        incoming.listed(&[gone.0, kept.0]);
-        ask(a.dial(&to, ALPN).await.unwrap()).await.unwrap();
-        assert_eq!(sink.0.load(Ordering::SeqCst), 4);
         task.abort();
     }
 }

@@ -340,6 +340,37 @@ pub trait Connection: Send + Sync {
 
 pub type Conn = Arc<dyn Connection>;
 
+/// Every connection a node has open, dialled or accepted, whatever it
+/// speaks: a key the signed records drop is cut off here, in one place
+#[derive(Default)]
+pub struct Open {
+    conns: std::sync::Mutex<Vec<(NodeKey, std::sync::Weak<dyn Connection>)>>,
+}
+
+impl Open {
+    /// Kept before the records are read a last time, so a key dropped in
+    /// between is either refused by them or closed here
+    pub fn add(&self, conn: &Conn) {
+        let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|(_, w)| w.strong_count() > 0);
+        c.push((conn.key(), Arc::downgrade(conn)));
+    }
+
+    pub fn close(&self, key: &NodeKey) -> usize {
+        let mut gone = Vec::new();
+        self.conns.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, w)| {
+            if k == key {
+                gone.extend(w.upgrade());
+            }
+            k != key
+        });
+        for c in &gone {
+            c.close("not in the signed records");
+        }
+        gone.len()
+    }
+}
+
 /// A node: dial a key, accept.
 pub trait Transport: Send + Sync {
     fn key(&self) -> NodeKey;
@@ -351,6 +382,9 @@ pub trait Transport: Send + Sync {
     /// the next incoming connection from a key the signed records name;
     /// None once the transport is closed
     fn accept(&self) -> BoxFuture<'_, Option<Conn>>;
+    /// closes every open connection with `key`, whichever side opened it and
+    /// whatever it speaks; the records must refuse the key already. How many
+    fn drop_key(&self, key: &NodeKey) -> usize;
     fn close(&self) -> BoxFuture<'_, ()>;
 }
 

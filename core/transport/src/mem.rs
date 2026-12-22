@@ -25,6 +25,7 @@ struct Inbox {
     trust: Arc<dyn Trust>,
     alpns: Vec<Vec<u8>>,
     tx: mpsc::Sender<Conn>,
+    open: Arc<crate::Open>,
 }
 
 impl Hub {
@@ -39,12 +40,14 @@ impl Hub {
         alpns: Vec<Vec<u8>>,
     ) -> Arc<MemTransport> {
         let (tx, rx) = mpsc::channel(64);
+        let open = Arc::new(crate::Open::default());
         self.nodes.lock().unwrap_or_else(|e| e.into_inner()).insert(
             key,
             Arc::new(Inbox {
                 trust: trust.clone(),
                 alpns,
                 tx,
+                open: open.clone(),
             }),
         );
         Arc::new(MemTransport {
@@ -52,6 +55,7 @@ impl Hub {
             key,
             trust,
             incoming: Mutex::new(rx),
+            open,
         })
     }
 }
@@ -61,6 +65,7 @@ pub struct MemTransport {
     key: NodeKey,
     trust: Arc<dyn Trust>,
     incoming: Mutex<mpsc::Receiver<Conn>>,
+    open: Arc<crate::Open>,
 }
 
 impl Transport for MemTransport {
@@ -92,6 +97,12 @@ impl Transport for MemTransport {
                 return Err(Error::Refused("the peer's records do not name us".into()));
             };
             let (ours, theirs) = pair(self.key, them, to.key, us, alpn);
+            self.open.add(&ours);
+            inbox.open.add(&theirs);
+            if self.trust.check(&to.key).await.is_none() || inbox.trust.check(&self.key).await.is_none() {
+                ours.close("not in the signed records");
+                return Err(Error::Refused("dropped from the signed records".into()));
+            }
             inbox
                 .tx
                 .send(theirs)
@@ -103,6 +114,10 @@ impl Transport for MemTransport {
 
     fn accept(&self) -> BoxFuture<'_, Option<Conn>> {
         Box::pin(async move { self.incoming.lock().await.recv().await })
+    }
+
+    fn drop_key(&self, key: &NodeKey) -> usize {
+        self.open.close(key)
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
