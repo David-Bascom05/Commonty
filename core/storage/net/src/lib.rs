@@ -27,6 +27,7 @@ pub mod public_fetch;
 pub mod reach;
 pub mod removed;
 pub mod remote;
+pub mod records;
 pub mod resource;
 pub mod server;
 pub mod shared;

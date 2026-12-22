@@ -1,0 +1,16 @@
+[package]
+name = "commonty-records-store"
+description = "Records on Commonty storage: sealing with the store's keys, the access chain, the journal and sync with boxes (docs/design/records.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-records = { path = "../core" }
+commonty-storage = { path = "../../storage/store" }
+blake3 = "1"
+ed25519-dalek = "2"
+
+[dev-dependencies]
+tempfile = "3"

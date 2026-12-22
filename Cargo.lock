@@ -2305,6 +2305,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [
@@ -2355,6 +2366,8 @@ dependencies = [
  "commonty-games-core",
  "commonty-movies-convert",
  "commonty-network",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-transport",

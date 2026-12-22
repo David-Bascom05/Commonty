@@ -1,0 +1,93 @@
+//! The core's [`Seal`] with the store's keys: sealed under the newest key
+//! generation, signed by this device, under the name a box keeps it at. Names
+//! are keyed hashes, so a box learns neither the store nor which device's log
+//! is which.
+use crate::envelope;
+use commonty_records::codec::Writer;
+use commonty_records::{LogId, Seal};
+use commonty_storage::crypto;
+use commonty_storage::keys::{KeySigner, Ring};
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+
+const LOCAL: &[u8] = b"commonty records journal v1";
+
+#[derive(Clone)]
+pub struct Keys {
+    pub ring: Arc<Ring>,
+    pub device: Arc<dyn KeySigner>,
+    /// which store: `personal`, or a shared space's id
+    pub store: String,
+    /// the writer of each admitted log, from the access chain
+    pub signers: Arc<RwLock<BTreeMap<LogId, [u8; 32]>>>,
+}
+
+impl Keys {
+    pub fn new(ring: Arc<Ring>, device: Arc<dyn KeySigner>, store: &str) -> Keys {
+        Keys { ring, device, store: store.to_string(), signers: Arc::default() }
+    }
+
+    fn hidden(&self, what: &str, id: &[u8]) -> String {
+        let mut w = Writer::default();
+        w.bytes(self.store.as_bytes());
+        w.bytes(what.as_bytes());
+        w.raw(id);
+        commonty_storage::stripe::hex(&blake3::keyed_hash(self.ring.naming(), &w.0).as_bytes()[..16])
+    }
+
+    /// The store's directory in the owner's space
+    pub fn dir(&self) -> String {
+        format!("{}/{}/", crate::DIR, self.hidden("store", &[]))
+    }
+    pub fn link_name(&self, number: u64) -> String {
+        format!("{}access/{number:020}", self.dir())
+    }
+    pub fn log_dir(&self, log: &LogId) -> String {
+        format!("{}l/{}/", self.dir(), self.hidden("log", log))
+    }
+    pub fn batch_name(&self, log: &LogId, n: u64) -> String {
+        format!("{}{n:020}", self.log_dir(log))
+    }
+
+    /// Sealed and signed, to be kept as `name`
+    pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>> {
+        let (generation, keys) = self.ring.current();
+        let signer = self.device.public();
+        let sealed = crypto::seal(&keys.data, &envelope::bound(name, generation, &signer), plain).ok()?;
+        Some(envelope::write(name, generation, self.device.as_ref(), &sealed))
+    }
+
+    /// What was kept as `name`, and who signed it
+    pub fn open_as(&self, name: &str, bytes: &[u8]) -> Option<(Vec<u8>, [u8; 32])> {
+        let e = envelope::read(name, bytes)?;
+        let keys = self.ring.gen(e.generation).ok()?;
+        let plain = crypto::open(&keys.data, &envelope::bound(name, e.generation, &e.signer), e.sealed).ok()?;
+        Some((plain, e.signer))
+    }
+}
+
+impl Seal for Keys {
+    fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8> {
+        // a failure (no randomness, no key) leaves bytes nothing will open
+        self.seal_as(&self.batch_name(log, n), plain).unwrap_or_default()
+    }
+
+    fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>> {
+        let (plain, signer) = self.open_as(&self.batch_name(log, n), sealed)?;
+        let writer = *self.signers.read().unwrap_or_else(|e| e.into_inner()).get(log)?;
+        (signer == writer).then_some(plain)
+    }
+
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8> {
+        let (generation, keys) = self.ring.current();
+        let mut out = generation.to_le_bytes().to_vec();
+        out.extend(crypto::seal(&keys.index, LOCAL, plain).unwrap_or_default());
+        out
+    }
+
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        let (generation, sealed) = sealed.split_at_checked(8)?;
+        let keys = self.ring.gen(u64::from_le_bytes(generation.try_into().ok()?)).ok()?;
+        crypto::open(&keys.index, LOCAL, sealed).ok()
+    }
+}

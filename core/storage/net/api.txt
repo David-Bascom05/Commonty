@@ -16,6 +16,7 @@ crate: pub mod noise
 crate: pub mod public
 crate: pub mod public_fetch
 crate: pub mod reach
+crate: pub mod records
 crate: pub mod relay_budget
 crate: pub mod relay_check
 crate: pub mod relay_gate
@@ -367,6 +368,14 @@ crate::reach: pub fn asking() -> (crypto_box::SecretKey, Vec<u8>)
 crate::reach: pub fn open_answer(secret: &crypto_box::SecretKey, sealed: &[u8], worker: &Key) -> Option<Book>
 crate::reach: pub fn sealed_answer(book: &Book, body: &[u8]) -> Option<Vec<u8>>
 crate::reach: pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String
+crate::records: pub const KEPT_SECS: u64
+crate::records: pub enum Put
+crate::records: pub enum Put :: Held
+crate::records: pub enum Put :: Stored
+crate::records: pub enum Put :: Unsigned
+crate::records: pub fn drop_one(store: &dyn PieceStore, space: &str, inner: &str, now: u64) -> io::Result<()>
+crate::records: pub fn holds(inner: &str) -> bool
+crate::records: pub fn put(store: &dyn PieceStore, name: &str, inner: &str, body: &[u8]) -> io::Result<Put>
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Background
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Urgent

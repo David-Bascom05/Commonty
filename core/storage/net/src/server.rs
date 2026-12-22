@@ -105,6 +105,8 @@ pub struct PieceServer {
     // the box's checked copy of the users log (the network keeper's), served
     // to anyone as the users Worker serves it (`USERS_LOG`)
     users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    // one records change at a time
+    records: Mutex<()>,
     // pages of it served this minute: in all, and by each asking key
     log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
@@ -240,6 +242,7 @@ impl PieceServer {
             all_disks: None,
             feed: std::sync::OnceLock::new(),
             users_log: std::sync::OnceLock::new(),
+            records: Mutex::default(),
             log_reads: Mutex::new((0, 0, HashMap::new())),
         }
     }
@@ -797,7 +800,7 @@ impl PieceServer {
             // and what it can do (boxes::FEATURE_CHECKPOINTS)
             Op::Free => s
                 .space()
-                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), commonty_storage::boxes::FEATURE_CHECKPOINTS.to_le_bytes()].concat()),
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), (commonty_storage::boxes::FEATURE_CHECKPOINTS | commonty_storage::boxes::FEATURE_RECORDS).to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
             // after every check above, as any request: the box's disks
@@ -832,6 +835,12 @@ impl PieceServer {
                     }
                     Ok(names_body(&names))
                 })()
+            }
+            // records are written once and dropped, never changed or lost at once
+            Op::Put if role == Role::Owner && crate::records::holds(inner) => return self.put_record(&req.name, inner, &req.body),
+            Op::Delete if crate::records::holds(inner) => {
+                let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                crate::records::drop_one(s.as_ref(), &req.name[..req.name.len() - inner.len()], inner, now()).map(|_| vec![])
             }
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
@@ -1125,6 +1134,17 @@ impl PieceServer {
     // by an older one
     // the owner's keep record, never over a newer one: an old record put back
     // cannot bring back an old decision
+    // one records put at a time: the look and the write are one
+    fn put_record(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
+        let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::records::put(self.store.as_ref(), name, inner, body) {
+            Ok(crate::records::Put::Stored) => Answer::ok(vec![]),
+            Ok(crate::records::Put::Held) => Answer::status(Status::Refused, "written once: something else is there"),
+            Ok(crate::records::Put::Unsigned) => Answer::status(Status::Refused, "not a signed records object"),
+            Err(e) => io_answer(e),
+        }
+    }
+
     fn put_keep(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");

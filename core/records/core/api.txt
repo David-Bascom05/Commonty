@@ -11,7 +11,9 @@ crate: pub mod view
 crate: pub mod words
 crate: pub trait Seal
 crate: pub trait Seal :: fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>>
+crate: pub trait Seal :: fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>>
 crate: pub trait Seal :: fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8>
+crate: pub trait Seal :: fn seal_local(&self, plain: &[u8]) -> Vec<u8>
 crate: pub type Hash = [u8; 32]
 crate: pub type LogId = [u8; 16]
 crate: pub type RecordId = [u8; 16]
@@ -109,12 +111,13 @@ crate::codec: pub struct Reader<'a>(pub &'a[u8])
 crate::disk: pub fn entries(journal: &[u8]) -> (Vec<(u8, &[u8])>, usize)
 crate::disk: pub fn frame(kind: u8, body: &[u8]) -> Vec<u8>
 crate::disk: pub trait Disk
-crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8])
-crate::disk: pub trait Disk :: fn read(&self) -> Vec<u8>
-crate::disk: pub trait Disk :: fn replace(&mut self, bytes: &[u8])
-crate::disk: pub trait Disk :: fn sync(&mut self)
+crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8]) -> io::Result<()>
+crate::disk: pub trait Disk :: fn read(&self) -> io::Result<Vec<u8>>
+crate::disk: pub trait Disk :: fn replace(&mut self, bytes: &[u8]) -> io::Result<()>
+crate::disk: pub trait Disk :: fn sync(&mut self) -> io::Result<()>
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Disk
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Forked
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAWriter
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooBig
@@ -122,10 +125,11 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn access(&self) -> &Access
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) -> &Frontier
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> Self
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)

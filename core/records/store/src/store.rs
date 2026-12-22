@@ -1,0 +1,356 @@
+//! A store on a device: its journal, its keys and its access chain, synced
+//! with boxes.
+use crate::chain::{Chain, Change};
+use crate::journal::Journal;
+use crate::seal::Keys;
+use commonty_records::codec::{Reader, Writer};
+use commonty_records::{Checkpoint, Op, Refused, Replica, LogId};
+use commonty_storage::boxes::PieceStore;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// the write was not made
+    Refused(Refused),
+    /// a change of who may write that this version does not know, or one that
+    /// does not follow: nothing is written until the app is updated
+    Chain,
+    /// no box that holds records answered
+    NoBox,
+    /// the device cannot seal (no key)
+    Keys,
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Error {
+        Error::Io(e)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Refused(r) => write!(f, "not written: {r:?}"),
+            Error::Chain => write!(f, "who may write changed in a way this version does not know"),
+            Error::NoBox => write!(f, "no box for records answered"),
+            Error::Keys => write!(f, "this device cannot seal for the store"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+/// Whether a device may have signed a change of who may write
+pub type Accepts = Box<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
+
+pub struct Store {
+    pub replica: Replica<Journal, Keys>,
+    keys: Keys,
+    chain: Chain,
+    /// the links held, so the chain survives a restart and a box that forgot
+    links: Vec<Vec<u8>>,
+    links_file: PathBuf,
+    /// whether a device may have signed a link: the devices the account lists
+    /// or has listed
+    accepts: Accepts,
+}
+
+fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
+    match b.get(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Every name under `dir`, in order
+fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
+    b.list(dir).map(|mut n| {
+        n.sort_unstable();
+        n
+    })
+}
+
+fn new_log(dir: &Path) -> io::Result<LogId> {
+    let path = dir.join("log");
+    if let Ok(held) = std::fs::read(&path) {
+        if let Ok(log) = held.try_into() {
+            return Ok(log);
+        }
+    }
+    let log: LogId = commonty_storage::crypto::random_bytes::<16>().map_err(|_| io::Error::other("no randomness"))?;
+    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
+    Ok(log)
+}
+
+impl Store {
+    /// Opens (or begins) the store kept in `dir`
+    pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error> {
+        std::fs::create_dir_all(dir)?;
+        let links_file = dir.join("access");
+        let held = std::fs::read(&links_file).unwrap_or_default();
+        let mut r = Reader(&held);
+        let mut chain = Chain::default();
+        let mut links = Vec::new();
+        while !r.done() {
+            let plain = r.bytes().and_then(|sealed| commonty_records::Seal::open_local(&keys, sealed)).ok_or(Error::Chain)?;
+            if !chain.take(&plain) {
+                return Err(Error::Chain);
+            }
+            links.push(plain);
+        }
+        keys.signers.write().unwrap_or_else(|e| e.into_inner()).clone_from(&chain.signers);
+        let log = new_log(dir)?;
+        let replica = Replica::open(log, Journal::new(dir.join("journal"))?, keys.clone(), chain.access.clone())?;
+        Ok(Store { replica, keys, chain, links, links_file, accepts })
+    }
+
+    pub fn log(&self) -> LogId {
+        self.replica.log
+    }
+
+    pub fn chain(&self) -> &Chain {
+        &self.chain
+    }
+
+    /// Whether this device may write now
+    pub fn admitted(&self) -> bool {
+        self.chain.access.upto(&self.replica.log) == u64::MAX
+    }
+
+    /// Writes one batch: on this device when it returns, on the boxes at the
+    /// next sync
+    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error> {
+        self.replica.write(ops, time).map(|_| ()).map_err(Error::Refused)
+    }
+
+    fn save_links(&self) -> Result<(), Error> {
+        let mut w = Writer::default();
+        for plain in &self.links {
+            w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
+        }
+        let dir = self.links_file.parent().ok_or(Error::Chain)?;
+        commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
+        Ok(())
+    }
+
+    fn take_link(&mut self, plain: Vec<u8>) -> Result<(), Error> {
+        if !self.chain.take(&plain) {
+            return Err(Error::Chain);
+        }
+        self.links.push(plain);
+        self.save_links()?;
+        self.keys.signers.write().unwrap_or_else(|e| e.into_inner()).clone_from(&self.chain.signers);
+        self.replica.set_access(self.chain.access.clone());
+        Ok(())
+    }
+
+    /// The links a box has past those held
+    fn read_chain(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        while let Some(bytes) = get(b, &self.keys.link_name(self.chain.length))? {
+            let name = self.keys.link_name(self.chain.length);
+            // one that does not check out is a box's doing, not the chain's
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { return Ok(()) };
+            if !(self.accepts)(&signer) {
+                return Ok(());
+            }
+            self.take_link(plain)?;
+        }
+        Ok(())
+    }
+
+    /// Puts the next link on the box, which takes each number once; false if
+    /// another change got there first
+    fn append(&mut self, b: &dyn PieceStore, change: Change) -> Result<bool, Error> {
+        let link = self.chain.next(change);
+        let name = self.keys.link_name(link.number);
+        let plain = link.encode();
+        let sealed = self.keys.seal_as(&name, &plain).ok_or(Error::Keys)?;
+        if let Err(e) = b.put(&name, &sealed) {
+            return match get(b, &name)? {
+                Some(there) if there != sealed => Ok(false),
+                _ => Err(e.into()),
+            };
+        }
+        self.take_link(plain)?;
+        Ok(true)
+    }
+
+    /// Admits this device's log, or a new one's: from what this device has
+    fn admit(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        for _ in 0..64 {
+            self.read_chain(b)?;
+            if self.chain.signers.contains_key(&self.replica.log) {
+                return Ok(());
+            }
+            let start = self.replica.applied().iter().map(|(l, h)| (*l, h.count)).collect();
+            let change = Change::Admit { log: self.replica.log, signer: self.keys.device.public(), start };
+            if self.append(b, change)? {
+                return Ok(());
+            }
+        }
+        Err(Error::Chain)
+    }
+
+    /// Removes `log`: what this device has seen of it stays. Syncs first.
+    pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error> {
+        self.sync(boxes)?;
+        let first = boxes.iter().find(|b| b.takes_records().unwrap_or(false)).ok_or(Error::NoBox)?;
+        for _ in 0..64 {
+            self.read_chain(*first)?;
+            if self.chain.access.cut(&log).is_some() {
+                return self.sync(boxes);
+            }
+            let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+            if self.append(*first, Change::Remove { log, count: head.count, last: head.last })? {
+                return self.sync(boxes);
+            }
+        }
+        Err(Error::Chain)
+    }
+
+    /// Both ways with every box that holds records. The first of them orders
+    /// changes of who may write.
+    pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
+        let Some(first) = able.first() else { return Err(Error::NoBox) };
+        for b in &able {
+            self.read_chain(*b)?;
+        }
+        // a box that lost links gets them back
+        for b in &able {
+            for (number, plain) in self.links.iter().enumerate() {
+                let name = self.keys.link_name(number as u64);
+                if get(*b, &name)?.is_none() {
+                    let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
+                    b.put(&name, &sealed)?;
+                }
+            }
+        }
+        if self.chain.access.cut(&self.replica.log).is_none() {
+            self.admit(*first)?;
+        }
+        for b in &able {
+            self.pull(*b)?;
+        }
+        if self.replica.owes_ack() && self.admitted() {
+            self.write(Vec::new(), 0)?;
+        }
+        for b in &able {
+            self.push(*b)?;
+        }
+        Ok(())
+    }
+
+    fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let dir = self.keys.dir();
+        // the settled checkpoint first: the batches under it may be gone
+        if let Some(name) = names(b, &format!("{dir}settled/"))?.pop() {
+            let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
+            if name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|total| total > have) {
+                if let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
+                    if self.chain.signers.values().any(|s| *s == signer) {
+                        self.replica.start_from(&plain);
+                    }
+                }
+            }
+        }
+        let held: BTreeSet<(LogId, u64)> = self.replica.batches().map(|(l, n, _)| (l, n)).collect();
+        let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+        for log in logs {
+            let from = self.replica.applied().get(&log).map_or(0, |h| h.count);
+            for name in names(b, &self.keys.log_dir(&log))? {
+                let Some(n) = name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()) else { continue };
+                if n >= from && !held.contains(&(log, n)) {
+                    if let Some(bytes) = get(b, &name)? {
+                        self.replica.receive(log, n, &bytes);
+                    }
+                }
+            }
+        }
+        // the checkpoint being agreed, if this device has none yet to agree to
+        let name = self.candidate_name();
+        if !self.replica.owes_ack() {
+            let cp = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)).and_then(|(plain, _)| Checkpoint::decode(&plain));
+            if let Some(cp) = cp {
+                self.replica.verify(&cp);
+            }
+        }
+        Ok(())
+    }
+
+    fn candidate_name(&self) -> String {
+        let after = self.replica.settled().map(|c| commonty_storage::stripe::hex(&c.id()[..16]));
+        format!("{}cp/{}-{}", self.keys.dir(), self.chain.access.version, after.as_deref().unwrap_or("none"))
+    }
+
+    fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();
+        for log in logs {
+            let there: BTreeSet<String> = names(b, &self.keys.log_dir(&log))?.into_iter().collect();
+            let missing: Vec<(String, Vec<u8>)> = self
+                .replica
+                .batches()
+                .filter(|x| x.0 == log)
+                .map(|(l, n, bytes)| (self.keys.batch_name(&l, n), bytes))
+                .filter(|(name, _)| !there.contains(name))
+                .map(|(name, bytes)| (name, bytes.to_vec()))
+                .collect();
+            for (name, bytes) in missing {
+                b.put(&name, &bytes)?;
+            }
+        }
+        self.publish(b)
+    }
+
+    /// The settled checkpoint, and the batches under it dropped
+    fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let (Some(cp), Some(bytes)) = (self.replica.settled(), self.replica.settled_bytes()) else { return Ok(()) };
+        let total: u64 = cp.frontier.values().map(|h| h.count).sum();
+        let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
+        let dir = self.keys.dir();
+        let name = format!("{dir}settled/{total:020}");
+        let settled = names(b, &format!("{dir}settled/"))?;
+        if settled.last().is_none_or(|last| *last < name) {
+            let sealed = self.keys.seal_as(&name, &bytes).ok_or(Error::Keys)?;
+            b.put(&name, &sealed)?;
+            // older ones are kept by the box for its 90 days
+            for old in settled {
+                b.delete(&old)?;
+            }
+        }
+        for (log, count) in under {
+            for name in names(b, &self.keys.log_dir(&log))? {
+                if name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n < count) {
+                    b.delete(&name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Folds what is here into a checkpoint and offers it to the other
+    /// writers, unless one is already being agreed
+    pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        self.sync(boxes)?;
+        let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
+        let name = self.candidate_name();
+        for b in &able {
+            if get(*b, &name)?.is_some() {
+                return Ok(());
+            }
+        }
+        if !self.admitted() {
+            return Ok(());
+        }
+        let cp = self.replica.make_checkpoint();
+        let sealed = self.keys.seal_as(&name, &cp.encode()).ok_or(Error::Keys)?;
+        for b in &able {
+            b.put(&name, &sealed)?;
+        }
+        self.sync(boxes)
+    }
+}

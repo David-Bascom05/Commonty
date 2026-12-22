@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-records-store = { path = "../../records/store" }
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
@@ -45,6 +46,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+commonty-records = { path = "../../records/core" }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"
 tempfile = "3"

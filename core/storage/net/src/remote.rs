@@ -659,6 +659,14 @@ impl PieceStore for RemoteStore {
             .is_some_and(|f| f & commonty_storage::boxes::FEATURE_CHECKPOINTS != 0))
     }
 
+    fn takes_records(&self) -> io::Result<bool> {
+        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        Ok(b.get(16..24)
+            .and_then(|w| w.try_into().ok())
+            .map(u64::from_le_bytes)
+            .is_some_and(|f| f & commonty_storage::boxes::FEATURE_RECORDS != 0))
+    }
+
     // a box that answers with its total after its free bytes (older ones do not)
     fn space(&self) -> io::Result<(u64, u64)> {
         let b = self.ok(Op::Free, "", 0, 0, vec![])?;

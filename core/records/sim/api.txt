@@ -66,6 +66,7 @@ crate::world: #[derive(Default)] pub struct Coverage :: pub replayed: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub settled: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub unsure: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub writes: u64
+crate::world: impl Box_
 crate::world: impl World
 crate::world: impl World :: pub fn check(&mut self) -> Result<(), String>
 crate::world: impl World :: pub fn new(max_devices: u64) -> World

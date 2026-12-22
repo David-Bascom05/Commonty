@@ -170,12 +170,23 @@ aside only by the 180-day rule.
 
 ### Boxes
 
-A new object kind, the **log object**: `(store name, log name, n)` to bytes,
-where both names are keyed hashes. Operations: put (write once; a different
-second put is refused, except over a copy whose signature no longer verifies), list a store's log heads, get from `n`, drop up to `n`
-(kept 90 days, as the retention protocol asks). Batches and pages are copied
-whole to as many boxes as the store's ratio survives losing, plus one: coding
-a few hundred bytes into pieces costs more than it saves.
+A new object kind under `records/` in the owner's space. Every name below it
+is a keyed hash or a number, and every object is an envelope: key generation,
+signer, sealed bytes, and the signer's signature over all of it and the name.
+
+| Name | Holds |
+| --- | --- |
+| `<store>/access/<number>` | one change of who may write |
+| `<store>/l/<log>/<n>` | a device's batch `n` |
+| `<store>/cp/<access>-<after>` | the checkpoint being agreed |
+| `<store>/settled/<total>` | the newest agreed checkpoint |
+
+A box checks a put with the public key alone. It writes each name once: a
+different second put is refused, except over a copy whose signature no longer
+verifies. A delete moves the object aside and keeps it 90 days. So a box can
+withhold or lose data but no device, not even a removed one that still signs
+requests, can rewrite it. Batches are copied whole to every box that holds
+records: coding a few hundred bytes into pieces costs more than it saves.
 
 Order of release: boxes that hold log objects ship first, unused; apps write
 them only to a box that says it can; the first app moves only when the oldest
@@ -256,6 +267,12 @@ the journal) and `core/records/sim` (devices, two faulty boxes, crashes,
 removals and rejoins from a seed, against a reference model). Proofs of the
 model: `proofs/model/Records`.
 
+Also built: `core/records/store` (sealing with the store's key generations,
+signing with the device key, the signed access chain, the journal file, sync,
+checkpoint publishing and clean-up) and the box's rules
+(`core/storage/net/src/records.rs`; a box says it keeps records in its free
+space answer), tested through real box servers.
+
 Also built: the read copy (`view`, `words`): columns in sealed pages opened
 when looked at, declared indexes, the word index, changes laid over it.
 
@@ -270,7 +287,10 @@ quarter of the phone's budget, with no cipher:
 | Query without an index | 1.4 ms | 12.5 ms |
 | A small change | under 512 bytes | under 512 bytes |
 
-Not yet held: a write safe on disk in 5 ms (needs the disk journal), and memory
-(an opened page is kept until the copy is rebuilt).
+Not yet held: memory (an opened page is kept until the copy is rebuilt). A
+write safe on disk in 5 ms is not measured on a phone or a laptop.
+
+Sync copies a whole checkpoint and lists whole logs; both grow with the store
+and are the next thing to make incremental.
 
 Not built: see the pull request's Handoff.
