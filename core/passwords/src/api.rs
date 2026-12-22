@@ -449,6 +449,24 @@ impl Api {
                 sh.delete(&f.id, &id()?)?;
                 Value::Null
             }
+            // an item's attachments from the screen: added, read back, taken off (own items only)
+            Some("attachmentAdd") => {
+                use base64::Engine;
+                let item = id()?;
+                if !o.vault.items.contains_key(&item) {
+                    return Err("no such item".into());
+                }
+                let name = action["name"].as_str().map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n).trim().to_string()).filter(|n| !n.is_empty() && n != ".." && n != ".").ok_or("the file's name")?;
+                let data = base64::engine::general_purpose::STANDARD.decode(action["data"].as_str().ok_or("the file")?.as_bytes()).map_err(|_| "the file did not arrive whole")?;
+                let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                changed(o.vault.add_attachment(store.as_ref(), &item, &att, &name, &data))?
+            }
+            Some("attachmentGet") => {
+                use base64::Engine;
+                let (name, bytes) = o.vault.attachment(store.as_ref(), &id()?, action["attachment"].as_str().ok_or("which attachment")?).map_err(|e| e.to_string())?;
+                return Ok(json!({ "name": name, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }));
+            }
+            Some("attachmentDelete") => changed(o.vault.remove_attachment(store.as_ref(), &id()?, action["attachment"].as_str().ok_or("which attachment")?))?,
             // the Passwords screen's Sends: listed with the address to share, made, deleted
             Some("sends") => {
                 let links = self.host.links();

@@ -143,6 +143,28 @@ function navPane(page) {
   return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
 }
 
+// ---- attachments: a file kept with an item (own items; up to 50 MB) ----
+const fileB64 = async (file) => {
+  const b = new Uint8Array(await file.arrayBuffer());
+  let out = "";
+  for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(out);
+};
+const sizeWords = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+
+async function saveAttachment(r, att) {
+  try {
+    const got = await ask({ do: "attachmentGet", id: r.id, attachment: att.id });
+    const bin = Uint8Array.from(atob(got.data), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bin], { type: "application/octet-stream" }));
+    const a = el("a", { href: url, download: got.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { fail(e); }
+}
+
 // ---- the item ----
 function detail(page, r) {
   const login = r.login ?? {};
@@ -181,12 +203,25 @@ function detail(page, r) {
   }
   if (r.notes) more.push(field("notes", el("span", { className: "pw-value pw-notes", text: r.notes })));
   for (const f of r.fields ?? []) if (f.name) more.push(field(f.name, el("span", { className: "pw-value", text: f.type === 1 ? "••••••" : f.value ?? "" }), pill("Copy", () => copy(f.value ?? "", f.name))));
+  for (const att of r.commontyAttachments ?? []) {
+    more.push(field("attachment", el("span", { className: "pw-value", text: `${att.fileName} · ${sizeWords(att.size)}` }),
+      pill("Save", () => saveAttachment(r, att)),
+      r.editable && !r._shared ? pill("Remove", async () => { try { await ask({ do: "attachmentDelete", id: r.id, attachment: att.id }); await load(page); toast("Removed"); } catch (e) { fail(e); } }) : null));
+  }
+  const attach = r.editable && !r._shared ? el("label", { className: "pw-pill pw-attach" }, "Attach a file",
+    el("input", { type: "file", hidden: true, onchange: async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      if (f.size > 50 * 1024 * 1024) { toast("Files are at most 50 MB", "error"); return; }
+      try { await ask({ do: "attachmentAdd", id: r.id, name: f.name, data: await fileB64(f) }); await load(page); toast("Attached"); } catch (err) { fail(err); }
+    } })) : null;
   const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
   const edited = r.revisionDate ? new Date(r.revisionDate).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" },
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      attach,
       r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { editing = structuredClone(r); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     more.length ? el("div", { className: "card pw-card" }, ...more) : null,

@@ -1284,3 +1284,33 @@ fn every_route_the_clients_call_has_a_handler() {
         assert_ne!(s, 500, "{m} {p}: {b}");
     }
 }
+
+#[test]
+fn attachments_from_the_screen() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let item = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "password": "p" } } })).unwrap();
+    let id = item["id"].as_str().unwrap();
+    let with = api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "C:\\docs\\statement.pdf", "data": b64.encode(b"%PDF statement") })).unwrap();
+    let att = with["commontyAttachments"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(with["commontyAttachments"][0]["fileName"], "statement.pdf", "a path is only its last part");
+    let got = api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": att })).unwrap();
+    assert_eq!((got["name"].as_str(), b64.decode(got["data"].as_str().unwrap()).unwrap()), (Some("statement.pdf"), b"%PDF statement".to_vec()));
+    // seen from an app: listed, and opened by the download address
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"][0]["commontyAttachments"][0]["size"], 14);
+    // refused: no such item, a name that is no name, a file that did not arrive, too big, another attachment
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": "nope", "name": "a", "data": "" })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "..", "data": "" })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "a", "data": "!!!" })).is_err());
+    let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 1]);
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
+    // taken off: the file goes
+    let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
+    assert!(gone["commontyAttachments"].is_null());
+    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+}
