@@ -21,6 +21,9 @@ crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Ve
 crate::music: pub trait MusicExt :: fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
+crate::music_cast: pub const MOST_RENDERERS: usize
+crate::music_cast: pub fn discover(also: Option<SocketAddr>, wait: Duration, loopback_ok: bool) -> Vec<Renderer>
+crate::music_cast: pub fn send(control: &str, call: &Call, limit: Duration, loopback_ok: bool) -> Result<String, String>
 crate::music_lookup: impl Fetch for Http
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1

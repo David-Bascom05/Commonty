@@ -30,6 +30,7 @@ crate::found: pub const SSDP_PORT: u16
 crate::found: pub fn on_this_network(ip: IpAddr) -> bool
 crate::found: pub fn read_description(xml_text: &str, location: &str) -> Option<Renderer>
 crate::found: pub fn read_reply(text: &str, from: IpAddr) -> Option<Reply>
+crate::found: pub fn read_reply_from(text: &str, from: IpAddr, loopback_ok: bool) -> Option<Reply>
 crate::found: pub fn search_request() -> String
 crate::found: pub fn split_http(url: &str) -> Option<(String, u16, String)>
 crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused

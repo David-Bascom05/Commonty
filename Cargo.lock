@@ -1718,6 +1718,7 @@ dependencies = [
  "blake3",
  "commonty-app-device",
  "commonty-loopback",
+ "commonty-music-cast",
  "commonty-music-core",
  "commonty-music-play",
  "commonty-music-store",

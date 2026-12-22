@@ -6498,6 +6498,10 @@ rec {
             packageId = "commonty-loopback";
           }
           {
+            name = "commonty-music-cast";
+            packageId = "commonty-music-cast";
+          }
+          {
             name = "commonty-music-core";
             packageId = "commonty-music-core";
           }

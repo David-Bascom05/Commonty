@@ -12,6 +12,7 @@ commonty-music-core = { path = "../../core/music/core" }
 commonty-music-store = { path = "../../core/music/store" }
 commonty-music-play = { path = "../../core/music/play" }
 commonty-music-subsonic = { path = "../../core/music/subsonic" }
+commonty-music-cast = { path = "../../core/music/cast" }
 commonty-loopback = { path = "../../core/loopback" }
 commonty-storage = { path = "../../core/storage/store" }
 serde = { version = "1", features = ["derive"] }

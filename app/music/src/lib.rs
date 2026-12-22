@@ -2,6 +2,7 @@
 //! on this device, Import, the player on the system's output, and the covers
 //! the window's `photo:` scheme serves
 pub mod music;
+mod music_cast;
 mod music_lookup;
 mod music_podcast;
 mod music_remote;

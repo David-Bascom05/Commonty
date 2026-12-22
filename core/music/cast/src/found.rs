@@ -47,8 +47,13 @@ pub fn split_http(url: &str) -> Option<(String, u16, String)> {
 
 /// A search reply from `from`: only one that names an AV transport, whose
 /// description is an http address on the very host that answered, on this network.
-pub fn read_reply(text: &str, from: IpAddr) -> Option<Reply> {
-    if text.len() > 4096 || !on_this_network(from) { return None; }
+pub fn read_reply(text: &str, from: IpAddr) -> Option<Reply> { read_reply_from(text, from, false) }
+
+/// `read_reply`, where `loopback_ok` lets a renderer on this very computer
+/// answer: for tests and for a renderer program run here, never for a search
+/// of the network.
+pub fn read_reply_from(text: &str, from: IpAddr, loopback_ok: bool) -> Option<Reply> {
+    if text.len() > 4096 || !(on_this_network(from) || loopback_ok && from.is_loopback()) { return None; }
     let mut lines = text.lines();
     if !lines.next()?.starts_with("HTTP/1.1 200") { return None; }
     let header = |name: &str| text.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()));
