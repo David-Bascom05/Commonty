@@ -1,5 +1,6 @@
 # commonty-monty-w8: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing
+crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub args: &'static str
 crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub expect: Expect
 crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub text: &'static str
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect
@@ -13,11 +14,11 @@ crate: pub fn requests() -> commonty_monty_api::RequestSet
 crate: pub fn sample_items(m: &Manifest) -> Vec<commonty_monty_api::IndexItem>
 crate: pub mod ai
 crate: pub mod dictation
+crate: pub mod evalset
 crate: pub mod music
 crate: pub mod passwords
 crate: pub mod screens
 crate::ai: pub fn manifest() -> Manifest
-crate::ai: pub fn phrasings() -> &'static[Phrasing]
 crate::build: pub fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: Effect, request: &str) -> Action
 crate::build: pub fn control(id: &str, place: &str, label: &str) -> Control
 crate::build: pub fn go(place: &str) -> Step
@@ -29,11 +30,10 @@ crate::build: pub fn routine(id: &str, title: &str, description: &str, steps: Ve
 crate::build: pub fn say(text: &str) -> Step
 crate::build: pub fn state(fields: &[(&str, Origin, Share)]) -> StateSchema
 crate::dictation: pub fn manifest() -> Manifest
-crate::dictation: pub fn phrasings() -> &'static[Phrasing]
+crate::evalset: pub const FIXTURE: &str
+crate::evalset: pub fn generate() -> (String, String)
 crate::music: pub fn manifest() -> Manifest
-crate::music: pub fn phrasings() -> &'static[Phrasing]
 crate::passwords: pub fn manifest() -> Manifest
-crate::passwords: pub fn phrasings() -> &'static[Phrasing]
 crate::screens: pub fn ai_state(s: &AiScreen) -> AppState
 crate::screens: pub fn album_item(id: &str, title: &str, artist: &str, year: Option<u32>) -> IndexItem
 crate::screens: pub fn artist_item(id: &str, name: &str, albums: usize) -> IndexItem
