@@ -33,6 +33,7 @@ crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &st
 crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_stacked(&self, repo: &str, branch: &str, from: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::talk::Counter for Counter

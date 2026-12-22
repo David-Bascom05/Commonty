@@ -280,6 +280,33 @@ fn a_github_repository_is_imported_and_brought_up_to_date() {
     assert!(w.thread(2).to_string().contains(&beds2));
     assert_eq!(w.refs().get("refs/heads/beds"), Some(&beds2));
 
+    // and back: what is made here goes to GitHub, forward only
+    let mirror = |w: &mut World| w.local.run(&mut w.c, Action::MirrorGitHub { repo: "garden".into(), to: "octo/garden".into(), token: Some("sekrit".into()) });
+    let there = w.p("gh/octo/garden.git");
+    let gh = |args: &[&str]| git(&there, args);
+    let clone = w.p("back");
+    git(w.tmp.path(), &["clone", "-q", &w.local.bare("garden").to_string_lossy(), "back"]);
+    git(&clone, &["checkout", "-q", "-b", "herbs", "origin/main"]);
+    let herbs = commit(&clone, "herbs.md", "herbs\n");
+    Git { dir: clone.clone() }.push_to(&mut w, "garden", "refs/heads/herbs");
+    // GitHub's main went on by itself: it stays
+    let work = w.p("work");
+    git(&work, &["checkout", "-q", "main"]);
+    git(&work, &["pull", "-q", &url, "main"]);
+    let theirs = commit(&work, "there.md", "there\n");
+    git(&work, &["push", "-q", &url, "main"]);
+    let r = mirror(&mut w).unwrap();
+    assert!(r["sent"].to_string().contains("refs/heads/herbs"), "{r}");
+    assert!(r["left"].to_string().contains("refs/heads/main"), "{r}");
+    assert_eq!(gh(&["rev-parse", "refs/heads/herbs"]), herbs);
+    assert_eq!(gh(&["rev-parse", "refs/heads/main"]), theirs);
+    assert_eq!(mirror(&mut w).unwrap()["sent"], json!([]));
+    // a private repository does not go into a public one
+    api.set("", json!({ "private": false, "default_branch": "main" }));
+    let e = mirror(&mut w).unwrap_err();
+    assert!(e.contains("not sent"), "{e}");
+    api.set("", json!({ "private": true, "default_branch": "main" }));
+
     // another repository's work is not written into
     w.run(json!({ "do": "create", "repo": "other" }));
     git(w.tmp.path(), &["init", "-q", "-b", "main", "mine"]);
@@ -302,10 +329,14 @@ struct Git {
 
 impl Git {
     fn push(&self, w: &mut World, repo: &str) {
+        self.push_to(w, repo, "refs/heads/main")
+    }
+
+    fn push_to(&self, w: &mut World, repo: &str, dst: &str) {
         let git = commonty_git::gitcli::Git::at(&self.dir.join(".git"));
         let head = git_out(&self.dir);
         let fresh = commonty_git::repo::Fresh::sync(&mut w.c, 0);
-        let update = commonty_git::repo::Update { src: Some(head), dst: "refs/heads/main".into(), force: false };
+        let update = commonty_git::repo::Update { src: Some(head), dst: dst.into(), force: false };
         let kept = w.p("kept-other");
         let (answers, _) = commonty_git::repo::push(&mut w.c, &git, repo, "ann", &[update], &BTreeMap::new(), &fresh, &kept, &|_, _| false);
         assert!(answers.iter().all(|(_, a)| a.is_ok()), "{answers:?}");

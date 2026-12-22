@@ -176,14 +176,56 @@ pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
     })
 }
 
+/// A search of a list (git.md, Programs): every word in the title, the text
+/// or a comment, `label:name` and `author:name` as named (quotes keep spaces
+/// together: `label:"good first"`). Case is not looked at
+pub fn found(t: &collab::Thread, q: &str, names: &BTreeMap<Key, String>) -> bool {
+    let mut terms = Vec::new();
+    let mut term = String::new();
+    let mut quoted = false;
+    for c in q.chars().chain(std::iter::once(' ')) {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !term.is_empty() {
+                    terms.push(std::mem::take(&mut term).to_lowercase());
+                }
+            }
+            c => term.push(c),
+        }
+    }
+    let low = |b: &[u8]| text(b).to_lowercase();
+    terms.iter().all(|term| {
+        if let Some(l) = term.strip_prefix("label:") {
+            t.labels.iter().any(|x| low(x) == l)
+        } else if let Some(a) = term.strip_prefix("author:") {
+            who(names, &t.author).to_lowercase() == a
+        } else {
+            low(&t.title).contains(term.as_str())
+                || low(&t.body).contains(term.as_str())
+                || t.comments.iter().any(|c| c.hidden == 0 && low(&c.text).contains(term.as_str()))
+        }
+    })
+}
+
+/// The issues and pull requests that changed after `since` (seconds), oldest
+/// change first, and `now` to ask from next time. The times are the writers'
+/// own, so a program asks from a little before the last `now`
+pub fn changes(h: &Held, since: u64, now: u64, names: &BTreeMap<Key, String>) -> Value {
+    let mut ts: Vec<&collab::Thread> = h.fold.threads.iter().filter(|t| t.hidden != 2 && t.updated > since).collect();
+    ts.sort_by_key(|t| (t.updated, t.number));
+    json!({ "now": now, "verified": h.verified, "items": ts.iter().map(|t| summary(t, names)).collect::<Vec<_>>() })
+}
+
 // the list: newest first; `kind` "issue" or "pull", `state` "open" or "closed"
-pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value {
+pub fn list(h: &Held, kind: &str, state: &str, q: &str, names: &BTreeMap<Key, String>) -> Value {
     let mut ts: Vec<&collab::Thread> = h
         .fold
         .threads
         .iter()
         .filter(|t| t.hidden != 2)
         .filter(|t| (kind == "pull") == (t.kind == Kind::Pull))
+        .filter(|t| found(t, q, names))
         .collect();
     let open = ts.iter().filter(|t| t.state == 0 && t.merged.is_none()).count();
     let closed = ts.len() - open;
@@ -359,12 +401,9 @@ pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &s
             .env("GIT_COMMITTER_NAME", username)
             .env("GIT_COMMITTER_EMAIL", format!("{username}@users.commonty.org"));
     };
-    let tree_of = |onto: &str, theirs: &str, base: Option<&str>| -> Result<Option<String>, String> {
+    let tree_of = |onto: &str, theirs: &str| -> Result<Option<String>, String> {
         let mut cmd = git.cmd();
         cmd.args(["merge-tree", "--write-tree"]);
-        if let Some(b) = base {
-            cmd.arg(format!("--merge-base={b}"));
-        }
         cmd.args([onto, theirs]);
         let o = cmd.output().map_err(|e| format!("git: {e}"))?;
         let first = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string();
@@ -374,7 +413,7 @@ pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &s
             _ => Err(format!("git merge-tree: {}", String::from_utf8_lossy(&o.stderr).trim())),
         }
     };
-    let commit = |tree: &str, parents: &[&str], msg: &str, author_of: Option<&str>| -> Result<String, String> {
+    let commit = |tree: &str, parents: &[&str], msg: &str| -> Result<String, String> {
         let mut cmd = git.cmd();
         cmd.args(["commit-tree", tree]);
         for p in parents {
@@ -382,15 +421,6 @@ pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &s
         }
         cmd.args(["-m", msg]);
         ident(&mut cmd);
-        if let Some(c) = author_of {
-            // a rebased commit keeps its author and date
-            let f = git.cmd().args(["show", "-s", "--format=%an%x00%ae%x00%ad", c]).output().map_err(|e| e.to_string())?;
-            let s = String::from_utf8_lossy(&f.stdout).trim().to_string();
-            let p: Vec<&str> = s.split('\0').collect();
-            if p.len() == 3 {
-                cmd.env("GIT_AUTHOR_NAME", p[0]).env("GIT_AUTHOR_EMAIL", p[1]).env("GIT_AUTHOR_DATE", p[2]);
-            }
-        }
         let o = cmd.output().map_err(|e| format!("git: {e}"))?;
         if !o.status.success() {
             return Err(format!("git commit-tree: {}", String::from_utf8_lossy(&o.stderr).trim()));
@@ -398,27 +428,136 @@ pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &s
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     match method {
-        Method::Merge => match tree_of(base, head, None)? {
-            Some(t) => Ok((Some(commit(&t, &[base, head], title, None)?), false)),
+        Method::Merge => match tree_of(base, head)? {
+            Some(t) => Ok((Some(commit(&t, &[base, head], title)?), false)),
             None => Ok((None, true)),
         },
-        Method::Squash => match tree_of(base, head, None)? {
-            Some(t) => Ok((Some(commit(&t, &[base], title, None)?), false)),
+        Method::Squash => match tree_of(base, head)? {
+            Some(t) => Ok((Some(commit(&t, &[base], title)?), false)),
             None => Ok((None, true)),
         },
         Method::Rebase => {
-            let list = git.cmd().args(["rev-list", "--reverse", "--no-merges", head, "--not", base]).output().map_err(|e| e.to_string())?;
-            let mut onto = base.to_string();
-            for c in String::from_utf8_lossy(&list.stdout).lines() {
-                let parent = git.cmd().args(["rev-parse", &format!("{c}^")]).output().map_err(|e| e.to_string())?;
-                let parent = String::from_utf8_lossy(&parent.stdout).trim().to_string();
-                let Some(t) = tree_of(&onto, c, Some(&parent))? else { return Ok((None, true)) };
-                let msg = git.cmd().args(["show", "-s", "--format=%B", c]).output().map_err(|e| e.to_string())?;
-                onto = commit(&t, &[&onto], String::from_utf8_lossy(&msg.stdout).trim_end(), Some(c))?;
-            }
-            Ok((Some(onto), false))
+            let replayed = replay(git, base, head, &[base.to_string()], username)?;
+            Ok(match replayed {
+                Some(tip) => (Some(tip), false),
+                None => (None, true),
+            })
         }
     }
+}
+
+// `head`'s commits reachable from none of `not`, one by one onto `onto`, each
+// keeping its author and date; None when one does not apply
+pub fn replay(git: &Git, onto: &str, head: &str, not: &[String], username: &str) -> Result<Option<String>, String> {
+    let mut list = git.cmd();
+    list.args(["rev-list", "--reverse", "--no-merges", head, "--not"]).args(not);
+    let list = list.output().map_err(|e| e.to_string())?;
+    if !list.status.success() {
+        return Err(format!("git rev-list: {}", String::from_utf8_lossy(&list.stderr).trim()));
+    }
+    let line = |args: &[&str]| -> Result<String, String> {
+        let o = git.cmd().args(args).output().map_err(|e| format!("git: {e}"))?;
+        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+    };
+    let mut onto = onto.to_string();
+    for c in String::from_utf8_lossy(&list.stdout).lines() {
+        let parent = line(&["rev-parse", &format!("{c}^")])?;
+        let o = git.cmd().args(["merge-tree", "--write-tree", &format!("--merge-base={parent}"), &onto, c]).output().map_err(|e| format!("git: {e}"))?;
+        let tree = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string();
+        match o.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(None),
+            _ => return Err(format!("git merge-tree: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        }
+        let msg = line(&["show", "-s", "--format=%B", c])?;
+        let author = line(&["show", "-s", "--format=%an%x00%ae%x00%ad", c])?;
+        let mut cmd = git.cmd();
+        cmd.args(["commit-tree", &tree, "-p", &onto, "-m", &msg]);
+        cmd.env("GIT_COMMITTER_NAME", username).env("GIT_COMMITTER_EMAIL", format!("{username}@users.commonty.org"));
+        match author.split('\0').collect::<Vec<_>>()[..] {
+            [n, e, d] => cmd.env("GIT_AUTHOR_NAME", n).env("GIT_AUTHOR_EMAIL", e).env("GIT_AUTHOR_DATE", d),
+            _ => return Err(format!("git show {c}: no author")),
+        };
+        let o = cmd.output().map_err(|e| format!("git: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("git commit-tree: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        onto = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    }
+    Ok(Some(onto))
+}
+
+// Stacked pull requests moved onto the one below (git.md, Pull requests):
+// `number`, if the branch it is based on moved, then each above it, bottom
+// up. Each one's branch is rewritten and a new revision recorded; one that
+// does not apply is left, with those above it
+pub fn restack(c: &mut dyn Storage, local: &Local, repo: &str, number: u64) -> Result<Value, String> {
+    let me = local.username.clone();
+    let h = held(c, local, &me, repo, false)?.ok_or("no such pull request")?;
+    let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+    if t.kind != Kind::Pull {
+        return Err("not a pull request".into());
+    }
+    let prs = stack_prs(c, local, &h, repo);
+    let order: Vec<u64> = std::iter::once(number).chain(commonty_git_core::stack::to_rebase(&prs, number)).collect();
+    let (mut rebased, mut left) = (Vec::new(), Vec::new());
+    let mut stuck: std::collections::BTreeSet<Vec<u8>> = Default::default();
+    for n in order {
+        let h = held(c, local, &me, repo, false)?.ok_or("no such pull request")?;
+        let Some(t) = h.fold.threads.iter().find(|t| t.number == n) else { continue };
+        let Some(head) = t.head.as_ref() else { continue };
+        if t.state != 0 || t.merged.is_some() || head.fork.is_some() {
+            continue;
+        }
+        let branch = text(&head.branch);
+        let mut leave = |why: &str, stuck: &mut std::collections::BTreeSet<Vec<u8>>| {
+            stuck.insert(head.branch.clone());
+            left.push(json!({ "number": n, "why": why }));
+        };
+        if stuck.contains(&t.base) {
+            leave("the one below it was left", &mut stuck);
+            continue;
+        }
+        // only a branch others may stack on is rewritten: never the default
+        // branch, a protected one, or one its author may not write
+        if !prs.iter().any(|p| p.number == n && p.head_ok) {
+            leave("its branch is not one a restack rewrites", &mut stuck);
+            continue;
+        }
+        let (l, _) = local.fill(c, repo)?;
+        let git = Git::at(&local.bare(repo));
+        let dst = format!("refs/heads/{branch}");
+        let (Some(tip), Some(base)) = (l.target(&dst), l.target(&format!("refs/heads/{}", text(&t.base)))) else {
+            leave("a branch of it is gone", &mut stuck);
+            continue;
+        };
+        if git.is_ancestor(&base, &tip)? {
+            continue;
+        }
+        // the commits it was opened and revised on are not its own
+        let mut not = vec![base.clone()];
+        not.extend(t.revisions.iter().map(|r| hex(&r.base)).filter(|b| git.has(b) && *b != tip));
+        let merges = git.cmd().args(["rev-list", "--count", "--merges", &tip, "--not"]).args(&not).output().map_err(|e| e.to_string())?;
+        if String::from_utf8_lossy(&merges.stdout).trim() != "0" {
+            leave("it has merge commits of its own: rebase it yourself", &mut stuck);
+            continue;
+        }
+        let Some(new) = replay(&git, &base, &tip, &not, &me)? else {
+            leave("it conflicts with its base: rebase it yourself", &mut stuck);
+            continue;
+        };
+        let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
+        let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
+        let updates = [repo::Update { src: Some(new.clone()), dst: dst.clone(), force: true }];
+        let (answers, _) = repo::push(c, &git, repo, &me, &updates, &listed, &fresh, &local.kept(repo), &|d, _| d == dst);
+        if let Some(e) = answers.into_iter().find_map(|(_, a)| a.err()) {
+            leave(&e, &mut stuck);
+            continue;
+        }
+        revise(c, local, &h, repo, n)?;
+        rebased.push(json!({ "number": n, "branch": branch, "was": tip, "now": new }));
+    }
+    Ok(json!({ "rebased": rebased, "left": left }))
 }
 
 // the change a revision is, as git patch-id gives it: the same however
@@ -587,7 +726,15 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
         _ => return Err("this branch has conflicts with its base: merge the base into it and push".into()),
     };
     land(c, local, h, repo, number, &merged, method)?;
-    Ok(json!({ "merged": merged }))
+    // squashed or rebased, those that were on it still hold its old commits:
+    // moved onto the new ones
+    let mut out = json!({ "merged": merged });
+    if method != Method::Merge {
+        for (n, _) in commonty_git_core::stack::retarget(&prs, number) {
+            out["restacked"][n.to_string()] = restack(c, local, repo, n).unwrap_or_else(|e| json!({ "error": e }));
+        }
+    }
+    Ok(out)
 }
 
 // Moves a pull request's base to `merged`, judged with the pull request's

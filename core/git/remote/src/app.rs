@@ -111,6 +111,16 @@ pub enum Action {
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
     Releases { repo: String },
+    // a pull request's stack moved onto what is below it (collabapp.rs)
+    Restack { repo: String, number: u64 },
+    // branches and tags sent to a GitHub repository, forward only
+    #[serde(rename = "mirrorGitHub")]
+    MirrorGitHub {
+        repo: String,
+        to: String,
+        #[serde(default)]
+        token: Option<String>,
+    },
     // a repository brought from GitHub, or brought up to date (import.rs)
     #[serde(rename = "importGitHub")]
     ImportGitHub {
@@ -190,6 +200,17 @@ pub enum Action {
         kind: Option<String>,
         #[serde(default)]
         state: Option<String>,
+        // words, label:, author: (collabapp::found)
+        #[serde(default)]
+        q: Option<String>,
+    },
+    // the issues and pull requests changed since a time, for programs
+    Changes {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        since: u64,
     },
     Issue {
         #[serde(default)]
@@ -1091,14 +1112,25 @@ impl Local {
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
-            Action::Issues { owner, repo, kind, state } => {
+            Action::Issues { owner, repo, kind, state, q } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
                     Some(h) => {
                         let names = crate::collabapp::names(c, self, Some(&h));
-                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names))
+                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), q.as_deref().unwrap_or(""), &names))
                     }
                     None => Ok(json!({ "open": 0, "closed": 0, "items": [] })),
+                }
+            }
+            Action::Changes { owner, repo, since } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let now = repo::now();
+                match crate::collabapp::held(c, self, &owner, &repo, false)? {
+                    Some(h) => {
+                        let names = crate::collabapp::names(c, self, Some(&h));
+                        Ok(crate::collabapp::changes(&h, since, now, &names))
+                    }
+                    None => Ok(json!({ "now": now, "items": [] })),
                 }
             }
             Action::Issue { owner, repo, number } => {
@@ -1299,6 +1331,12 @@ impl Local {
                 let dest = downloads(&name)?;
                 crate::ci::read(c, &repo, &run, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::Restack { repo, number } => crate::collabapp::restack(c, self, &repo, number),
+            Action::MirrorGitHub { repo, to, token } => {
+                let (owner, name) = crate::import::parse(&to)?;
+                let target = crate::import::Source { owner: &owner, repo: &name, token: token.as_deref().filter(|t| !t.is_empty()) };
+                to_json(crate::import::mirror(c, self, &repo, target)?)
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ImportGitHub { from, repo, public, token } => {

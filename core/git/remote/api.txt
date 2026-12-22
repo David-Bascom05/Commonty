@@ -67,6 +67,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: B
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: CacheDelete { repo: String, key: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Caches { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Changes { owner: Option<String>, repo: String, since: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Comment { owner: Option<String>, repo: String, number: u64, text: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Commit { repo: String, id: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Commits { repo: String, reference: Option<String>, path: Option<String>, limit: Option<usize>, after: Option<String>}
@@ -78,7 +79,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: F
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Images { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ImportGitHub { from: String, repo: Option<String>, public: bool, token: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>, q: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Last { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Library
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryAdd { repo: String, path: String, reference: String, follow: Option<String>, visibility: commonty_ci_workflow::library::Visibility}
@@ -89,6 +90,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: L
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LibraryUpdate { name: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: LineComment { owner: Option<String>, repo: String, number: u64, path: String, line: u32, start: Option<u32>, old: bool, text: String, reply: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Merge { repo: String, number: u64, method: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: MirrorGitHub { repo: String, to: String, token: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: NewBranch { repo: String, name: String, from: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: NewForkPull { repo: String, title: String, body: String, base: String, head: String, draft: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: NewIssue { owner: Option<String>, repo: String, title: String, body: String}
@@ -113,6 +115,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repo { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repos
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Restack { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Revise { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
@@ -277,15 +280,19 @@ crate::ci: pub struct Run :: pub started: u64
 crate::ci: pub struct Run :: pub workflow: String
 crate::collabapp: impl Held
 crate::collabapp: impl Held :: pub fn writable(&self) -> Result<(), String>
+crate::collabapp: pub fn changes(h: &Held, since: u64, now: u64, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn fetch_branch(local: &Local, git: &Git, owner: &str, repo: &str, branch: &str, into: &str) -> Result<String, String>
+crate::collabapp: pub fn found(t: &collab::Thread, q: &str, names: &BTreeMap<Key, String>) -> bool
 crate::collabapp: pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool) -> Result<Option<Held>, String>
-crate::collabapp: pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value
+crate::collabapp: pub fn list(h: &Held, kind: &str, state: &str, q: &str, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, method: Method) -> Result<Value, String>
 crate::collabapp: pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &str, username: &str) -> Result<(Option<String>, bool), String>
 crate::collabapp: pub fn method(s: &str) -> Result<Method, String>
 crate::collabapp: pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, String>
 crate::collabapp: pub fn patch_id(git: &Git, base: &str, head: &str) -> Result<Vec<u8>, String>
 crate::collabapp: pub fn ref_of(id: &str) -> Result<Ref, String>
+crate::collabapp: pub fn replay(git: &Git, onto: &str, head: &str, not: &[String], username: &str) -> Result<Option<String>, String>
+crate::collabapp: pub fn restack(c: &mut dyn Storage, local: &Local, repo: &str, number: u64) -> Result<Value, String>
 crate::collabapp: pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String>
 crate::collabapp: pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, value: Vec<u8>, me: &Key) -> Result<Body, String>
 crate::collabapp: pub fn site_get(site: &str, path: &str) -> Result<Value, String>
@@ -422,6 +429,9 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Mirrored
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Mirrored :: pub left: Vec<String>
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Mirrored :: pub sent: Vec<String>
 crate::import: #[derive(Default, Debug, Serialize)] pub struct Report
 crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub comments: usize
 crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub issues: usize
@@ -436,6 +446,7 @@ crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub upd
 crate::import: impl Api<'_>
 crate::import: impl Here
 crate::import: impl Run<'_, '_>
+crate::import: pub fn mirror(c: &mut dyn Storage, local: &Local, repo: &str, to: Source) -> Result<Mirrored, String>
 crate::import: pub fn parse(from: &str) -> Result<(String, String), String>
 crate::import: pub fn quiet(s: &str) -> String
 crate::import: pub fn repository(c: &mut dyn Storage, local: &Local, from: Source, into: Option<&str>, public: bool) -> Result<Report, String>

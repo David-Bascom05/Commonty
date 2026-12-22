@@ -170,6 +170,8 @@ pub enum Git {
         kind: Option<String>,
         #[serde(default)]
         state: Option<String>,
+        #[serde(default)]
+        q: Option<String>,
     },
     Issue {
         #[serde(default)]
@@ -247,6 +249,16 @@ pub enum Git {
     Queue { repo: String, number: u64, on: bool },
     /// one pass of the repository's merge queue
     QueuePass { repo: String },
+    /// the stack above a pull request moved onto what is below
+    Restack { repo: String, number: u64 },
+    /// the issues and pull requests changed since a time
+    Changes {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        since: u64,
+    },
     /// the queue's depth; left out, the queue off
     QueueSetting {
         repo: String,
@@ -496,9 +508,9 @@ impl Git {
                 _ => Ok(()),
             }),
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
-            Git::Issues { owner, repo: r, kind, state } => owner_opt(owner).and(repo(r)).and(match (kind.as_deref(), state.as_deref()) {
-                (None | Some("issue" | "pull"), None | Some("open" | "closed")) => Ok(()),
-                _ => Err("issues or pull requests, open or closed".into()),
+            Git::Issues { owner, repo: r, kind, state, q } => owner_opt(owner).and(repo(r)).and(match (kind.as_deref(), state.as_deref()) {
+                (None | Some("issue" | "pull"), None | Some("open" | "closed")) if q.as_ref().is_none_or(|q| q.len() <= 256) => Ok(()),
+                _ => Err("issues or pull requests, open or closed, searched by at most 256 bytes".into()),
             }),
             Git::Issue { owner, repo: r, number } => owner_opt(owner).and(repo(r)).and(number_ok(*number)),
             Git::NewIssue { owner, repo: r, title, body } => owner_opt(owner).and(repo(r)).and(title_ok(title)).and(text_ok(body)),
@@ -523,6 +535,8 @@ impl Git {
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Queue { repo: r, number, .. } => repo(r).and(number_ok(*number)),
             Git::QueuePass { repo: r } => repo(r),
+            Git::Restack { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Changes { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
             Git::QueueSetting { repo: r, depth, checks } => repo(r)
                 .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
                 .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),

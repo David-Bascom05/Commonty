@@ -1367,13 +1367,21 @@ function threads(p, host, root) {
     const list = el("div", { className: "card trows" }, loading());
     main.append(list);
     let got = { open: 0, closed: 0, items: [] };
+    // Enter looks through the text and comments too (label:, author:)
+    let found = null;
+    input.title = "Enter searches the text and comments too";
+    input.addEventListener("keydown", (e) => {
+      const q = input.value.trim();
+      if (e.key !== "Enter" || !q) return;
+      host.data.issues(p.owner, p.repo, p.kind, p.state, q).then((r) => { found = { q, items: r.items }; draw(); }).catch(() => {});
+    });
     const draw = () => {
       const at = (state) => (pull ? to.pulls : to.issues)(p.owner, p.repo, state);
       states.replaceChildren(
         link(at("open"), { className: "state", ariaCurrent: p.state === "open" ? "page" : null }, icon(pull ? "pull" : "issue", 16), el("span", { text: `${got.open.toLocaleString("en-US")} Open` })),
         link(at("closed"), { className: "state", ariaCurrent: p.state === "closed" ? "page" : null }, icon("check", 16), el("span", { text: `${got.closed.toLocaleString("en-US")} Closed` })));
       const q = input.value.trim().toLowerCase();
-      const shown = got.items.filter((t) => !q || `#${t.number} ${t.title} ${t.author} ${t.labels.join(" ")}`.toLowerCase().includes(q));
+      const shown = found && found.q.toLowerCase() === q ? found.items : got.items.filter((t) => !q || `#${t.number} ${t.title} ${t.author} ${t.labels.join(" ")}`.toLowerCase().includes(q));
       list.replaceChildren(...(shown.length ? shown.map((t) => el("div", { className: "trow" },
         stateIcon(t),
         el("div", { className: "what" },
@@ -1921,7 +1929,7 @@ export function appData(call, me, onChange) {
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
     // issues and pull requests: on someone else's repository the owner is named
-    issues: (o, r, kind, state) => k.read(at(o, r, "issues", kind, state), () => call({ do: "issues", owner: whose(o), repo: r, kind, state })),
+    issues: (o, r, kind, state, q) => q ? call({ do: "issues", owner: whose(o), repo: r, kind, state, q }) : k.read(at(o, r, "issues", kind, state), () => call({ do: "issues", owner: whose(o), repo: r, kind, state })),
     issue: (o, r, number) => k.read(at(o, r, "issue", number), () => call({ do: "issue", owner: whose(o), repo: r, number })),
     newIssue: (o, r, title, body) => wrote(call({ do: "newIssue", owner: whose(o), repo: r, title, body })),
     newPull: (r, title, body, base, head, draft) => wrote(call({ do: "newPull", repo: r, title, body, base, head, draft })),

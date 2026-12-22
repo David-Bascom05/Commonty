@@ -187,14 +187,14 @@ impl Device {
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
             | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
-            | Action::PackageDelete { .. } => Rung::Write,
+            | Action::PackageDelete { .. } | Action::Restack { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
             return Err("a shared repository's actions are pinned by its pushes".into());
         }
-        if matches!(action, Action::ImportGitHub { .. }) {
-            return Err("import into a repository of your own, not a shared one".into());
+        if matches!(action, Action::ImportGitHub { .. } | Action::MirrorGitHub { .. }) {
+            return Err("import and mirror a repository of your own, not a shared one".into());
         }
         if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
         // Shared private bytes never go through personal public-storage paths.

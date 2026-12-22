@@ -75,6 +75,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Queue { .. }
         | Action::QueuePass { .. }
         | Action::QueueSetting { .. }
+        | Action::Restack { .. }
+        | Action::MirrorGitHub { .. }
         // an import fetches and pushes with git
         | Action::ImportGitHub { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
@@ -83,6 +85,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
         | Action::Issue { .. }
+        | Action::Changes { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
         | Action::LineComment { .. }

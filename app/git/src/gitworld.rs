@@ -172,6 +172,13 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
     }
 
+    /// A new branch at `from`'s tip with one commit writing `path`, pushed
+    pub fn push_stacked(&self, repo: &str, branch: &str, from: &str, path: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-b", branch, from])?;
+        self.push_file(repo, branch, path, text)
+    }
+
     /// A commit writing `path` on `branch`, pushed
     pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
         let work = self.root.join(format!("work-{repo}"));

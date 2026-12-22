@@ -8,6 +8,8 @@ mod e2e_git;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+#[cfg(all(test, unix))]
+mod e2e_stack;
 pub mod git;
 pub mod gitworld;
 
