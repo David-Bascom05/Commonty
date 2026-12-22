@@ -312,7 +312,22 @@ function cardEl(r) {
       r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
 }
 
+// The board last built, kept while nothing it shows has changed: going
+// List then Board again puts the same cards back instead of making hundreds
+let boardMemo = null;
+let rev = 0;
+
 function drawBoard(ans, s) {
+  if (boardMemo && boardMemo.ans === ans && boardMemo.rev === rev && !selected.size) {
+    shownRows = boardMemo.shown;
+    return boardMemo.node;
+  }
+  const node = buildBoard(ans, s);
+  boardMemo = selected.size ? null : { ans, rev, node, shown: shownRows };
+  return node;
+}
+
+function buildBoard(ans, s) {
   const b = ans.board;
   const wrap = el("div", { className: "pj-board", role: "region", ariaLabel: "Board",
     onclick: (e) => {
@@ -476,6 +491,7 @@ function keyList() {
 // ---- changing issues: painted at once, saved behind ----
 
 function paint(ids, change) {
+  rev++;
   for (const ans of lists.values()) for (const id of ids) if (ans.rows?.[id]) Object.assign(ans.rows[id], change);
   for (const id of ids) { const v = issues.get(id); if (v) Object.assign(v.issue, change); }
   draw();
