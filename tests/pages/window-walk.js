@@ -9,7 +9,7 @@ srv.listen(0, async () => {
   const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1400, height: 800 } });
   pg.on('pageerror', e => console.log('ERR', e.message)); pg.on('console', m => m.type()==='error' && console.log('CONSOLE', m.text()));
   await pg.addInitScript(() => {
-    const pagesData = { tree: [{id:'a',title:'Welcome',parent:null,section:'private'},{id:'b',title:'Reno plan',parent:'a',section:'private'},{id:'c',title:'Shared note',parent:null,section:'shared'}], spaces:[{id:'fam',title:'Bascom family'}] };
+    const pagesData = { tree: [{id:'a',title:'Welcome',parent:null,section:'private'},{id:'b',title:'Reno plan',parent:'a',section:'private'},{id:'c',title:'Shared note',parent:null,section:'shared'},{id:'d',title:'Costs',parent:null,section:'private',kind:'database'}], spaces:[{id:'fam',title:'Bascom family'}] };
     const blocks = { a: [{id:'1',type:'h2',text:'Hello'},{id:'2',type:'text',text:'First line'},{id:'3',type:'todo',text:'Do it',checked:false}], b:[], c:[] };
     window.__sent = [];
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
@@ -19,6 +19,7 @@ srv.listen(0, async () => {
         if (a.do==='read') return { title: pagesData.tree.find(n=>n.id===a.page).title, blocks: blocks[a.page] };
         if (a.do==='prefs_read') return { resume:true };
         if (a.do==='search') return { hits: [{ id:'a', title:'Welcome', section:'private', snippet:'…hello…' }] };
+        if (a.do==='db_read') return { title:'Costs', icon:'', columns:[{id:'name',name:'Name',type:'text'},{id:'c1',name:'Cost',type:'number'},{id:'c2',name:'Double',type:'formula'}], rows:[{id:'r1',cells:{name:'Tiles',c1:300,c2:600}},{id:'r2',cells:{name:'Paint',c1:40,c2:80}}] };
         if (a.do==='export') return { name:'Welcome.md', text:'# Welcome\n' };
         return {}; }
       return {}; } }, event: { listen: async () => () => {} } };
@@ -38,6 +39,13 @@ srv.listen(0, async () => {
   console.log(JSON.stringify(await pg.evaluate(() => window.__sent.filter(a=>a.do==='edit').flatMap(a=>a.edits.map(e=>(a.page ? e : {do:'NOPAGE'}))).map(e=>e.do))));
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { query: 'hello' }); }); await pg.waitForSelector('.phit');
   await pg.click('.phit'); await pg.waitForSelector('.pbody');
+  await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'd' }); }); await pg.waitForSelector('.dbtable');
+  if ((await pg.locator('.dbtable tbody tr').count()) !== 2) { console.log('FAIL db rows'); process.exitCode = 1; }
+  await pg.locator('.dbtable tbody tr').first().locator('input').nth(1).fill('350'); await pg.locator('.dbtable tbody tr').first().locator('input').nth(1).blur();
+  await pg.waitForTimeout(100);
+  if (!(await pg.evaluate(() => window.__sent.some((a) => a.do === 'db_edit' && a.edits[0].do === 'set_cell' && a.edits[0].value === 350)))) { console.log('FAIL db cell edit'); process.exitCode = 1; }
+  await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-db.png' });
+  await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }

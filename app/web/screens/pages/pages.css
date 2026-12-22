@@ -60,3 +60,23 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
 .emoji { display: inline-grid; place-items: center; width: 16px; font-size: 14px; line-height: 1; }
 .picon { width: 64px; height: 64px; margin-bottom: 4px; border: 0; border-radius: var(--r); background: transparent; font-size: 40px; text-align: center; outline: 0; }
 .picon:hover, .picon:focus { background: var(--panel); }
+
+.pgacts { display: flex; }
+.pbody.wide { max-width: none; padding-left: 40px; padding-right: 40px; }
+.dbbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 12px; }
+.dbfind { height: 34px; width: 240px; max-width: 100%; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
+.dbscroll { overflow-x: auto; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); }
+.dbtable { border-collapse: collapse; width: 100%; min-width: 480px; font-size: 14px; }
+.dbtable th, .dbtable td { padding: 0; border-bottom: 1px solid var(--line-soft, var(--edge)); border-right: 1px solid var(--line-soft, var(--edge)); text-align: left; white-space: nowrap; }
+.dbtable th:last-child, .dbtable td:last-child { border-right: 0; width: 1%; }
+.dbtable th { position: relative; background: var(--panel); font-weight: 600; color: var(--ink-3); }
+.dbtable tbody tr:last-child td { border-bottom: 0; }
+.dbsort { display: inline-flex; gap: 6px; align-items: center; height: 36px; padding: 0 12px; border: 0; background: none; font: 600 13px var(--sans); color: inherit; cursor: pointer; }
+.dbtable td input:not([type="checkbox"]), .dbtable td select { width: 100%; min-width: 120px; height: 36px; padding: 0 12px; border: 0; background: transparent; font: 14px var(--sans); color: var(--ink); outline: 0; }
+.dbtable td input:focus, .dbtable td select:focus { background: var(--panel); }
+.dbtable td input[type="checkbox"] { margin: 0 14px; accent-color: var(--green); }
+.dbval { display: block; padding: 8px 12px; color: var(--ink-2); }
+.dbx { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; }
+.dbx:hover { background: var(--edge); color: var(--navy); }
+.dbform { display: flex; flex-direction: column; gap: 10px; }
+.dbform input, .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }

@@ -214,7 +214,12 @@ impl Pages {
     }
 
     fn kind_of(&self, id: &DocId) -> DocKind {
-        if *id == sidebar_id(PRIVATE) { DocKind::Sidebar } else { DocKind::Page }
+        if *id == sidebar_id(PRIVATE) { return DocKind::Sidebar; }
+        // from this device's own copy of the sidebar, never from the update
+        match self.find(&hex(id)) {
+            Some((_, n)) if n.kind == "database" => DocKind::Database,
+            _ => DocKind::Page,
+        }
     }
 
     /// This device's new updates, signed and written as objects
@@ -241,7 +246,9 @@ impl Pages {
             .filter(|p| !self.seen.contains(p))
             .filter_map(|p| parse_path(&p).map(|(d, v, s)| (d, v, s, p)))
             .collect();
-        found.sort();
+        let side = sidebar_id(PRIVATE);
+        // the sidebar first: it says what each other document is
+        found.sort_by(|a, b| ((a.0 != side), &a.0, &a.1, a.2).cmp(&((b.0 != side), &b.0, &b.1, b.2)));
         let mut fresh: Vec<DocId> = vec![];
         let mut taken = 0;
         let rec = Owners(o);
@@ -333,6 +340,8 @@ impl Pages {
             Some("export") => self.export(action),
             Some("import") => self.import(action),
             Some("duplicate") => self.duplicate(action),
+            Some("db_read") => self.db_read(action),
+            Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
@@ -348,7 +357,7 @@ impl Pages {
 
     fn open(&mut self) -> Value {
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last,
@@ -384,13 +393,18 @@ impl Pages {
             }
             None => None,
         };
+        let kind = match a["kind"].as_str() { Some("database") => "database", _ => "page" };
         let sb = self.sidebar(&section)?;
-        sb.add_page(parent_node.as_deref(), usize::MAX, &page, "", "page").map_err(err)?;
+        sb.add_page(parent_node.as_deref(), usize::MAX, &page, "", kind).map_err(err)?;
         let sid = sb.id();
         self.touched.push(sid);
-        // a new page opens with one empty block to type in
+        // a new page opens with one empty block to type in; a database with a Name column
         let d = self.page_doc(&page)?;
-        d.add_block(None, 0, "text").map_err(err)?;
+        if kind == "database" {
+            d.set_schema("name", &json!({ "name": "Name", "type": "text" })).map_err(err)?;
+        } else {
+            d.add_block(None, 0, "text").map_err(err)?;
+        }
         self.touched.push(id);
         Ok(json!({ "id": page }))
     }
@@ -636,6 +650,9 @@ fn snippet(text: &str, word: &str) -> String {
 fn has_page(nodes: &[PageNode], page: &str) -> bool {
     nodes.iter().any(|n| n.page == page || has_page(&n.children, page))
 }
+
+#[path = "pages_db.rs"]
+mod db;
 
 /// The block kinds the window draws
 pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider"];
