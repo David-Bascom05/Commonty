@@ -946,6 +946,26 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A job GitHub never gave a machine is no result (#363, 2026-12-22: its
+  `platforms (macos-latest)` job was cancelled after 15 minutes with no
+  runner and no step run, "not acquired by Runner ... capacity
+  constraints", and the queue took it out with every test that ran green).
+  When the only failed jobs of a run's latest attempt are such jobs (no
+  runner name, no step started, cancelled or failed) and the gate job that
+  reports them, the queue asks GitHub to run that run's failed jobs again
+  (`rerun-failed-jobs`): the same run, the other workflows' runs and
+  results kept. Each try is logged; the n-th comes 5n minutes after the
+  last attempt ended, and after four attempts in all the pull request goes
+  out with a comment that GitHub had no machine, not that it failed. A job
+  that got a machine and failed, was cancelled or timed out is a result and
+  is never run again. The run still counts only as `genuine` says: an
+  attempt someone else asked for has their name as its triggering actor
+  and counts for nothing, and the gate check read is the newest one in the
+  run's check suite, the latest attempt's. In #363's window main's run and
+  the queue's asked for four Macs between them, under the account's five:
+  both `macos-latest` jobs went without a machine while both
+  `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
+  not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
