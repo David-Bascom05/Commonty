@@ -536,6 +536,30 @@ Threats, and the test for each:
 
 Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
 
+## Speed of a full queue run
+
+Not measured on a Commonty box. GitHub's side is measured (the queue's run of
+#363, 2026-12-22): Linux and Windows jobs took about 830 job-minutes, of which
+44 VM tests took 729; the longest VM test 57 minutes; wall clock 109 minutes,
+set by the macOS jobs, which stay on GitHub. The estimates below assume a box
+as fast per job as GitHub's runner, and today's sender, which gives a box one
+job at a time.
+
+| Case | What runs | One box | Four boxes |
+|---|---|---|---|
+| Empty store | everything, as GitHub's empty runners do | about 14 h | about 4 h |
+| Widely used crate, warm store | everything that depends on it: most VM tests; third-party crates and unchanged images come from the cache | about 10 to 14 h | about 3 to 4 h |
+| Small change, warm store | unchanged test results come from the cache; each job still boots and checks | about 2 h | about 40 min |
+
+The warm figures are the least certain. They need the default branch's runs
+to have saved the results, a cache disk large enough for them (64 GiB by
+default may not be), and no two jobs saving at once (the last one to finish
+keeps its disk, and the others' additions are lost).
+
+What would help most, in order: several jobs on a box at once, as far as its
+size allows; one store that jobs add to, not a disk the last writer keeps;
+then faster boxes.
+
 ## Secrets
 
 - Secrets per repository and per environment, as GitHub has. Environments
@@ -1853,6 +1877,11 @@ Built (`core/ci`, `os/services/ci`):
   `package-publish` (an `npm pack` tarball, a wheel or sdist, a `.crate`,
   an OCI image layout's tar), `package-download` and `package-delete`; the
   app's Git pages gain Packages (versions, files, install line, delete).
+- Running a repository's workflows on the owner's boxes: jobs that depend on
+  jobs, matrices, sizes and labels, secrets, artifacts, summaries, failing at
+  once, the cache disk, nested virtualization, and stand-ins for
+  `ubuntu-24.04` and GitHub's emulator action (their sections above). Run
+  with tests and the pinned engine; not yet on a real box.
 
 Not yet:
 
