@@ -1,7 +1,7 @@
 /* Files: the sidebar, the list, the file picked beside it, and one file */
 
-.files { flex: 1; min-height: 0; min-width: 0; display: flex; }
-.files > c-sidebar { position: sticky; top: 0; align-self: stretch; }
+.files-page { flex: 1; min-height: 0; min-width: 0; display: flex; }
+.files-page > c-sidebar { position: sticky; top: 0; align-self: stretch; }
 .files-main { flex: 1; min-width: 0; padding: 20px 28px 32px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
 .fnotes { display: flex; flex-direction: column; gap: 8px; }
 .fnotes:empty { display: none; }
@@ -84,16 +84,16 @@
 
 /* a smaller window: the file picked takes the list's place */
 @media (max-width: 1100px) {
-  .files.picked .files-main, .files:not(.picked) .fpane { display: none; }
+  .files-page.picked .files-main, .files-page:not(.picked) .fpane { display: none; }
   .fpane { flex: 1; width: auto; min-width: 0; padding: 20px 28px 32px; }
   .ftable .when { display: none; }
   .ftable .fhead, .ftable .frow { grid-template-columns: minmax(0, 1fr) auto 90px; }
 }
 @media (max-width: 720px) {
-  .files { display: block; }
-  .files > c-sidebar { position: static; min-width: 0; max-width: 100%; }
+  .files-page { display: block; }
+  .files-page > c-sidebar { position: static; min-width: 0; max-width: 100%; }
   .files-main { padding: 16px; overflow: visible; }
-  .files.picked > c-sidebar { display: none; }
+  .files-page.picked > c-sidebar { display: none; }
   .fpane { padding: 16px; max-width: 100%; }
   .ftable .fhead, .ftable .frow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 0 14px; }
   .fmark .fbar { width: 48px; }

@@ -96,7 +96,7 @@ export const files = {
     const bar = el("c-sidebar", { label: "Files", phone: "strip" });
     const main = el("div", { className: "files-main" });
     const pane = el("aside", { className: "fpane", ariaLabel: "Details" });
-    const page = el("div", { className: "files" }, bar, main, pane);
+    const page = el("div", { className: "files-page" }, bar, main, pane);
 
     const things = () => seen.things.get(space) ?? [];
     const drive = () => seen.drive.get(space) ?? null;
