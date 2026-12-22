@@ -74,7 +74,9 @@ pub fn changes(a: &Action) -> bool {
         // the queue merges, and judges with git
         | Action::Queue { .. }
         | Action::QueuePass { .. }
-        | Action::QueueSetting { .. } => true,
+        | Action::QueueSetting { .. }
+        // an import fetches and pushes with git
+        | Action::ImportGitHub { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
         | Action::Notifications { .. }

@@ -193,6 +193,9 @@ impl Device {
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
             return Err("a shared repository's actions are pinned by its pushes".into());
         }
+        if matches!(action, Action::ImportGitHub { .. }) {
+            return Err("import into a repository of your own, not a shared one".into());
+        }
         if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
         // Shared private bytes never go through personal public-storage paths.
         if matches!(action, Action::Create { public: true, .. } | Action::Visibility { public: true, .. }) {
