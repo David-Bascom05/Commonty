@@ -105,6 +105,7 @@ crate::arbiter: pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>)
 crate::arbiter: pub fn public_ip(ip: &std::net::IpAddr) -> bool
 crate::arbiter: pub fn relay_message(key: &Key, at: u64, spec: &str, ok: bool) -> String
 crate::arbiter: pub fn relay_ok(r: &RelaySpec) -> bool
+crate::arbiter: pub fn stripe_lease_name(l: &Lease) -> String
 crate::arbiter: pub struct Worker
 crate::arbiter: pub struct Worker :: pub receipts: Option<Key>
 crate::arbiter: pub type MineRecords = Vec<([u8; 32], Vec<u8>)>

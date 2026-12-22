@@ -114,6 +114,7 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub en
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Running
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Unknown
 crate::v2: impl Config
+crate::v2: impl Config :: pub fn by_boxes(&self, contract: &ServiceContract) -> bool
 crate::v2: impl Config :: pub fn initialize(&self) -> Result<Journal, String>
 crate::v2: impl Config :: pub fn validate(&self) -> Result<(), String>
 crate::v2: pub fn apply(config: &Config, journal: &mut Journal, driver: &mut impl Driver) -> Result<(), String>
