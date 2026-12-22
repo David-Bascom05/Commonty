@@ -179,6 +179,14 @@ impl World {
         self.push_file(repo, branch, path, text)
     }
 
+    /// `main`'s tip tagged `tag`, pushed
+    pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["tag", tag, "main"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, tag])
+    }
+
     /// A commit writing `path` on `branch`, pushed
     pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
         let work = self.root.join(format!("work-{repo}"));

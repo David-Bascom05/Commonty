@@ -261,6 +261,15 @@ pub enum Git {
         #[serde(default)]
         token: Option<String>,
     },
+    /// branches and tags sent to a GitHub repository, forward only; a token
+    /// is used for that run and kept nowhere
+    #[serde(rename = "mirrorGitHub")]
+    MirrorGitHub {
+        repo: String,
+        to: String,
+        #[serde(default)]
+        token: Option<String>,
+    },
     /// the stack above a pull request moved onto what is below
     Restack { repo: String, number: u64 },
     /// the issues and pull requests changed since a time
@@ -549,6 +558,9 @@ impl Git {
             Git::QueuePass { repo: r } => repo(r),
             Git::ImportGitHub { from, repo: r, token, .. } => r.as_deref().map_or(Ok(()), repo)
                 .and(if !from.is_empty() && from.len() <= 300 && !from.chars().any(char::is_control) { Ok(()) } else { Err("a GitHub repository, owner/name".into()) })
+                .and(if token.as_ref().is_none_or(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_graphic())) { Ok(()) } else { Err("not a token".into()) }),
+            Git::MirrorGitHub { repo: r, to, token } => repo(r)
+                .and(if !to.is_empty() && to.len() <= 300 && !to.chars().any(char::is_control) { Ok(()) } else { Err("a GitHub repository, owner/name".into()) })
                 .and(if token.as_ref().is_none_or(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_graphic())) { Ok(()) } else { Err("not a token".into()) }),
             Git::Restack { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Changes { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
