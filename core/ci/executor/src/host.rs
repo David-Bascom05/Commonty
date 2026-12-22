@@ -242,6 +242,13 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let key = runtime.join("disk.key");
     let request_file = runtime.join("request.json");
     let socket = runtime.join("result.sock");
+    // Cloud Hypervisor's: the request's disk (in memory, as fw_cfg's file),
+    // the vsock socket, where the guest's result connection arrives, and
+    // passt's socket
+    let request_disk = runtime.join("request.disk");
+    let vsock = runtime.join("vsock.sock");
+    let result_listener = runtime.join(format!("vsock.sock_{}", crate::vm::RESULT_PORT));
+    let net = runtime.join("net.sock");
     let _cleanup = Ephemeral {
         paths: vec![
             key.clone(),
@@ -249,6 +256,10 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             socket.clone(),
             disk.clone(),
             source_disk.clone(),
+            request_disk.clone(),
+            vsock.clone(),
+            result_listener.clone(),
+            net.clone(),
         ],
     };
     let mut random = Zeroizing::new([0u8; 32]);
@@ -268,6 +279,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let bytes = Zeroizing::new(serde_json::to_vec(&request).map_err(|e| e.to_string())?);
     atomic_write(&request_file, &bytes)?;
     let windows = config.installed.chosen(input, &request.image)?.os == commonty_ci_client::Os::Windows;
+    // the engine is chosen before anything is made for the attempt: a job
+    // whose image boots on no engine this box runs is refused here
+    config.installed.engine(input, &request.image)?;
     // Only ciphertext is copied to persistent scratch. Padding belongs to the
     // virtual block device; the authenticated blob reader uses its exact size.
     // A Windows guest finds its disks by a first sector naming each.
@@ -303,6 +317,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     }
     store.start(&authorized, &request.image, now()?)?;
     if windows {
+        eprintln!("commonty-ci: attempt {id} runs on qemu");
         let result = run_windows(
             config,
             &authorized,
@@ -323,36 +338,89 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         }
         return result;
     }
+    let engine = config.installed.engine(authorized.input(), &request.image)?;
+    // which engine ran it, in the attempt unit's log
+    eprintln!("commonty-ci: attempt {id} runs on {}", engine.label());
     let result = (|| {
-        let machine = Machine::new(
-            config
-                .installed
-                .launch(
-                    authorized.input(),
-                    &request.image,
-                    &disk,
-                    &key,
-                    &request_file,
-                    &source_disk,
-                    &socket,
-                )?
-                .stdout(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?,
-        );
-        let watch = Watch::start(disk.clone(), write_cap, &machine);
         let deadline = Instant::now() + Duration::from_secs(authorized.input().timeout_seconds);
-        let stream = loop {
-            match UnixStream::connect(&socket) {
-                Ok(stream) => break stream,
-                Err(_)
-                    if Instant::now() < deadline && !machine.exited()? =>
-                {
-                    std::thread::sleep(Duration::from_millis(50))
+        // the guest's network on Cloud Hypervisor (passt), gone with the VM
+        let mut network = None;
+        let (machine, stream) = if engine == commonty_vmm::Engine::CloudHypervisor {
+            let mut padded = Zeroizing::new(sector(crate::vm::WINDOWS_REQUEST, bytes.len() as u64).to_vec());
+            padded.extend_from_slice(&bytes);
+            let whole = whole_mib(padded.len() as u64) as usize;
+            padded.resize(whole, 0);
+            atomic_write(&request_disk, &padded)?;
+            // the guest's connection to vsock port RESULT_PORT arrives here
+            let listener = std::os::unix::net::UnixListener::bind(&result_listener).map_err(|e| e.to_string())?;
+            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+            let launch = config.installed.launch_ch(
+                authorized.input(),
+                &request.image,
+                &disk,
+                &request_disk,
+                &source_disk,
+                &vsock,
+                &net,
+            )?;
+            if let Some((mut passt, socket)) = launch.passt {
+                let started = Machine::new(passt.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
+                while !socket.exists() {
+                    if started.exited()? || Instant::now() > deadline {
+                        return Err("the job's network did not start".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(_) => return watch.reason(Err("guest did not start its result channel".into()), write_cap),
+                network = Some(started);
             }
+            let mut vm = launch.vm;
+            let machine = Machine::new(vm.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
+            let watch = Watch::start(disk.clone(), write_cap, &machine);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                        break stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline && !machine.exited()? => {
+                        std::thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(_) => return watch.reason(Err("guest did not start its result channel".into()), write_cap),
+                }
+            };
+            (machine, (stream, watch))
+        } else {
+            let machine = Machine::new(
+                config
+                    .installed
+                    .launch(
+                        authorized.input(),
+                        &request.image,
+                        &disk,
+                        &key,
+                        &request_file,
+                        &source_disk,
+                        &socket,
+                    )?
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .map_err(|e| e.to_string())?,
+            );
+            let watch = Watch::start(disk.clone(), write_cap, &machine);
+            let stream = loop {
+                match UnixStream::connect(&socket) {
+                    Ok(stream) => break stream,
+                    Err(_)
+                        if Instant::now() < deadline && !machine.exited()? =>
+                    {
+                        std::thread::sleep(Duration::from_millis(50))
+                    }
+                    Err(_) => return watch.reason(Err("guest did not start its result channel".into()), write_cap),
+                }
+            };
+            (machine, (stream, watch))
         };
+        let (stream, watch) = stream;
         let output = watch.reason(
             guest::receive(
                 DeadlineStream { stream, deadline },
@@ -364,6 +432,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         // Terminate the whole VM before releasing disk keys or reporting final
         // output. Guest background processes cannot outlive the attempt.
         drop(machine);
+        drop(network);
         store.candidate(output, &authorized)
     })();
     if result.is_err() {

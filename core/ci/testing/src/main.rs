@@ -140,6 +140,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
 
 fn prepare(root: &Path, repo: &Path, image: &str) {
     let windows = std::env::var("COMMONTY_CI_FIXTURE_OS").is_ok_and(|v| v == "Windows");
+    let outbound = std::env::var("COMMONTY_CI_FIXTURE_NETWORK").is_ok_and(|v| v == "Outbound");
     fs::create_dir_all(root).unwrap();
     let out = Command::new("git")
         .arg("-C")
@@ -210,9 +211,10 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         private: true,
         deployment: false,
         fork: false,
-        network: Network::None,
+        // an outbound job (the egress test's) is not a pure one
+        network: if outbound { Network::Outbound } else { Network::None },
         // a licence entitlement is a named resource: not a pure job
-        effect: if windows { EffectClass::Unknown } else { EffectClass::Pure },
+        effect: if windows || outbound { EffectClass::Unknown } else { EffectClass::Pure },
         event: "push".into(),
         branch: "main".into(),
         secrets: vec![],

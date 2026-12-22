@@ -11,6 +11,7 @@ let
     commonty-ci-client = crate ./client;
     commonty-ci-workflow = crate ./workflow;
     commonty-ci-executor = crate ./executor;
+    commonty-vmm = crate ../vmm;
     commonty-ci-testing = crate ./testing;
     commonty-control-core = crate ../control/core;
     commonty-control-worker = crate ../control/worker;

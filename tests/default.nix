@@ -826,10 +826,17 @@ in
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
+  # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
+  # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" { timeout = 900; script = "ci-vm"; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
   ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { timeout = 1200; script = "ci-vm-thin"; };
+  # an outbound job reaches the internet and nothing of the box or its LAN
+  ci-egress = vm "ci" "ci-egress" { timeout = 900; };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" { timeout = 900; script = "ci-egress"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside

@@ -190,7 +190,8 @@ Walls hit so far:
 
 - One microVM per job, made for the job and destroyed after.
 - Its disk is throwaway and encrypted with a key made for the job and
-  dropped at its end, so nothing is readable after.
+  dropped at its end, so nothing is readable after (by QEMU on QEMU, and by
+  ZFS on the attempt's dataset on either engine: VM engines).
 - Its disk is a thin overlay on the shared, read-only image (David's
   decision, 2026-12-11): nothing is reserved for the image's virtual size,
   and the guest sees at least that size. The job's scratch caps what it
@@ -210,6 +211,97 @@ Walls hit so far:
 - On a stranger's box this protects the box from the job and jobs from each
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
+
+## VM engines
+
+Decided by David, 2026-12-22: Cloud Hypervisor beside QEMU, the default for
+Linux; QEMU stays fully supported, and Windows stays on it until Windows
+passes its VM tests on Cloud Hypervisor on Intel and AMD runners. The same
+choice covers remote computers, game servers and sites (compute.md, VM
+engines).
+
+- One engine type for CI and compute (`core/vmm`, `commonty_vmm::Engine`:
+  `qemu`, `cloud-hypervisor`). A box's choice per OS is `Engines`
+  (`commonty.ci.engines` in its OS: Linux `cloud-hypervisor`, Windows
+  `qemu`). Each job gets its engine when its attempt starts
+  (`vm::Installed::engine`, logged as `runs on <engine>`): the box's choice
+  for the image's OS, if the image boots there and the box has the engine,
+  else QEMU. No job or workflow names its engine.
+- An image says which engines it boots on (`engines` in the catalog, from
+  the `engines.json` its build leaves beside the disk, `core/ci/image.nix`);
+  one without names QEMU only, so a box with images built before this runs
+  them on QEMU until its images are rebuilt from a pin that has it. Images
+  boot on both: a hybrid disk (GPT with a BIOS boot partition and an EFI
+  system partition), GRUB for both, no menu wait. The full Ubuntu image
+  and the Windows images name QEMU only for now.
+- Cloud Hypervisor comes from nixpkgs (`cloud-hypervisor`, with
+  `OVMF-cloud-hypervisor`'s `CLOUDHV.fd` as its firmware and `passt` for
+  its network), a new system component on every CI box (approved by David).
+  No new Rust library: the launch is a command line, and a job's VM is
+  never talked to (no API socket).
+- How each launch property maps (`commonty_vmm::ch`, checked by
+  `ch::check` on every command it builds and in each crate's tests):
+  - QEMU's `-nodefaults -display none -monitor none`: Cloud Hypervisor has
+    no display or monitor; its console is `off`, its serial port `null`
+    (output discarded, never a file; `off` leaves a guest spinning on a
+    missing UART, measured), no debug port, and no API socket for a job.
+  - Sandboxing: seccomp on (`--seccomp true`), and Landlock on, limiting it
+    to the files its configuration names plus the overlay's backing image,
+    read-only (`--landlock-rules ...,access=r`; nothing else is allowed).
+  - Devices: virtio-blk disks, one virtio-net only for an outbound job,
+    vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
+    vDPA, user devices or a second NIC; `ch::check` refuses each.
+  - `-no-reboot`: Cloud Hypervisor has none. A guest that reboots drops
+    its result stream, so the attempt fails and its VM is killed, as on
+    QEMU; nothing of the job runs before the guest opens that stream.
+  - CPU: the host's model without VMX or SVM (`nested=off`); QEMU's job VM
+    has its default model, also without them.
+  - Memory: the same 256 MiB of the job's admission left to the VMM, under
+    the same unit cap; shared (a memfd) only when passt needs to reach it.
+- The request, source and result (Linux guests): QEMU's fw_cfg and
+  virtio-serial do not exist there, so the request is a read-only raw disk
+  in the runtime directory (in memory, as fw_cfg's file was), named by its
+  serial (`cmtci-request`) and its first sector, as a Windows guest's is;
+  the source is the next disk (`cmtci-source`, still `/dev/vdb`); the
+  result goes over vsock to the host, port 1027 (`vm::RESULT_PORT`), which
+  Cloud Hypervisor hands to the Unix socket `vsock.sock_1027` the executor
+  listens on in the attempt's runtime directory. That vsock is the VM's own
+  Unix socket, not the host-wide vhost-vsock: the guest reaches only the
+  socket files that exist there. The guest tells the engines apart by the
+  request disk (`guest.rs`, `cloud_hypervisor`); what host and guest
+  exchange is unchanged (guest protocol 3).
+- Networking, preserved exactly: QEMU's user-mode stack is replaced by
+  passt (`commonty_vmm::passt`), a user-mode stack too, behind the VM's
+  vhost-user NIC, started per job as the CI user. Every connection the
+  guest makes is a socket of the CI user, so the egress firewall by socket
+  owner (`os/services/ci`) holds unchanged. As QEMU's: IPv4 only, the guest
+  at 10.0.2.15 behind 10.0.2.2, nothing forwarded in. Tighter: the gateway
+  is not the box's loopback (`--no-map-gw`; QEMU's is, refused by the
+  firewall), and no DNS relay (guests use public resolvers). The
+  `ci-egress` tests check it on both engines: the internet is reached, the
+  box's own addresses, its LAN, the gateway and the metadata address are
+  not.
+- Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
+  backing files included, but not qcow2's LUKS encryption, and refuses an
+  encrypted image (measured on 52.0). dm-crypt would need a loop device and
+  a block-device overlay per job, made by root. Instead the attempt's ZFS
+  dataset (Job isolation) is now its own encryption root: AES-256-GCM under
+  a raw key made for the attempt and given to `zfs create` on a pipe,
+  written nowhere, gone when the dataset is destroyed or the box restarts.
+  On Cloud Hypervisor the job's disk is a plain qcow2 overlay on it; on QEMU
+  it stays QEMU-encrypted as before, on the encrypted dataset. Every job
+  disk is already on a box pool encrypted at rest (os.md, Disks).
+- Windows on Cloud Hypervisor is not built: no Windows image boots there
+  yet. Cloud Hypervisor has only virtio devices, and Windows has no virtio
+  drivers of its own (its disks are NVMe and its NIC e1000e on QEMU), and
+  its firmware has no SMM, which OVMF's Secure Boot needs, while Windows 11
+  requires Secure Boot and a TPM (swtpm would work: `--tpm`). The switch
+  exists (`engines.windows`), and a Windows job on a box set to Cloud
+  Hypervisor is refused, never run differently, until an image declares
+  it.
+- Measured on the laptop (Ryzen, KVM, bare metal; 2026-12-22): see the
+  pull request that brought Cloud Hypervisor; summed up in Built and not
+  yet.
 
 ## Triggers
 
