@@ -27,6 +27,9 @@ export function musicTab() {
       section("Import", el("div", { className: "card rows" },
         el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
           end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save({ smallCopies: on })) }))),
+      section("Look-ups", el("div", { className: "card rows" },
+        el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
+          end: toggle("Look up lyrics and covers", p.lookups !== false, (on) => save({ lookups: on })) }))),
       section("In your library", el("div", { className: "card rows" },
         el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash for 30 days` : ""}` }))),
       serverSection());

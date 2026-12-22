@@ -454,14 +454,25 @@ impl Device {
                     s.small_copies = on;
                     m.set_library_settings(&store, s)?;
                 }
+                if let Some(on) = action["lookups"].as_bool() {
+                    let store = Store(self);
+                    let mine = Mine(&store);
+                    let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                    let mut s = m.settings().clone();
+                    (s.lookups, s.changed) = (on, crate::device::now() as i64);
+                    m.set_settings(&mine, s)?;
+                }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "smallCopies": m.library_settings().small_copies, "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().lookups, "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
                 let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(lib.lyrics(id).map_or(json!({ "plain": null, "synced": [] }), |l| json!({ "plain": l.plain, "synced": l.synced })))
             }
+            // lyrics and covers from outside, when the person has look-ups on
+            Some("lookup") => Ok(crate::music_lookup::start(app.clone(), o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
+            Some("lookupState") => Ok(crate::music_lookup::state(&self.dir)),
             Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
             Some("importState") => Ok(self.music_import_state()),
             _ => Err("no such action".into()),

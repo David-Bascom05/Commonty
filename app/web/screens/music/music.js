@@ -111,6 +111,8 @@ function load() {
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
+    // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
+    ask({ do: "lookup" }).then(followLookup, () => {});
     // what other devices added, behind the first screen
     ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((n) => {
       if (JSON.stringify({ ...n, player: 0, import: 0 }) !== JSON.stringify({ ...lib, player: 0, import: 0 })) { lib = n; if (page?.isConnected) draw(whole(n)); }
@@ -143,6 +145,19 @@ function importMenu() {
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   return pop;
+}
+
+// the look-ups run behind the screen; what they found is drawn when they end
+let looking = false;
+function followLookup(s) {
+  if (looking || !s?.running) return;
+  looking = true;
+  const step = () => ask({ do: "lookupState" }).then((n) => {
+    if (n.running) return setTimeout(step, 3000);
+    looking = false;
+    if (n.lyrics || n.covers) return ask({ do: "open" }).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
+  }).catch(() => { looking = false; });
+  setTimeout(step, 3000);
 }
 
 let following = false;
