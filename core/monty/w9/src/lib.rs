@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 /// Screens this window does not have yet; their places are published so the
 /// phrasings and the contract test exist.
-pub const PENDING_SCREENS: &[&str] = &["whatsNew", "bugReport"];
+pub const PENDING_SCREENS: &[&str] = &[];
 
 /// A route is lowercase words (W2); the window's screen names are camelCase:
 /// `add-device` is `addDevice`. The shell's `monty.rs` goes through this.

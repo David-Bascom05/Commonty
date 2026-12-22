@@ -9,7 +9,8 @@ test("a place goes to its screen and tab", () => {
 
 test("a place that is not this workstream's, or a screen the window lacks, goes nowhere", () => {
   assert.equal(target("files.trash"), null);
-  assert.equal(target("home.whats-new"), null);
+  assert.equal(target("home.whats-new", (s) => s !== "whatsNew"), null);
+  assert.deepEqual(target("home.bug-report"), { screen: "bugReport", params: {} });
   assert.equal(target("games.library", (s) => s !== "games"), null);
   assert.equal(target("__proto__"), null);
   assert.equal(target("constructor"), null);

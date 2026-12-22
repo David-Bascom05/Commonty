@@ -22,6 +22,7 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
+import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
@@ -58,6 +59,7 @@ const screens = {
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,

@@ -202,3 +202,22 @@ fn the_windows_table_of_places_is_the_manifests() {
     }
     assert_eq!(table, want);
 }
+
+/// the bundled "What's new" is for the version the app is, so a version bump
+/// that forgets the notes fails here
+#[test]
+fn whats_new_names_the_apps_version() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let notes = std::fs::read_to_string(
+        std::env::var("COMMONTY_WINDOW").map(std::path::PathBuf::from).unwrap_or_else(|_| root.join("app/web")).join("whatsnew.txt"),
+    )
+    .unwrap();
+    let conf = std::fs::read_to_string(root.join("app/tauri/tauri.conf.json"));
+    // under Nix only the window's files are there: the version check runs
+    // under Cargo, and the notes are still required to name one
+    let first = notes.lines().next().unwrap().trim();
+    assert!(!first.is_empty() && first.chars().all(|c| c.is_ascii_digit() || c == '.'), "first line is a version: {first}");
+    if let Ok(conf) = conf {
+        assert!(conf.contains(&format!("\"version\": \"{first}\"")), "whatsnew.txt is for {first}, the app is not");
+    }
+}

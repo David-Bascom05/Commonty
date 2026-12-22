@@ -31,6 +31,8 @@ export const PLACES = {
   "games.library": ["games", null],
   "home.start": ["home", null],
   "home.search": ["search", null],
+  "home.whats-new": ["whatsNew", null],
+  "home.bug-report": ["bugReport", null],
 };
 
 // the Settings place a tab is, for the state

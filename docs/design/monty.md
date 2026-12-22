@@ -1373,10 +1373,12 @@ Nothing is built. This page is the design.
 Built: `core/monty/w9`, the seven manifests with their places, controls, the
 app-switch action, the connect-a-box, add-a-device, Apps-tour and status
 routines, five phrasings per id and the 145 evaluation cases written from them
-(`eval/w9.jsonl`). Settings and Home share two fields (the page and the apps
+(`eval/w9.jsonl`), the What's new screen (the bundled `whatsnew.txt`, which a
+test holds to the app's version) and the Report a bug screen (text the person
+copies; nothing is sent). Settings and Home share two fields (the page and the apps
 that are off); the others share no state. In the window,
 `app/web/screens/monty-w9.js` holds where each place is, takes the panel's
 `monty-go` to those places, and registers the state hook. Not yet: the
 `settings.setApp` request (agent.md does not list it and a program-facing
-request is David's to add), the What's new and bug report screens, the routines
+request is David's to add), the routines
 run against the live panel, and the case registry W3 reads.

@@ -468,7 +468,9 @@ function device() {
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
-      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+      el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
+      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
+      el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
 }
 
 // Crash reports (docs/design/app.md, Crash reports): off to start with;
