@@ -2023,6 +2023,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-projects-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-provenance"
 version = "0.1.0"
 dependencies = [

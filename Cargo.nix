@@ -513,6 +513,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-projects-monty" = rec {
+      packageId = "commonty-projects-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-projects-monty";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-provenance" = rec {
       packageId = "commonty-provenance";
       build = internal.buildRustCrateWithFeatures {
@@ -7419,6 +7429,20 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-projects-monty" = rec {
+        crateName = "commonty-projects-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/projects/monty; };
+        libName = "commonty_projects_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
           }
         ];
 
