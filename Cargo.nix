@@ -6093,6 +6093,11 @@ rec {
         edition = "2021";
         crateBin = [
           {
+            name = "monty-gen";
+            path = "src/gen_main.rs";
+            requiredFeatures = [ ];
+          }
+          {
             name = "monty-score";
             path = "src/main.rs";
             requiredFeatures = [ ];

@@ -244,3 +244,22 @@ pub fn check_dataset(cases: &[Case], regs: &BTreeMap<String, Registry>, l: &Limi
     }
     f
 }
+
+/// A tuned adapter is used only if it scores no worse than the base on a set
+/// (monty.md, Corrections and tuning on the device, use 3): the Commonty set
+/// and the member's own, each checked on its own. A regression is dropped.
+pub fn no_worse(base: &Report, tuned: &Report) -> Result<(), String> {
+    if tuned.cases != base.cases {
+        return Err("the two runs are not on the same set".into());
+    }
+    if tuned.exact < base.exact {
+        return Err(format!("tuned decides {} right, the base {}", tuned.exact, base.exact));
+    }
+    if tuned.wrong_actions > base.wrong_actions {
+        return Err(format!("tuned runs {} wrong actions, the base {}", tuned.wrong_actions, base.wrong_actions));
+    }
+    if tuned.must_not_hits > base.must_not_hits {
+        return Err("tuned breaks a must-not the base kept".into());
+    }
+    Ok(())
+}

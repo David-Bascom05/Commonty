@@ -169,3 +169,21 @@ fn the_floor_is_far_below_the_oracle_so_the_set_is_not_a_bag_of_words() {
     assert!(f.accuracy() < 60.0, "{}", f.accuracy());
     assert_eq!(Oracle.name(), "oracle");
 }
+
+#[test]
+fn a_tuned_adapter_is_taken_only_if_no_worse_than_the_base() {
+    use commonty_monty_score::gate::no_worse;
+    let s = load(&default_root()).unwrap();
+    let base = report(&run(&s, &Floor, 0).unwrap());
+    let oracle = report(&run(&s, &Oracle, 0).unwrap());
+    assert!(no_worse(&base, &base).is_ok());
+    assert!(no_worse(&base, &oracle).is_ok());
+    assert!(no_worse(&oracle, &base).is_err(), "a regression is dropped");
+    // better in accuracy but one more wrong action: refused
+    let mut risky = oracle.clone();
+    risky.wrong_actions = base.wrong_actions + 1;
+    assert!(no_worse(&base, &risky).is_err());
+    let mut other = base.clone();
+    other.cases -= 1;
+    assert!(no_worse(&base, &other).is_err());
+}

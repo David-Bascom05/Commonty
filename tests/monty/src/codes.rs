@@ -289,79 +289,74 @@ impl CodeTable {
         Ok((DoTarget { a: id.clone(), x }, ()))
     }
 
-    /// An expectation (ids) written as the model would write it (codes), for
-    /// the scripted oracle and the grammar tests.
+    /// An expectation (ids) written as the model would write it (codes), with
+    /// the keys in the grammar's fixed order and no spaces: the oracle's output,
+    /// and the target a tuned model is trained to write.
     pub fn encode(&self, d: &Decision) -> Result<String, String> {
-        let item = |id: &str| -> Result<Value, String> {
-            Ok(Value::String(self.code_of_item(id).ok_or_else(|| format!("item {id} is not in the shortlist"))?.into()))
+        fn j(v: &Value) -> String {
+            v.to_string()
+        }
+        let item = |id: &str| -> Result<String, String> {
+            Ok(j(&Value::String(self.code_of_item(id).ok_or_else(|| format!("item {id} is not in the shortlist"))?.into())))
         };
-        let mut m = serde_json::Map::new();
-        let put = |m: &mut serde_json::Map<String, Value>, k: &str, v: Value| {
-            m.insert(k.into(), v);
+        let place = |id: &str| -> Result<String, String> {
+            Ok(j(&Value::String(self.code_of_place(id).ok_or("place not offered")?.into())))
         };
-        match d {
-            Decision::Say { t } => {
-                put(&mut m, "k", "say".into());
-                put(&mut m, "t", t.clone().unwrap_or_default().into());
-            }
+        // an argument that names a shown item is written as its code
+        let args = |x: &[Value]| -> String {
+            let v: Vec<String> = x
+                .iter()
+                .map(|v| match v.as_str().and_then(|s| self.code_of_item(s)) {
+                    Some(c) => j(&Value::String(c.into())),
+                    None => j(v),
+                })
+                .collect();
+            format!("[{}]", v.join(","))
+        };
+        let act = |a: &str| -> Result<String, String> {
+            Ok(j(&Value::String(self.code_of_action(a).ok_or("action not offered")?.into())))
+        };
+        Ok(match d {
+            Decision::Say { t } => format!("{{\"k\":\"say\",\"t\":{}}}", j(&Value::String(t.clone().unwrap_or_default()))),
             Decision::Go { p, i, alt } => {
-                put(&mut m, "k", "go".into());
-                put(&mut m, "p", self.code_of_place(p).ok_or("place not offered")?.into());
+                let mut s = format!("{{\"k\":\"go\",\"p\":{}", place(p)?);
                 if let Some(i) = i {
-                    put(&mut m, "i", item(i)?);
+                    s.push_str(&format!(",\"i\":{}", item(i)?));
                 }
                 if let Some(a) = alt {
-                    let mut am = serde_json::Map::new();
-                    am.insert("p".into(), self.code_of_place(&a.p).ok_or("place not offered")?.into());
+                    s.push_str(&format!(",\"alt\":{{\"p\":{}", place(&a.p)?));
                     if let Some(i) = &a.i {
-                        am.insert("i".into(), item(i)?);
+                        s.push_str(&format!(",\"i\":{}", item(i)?));
                     }
-                    put(&mut m, "alt", Value::Object(am));
+                    s.push('}');
                 }
+                s.push('}');
+                s
             }
             Decision::Run { r, a } => {
-                put(&mut m, "k", "run".into());
-                put(&mut m, "r", self.code_of_routine(r).ok_or("routine not offered")?.into());
+                let rc = self.code_of_routine(r).ok_or("routine not offered")?;
+                let mut s = format!("{{\"k\":\"run\",\"r\":{}", j(&Value::String(rc.into())));
                 if let Some(a) = a {
-                    put(&mut m, "a", a.clone());
+                    s.push_str(&format!(",\"a\":{}", j(a)));
                 }
+                s.push('}');
+                s
             }
             Decision::Do { a, x, alt } => {
-                put(&mut m, "k", "do".into());
-                let enc_do = |a: &str, x: &[Value]| -> Result<(Value, Value), String> {
-                    let ac = self.code_of_action(a).ok_or("action not offered")?;
-                    let mut xs = Vec::new();
-                    for v in x {
-                        // an argument that names a shown item is written as its code
-                        match v.as_str().and_then(|s| self.code_of_item(s)) {
-                            Some(c) => xs.push(Value::String(c.into())),
-                            None => xs.push(v.clone()),
-                        }
-                    }
-                    Ok((Value::String(ac.into()), Value::Array(xs)))
-                };
-                let (ac, xs) = enc_do(a, x)?;
-                put(&mut m, "a", ac);
-                put(&mut m, "x", xs);
+                let mut s = format!("{{\"k\":\"do\",\"a\":{},\"x\":{}", act(a)?, args(x));
                 if let Some(t) = alt {
-                    let (ac, xs) = enc_do(&t.a, &t.x)?;
-                    let mut am = serde_json::Map::new();
-                    am.insert("a".into(), ac);
-                    am.insert("x".into(), xs);
-                    put(&mut m, "alt", Value::Object(am));
+                    s.push_str(&format!(",\"alt\":{{\"a\":{},\"x\":{}}}", act(&t.a)?, args(&t.x)));
                 }
+                s.push('}');
+                s
             }
-            Decision::Hand { n, z, tools } => {
-                put(&mut m, "k", "hand".into());
-                put(&mut m, "n", n.clone().unwrap_or_default().into());
-                put(&mut m, "z", z.clone().unwrap_or_else(|| "mid".into()).into());
-                put(&mut m, "tools", tools.clone().into());
-            }
-            Decision::Ctl { c } => {
-                put(&mut m, "k", "ctl".into());
-                put(&mut m, "c", c.clone().into());
-            }
-        }
-        serde_json::to_string(&Value::Object(m)).map_err(|e| e.to_string())
+            Decision::Hand { n, z, tools } => format!(
+                "{{\"k\":\"hand\",\"n\":{},\"z\":{},\"tools\":{}}}",
+                j(&Value::String(n.clone().unwrap_or_default())),
+                j(&Value::String(z.clone().unwrap_or_else(|| "mid".into()))),
+                j(&Value::from(tools.clone()))
+            ),
+            Decision::Ctl { c } => format!("{{\"k\":\"ctl\",\"c\":{}}}", j(&Value::String(c.clone()))),
+        })
     }
 }

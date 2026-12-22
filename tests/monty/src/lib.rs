@@ -8,6 +8,7 @@ pub mod case;
 pub mod codes;
 pub mod decision;
 pub mod floor;
+pub mod gen;
 pub mod gate;
 pub mod grammar;
 pub mod margin;

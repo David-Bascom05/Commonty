@@ -4,6 +4,7 @@
 //!   monty-score run [--decider D]     score and print the table
 //!   monty-score gate [--decider D]    run, then hold to the recorded line
 //!   monty-score record [--decider D]  write the line, only ever raised
+//!   monty-score accept --decider TUNED --base BASE   exit 0 only if TUNED is no worse than BASE on this set
 //!   monty-score tune --decider scripted:F [--cap 0.3] [--write]
 //!                                     margin thresholds from a saved run with log-probabilities
 //!
@@ -48,6 +49,7 @@ fn real() -> Result<ExitCode, String> {
     let mut root = default_root();
     let mut misses = false;
     let mut cap = 0.3f64;
+    let mut base_spec: Option<String> = None;
     let mut write = false;
     let mut seed = 0u64;
     while let Some(a) = args.next() {
@@ -58,6 +60,7 @@ fn real() -> Result<ExitCode, String> {
             "--misses" => misses = true,
             "--cap" => cap = args.next().ok_or("--cap needs a value")?.parse().map_err(|_| "bad cap")?,
             "--write" => write = true,
+            "--base" => base_spec = Some(args.next().ok_or("--base needs a value")?),
             o => return Err(format!("unknown option {o}")),
         }
     }
@@ -98,6 +101,20 @@ fn real() -> Result<ExitCode, String> {
                     eprintln!("gate: {f}");
                 }
                 Ok(ExitCode::FAILURE)
+            }
+        }
+        "accept" => {
+            let b = decider(base_spec.as_deref().ok_or("accept needs --base")?)?;
+            let base = report(&run(&suite, b.as_ref(), seed)?);
+            match commonty_monty_score::gate::no_worse(&base, &rep) {
+                Ok(()) => {
+                    println!("accept: {} is no worse than {} ({} vs {} right)", d.name(), b.name(), rep.exact, base.exact);
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(e) => {
+                    eprintln!("accept: refused: {e}");
+                    Ok(ExitCode::FAILURE)
+                }
             }
         }
         "tune" => {
