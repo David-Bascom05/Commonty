@@ -22,6 +22,15 @@ crate::music: pub trait MusicExt :: fn music_import_picked(&self, app: &tauri::A
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
 crate::music_lookup: impl Fetch for Http
+crate::music_podcast: impl Feeds for Web
+crate::music_podcast: impl FileHandle for Web1
+crate::music_remote: impl RangeSource for Remote
+crate::music_remote: impl Remote
+crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>
+crate::music_remote: pub const BLOCK: u64
+crate::music_remote: pub const MOST_SIZE: u64
+crate::music_remote: pub fn local_host(url: &str) -> bool
+crate::music_remote: pub struct Remote
 crate::music_server: impl Handle
 crate::music_server: impl Library for Handle
 crate::music_server: impl Reach for DeviceReach

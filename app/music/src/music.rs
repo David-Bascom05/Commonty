@@ -109,6 +109,8 @@ pub(crate) struct Maker {
 }
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
+        // a podcast episode: from the web by ranges, nothing of the library in it
+        if r.space == crate::music_podcast::SPACE { return crate::music_podcast::item(r).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
@@ -228,7 +230,11 @@ fn song(t: &Track) -> Value {
 fn status_json(p: &Player) -> Value {
     let s = p.status();
     let snap = p.snapshot();
+    // a podcast episode playing: what the bar shows of it
+    let podcast = s.track.as_ref().filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| crate::music_podcast::who(&t.id))
+        .map(|w| json!({ "title": w.title, "show": w.show, "feed": w.feed, "episode": w.episode }));
     json!({
+        "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
@@ -566,6 +572,57 @@ impl MusicExt for Device {
                 let store = Store(self);
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
                 save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
+            }
+            // podcasts: followed in the person's own storage, listed and played from the web
+            Some("podcasts") => {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))
+            }
+            Some("podcastShow") | Some("podcastFollow") => {
+                let url = action["url"].as_str().ok_or("no address")?.trim().to_string();
+                let show = crate::music_podcast::read(&crate::music_podcast::Web, &url)?;
+                let store = Store(self);
+                if action["do"] == "podcastFollow" {
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).subscribe(&Mine(&store), &url, &show.title, now() as i64)?;
+                }
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let played = m.subscriptions().feeds.get(&url).map(|s| s.played.clone()).unwrap_or_default();
+                let mut v = crate::music_podcast::show_json(&url, &show, &played);
+                v["followed"] = json!(m.subscriptions().active().any(|(u, _)| *u == url));
+                Ok(v)
+            }
+            Some("podcastUnfollow") => {
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).unsubscribe(&Mine(&store), action["url"].as_str().ok_or("no address")?, now() as i64)?;
+                Ok(json!({ "ok": true }))
+            }
+            // an OPML list read, for the person to choose from: nothing is followed by reading it
+            Some("podcastList") => {
+                let list = commonty_music_core::podcast::read_opml(action["text"].as_str().ok_or("no text")?)?;
+                Ok(json!({ "feeds": list.iter().map(|(u, n)| json!({ "feed": u, "title": n })).collect::<Vec<_>>() }))
+            }
+            Some("podcastPlay") => {
+                let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
+                let show = crate::music_podcast::read(&crate::music_podcast::Web, url)?;
+                let (r, _) = crate::music_podcast::prepare(url, &show, episode, &crate::music_remote::Remote::open)?;
+                // from where the person left it, when they did
+                let at = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)).filter(|p| !p.done).map(|p| p.ms);
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let p = player()?;
+                p.set_queue(queue, 0).map_err(refused)?;
+                if let Some(ms) = at.filter(|ms| *ms > 5_000) { let _ = p.seek(ms); }
+                Ok(status_json(&p))
+            }
+            // where the person has got to in the episode playing, kept in their storage
+            Some("podcastPlace") => {
+                let p = player()?;
+                let s = p.status();
+                let Some(t) = s.track.filter(|t| t.space == crate::music_podcast::SPACE) else { return Ok(json!({ "ok": false })) };
+                let Some(w) = crate::music_podcast::who(&t.id) else { return Ok(json!({ "ok": false })) };
+                let done = s.length_ms.is_some_and(|l| s.position_ms + 30_000 >= l);
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).listened(&Mine(&store), &w.feed, &w.episode, s.position_ms, done, now() as i64)?;
+                Ok(json!({ "ok": true }))
             }
             Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
             Some("importState") => Ok(self.music_import_state()),

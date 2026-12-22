@@ -3,6 +3,8 @@
 //! the window's `photo:` scheme serves
 pub mod music;
 mod music_lookup;
+mod music_podcast;
+mod music_remote;
 mod music_server;
 
 use commonty_app_device::device::Device;

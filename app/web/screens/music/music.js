@@ -64,6 +64,8 @@ let poll = null;
 let status = null;
 let panel = null; // "queue" | "lyrics" | null
 let query = "";
+let podcasts = [];
+let ticks = 0;
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 const songs = () => byId(lib.songs);
@@ -73,7 +75,12 @@ function startPolling() {
   stopPolling();
   poll = setInterval(() => {
     if (!page?.isConnected) return stopPolling();
-    ask({ do: "status" }).then((s) => { status = s; drawBar(); }, () => {});
+    ask({ do: "status" }).then((s) => {
+      status = s;
+      drawBar();
+      // where the person has got to in a podcast episode, kept every 15 seconds
+      if (s?.podcast && s.playing && ++ticks % 15 === 0) ask({ do: "podcastPlace" }).catch(() => {});
+    }, () => {});
   }, 1000);
 }
 
@@ -108,6 +115,7 @@ function load() {
     base = `${scheme}${l.token}/`;
     lib = l;
     status = l.player;
+    ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {});
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
@@ -142,7 +150,8 @@ function importMenu() {
   const pop = el("div", { className: "mu-pop", role: "menu" },
     el("button", { type: "button", role: "menuitem", text: "Add songs…", onclick: () => { pop.remove(); run(false); } }),
     el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }),
-    el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }));
+    el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }),
+    el("button", { type: "button", role: "menuitem", text: "Follow a podcast…", onclick: () => { pop.remove(); podcastFollow(); } }));
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   return pop;
@@ -191,6 +200,7 @@ function savedItems(l) {
     albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })),
     playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, to: { kind: "playlist", id: p.id } })),
     artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", round: true, to: { kind: "artist", id: a.id } })),
+    podcasts: podcasts.map((p) => ({ key: `c:${p.feed}`, name: p.title || p.feed, sub: "Podcast", to: { kind: "podcast", id: p.feed } })),
   };
   return lists[chip] ?? [];
 }
@@ -199,7 +209,7 @@ function drawSide(l) {
   const side = page.querySelector(".mu-side");
   const nav = (name, on, text, onclick, disabled) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, disabled, onclick, title: disabled ? "Coming in a later update" : undefined },
     icon(name), el("span", { text }), disabled ? el("em", { text: "Soon" }) : null);
-  const chips = ["playlists", "albums", "artists"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
+  const chips = ["playlists", "albums", "artists", "podcasts"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
     text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }));
   const items = savedItems(l).map((i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
     cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub }))));
@@ -251,7 +261,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, podcast: podcastView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -299,6 +309,58 @@ function listing({ kind, title, byline, art_, ids, hueOf }) {
     rows.length ? null : el("p", { className: "mu-empty", text: "Nothing in here yet." })];
 }
 
+// a podcast: its episodes newest first, where the person got to, Play from there
+function podcastView() {
+  const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Opening the feed…" }));
+  ask({ do: "podcastShow", url: view.id }).then((s) => {
+    if (view.kind !== "podcast" || view.id !== s.feed) return;
+    const head = el("div", { className: "mu-hero" }, cover(s.title, null), el("div", {}, el("span", { className: "kind", text: "Podcast" }), el("h1", { text: s.title }),
+      el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
+    head.style.setProperty("--h", hue(s.title));
+    const playing = status?.podcast?.episode;
+    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", tabIndex: 0, onclick: () => playEpisode(s.feed, e.id), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s.feed, e.id); } },
+      el("td", { className: "n", text: e.done ? "✓" : "" }),
+      el("td", {}, el("b", { text: e.title }), el("small", { text: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · ") })),
+      el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
+    body.replaceChildren(head,
+      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
+        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(); }, fail) })),
+      el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
+  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
+  return body;
+}
+
+function playEpisode(feed, episode) {
+  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { status = s; drawBar(); drawMain(); }, fail);
+}
+
+// follow a podcast by its feed's address, or choose from an OPML list
+function podcastFollow() {
+  page.querySelector(".mu-modal")?.remove();
+  const close = () => modal.remove();
+  const url = el("input", { type: "url", className: "mu-name", placeholder: "https://… the podcast's feed address", ariaLabel: "The podcast's feed address" });
+  const body = el("div", { className: "mu-modal-body" });
+  const follow = (u) => ask({ do: "podcastFollow", url: u }).then((s) => ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; close(); chip = "podcasts"; show({ kind: "podcast", id: s.feed }); }), fail);
+  const opml = el("button", { type: "button", className: "mu-btn", text: "Choose an OPML file…", onclick: () => ask({ do: "playlistPick" }).then((f) => {
+    if (!f?.text) return;
+    ask({ do: "podcastList", text: f.text }).then((r) => {
+      const boxes = r.feeds.map(() => el("input", { type: "checkbox", checked: true }));
+      body.replaceChildren(el("p", { className: "mu-modal-note", text: `${plural(r.feeds.length, "podcast")} in that list.` }),
+        el("div", { className: "mu-lines" }, ...r.feeds.map((x, i) => el("label", { className: "mu-line" }, boxes[i], el("span", {}, el("b", { text: x.title || x.feed }), el("small", { text: x.feed }))))),
+        el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Follow the chosen", onclick: async () => {
+          for (let i = 0; i < r.feeds.length; i++) if (boxes[i].checked) await ask({ do: "podcastFollow", url: r.feeds[i].feed }).catch(() => {});
+          ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; close(); chip = "podcasts"; drawSide(whole(lib)); });
+        } })));
+    }, fail);
+  }, fail) });
+  body.append(url, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
+  const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Follow a podcast" },
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Follow a podcast" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))), body));
+  modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter" && e.target === url && url.value.trim()) follow(url.value.trim()); });
+  page.append(modal);
+  url.focus();
+}
+
 function albumView(l) {
   const a = l.albums.find((x) => x.id === view.id);
   if (!a) return el("p", { className: "mu-empty", text: "That album is not here any more." });
@@ -335,7 +397,7 @@ function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
   const s = status;
-  const cur = s?.track ? songs().get(s.track) : null;
+  const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: null, lyrics: false } : s?.track ? songs().get(s.track) : null;
   const playing = Boolean(s?.playing);
   const btn = (label, name, onclick, extra = "") => el("button", { type: "button", className: `mu-ctl ${extra}`, ariaLabel: label, onclick, disabled: !s?.track && label !== "Shuffle" }, icon(name));
   const control = (op, more = {}) => () => ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
