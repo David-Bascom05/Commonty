@@ -25,7 +25,9 @@ impl World {
         let storage = w.storage();
         if !storage.join("account").exists() && !storage.join("key").exists() {
             std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-            let (mut c, _) = Client::init(&storage, "walk").map_err(|e| format!("storage: {e}"))?;
+            let (mut c, recovery) = Client::init(&storage, "walk").map_err(|e| format!("storage: {e}"))?;
+            // a made-up account's: for tests that lose every device
+            std::fs::write(root.join("recovery-key"), recovery).map_err(|e| e.to_string())?;
             for (i, b) in ["box1", "box2"].iter().enumerate() {
                 c.add_box(&root.join(b), &format!("r{i}"), &format!("h{i}"), b).map_err(|e| format!("a box: {e}"))?;
             }
