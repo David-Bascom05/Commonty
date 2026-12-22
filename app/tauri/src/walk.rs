@@ -414,6 +414,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "backups" => crate::walk_backups::backups(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
             let began = std::time::Instant::now();
