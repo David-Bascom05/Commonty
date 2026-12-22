@@ -65,6 +65,18 @@ pub struct Config {
     /// spool (disks.rs); none: no job runs
     #[serde(default)]
     pub disks: Option<PathBuf>,
+    /// the owner's caches (cache.rs); none: jobs have none
+    #[serde(default)]
+    pub caches: Option<Caches>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Caches {
+    /// writable by the CI user alone
+    pub dir: PathBuf,
+    /// the most all of them take on disk
+    pub gib: u64,
 }
 
 /// Where a ready image came from: built on this box from the release's

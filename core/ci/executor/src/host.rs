@@ -256,6 +256,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             socket.clone(),
             disk.clone(),
             source_disk.clone(),
+            attempt_data.join("cache.qcow2"),
             request_disk.clone(),
             vsock.clone(),
             result_listener.clone(),
@@ -307,6 +308,25 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     if !status.success() {
         return Err("encrypted guest disk creation failed".into());
     }
+    // the owner's cache for this repository, a thin overlay of its own; a
+    // job without one builds cold, so a failure here does not fail it
+    let cache = match (&input.cache, &config.caches, windows) {
+        (Some(wanted), Some(cfg), false) => {
+            let store = crate::cache::Store { dir: &cfg.dir, qemu_img: &config.installed.qemu_img, most: cfg.gib << 30 };
+            let image = config.installed.chosen(input, &request.image)?.name.clone().unwrap_or_else(|| request.image.clone());
+            let key = crate::cache::Store::key("", &wanted.repo, &image);
+            let at = attempt_data.join("cache.qcow2");
+            match store.overlay(&key, &at, cfg.gib << 30) {
+                Ok(base) => Some((store, key, at, base, wanted.write)),
+                Err(e) => {
+                    eprintln!("commonty-ci: no cache for attempt {id}: {e}");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let attached = cache.as_ref().map(|(_, _, at, base, _)| (at.as_path(), base.as_path()));
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =
@@ -362,6 +382,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
                 &source_disk,
                 &vsock,
                 &net,
+                attached,
             )?;
             if let Some((mut passt, socket)) = launch.passt {
                 let started = Machine::new(passt.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
@@ -390,8 +411,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             };
             (machine, (stream, watch))
         } else {
-            let machine = Machine::new(
-                config
+            let mut command = config
                     .installed
                     .launch(
                         authorized.input(),
@@ -401,11 +421,11 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
                         &request_file,
                         &source_disk,
                         &socket,
-                    )?
-                    .stdout(Stdio::null())
-                    .spawn()
-                    .map_err(|e| e.to_string())?,
-            );
+                    )?;
+            if let Some((at, _)) = attached {
+                crate::vm::attach_cache(&mut command, at)?;
+            }
+            let machine = Machine::new(command.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
             let watch = Watch::start(disk.clone(), write_cap, &machine);
             let stream = loop {
                 match UnixStream::connect(&socket) {
@@ -433,6 +453,14 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         // output. Guest background processes cannot outlive the attempt.
         drop(machine);
         drop(network);
+        // only a run that may write, and passed, leaves its disk behind
+        if let Some((caches, key, at, _, true)) = &cache {
+            if output.verdict == commonty_ci_client::Verdict::Verified {
+                if let Err(e) = caches.keep(key, at) {
+                    eprintln!("commonty-ci: the cache was not kept: {e}");
+                }
+            }
+        }
         store.candidate(output, &authorized)
     })();
     if result.is_err() {

@@ -798,7 +798,7 @@ impl Device {
             secrets: vec![],
             context: None,
             actions: None,
-            resolved: None,
+            resolved: None, cache: None,
         };
         let input = for_box(input, image, &job.runs_on, &offer, box_key)?;
         let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[])?;
@@ -956,6 +956,7 @@ impl Device {
                 };
                 let mut input = public_input(&spec).ok_or("no runner image")?;
                 input.private = true;
+                input.cache = cache_of(&spec);
                 input.network = commonty_ci_client::Network::Outbound;
                 input.effect = commonty_control_worker::protocol::EffectClass::Unknown;
                 input.target.os = os_of(image.os);
@@ -1267,6 +1268,20 @@ fn for_box(
     Ok(input)
 }
 
+/// The repository's cache on the owner's box for a queued job: none for a
+/// fork's, a tag's or a release's (what ships is built from its commit
+/// alone), and written only by the default branch's own runs
+fn cache_of(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Cache> {
+    let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
+    if spec.fork || spec.event == "release" || git_ref.starts_with("refs/tags/") {
+        return None;
+    }
+    let default = spec.context.github["event"]["repository"]["default_branch"].as_str();
+    let own = matches!(spec.event.as_str(), "push" | "schedule" | "workflow_dispatch");
+    let write = own && default.is_some_and(|b| git_ref.strip_prefix("refs/heads/") == Some(b));
+    Some(commonty_ci_client::Cache { repo: spec.repo.clone(), write })
+}
+
 fn git_in(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| e.to_string())?;
     if !o.status.success() {
@@ -1306,6 +1321,7 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
         context: Some(spec.context.clone()),
         actions: spec.actions.clone(),
         resolved: spec.resolved.clone(),
+        cache: None,
     })
 }
 
@@ -1660,6 +1676,22 @@ mod sender_tests {
     fn a_public_linux_job_goes_to_any_box_and_the_rest_home() {
         let linux = spec(&["ubuntu-24.04"]);
         assert!(goes_public(&linux) && !goes_home(&linux));
+        // the default branch's push writes the cache; a pull request only
+        // reads it, a fork and a tag neither
+        let mut on = spec(&["ubuntu-24.04"]);
+        on.event = "push".into();
+        on.context.github = serde_json::json!({ "ref": "refs/heads/main", "event": { "repository": { "default_branch": "main" } } });
+        assert_eq!(cache_of(&on).map(|c| c.write), Some(true));
+        on.event = "pull_request".into();
+        assert_eq!(cache_of(&on).map(|c| c.write), Some(false));
+        on.event = "push".into();
+        on.context.github["ref"] = "refs/heads/topic".into();
+        assert_eq!(cache_of(&on).map(|c| c.write), Some(false));
+        on.context.github["ref"] = "refs/tags/v1".into();
+        assert_eq!(cache_of(&on), None);
+        on.context.github["ref"] = "refs/heads/main".into();
+        on.fork = true;
+        assert_eq!(cache_of(&on), None);
         // a job that reads a secret never goes to another's box
         let mut secret = spec(&["ubuntu-24.04"]);
         secret.secrets = "broker".into();

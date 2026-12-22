@@ -61,6 +61,23 @@ pub fn system_env() -> Vec<(String, String)> {
     }
 }
 
+/// The cache disk's mount (`core/ci/guest.nix`), when the job has one: a
+/// filesystem of its own, which mkfs left its `lost+found` in
+pub const CACHE: &str = "/var/cache/commonty";
+pub fn cache_home() -> Option<std::path::PathBuf> {
+    Path::new(CACHE).join("lost+found").is_dir().then(|| Path::new(CACHE).join("home"))
+}
+
+/// The image's script that keeps the cache within its disk and, on a run that
+/// may write, adds what the job built in the Nix store (`core/ci/guest.nix`)
+fn cache_script(what: &str) {
+    let script = "/etc/commonty-ci/cache";
+    if cache_home().is_some() && Path::new(script).exists() {
+        // a cache that could not be tended leaves the next job colder
+        let _ = Command::new(script).arg(what).status();
+    }
+}
+
 /// Where a job's own homes are (Tools::homes): beside its workspace
 pub fn homes(workspace: &Path) -> std::path::PathBuf {
     workspace.parent().unwrap_or(workspace).join("homes")
@@ -285,6 +302,11 @@ pub fn execute(
     fs::create_dir(&homes).map_err(|e| e.to_string())?;
     // Windows: runner's, while they are still empty (runas.rs)
     crate::runas::prepare(&[&workspace, &artifacts, &homes])?;
+    if let Some(cache) = cache_home() {
+        fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+        crate::runas::prepare(&[&cache])?;
+        cache_script("start");
+    }
     for (name, seed) in &tools.homes {
         match seed {
             Some(seed) => seed_home(seed, &homes.join(name))?,
@@ -331,6 +353,14 @@ pub fn execute(
     }
     let log = root.join("engine.log");
     let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log)?;
+    if input.cache.as_ref().is_some_and(|c| c.write) {
+        cache_script("save");
+        #[cfg(unix)]
+        // SAFETY: sync has no preconditions
+        unsafe {
+            libc::sync()
+        };
+    }
     // Windows: runner gone before SYSTEM reads what the steps left (runas.rs)
     crate::runas::seal_off(&artifacts)?;
     let archive = root.join("artifacts.tar");

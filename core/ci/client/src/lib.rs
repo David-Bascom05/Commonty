@@ -105,6 +105,17 @@ pub struct Input {
     /// matrix leg (commonty_ci_workflow::graph): the guest fills it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<commonty_ci_workflow::graph::Resolved>,
+    /// The repository whose cache disk on the owner's box the job reads, and
+    /// whether this run may keep what it writes there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<Cache>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Cache {
+    pub repo: String,
+    pub write: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -151,6 +162,8 @@ impl Input {
             || !self.workflow.split_once("/workflows/").is_some_and(|(folder, name)| {
                 commonty_ci_workflow::folder_ok(folder) && !name.contains('/')
             })
+            // only the box owner's own code reads or writes its cache
+            || self.cache.as_ref().is_some_and(|c| !self.private || self.fork || c.repo.is_empty() || c.repo.len() > 100)
             || self.job_name.is_empty()
             || self.job_name.len() > 256
             || self.revision.len() != 40

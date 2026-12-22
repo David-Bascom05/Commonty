@@ -220,7 +220,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         secrets: vec![],
         context: None,
         actions: None,
-        resolved: None,
+        resolved: None, cache: None,
     };
     let manifest = ci::seal_input(
         &serde_json::to_vec(&sign_input(&input, &key(3)).unwrap()).unwrap(),
@@ -454,7 +454,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
         secrets: vec![],
         context: None,
         actions: None,
-        resolved: None,
+        resolved: None, cache: None,
     };
     // the box's CI transport record, signed with the box's key, as the agent
     // publishes it (ci-transport)

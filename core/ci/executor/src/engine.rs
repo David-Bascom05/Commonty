@@ -344,7 +344,9 @@ fn base(
         .env("HOME", workspace.join(".ci-home"))
         .env("XDG_CONFIG_HOME", workspace.join(".ci-home/config"))
         .env("XDG_DATA_HOME", workspace.join(".ci-home/data"))
-        .env("XDG_CACHE_HOME", workspace.join(".ci-home/cache"))
+        // on the owner's box, the repository's cache disk, where the
+        // engine keeps what `actions/cache` saves
+        .env("XDG_CACHE_HOME", crate::guest::cache_home().unwrap_or_else(|| workspace.join(".ci-home/cache")))
         .env("CI", "true")
         .env("WRKFLW_FRESH_WORKSPACE", "1")
         .env("WRKFLW_EVERY_MATRIX_LEG", "1")

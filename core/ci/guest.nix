@@ -45,6 +45,37 @@ in {
     exporter = lib.getExe executor;
     artifacts = "/var/lib/commonty-ci/artifacts";
   };
+  # the repository's cache disk, when the box attached one: made on first
+  # use, absent for other jobs
+  fileSystems."/var/cache/commonty" = {
+    device = "/dev/disk/by-id/virtio-commonty-cache";
+    fsType = "ext4";
+    autoFormat = true;
+    options = [ "nofail" "x-systemd.device-timeout=1s" ];
+  };
+  # what a protected branch's runs built, read before anything is fetched
+  nix.settings.extra-substituters = [ "file:///var/cache/commonty/nix?trusted=true&priority=10" ];
+  environment.etc."commonty-ci/cache".source = pkgs.writeShellScript "commonty-ci-cache" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ config.nix.package pkgs.coreutils pkgs.gnugrep pkgs.findutils pkgs.gawk ]}
+    cache=/var/cache/commonty
+    nix() { command nix --extra-experimental-features nix-command "$@"; }
+    used() { df --output=pcent $cache | tail -1 | tr -dc 0-9; }
+    case $1 in
+      start) nix path-info --all > /run/commonty-ci-paths ;;
+      save)
+        nix path-info --all | grep -vxF -f /run/commonty-ci-paths | xargs -r \
+          nix --extra-experimental-features nix-command copy --to "file://$cache/nix?compression=none" || true
+        # evicted by size: the oldest saved entries first, then the store's copies
+        while [ "$(used)" -gt 75 ]; do
+          old=$(find $cache/home/wrkflw/cache -mindepth 1 -maxdepth 1 -printf '%T@ %p\n' 2>/dev/null | sort -n | head -1 | cut -d' ' -f2-)
+          [ -n "$old" ] || break
+          find "$old" -delete
+        done
+        if [ "$(used)" -gt 75 ] && [ -d $cache/nix ]; then find $cache/nix -delete; fi
+        ;;
+    esac
+  '';
   systemd.services.commonty-ci-guest = {
     wantedBy = [ "multi-user.target" ];
     after = [ "local-fs.target" "network.target" ];

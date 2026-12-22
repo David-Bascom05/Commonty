@@ -14,6 +14,9 @@ crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: NothingChecked
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Partial
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Verified
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache :: pub repo: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache :: pub write: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub assignment: JobAssignment
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub eligibility_receipt: String
@@ -24,6 +27,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub actions: Option<commonty_ci_workflow::actions::Lock>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub branch: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub cache: Option<Cache>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub context: Option<commonty_ci_workflow::context::Context>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub deployment: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub effect: EffectClass

@@ -55,7 +55,7 @@ fn fixture_data(
         secrets: vec![],
         context: None,
         actions: None,
-        resolved: None,
+        resolved: None, cache: None,
     };
     let signed = sign_input(&input, &key).unwrap();
     let bytes = serde_json::to_vec(&signed).unwrap();
@@ -301,7 +301,7 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
         systemctl: script,
         executable: "/nonexistent".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None,
     };
     let mut store = AttemptStore::open(&config.spool, &input).unwrap();
     store.start(&input, &"55".repeat(32), 115).unwrap();
@@ -381,7 +381,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
         systemctl: "/not-invoked".into(),
         executable: "/not-invoked".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None,
     };
     transport::initialize(&config).unwrap();
     let info = transport::info(&config).unwrap();
@@ -526,7 +526,7 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
         systemctl: ctl.clone(),
         executable: "/not-run".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None,
     };
     assert!(
         !adapter::busy(&config, None).unwrap().busy,
@@ -608,7 +608,7 @@ fn an_owner_permit_is_taken_once_and_only_while_the_box_has_that_owner() {
         systemctl: "/nonexistent".into(),
         executable: "/nonexistent".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None,
     };
     std::fs::create_dir_all(&config.private_dir).unwrap();
     // no owner: the box has not joined, or has left

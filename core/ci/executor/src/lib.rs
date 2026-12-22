@@ -19,6 +19,8 @@ pub mod vm;
 /// OS release, so a host runs guests older than itself: any change to what
 /// they exchange bumps this, and moves the pin (`tests/guest_protocol.rs`
 /// fails until both are done). A host takes only images of its own number.
+#[cfg(target_os = "linux")]
+pub mod cache;
 pub const GUEST_PROTOCOL: u32 = 4;
 
 use commonty_ci_client::{Grant, Input, Output, Signed};

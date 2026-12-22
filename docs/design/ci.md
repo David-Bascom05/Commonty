@@ -470,6 +470,32 @@ other inputs (`api-level` among them) are ignored: the image has one system.
 This repository's workflows do not use the action; not run on an emulator
 yet (needs a box).
 
+## Caches on the owner's box
+
+Built, for queued jobs on the owner's own boxes. Each repository has, for each
+runner image, a cache disk on the box (`ci.cachesDir`, at most `ci.cacheGiB`
+on disk in all, 64 by default). A job gets a thin copy-on-write overlay of it,
+mounted at `/var/cache/commonty`: the engine keeps what `actions/cache` saves
+there (so a cargo target saved by one run is there for the next), and Nix
+reads what earlier runs built as a local binary cache before fetching. Only a
+passing push, schedule or dispatch run of the default branch keeps its
+overlay, which then is the disk; every other job's is thrown away with the
+job. Over the limit, the guest drops the oldest saved entries, and the box
+the disks written longest ago. The disks are plain on the owner's box, under
+whatever its pool is encrypted with. Windows jobs, public jobs and jobs sent
+by hand have no cache.
+
+Threats, and the test for each:
+
+- A pull request poisons what the default branch reads: its overlay is never
+  kept (`only_a_kept_overlay_becomes_the_base_and_the_oldest_go_first`; the
+  sender's write bit in `sender_tests`).
+- A fork's, tag's or release run reads it: it is given none (`sender_tests`),
+  and input naming a cache for a public or fork job is refused.
+- A stranger's job touches it: it has no cache field (same refusal).
+
+Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
+
 ## Secrets
 
 - Secrets per repository and per environment, as GitHub has. Environments

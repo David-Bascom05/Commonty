@@ -228,6 +228,8 @@
   "4": {
     "input": [
       ".branch: string",
+      ".cache.repo: string",
+      ".cache.write: bool",
       ".deployment: bool",
       ".effect: string",
       ".engine_revision: string",

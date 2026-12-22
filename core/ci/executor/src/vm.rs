@@ -309,6 +309,17 @@ impl Installed {
     }
 }
 
+/// The job's cache overlay as one more disk of a QEMU Linux guest
+#[cfg(target_os = "linux")]
+pub fn attach_cache(command: &mut Command, overlay: &Path) -> Result<(), String> {
+    safe_option_path(overlay)?;
+    command
+        .arg("-drive")
+        .arg(format!("file={},format=qcow2,if=none,id=cache", overlay.display()))
+        .args(["-device", &format!("virtio-blk-pci,drive=cache,serial={}", crate::cache::SERIAL)]);
+    Ok(())
+}
+
 /// A Linux job on Cloud Hypervisor: passt for its network when it has one
 /// (started first, its socket waited for), then the VM
 pub struct ChLaunch {
@@ -339,6 +350,8 @@ impl Installed {
         source: &Path,
         vsock: &Path,
         net: &Path,
+        // the job's cache overlay and the base it reads (cache.rs)
+        cache: Option<(&Path, &Path)>,
     ) -> Result<ChLaunch, String> {
         let chosen = self.chosen(input, image)?;
         if self.engine(input, image)? != Engine::CloudHypervisor || chosen.os != Os::Linux {
@@ -346,7 +359,7 @@ impl Installed {
         }
         let installed = self.cloud_hypervisor.as_ref().ok_or("this box has no Cloud Hypervisor")?;
         let outbound = input.network == Network::Outbound;
-        let machine = ch::Machine {
+        let mut machine = ch::Machine {
             firmware: &installed.firmware,
             cpus: input.requirements.cpu_millis.div_ceil(1000),
             nested: self.nested(input, chosen),
@@ -364,6 +377,10 @@ impl Installed {
             api: None,
             balloon: false,
         };
+        if let Some((overlay, base)) = cache {
+            machine.disks.push(ch::Disk { path: overlay, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: Some(crate::cache::SERIAL) });
+            machine.reads.push(base);
+        }
         let mut vm = Command::new(&installed.binary);
         vm.env_clear().args(machine.args()?);
         let passt = if outbound {
@@ -687,7 +704,7 @@ mod tests {
         // Windows stays on QEMU
         assert_eq!(i.engines.pick(true, &both, &both), Engine::Qemu);
         let args = |c: &Command| -> Vec<String> { c.get_args().map(|a| a.to_string_lossy().into_owned()).collect() };
-        let none = i.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock")).unwrap();
+        let none = i.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock"), Some((&p("cache"), &p("base")))).unwrap();
         assert!(none.passt.is_none());
         let a = args(&none.vm);
         commonty_vmm::ch::check(&a, false, false).unwrap();
@@ -695,7 +712,7 @@ mod tests {
         assert!(!all.contains("--net") && all.contains("--serial null") && all.contains("--console off"), "{all}");
         assert!(all.contains("--landlock-rules path=/image.qcow2,access=r") && all.contains("serial=cmtci-request") && all.contains("cid=3"), "{all}");
         assert!(all.contains("nested=off") && all.contains("size=768M"), "{all}");
-        let out = i.launch_ch(&input("Outbound", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock")).unwrap();
+        let out = i.launch_ch(&input("Outbound", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock"), Some((&p("cache"), &p("base")))).unwrap();
         let all = args(&out.vm).join(" ");
         assert!(all.contains("--net vhost_user=true,socket=/run/commonty-ci-x/net.sock") && all.contains("shared=on"), "{all}");
         let passt = args(&out.passt.unwrap().0).join(" ");
@@ -707,7 +724,7 @@ mod tests {
         let q = installed(Os::Linux, commonty_vmm::qemu_only(), true);
         let d = args(&q.create_disk(&input("None", "Linux"), &e, &p("disk"), &p("key"), 1 << 20).unwrap()).join(" ");
         assert!(d.contains("encrypt.format=luks"), "{d}");
-        assert!(q.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("r"), &p("s"), &p("v"), &p("n")).is_err());
-        assert!(i.launch_ch(&input("None", "Linux"), &e, &p("disk,x"), &p("r"), &p("s"), &p("v"), &p("n")).is_err());
+        assert!(q.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("r"), &p("s"), &p("v"), &p("n"), None).is_err());
+        assert!(i.launch_ch(&input("None", "Linux"), &e, &p("disk,x"), &p("r"), &p("s"), &p("v"), &p("n"), None).is_err());
     }
 }

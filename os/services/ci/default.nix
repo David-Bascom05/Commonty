@@ -15,6 +15,10 @@ let
     # scratch (core/ci/executor/src/disks.rs): the spool must be on ZFS
     zfs = lib.getExe' config.boot.zfs.package "zfs";
     disks = cfg.disksDir;
+  } // lib.optionalAttrs (cfg.cacheGiB > 0) {
+    # the owner's caches, a disk a repository and image (cache.rs)
+    caches = { dir = cfg.cachesDir; gib = cfg.cacheGiB; };
+  } // {
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";
@@ -60,6 +64,12 @@ in {
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
     # beside the spool, never in it (the CI user owns the spool): root's alone
     disksDir = lib.mkOption { type = lib.types.str; default = "/data/ci-disks"; };
+    cachesDir = lib.mkOption { type = lib.types.str; default = "/data/ci-caches"; };
+    cacheGiB = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 64;
+      description = "The most the box's CI caches take on disk; 0 for none.";
+    };
   };
   config = lib.mkIf cfg.enable ({
     assertions = [{
@@ -75,6 +85,7 @@ in {
       "d ${cfg.stateDir} 0700 commonty-ci commonty-ci -"
       "d ${cfg.stateDir}/inputs 0700 commonty-ci commonty-ci -"
       "d ${cfg.disksDir} 0711 root root -"
+      "d ${cfg.cachesDir} 0700 commonty-ci commonty-ci -"
       "d /run/commonty-ci 0700 root root -"
       "d /run/commonty-ci/inbox 0700 root root -"
     ];
