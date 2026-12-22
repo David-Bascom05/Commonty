@@ -1424,6 +1424,13 @@ overlap with no model, scores 47%); it is a pipeline check, not a candidate resu
 nothing to tune: the model is confidently wrong. It shows what the bar (95%) needs: a larger model, or
 tuning on this set's data, which is what `tests/monty/tuning/` is for.
 
+The stock Qwen3.5-2B Q4_K_M, the same way (every 20th case = 62 cases): decision exact 3.2%, wrong-action
+rate 61% (it wrote `hand` with a code or a title as the task, or `go` with a second `alt`, for almost
+everything), about 15 s a case on 4 cores. The prompt is a raw completion with no examples and no chat
+template; whether either helps a stock model is not tested here. Both runs say the same thing: the
+candidates are not usable stock on this task, so the 600-case set, the data recipe and the tuning
+scripts are on the critical path, and the first real fine-tune (a GPU) is the next measurement.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's
