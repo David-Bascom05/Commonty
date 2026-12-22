@@ -52,6 +52,8 @@ pub(crate) trait Surface: Layer {
     fn taken(&self) {}
     /// what a commit made, before its scratches go
     fn committed(&self, _r: &Report) {}
+    /// what a commit made, before the listing after it is taken in
+    fn made(&self, _r: &Report) {}
     /// each unlocked turn, after the commit
     fn settled(&self) {}
     /// files out of the budget: their bytes taken off the disk
@@ -511,6 +513,9 @@ impl Worker {
                 }
             }
             fs.kept.clear_unknown();
+        }
+        if let Some(r) = &report {
+            self.surface.made(r);
         }
         self.take(snap);
         if let Some(r) = report {

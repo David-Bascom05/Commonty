@@ -148,7 +148,7 @@ fn document_ids_are_kept_across_a_restart() {
     // a file gone after a sync takes its id with it
     w.c.delete("b.txt").unwrap();
     fs2.swap(snapshot_with(&w.c, true, &Spaces::default()));
-    let gone = fs2.docs().prune(&|k, v| provider::same_file(&fs2, k, v));
+    let gone = provider::prune(&fs2);
     assert_eq!(gone, std::slice::from_ref(&b));
     assert!(provider::document(Some(&fs2), &b).is_err());
 }
@@ -416,7 +416,7 @@ fn refused(w: &World) -> Vec<String> {
 }
 
 fn prune(w: &World) -> Vec<String> {
-    w.fs.docs().prune(&|k, v| provider::same_file(&w.fs, k, v))
+    provider::prune(&w.fs)
 }
 
 // threat: another app reaches a file it was never given. A file deleted and
@@ -528,4 +528,176 @@ fn threat_another_app_a_space_files_grant_follows_its_version() {
     // and the old version shown again later is not this id's any more
     show(&w, 1);
     assert!(provider::key_of(&w.fs, &plan).is_none());
+}
+
+// ids kept by a version that bound nothing: what each stands for is not
+// known, so each is revoked as they are read in
+#[test]
+fn threat_another_app_ids_kept_without_a_binding_are_revoked_when_read_in() {
+    let (mut w, _) = android();
+    w.put_up(&[("x.txt", b"x"), ("dir/y.txt", b"y")]);
+    let (x, dir) = (at(&w, "x.txt"), at(&w, "dir"));
+    let mut kept: serde_json::Value = serde_json::from_slice(&w.fs.docs().save()).unwrap();
+    kept.as_object_mut().unwrap().remove("binds");
+    *w.fs.docs() = provider::Docs::load(Some(&serde_json::to_vec(&kept).unwrap()));
+    let mut revoked = refused(&w);
+    revoked.sort();
+    let mut want = vec![x.clone(), dir.clone()];
+    want.sort();
+    assert_eq!(revoked, want, "told to revoke");
+    assert!(provider::key_of(&w.fs, &x).is_none() && provider::key_of(&w.fs, &dir).is_none());
+    assert_ne!(at(&w, "x.txt"), x, "the file gets an id of its own again");
+}
+
+// a stand-in listing, for what a sync can bring between two looks
+#[derive(Default)]
+struct Listing {
+    at: HashMap<String, (bool, Option<commonty_drive::VersionId>)>,
+    generation: usize,
+}
+
+impl provider::View for Listing {
+    fn at(&self, k: &super::fs::Key) -> Option<(bool, Option<commonty_drive::VersionId>)> {
+        match k {
+            super::fs::Key::Store(s) => self.at.get(&s.path).copied(),
+            _ => None,
+        }
+    }
+    fn descends(&self, _: &super::fs::Key, _: commonty_drive::VersionId, _: commonty_drive::VersionId) -> bool {
+        false
+    }
+    fn members(&self, _: &super::fs::Key) -> Option<Vec<commonty_drive::VersionId>> {
+        Some(Vec::new())
+    }
+    fn generation(&self) -> usize {
+        self.generation
+    }
+}
+
+// threat: a file made through the provider and not saved yet binds only to
+// this device's own commit of it, never to a file a sync brings to its name
+#[test]
+fn threat_another_app_a_pending_id_never_binds_to_a_file_synced_onto_its_name() {
+    use commonty_drive::store::Spot;
+    use commonty_drive::VersionId;
+    let k = super::fs::Key::Store(Spot::own("p.txt"));
+    let mut d = provider::Docs::load(None);
+    let mut l = Listing::default();
+    l.at.insert("p.txt".into(), (false, None));
+    let p = d.id(&k, &l);
+    assert_eq!(d.key(&p, &l), Some(k.clone()), "made here, not saved yet");
+    // a sync brings someone's p.txt before this device's save
+    l.at.insert("p.txt".into(), (false, Some(VersionId { device: 9, seq: 1 })));
+    l.generation = 1;
+    assert_eq!(d.key(&p, &l), None);
+    assert_eq!(d.revoked, vec![p.clone()]);
+    // a pending id whose own commit came: bound to it, and only it
+    let mut l = Listing::default();
+    l.at.insert("q.txt".into(), (false, None));
+    let kq = super::fs::Key::Store(Spot::own("q.txt"));
+    let q = d.id(&kq, &l);
+    d.rebind(&Spot::own("q.txt"), None, VersionId { device: 1, seq: 5 });
+    l.at.insert("q.txt".into(), (false, Some(VersionId { device: 1, seq: 5 })));
+    assert_eq!(d.key(&q, &l), Some(kq.clone()));
+    l.at.insert("q.txt".into(), (false, Some(VersionId { device: 9, seq: 2 })));
+    assert_eq!(d.key(&q, &l), None, "another file at the name after");
+}
+
+// the same on the real drive: a file made through the provider is its own
+// commit's, and a file that arrived at the name in between is never read
+// through its id
+#[test]
+fn a_file_made_through_the_provider_binds_to_its_own_commit() {
+    let (mut w, _) = android();
+    w.put_up(&[("keep.txt", b"k")]);
+    let made = provider::create(fs(&w), "f:", "new.txt", false, APP).unwrap();
+    let fh = provider::open(fs(&w), &made, "w", APP).unwrap();
+    provider::write(fs(&w), fh, 0, b"made here").unwrap();
+    provider::release(fs(&w), fh);
+    w.commit(SETTLE + 1);
+    assert_eq!(read_all(&w, &made).unwrap(), b"made here");
+    assert!(prune(&w).is_empty() && refused(&w).is_empty());
+    // made here again while someone else's file of that name syncs in
+    let other = provider::create(fs(&w), "f:", "race.txt", false, APP).unwrap();
+    let fh = provider::open(fs(&w), &other, "w", APP).unwrap();
+    provider::write(fs(&w), fh, 0, b"mine").unwrap();
+    provider::release(fs(&w), fh);
+    w.c.put("race.txt", b"someone else's").unwrap();
+    w.c.sync().unwrap();
+    w.commit(SETTLE + 1);
+    let _ = prune(&w);
+    if let Ok(b) = read_all(&w, &other) {
+        assert_eq!(b, b"mine", "the id reads only its own file");
+    }
+}
+
+// threat: a tree grant covers everything under its folder, so a folder
+// deleted and made again, or another folder moved onto its name, is
+// another folder and the grant on it is revoked; a file reached through
+// the grant is held to the files' rule
+#[test]
+fn threat_another_app_a_folder_grant_never_passes_to_a_folder_made_again_or_moved_onto_it() {
+    let (mut w, _) = android();
+    w.put_up(&[("dir/a.txt", b"a"), ("dir/b.txt", b"b"), ("other/c.txt", b"c"), ("box/d.txt", b"d")]);
+    let (dir, a, boxed) = (at(&w, "dir"), at(&w, "dir/a.txt"), at(&w, "box"));
+    // deleted and made again elsewhere
+    w.c.delete_folder("dir").unwrap();
+    w.put_up(&[("dir/secret.txt", b"someone else's")]);
+    assert_eq!(provider::children(fs(&w), &dir), Err(Refusal::NotFound(dir.clone())));
+    assert!(!provider::is_child(fs(&w), &dir, &at(&w, "dir/secret.txt")));
+    assert!(provider::key_of(&w.fs, &a).is_none(), "a file reached through it too");
+    assert_eq!(refused(&w), vec![dir.clone()], "revoked at the first look");
+    assert!(prune(&w).contains(&a), "the file gone with it, at the prune");
+    // another folder moved onto the name
+    w.c.delete_folder("box").unwrap();
+    w.c.rename_folder("other", "box").unwrap();
+    w.c.sync().unwrap();
+    w.refresh();
+    assert!(provider::children(fs(&w), &boxed).is_err());
+    assert_eq!(refused(&w), vec![boxed.clone()]);
+    assert_ne!(at(&w, "box"), boxed);
+}
+
+// a folder stays the same folder through a rename made here, new versions
+// of its files and files added to it, and a file in it deleted and made
+// again elsewhere is another file while the folder keeps its grant
+#[test]
+fn a_folder_keeps_its_grant_through_a_rename_and_changes_inside_it() {
+    let (mut w, _) = android();
+    w.put_up(&[("docs/a.txt", b"a"), ("docs/b.txt", b"b")]);
+    let (docs, a) = (at(&w, "docs"), at(&w, "docs/a.txt"));
+    assert_eq!(provider::rename(fs(&w), &docs, "papers", APP).unwrap(), docs);
+    w.commit(SETTLE + 1);
+    assert_eq!(names(&w, &docs).len(), 2, "renamed and committed");
+    w.put_up(&[("papers/a.txt", b"a2"), ("papers/new.txt", b"n")]);
+    assert_eq!(names(&w, &docs).len(), 3, "saved again and added to");
+    assert!(provider::is_child(fs(&w), &docs, &a));
+    // a file in it made again elsewhere
+    w.c.delete("papers/a.txt").unwrap();
+    w.put_up(&[("papers/a.txt", b"another a")]);
+    assert!(provider::key_of(&w.fs, &a).is_none());
+    assert!(!provider::is_child(fs(&w), &docs, &a));
+    assert!(names(&w, &docs).contains(&"a.txt".to_string()), "the folder keeps its grant");
+    assert!(prune(&w).is_empty());
+}
+
+// threat: a folder bound while empty takes in only what this device saved
+// into it; a file a sync brings into it first makes it another folder
+#[test]
+fn threat_another_app_an_empty_folders_grant_takes_in_only_this_devices_files() {
+    let (mut w, _) = android();
+    w.put_up(&[("keep.txt", b"k")]);
+    let mine = provider::create(fs(&w), "f:", "mine", true, APP).unwrap();
+    let theirs = provider::create(fs(&w), "f:", "theirs", true, APP).unwrap();
+    w.commit(SETTLE + 1);
+    assert!(provider::children(fs(&w), &mine).unwrap().is_empty());
+    let f = provider::create(fs(&w), &mine, "photo.jpg", false, APP).unwrap();
+    let fh = provider::open(fs(&w), &f, "w", APP).unwrap();
+    provider::write(fs(&w), fh, 0, b"jpeg").unwrap();
+    provider::release(fs(&w), fh);
+    w.commit(SETTLE + 1);
+    assert_eq!(names(&w, &mine), vec!["photo.jpg".to_string()], "its own file taken in");
+    w.put_up(&[("theirs/planted.txt", b"someone else's")]);
+    assert!(provider::children(fs(&w), &theirs).is_err());
+    assert_eq!(refused(&w), vec![theirs.clone()]);
 }
