@@ -12,7 +12,8 @@ export function h(tag, props = {}, ...children) {
     if (k === 'text') e.textContent = v;
     else if (k === 'class') e.className = v;
     else if (k.startsWith('on')) e[k] = v;
-    else e.setAttribute(k, v);
+    else if (k.startsWith('data-')) e.dataset[k.slice(5)] = v;
+    else e[k === 'aria-hidden' ? 'ariaHidden' : k === 'aria-label' ? 'ariaLabel' : k] = v;
   }
   e.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
   return e;

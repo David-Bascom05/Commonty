@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ADMINS_CONTEXT, askMessage } from './admin.js';
-import { accept, Book, broadcaster } from './beat.js';
+import { ADMINS_CONTEXT, admins, askMessage } from './admin.js';
+import { accept, answerStatus, Book, broadcaster, observed } from './beat.js';
 import { current, DAY, empty, publicView, SOURCES, tick } from './core.js';
 import { local } from './local.mjs';
 import { COMMONTY, PARTS, ROWS } from './rows.js';
@@ -307,9 +307,9 @@ function service() {
   const probe = ed();
   const names = ed();
   const device = ed();
-  const table = JSON.stringify({ devices: [device.hex] });
+  const table = () => JSON.stringify({ at: now(), devices: [device.hex] });
   const users = { fetch: async (request) => (new URL(request.url).pathname === '/v1/admins'
-    ? Response.json({ table, signature: names.sign(ADMINS_CONTEXT + table, 'hex') })
+    ? ((text) => Response.json({ table: text, signature: names.sign(ADMINS_CONTEXT + text, 'hex') }))(table())
     : Response.json(allWell().users)) };
   const asked = [];
   const silent = new Set();
@@ -462,4 +462,40 @@ test('a day of the collector stays small', async () => {
   for (let i = 0; i < 30; i += 1) { later(BEAT_SECS); await t.tick(); }
   assert.ok(t.s.meter.writes - before.writes <= 31, `${t.s.meter.writes - before.writes} rows for 30 quiet ticks`);
   assert.ok(JSON.stringify([...t.s.rows]).length < 100_000);
+});
+
+test('refusals are not counted, so a flood of them cannot hide a fault', async () => {
+  const book = new Book('files');
+  const say = async (status, times) => {
+    for (let i = 0; i < times; i += 1) await observed([[book, 'upload']], async () => ({ status }), () => 1000);
+  };
+  await say(500, 40);
+  await say(403, 400);
+  assert.deepEqual(book.beat([], 1000).errors.map((h) => h.error), [{ kind: 'failing', of: 'upload' }]);
+});
+
+test('the public question of status says nothing and asks nothing', async () => {
+  let asked = 0;
+  const publish = async () => { asked += 1; return { beats: ['detail'] }; };
+  const open = await answerStatus(new Request('https://files.example.org/status'), publish);
+  assert.deepEqual([await open.json(), asked], [{ beats: [] }, 0]);
+  const bound = await answerStatus(new Request('https://storage/status'), publish);
+  assert.deepEqual([await bound.json(), asked], [{ beats: ['detail'] }, 1]);
+});
+
+test('an old table of admins is not taken, and a good one is kept a minute', async () => {
+  const names = ed();
+  let at = now() - 400;
+  let asked = 0;
+  const users = { fetch: async () => {
+    asked += 1;
+    const table = JSON.stringify({ at, devices: [] });
+    return Response.json({ table, signature: names.sign(ADMINS_CONTEXT + table, 'hex') });
+  } };
+  const env = { USERS: users, USERS_KEY: names.hex };
+  await assert.rejects(admins(env), /old table/);
+  at = now();
+  await admins(env);
+  await admins(env);
+  assert.equal(asked, 2);
 });

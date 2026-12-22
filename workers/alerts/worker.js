@@ -1311,7 +1311,7 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === '/status' && request.method === 'GET') {
-      return answerStatus(async () => (await object(env.FLEET, 'fleet').fetch('https://object/status')).json());
+      return answerStatus(request, async () => (await object(env.FLEET, 'fleet').fetch('https://object/status')).json());
     }
     if (request.method !== 'POST') return text(404, 'not here');
     if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');

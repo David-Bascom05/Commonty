@@ -40,8 +40,12 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let answer = route_site(req, &env, service).await;
         if let Some(op) = op {
             let failed = answer.as_ref().map_or(true, |r| r.status_code() >= 500);
+            // a refusal is not counted at all (status.rs)
+            let refused = answer.as_ref().is_ok_and(|r| (400..500).contains(&r.status_code()));
             let now = Date::now().as_millis();
-            SAID.with(|s| s.borrow_mut().git.note(op, failed, now.saturating_sub(began) > SLOW_MS, now / 1000));
+            if !refused {
+                SAID.with(|s| s.borrow_mut().git.note(op, failed, now.saturating_sub(began) > SLOW_MS, now / 1000));
+            }
         }
         return answer;
     }
@@ -111,6 +115,12 @@ thread_local! {
 
 /// GET /v2/status: the beats of Git and of computers (status.rs)
 async fn status(req: Request, env: &Env) -> Result<Response> {
+    // the public question is only whether this Worker answers
+    if req.url()?.host_str().map_or(true, |h| h.contains('.')) {
+        let headers = Headers::new();
+        headers.set("content-type", "application/json")?;
+        return Ok(Response::ok(r#"{"beats":[]}"#)?.with_headers(headers));
+    }
     let now = Date::now().as_millis() / 1000;
     let kept = SAID.with(|s| s.borrow().kept.as_ref().filter(|(at, _)| now < at + 60).map(|(_, b)| b.clone()));
     let body = match kept {

@@ -3137,7 +3137,7 @@ fn the_admins_table_holds_admins_ways_alone_and_is_signed_with_the_names_key() {
         .verify_strict(format!("{ADMINS_CONTEXT}{text}").as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
         .unwrap();
     let table: Value = serde_json::from_str(text).unwrap();
-    assert_eq!(table, json!({ "devices": [hex::encode(public(50))] }), "ann's device is no admin's");
+    assert_eq!(table, json!({ "at": w.now, "devices": [hex::encode(public(50))] }), "ann's device is no admin's");
 }
 
 #[test]
@@ -3156,6 +3156,18 @@ fn signing_in_is_said_to_fail_only_on_faults_of_ours() {
         w.s.note_request("GET", "/v1/log", 500, 10, w.now);
     }
     assert_eq!(said(&mut w, true), []);
+    // refusals are not counted at all: they do not hide a fault either
+    for _ in 0..400 {
+        w.s.note_request("POST", "/v1/password/login", 403, 10, w.now + 600);
+    }
+    w.now += 600;
+    for _ in 0..40 {
+        w.s.note_request("POST", "/v1/password/login", 500, 10, w.now);
+    }
+    assert_eq!(said(&mut w, true), [Error::Failing(Op::SignIn)]);
+    assert!(commonty_accounts_worker::answers::over_binding(Some("users")));
+    assert!(!commonty_accounts_worker::answers::over_binding(Some("users.commonty.org")));
+    w.now += 600;
     for _ in 0..40 {
         w.s.note_request("POST", "/v1/password/login", 500, 10, w.now);
     }

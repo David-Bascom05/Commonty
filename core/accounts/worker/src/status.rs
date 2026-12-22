@@ -24,9 +24,12 @@ pub fn op_of(method: &str, path: &str) -> Option<sign_in::Op> {
 }
 
 impl Service {
-    /// One request answered, counted in memory: a fault of ours is a 5xx, and
-    /// a refusal is not one
+    /// One request answered, counted in memory: a fault of ours is a 5xx. A
+    /// refusal is not counted at all, so a flood of them cannot hide faults
     pub fn note_request(&mut self, method: &str, path: &str, status: u16, millis: u64, now: u64) {
+        if (400..500).contains(&status) {
+            return;
+        }
         if let Some(op) = op_of(method, path) {
             self.book.note(op, status >= 500, millis > SLOW_MS, now);
         }
@@ -46,10 +49,10 @@ impl Service {
         self.book.beat(&found, now)
     }
 
-    /// GET /v1/admins: {"table": text, "signature": hex}, the text
-    /// {"devices": [hex...]} signed under ADMINS_CONTEXT with the names key:
+    /// GET /v1/admins, over a service binding only: {"table": text,
+    /// "signature": hex}, the text {"at": seconds, "devices": [hex...]} signed under ADMINS_CONTEXT with the names key:
     /// every way an admin may use now
-    pub fn admins_table(&self) -> Reply {
+    pub fn admins_table(&self, now: u64) -> Reply {
         let Some(m) = &self.mail else {
             return Reply::error(503, "no names key");
         };
@@ -64,7 +67,7 @@ impl Service {
             .collect();
         devices.sort();
         devices.dedup();
-        let table = json!({ "devices": devices }).to_string();
+        let table = json!({ "at": now, "devices": devices }).to_string();
         let sig = m.names.sign(format!("{ADMINS_CONTEXT}{table}").as_bytes());
         Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
     }

@@ -1288,6 +1288,7 @@ export class Storage {
     } catch {
       return text(400, 'not json');
     }
+    if (body === null || typeof body !== 'object') return text(400, 'not a request');
     if (path === 'bind') return this.bind(body, request.headers.get('x-commonty-ip'));
     // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
     // records, only a slot's own key writes one, and no request names an owner
@@ -1352,8 +1353,13 @@ export class Storage {
       good = false;
     }
     if (!good) return [null, null, text(403, 'not signed by that key')];
-    const msg = JSON.parse(message);
-    if (!fresh(msg.at) || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return [null, null, text(403, 'stale')];
+    let msg;
+    try {
+      msg = JSON.parse(message);
+    } catch {
+      return [null, null, text(400, 'not a signed message')];
+    }
+    if (!fresh(msg?.at) || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return [null, null, text(403, 'stale')];
     // only the owner and the fleet's boxes get a row: a stranger writes nothing
     if (!(await allowed(key, msg))) return [null, null, text(403, 'not a key this service knows')];
     // Each key's messages only move forward, and survive the object being
@@ -3166,7 +3172,7 @@ export default {
     const path = url.pathname;
     try {
       if (path === '/status' && request.method === 'GET') {
-        return await answerStatus(async (t) => {
+        return await answerStatus(request, async (t) => {
           const mine = await statusOf(env)(t);
           const kept = await object(env.STORAGE, 'fleet').fetch('https://storage/internal/status')
             .then((r) => (r.ok ? r.json() : { beats: [] }), () => ({ beats: [] }));

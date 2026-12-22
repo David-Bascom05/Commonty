@@ -1350,7 +1350,7 @@ test('a closed account: told when and until; erased: one last notice, then the a
 
 // the status of mail (docs/design/uptime.md)
 async function mailBeat(env) {
-  const answer = await worker.fetch(new Request('https://mail.example/status'), env);
+  const answer = await worker.fetch(new Request('https://mail/status'), env);
   assert.equal(answer.status, 200);
   const { beats } = await answer.json();
   assert.equal(beats.length, 1);

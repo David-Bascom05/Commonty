@@ -360,7 +360,7 @@ test("the website says whether its page and release index are there", async () =
       const found = files[new URL(r.url).pathname];
       return found === undefined ? new Response("", { status: 404 }) : new Response(found);
     } } };
-    const answer = await worker.fetch(new Request("https://commonty.org/status"), env);
+    const answer = await worker.fetch(new Request("https://site/status"), env);
     const { beats } = await answer.json();
     assert.equal(accept("website", beats[0]), beats[0]);
     return beats[0].errors.map((h) => h.error.of);

@@ -24,7 +24,7 @@ function statusOf(env) {
 
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname === "/status" && request.method === "GET") return answerStatus(statusOf(env));
+    if (new URL(request.url).pathname === "/status" && request.method === "GET") return answerStatus(request, statusOf(env));
     const res = await env.ASSETS.fetch(request);
     if (res.status !== 404) return res;
     const page = await env.ASSETS.fetch(new Request(new URL("/404", request.url).toString()));

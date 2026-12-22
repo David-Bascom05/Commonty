@@ -2623,3 +2623,15 @@ test('requests that fault count, and right refusals do not', async () => {
   assert.deepEqual(beats.files, [{ kind: 'failing', of: 'upload' }]);
   assert.deepEqual(beats.photos, [{ kind: 'failing', of: 'upload' }]);
 });
+
+test('junk from a stranger is refused and does not count against files', async () => {
+  const { env } = await service();
+  const send = (path, body) => worker.fetch(new Request(`https://storage${path}`, { method: 'POST', body }), env);
+  for (let i = 0; i < 30; i += 1) {
+    for (const path of ['/storage/claim', '/storage/where']) {
+      const answer = await send(path, 'null');
+      assert.equal(answer.status, 400, path);
+    }
+  }
+  assert.deepEqual((await statusBeats(env)).files, []);
+});

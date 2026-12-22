@@ -201,9 +201,10 @@ export function relayWorstDay(m, b, c = relayCaps(), use = USE) {
 // one round of the status page's asking (docs/design/uptime.md): six sources
 // over service bindings; behind them eight object requests, each check a row
 // written and removed; the status object its four rows read and two written
-export const STATUS_ROUND = { asks: 6, objects: 8, reads: 12, writes: 12 };
-// an outside check: eight public answers, the page's own and its report
-export const PROBE_RUN = { publicAsks: 8, ownAsks: 2 };
+export const STATUS_ROUND = { objects: 8, reads: 12, writes: 12 };
+// an outside check: eight public answers, which ask no object (beat.js,
+// answerStatus), and the status page's own and its report, which do
+export const PROBE_RUN = { publicAsks: 8, ownAsks: 2, rows: 6 };
 
 const zero = { workers: 0, objects: 0, reads: 0, writes: 0, kvReads: 0, kvWrites: 0 };
 const times = (c, n) => Object.fromEntries(Object.entries({ ...zero, ...c }).map(([k, v]) => [k, v * n]));
@@ -263,11 +264,13 @@ export function sources(m, b, unit, r, use = USE) {
     ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
     ['status: the collector asks every service', `${r.statusTick} s`, (() => {
       const n = DAY / r.statusTick;
-      return { ...zero, workers: n * (1 + STATUS_ROUND.asks), objects: n * (1 + STATUS_ROUND.objects), reads: n * STATUS_ROUND.reads, writes: n * STATUS_ROUND.writes };
+      // the cron is a request; what it asks over service bindings is not one
+      // (developers.cloudflare.com/workers/platform/pricing, Service bindings)
+      return { ...zero, workers: n, objects: n * (1 + STATUS_ROUND.objects), reads: n * STATUS_ROUND.reads, writes: n * STATUS_ROUND.writes };
     })()],
     ['status: the outside check', `${r.statusProbe} s`, (() => {
       const n = DAY / r.statusProbe;
-      return { ...zero, workers: n * (PROBE_RUN.publicAsks + PROBE_RUN.ownAsks), objects: n * (PROBE_RUN.ownAsks + STATUS_ROUND.objects), reads: n * STATUS_ROUND.reads, writes: n * STATUS_ROUND.writes };
+      return { ...zero, workers: n * (PROBE_RUN.publicAsks + PROBE_RUN.ownAsks), objects: n * PROBE_RUN.ownAsks, reads: n * PROBE_RUN.rows, writes: n * PROBE_RUN.rows };
     })()],
     // the answer is kept a minute, so the object is asked once a minute at most
     ['status: the page and the app read it', `${use.statusViews} a member`, { ...zero, workers: m * use.statusViews, objects: Math.min(m * use.statusViews, DAY / 60) }],

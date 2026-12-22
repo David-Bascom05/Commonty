@@ -43,6 +43,16 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if crate::answers::nothing_here(&path) {
         return Ok(Response::error("not found", 404)?);
     }
+    // who is an admin, and how signing in is, are for the other Workers: the
+    // public question of status is only whether this one answers
+    if (path == "/v1/admins" || path == "/v1/status") && !crate::answers::over_binding(url.host_str()) {
+        if path == "/v1/admins" {
+            return Ok(Response::error("not found", 404)?);
+        }
+        let headers = Headers::new();
+        headers.set("content-type", "application/json")?;
+        return Ok(Response::ok(r#"{"beats":[]}"#)?.with_headers(headers));
+    }
     let users = env.durable_object("USERS")?.get_by_name("users")?;
     let method = req.method().to_string();
     if !crate::answers::keepable(&method, &path, url.query()) {

@@ -135,11 +135,13 @@ The alerts Worker judges the service as a whole and answers only that. A box is:
 - **bad**: says it does not work, is silent, or two or more boxes could not
   reach it and they outnumber those that did.
 
-The service is working while any box that should serve it is good, slow
-(`boxes-disputed`) while only disputed ones are left, and down
-(`too-few-boxes`) when all are bad. So one lying box
-can neither turn the page red (its word against another is only a dispute) nor
-keep it green (two that cannot reach it outweigh it).
+The service is working while more boxes that serve it are good than say they
+fail; slow (`boxes-disputed`) when as many fail as are good, or only disputed
+ones are left; and down (`too-few-boxes`) when none is good or disputed. What a
+box serves is its own word, so one lying box can neither turn the page red (its
+word against another is only a dispute) nor keep it green (it cannot outweigh
+as many that fail). A box counts as silent after 20 minutes, the alerts
+Worker's own limit: a box service therefore goes down later than the others.
 
 ## False alarms and flapping
 
@@ -169,6 +171,8 @@ their times (for admins). No samples, no counts.
   `commonty-status`): words on an incident, a notice of planned work, or an
   incident opened and later closed by hand. A notice can lower a state while
   open, never raise it.
+- **The admins table**: signed by the users Worker with the time, given only
+  over a service binding, kept a minute.
 - **Box health and errors**: read by an admin's device. It signs, with its
   device key, the service it asks (`alerts` or `status`), the fleet
   (`usersOwner`), the time and a nonce. Each service checks that against the
@@ -197,8 +201,9 @@ holding an address are refused. A test walks every public response.
 
 ## Load
 
-The page is static files. `status.json` and every service's status answer are
-kept for 60 seconds, so asking often costs the service nothing. The status
+The page is static files. `status.json` and each service's beat are kept for
+60 seconds. A service gives its beat only over a service binding; asked from
+the internet it says only that it answers, and reads nothing. The status
 Worker's day is in the [budget](../internal/cloudflare-budget.md).
 
 ## When Cloudflare is down
@@ -253,7 +258,10 @@ the alerts. It asks the controller then only for someone who has a computer.
 | A member or box marks a service up or down | states come over bindings; outside checks signed, lower only | forged report refused |
 | A lying or broken box | the good, disputed, bad rule | one liar |
 | A captured outside report is replayed, or its clock is wrong | newer than the last, within 10 minutes; time counted from receipt | replay, skew |
-| Silence reads as health | down after 6½ minutes, dated from the last good beat | stopped beat |
+| Silence reads as health | down after 6½ minutes (boxes: 20), dated from the last good beat | stopped beat |
+| A stranger's junk or refused requests move a state | malformed is a 400; refusals are not counted | junk, a flood of refusals |
+| A removed admin's table is served again | it carries when it was signed; over 5 minutes old is refused | an old table |
+| The internet reads which part is failing, or the admins | beats and the admins table over bindings only | the public question |
 | A service says it works while broken | no state in a beat; errors decide it | type |
 | A new service ships without broadcasting | exhaustive matches and a list test | the services list |
 | The collector's own outage reads as working | not heard, never counted | collector down |

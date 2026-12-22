@@ -80,3 +80,9 @@ mod tests {
         assert!(k.answers.len() <= MOST_KEPT);
     }
 }
+
+/// Asked over a service binding, where the host is the binding's own single
+/// word: nobody on the internet can send that
+pub fn over_binding(host: Option<&str>) -> bool {
+    host.is_some_and(|h| !h.contains('.'))
+}

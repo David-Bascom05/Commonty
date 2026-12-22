@@ -130,8 +130,9 @@ export function broadcaster(books, checks) {
 export const SLOW_MS = 5000;
 
 // `handle()` answered and counted in `marks` ([[book, operation]]). A 5xx or a
-// throw is a fault of the service's own; any other answer, a refusal among
-// them, is not. Nothing of the request is looked at or kept
+// throw is a fault of the service's own. A refusal (4xx) is not counted at
+// all: anyone can send one, and counted as a success a flood of them would
+// hide real faults. Nothing of the request is looked at or kept
 export async function observed(marks, handle, seconds = () => Math.floor(Date.now() / 1000), faulty = (answer) => answer?.status >= 500) {
   const began = performance.now();
   const note = (failed) => {
@@ -140,7 +141,8 @@ export async function observed(marks, handle, seconds = () => Math.floor(Date.no
   };
   try {
     const answer = await handle();
-    note(faulty(answer));
+    const failed = faulty(answer);
+    if (failed || !(answer?.status >= 400 && answer.status < 500)) note(failed);
     return answer;
   } catch (error) {
     note(true);
@@ -148,9 +150,15 @@ export async function observed(marks, handle, seconds = () => Math.floor(Date.no
   }
 }
 
-// the published state as a public answer: only the typed beats
-export async function answerStatus(publish) {
-  const body = await publish(Math.floor(Date.now() / 1000));
+// Asked over a service binding, where the host is the binding's own single
+// word: nobody on the internet can send that
+export const overBinding = (request) => !new URL(request.url).hostname.includes('.');
+
+// The published state. The typed beats go to the status page's collector over
+// its binding. The public question is only whether this Worker answers: it
+// says nothing of the service and asks no object
+export async function answerStatus(request, publish) {
+  const body = overBinding(request) ? await publish(Math.floor(Date.now() / 1000)) : { beats: [] };
   return new Response(JSON.stringify(body), {
     headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${KEPT}`, 'access-control-allow-origin': '*' },
   });

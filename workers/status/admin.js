@@ -21,7 +21,16 @@ async function verify(key, message, signature) {
   }
 }
 
+// The table says when it was signed: an old one, from before an admin was
+// removed, is not taken again. Kept a minute, so asks cost the users service
+// little however many arrive
+const TABLE_AGE = 300;
+const TABLE_KEPT = 60;
+const tables = new WeakMap();
 export async function admins(env) {
+  const now = Math.floor(Date.now() / 1000);
+  const kept = tables.get(env);
+  if (kept && now - kept.read < TABLE_KEPT && now - kept.at < TABLE_AGE) return kept.devices;
   const answer = await env.USERS.fetch(new Request('https://users/v1/admins'));
   if (answer.status !== 200) throw new Error(`the users service answered ${answer.status}`);
   const { table, signature } = await answer.json();
@@ -31,6 +40,8 @@ export async function admins(env) {
   }
   const t = JSON.parse(table);
   if (!Array.isArray(t.devices) || !t.devices.every((d) => HEX64.test(d))) throw new Error('not a table of devices');
+  if (!Number.isInteger(t.at) || now - t.at >= TABLE_AGE) throw new Error('an old table of admins');
+  tables.set(env, { read: now, at: t.at, devices: t.devices });
   return t.devices;
 }
 

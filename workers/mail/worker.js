@@ -1437,7 +1437,7 @@ export default {
     try {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === '/status' && request.method === 'GET') return await answerStatus(statusOf(env));
+    if (path === '/status' && request.method === 'GET') return await answerStatus(request, statusOf(env));
     if (path === '/mail/watch') return await watchHold(request, env);
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);

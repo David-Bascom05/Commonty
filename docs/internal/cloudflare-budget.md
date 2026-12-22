@@ -183,7 +183,7 @@ app: relay, away from the boxes                  5,040     the relay budget, bel
 CI: public jobs                                  1,200     a job's calls                             control tests
 sites: public visits (routes kept a minute)      2,880     routes kept a minute an isolate           budget test
 status: the collector asks every service         2,592     its cron, a round in 5 minutes            status worker.test
-status: the outside check                          480     its schedule, half hourly                 status worker.test
+status: the outside check                           96     its schedule, half hourly                 status worker.test
 status: the page and the app read it               500     the answer kept a minute                  status worker.test
 status: the app looks for alerts                   480     hourly while unlocked; the controller
                                                            only for someone with things              budget test
@@ -275,8 +275,8 @@ app: relay, away from the boxes            25% of app time    48 / 50 / 0       
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
 CI: public jobs                            1 a member         12 / 12 / 66              1,200 / 1,200 / 0 / 6,600
 sites: public visits                       50 a member        50 / 50 / 0               5,000 / 2,880 / 0 / 0
-status: the collector asks every service   300 s              2,016 / 2,592 / 3,456     2,016 / 2,592 / 3,456 / 3,456
-status: the outside check                  1,800 s            480 / 480 / 576           480 / 480 / 576 / 576
+status: the collector asks every service   300 s              288 / 2,592 / 3,456       288 / 2,592 / 3,456 / 3,456
+status: the outside check                  1,800 s            480 / 96 / 288            480 / 96 / 288 / 288
 status: the page and the app read it       5 a member         5 / 5 / 0                 500 / 500 / 0 / 0
 status: the app looks for alerts           3,600 s            12 / 5 / 0                1,200 / 480 / 0 / 0
 ```
@@ -344,11 +344,13 @@ Photos library browsed from a phone on mobile data is thousands a day. Since
 2026-12-20 it is capped (Per path caps): a device away with no box relay to
 go through gets 100 frames a day and then waits for midnight.
 
-The status page (docs/design/uptime.md, 2026-12-22) takes about 4,200 Worker
-requests a day at 100 members, and the fleet stood at 49,600 of the 50,000 the
-headroom allows. So with it this plan is at **53.8%** at 100 members and 40
-boxes, over the headroom (the test says so) and under the limit; a fleet of
-today's size is at 6%. What gives is David's choice.
+The status page (docs/design/uptime.md, 2026-12-22) takes about 2,500 Worker
+requests a day at 100 members (its cron, the outside check, people looking and
+the app's hourly look; what it asks over service bindings is not billed), and
+the fleet stood at 49,600 of the 50,000 the headroom allows. So with it this
+plan is at **52.1%** at 100 members and 40 boxes, over the headroom (the test
+says so) and under the limit; a fleet of today's size is well under. What gives
+is David's choice.
 
 ## The rules
 

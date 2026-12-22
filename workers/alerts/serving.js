@@ -30,9 +30,9 @@ const union = (lists) => {
 };
 
 // `table` is {box: {errors, reached, serves, silent}}. Per service: working
-// while a box that should serve it says so and more reach it than not; only
-// disputed ones left is slow; none is down. One box's word against another is
-// only a dispute
+// while more of the boxes that should serve it are good than say they fail;
+// as many failing as good, or only disputed ones left, is slow; no good or
+// disputed one is down. One box's word against another is only a dispute
 export function judge(table) {
   const speaking = Object.entries(table).filter(([, b]) => !b.silent);
   const reach = (box) => {
@@ -57,6 +57,9 @@ export function judge(table) {
       else if (no === 1 && yes === 0) disputed.push(errors);
       else good.push(errors);
     }
+    // what serves is the box's own word, so one box that says it works cannot
+    // outweigh as many that say they do not
+    if (good.length && faults.length >= good.length) return [service, union([{ kind: 'own', of: 'boxes-disputed' }, ...good])];
     if (good.length) return [service, good.some((e) => !e.length) ? [] : union(good)];
     if (disputed.length) return [service, union([{ kind: 'own', of: 'boxes-disputed' }, ...disputed])];
     return [service, union([{ kind: 'own', of: 'too-few-boxes' }, ...faults])];

@@ -2391,7 +2391,7 @@ impl Service {
                 Reply::json(self.page(from, limit))
             }
             "removed" if method == "GET" => self.removed_table(),
-            "admins" if method == "GET" => self.admins_table(),
+            "admins" if method == "GET" => self.admins_table(now),
             "roots" if method == "GET" => self.roots_table(),
             "policies" if method == "GET" => self.policies_table(now),
             "batch" if post => got(self.batch(body, now)),

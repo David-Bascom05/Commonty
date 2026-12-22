@@ -1222,6 +1222,13 @@ test('one liar can neither turn a service red nor keep it green', async () => {
   assert.deepEqual((await statusOf(s))[0].files, ['storage-full', 'too-few-boxes']);
 });
 
+test('a box that only says it serves cannot hide the one that fails', async () => {
+  const [s, keys] = await fleetOf(['a', 'liar']);
+  await s.report('a', keys.a, says([['movies', [{ kind: 'own', of: 'film-service-stopped' }]]]));
+  await s.report('liar', keys.liar, says([['movies']]));
+  assert.deepEqual((await statusOf(s))[0].movies, ['boxes-disputed']);
+});
+
 test('one box that cannot be reached by the only other is disputed', async () => {
   const [s, keys] = await fleetOf(['a', 'b']);
   await s.report('a', keys.a, says([['files']], [['b', false]]));
@@ -1264,7 +1271,7 @@ test('box health is read by an admin’s device alone', async () => {
   };
   const mine = device();
   const other = device();
-  const table = JSON.stringify({ devices: [mine.id] });
+  const table = JSON.stringify({ at: now() + 3600, devices: [mine.id] });
   const signature = sign(null, Buffer.from(ADMINS_CONTEXT + table), names.privateKey).toString('hex');
   const s = service(false, { FLEET_ID: 'f1'.repeat(32), USERS_KEY: raw(names.publicKey), USERS: { fetch: async () => new Response(JSON.stringify({ table, signature })) } });
   const key = boxKey();
