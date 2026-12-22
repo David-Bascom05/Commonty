@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+# The rules of .github/units.py: a pull request runs the units it touches,
+# their dependents only when their promises change, and the walk's sections
+# of what it touches. Run: python3 -B .github/tests/test_units.py
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import units  # noqa: E402
+
+# a small workspace: core <- photos-core <- app-photos <- app (the window),
+# core <- app-device <- app-photos, app-device <- app-mail <- app
+NAMES = {
+    "core/storage/core": "commonty-storage-core",
+    "core/photos/core": "commonty-photos-core",
+    "app/device": "commonty-app-device",
+    "app/photos": "commonty-app-photos",
+    "app/mail": "commonty-app-mail",
+    "app/tauri": "commonty-app",
+}
+DEPS = {
+    "core/storage/core": set(),
+    "core/photos/core": {"core/storage/core"},
+    "app/device": {"core/storage/core"},
+    "app/photos": {"core/photos/core", "app/device"},
+    "app/mail": {"app/device"},
+    "app/tauri": {"app/photos", "app/mail", "app/device"},
+}
+
+
+def plan(*files):
+    return units.plan(list(files), NAMES, DEPS)
+
+
+class Units(unittest.TestCase):
+    def test_an_internal_change_runs_its_unit_alone(self):
+        p = plan("core/photos/core/src/lib.rs")
+        self.assertEqual(p["units"], ["commonty-photos-core"])
+        self.assertFalse(p["walk"])
+
+    def test_an_api_change_runs_every_dependent(self):
+        p = plan("core/photos/core/src/lib.rs", "core/photos/core/api.txt")
+        self.assertEqual(p["units"], ["commonty-app", "commonty-app-photos", "commonty-photos-core"])
+        self.assertEqual(p["promised"], ["commonty-photos-core"])
+
+    def test_a_contract_test_change_runs_every_dependent(self):
+        p = plan("core/storage/core/tests/contract.rs")
+        self.assertEqual(set(p["units"]), set(NAMES.values()))
+
+    def test_other_tests_are_the_units_own(self):
+        p = plan("core/storage/core/tests/ratio.rs")
+        self.assertEqual(p["units"], ["commonty-storage-core"])
+
+    def test_a_manifest_or_build_script_is_a_promise(self):
+        self.assertIn("commonty-app", plan("app/device/Cargo.toml")["units"])
+        self.assertIn("commonty-app", plan("app/mail/build.rs")["units"])
+
+    def test_a_service_walks_its_section_and_the_shell(self):
+        p = plan("app/photos/src/photos.rs")
+        self.assertEqual(p["units"], ["commonty-app-photos"])
+        self.assertEqual(p["sections"], ["shell", "photos"])
+
+    def test_the_device_api_walks_its_dependents_sections_and_the_shell_alone(self):
+        p = plan("app/device/api.txt")
+        self.assertEqual(p["sections"], ["shell", "mail", "photos", "files", "settings"])
+
+    def test_a_screen_walks_its_section(self):
+        p = plan("app/web/screens/git/git.js")
+        self.assertEqual(p["units"], [])
+        self.assertEqual(p["sections"], ["shell", "git"])
+        self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "org"])
+
+    def test_shared_pages_walk_everything(self):
+        p = plan("app/web/app.js")
+        self.assertEqual(p["sections"], units.SECTIONS)
+        self.assertTrue(p["every_section"])
+
+    def test_the_windows_own_code_walks_everything(self):
+        self.assertEqual(plan("app/tauri/src/commands.rs")["sections"], units.SECTIONS)
+
+    def test_a_walk_fixture_walks_its_section(self):
+        self.assertEqual(plan("app/tauri/src/walk_movies.rs")["sections"], ["shell", "movies"])
+        self.assertEqual(plan("app/tauri/src/walk.rs")["sections"], units.SECTIONS)
+
+    def test_files_read_from_outside_touch_their_readers(self):
+        self.assertEqual(plan("workers/mail/index.js")["units"], ["commonty-app-mail"])
+        self.assertIn("commonty-app-device", plan("fleet/fleet.json")["units"])
+
+    def test_notes_run_nothing(self):
+        p = plan("docs/design/ci.md", "app/photos/NOTES.md")
+        self.assertEqual(p["units"], [])
+        self.assertFalse(p["walk"])
+
+    def test_the_workspace_or_ci_runs_everything(self):
+        for f in ("Cargo.lock", "Cargo.toml", ".github/units.py", ".github/workflows/app.yml"):
+            p = plan(f)
+            self.assertTrue(p["all"], f)
+            self.assertEqual(set(p["units"]), set(NAMES.values()))
+            self.assertEqual(p["sections"], units.SECTIONS)
+
+    def test_an_unknown_range_runs_everything(self):
+        self.assertTrue(units.plan(None, NAMES, DEPS)["all"])
+
+    def test_the_real_graph_holds_every_member_and_its_paths(self):
+        names, deps = units.graph()
+        self.assertIn("app/tauri", deps)
+        self.assertIn("app/device", deps["app/photos"])
+        for d, ds in deps.items():
+            self.assertNotIn(d, ds)
+            self.assertTrue(ds <= set(deps), d)
+
+    def test_every_app_crate_is_walked(self):
+        names, deps = units.graph()
+        for d, n in names.items():
+            if d.startswith("app/") and d not in ("app/keystore", "app/authn", "app/agent"):
+                self.assertIn(n, units.WALKED, n)
+
+    def test_the_sections_are_the_walks(self):
+        with open(os.path.join(units.ROOT, "app/tauri/src/walk.rs")) as f:
+            walk = f.read()
+        line = next(x for x in walk.splitlines() if x.startswith("pub const SECTIONS"))
+        self.assertEqual(line, "pub const SECTIONS: &[&str] = &[" + ", ".join(f'"{s}"' for s in units.SECTIONS) + "];")
+
+
+if __name__ == "__main__":
+    unittest.main()

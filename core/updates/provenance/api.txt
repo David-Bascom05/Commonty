@@ -1,0 +1,28 @@
+# commonty-provenance: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub environment: Option<String>
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub git_ref: String
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub issuer: String
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub keys: Vec<String>
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub repository: String
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub triggers: Vec<String>
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub trust: Trust
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Policy :: pub workflow: String
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Trust
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Trust :: pub fulcio: Vec<String>
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Trust :: pub rekor: String
+crate: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Trust :: pub rekor_origin: String
+crate: pub fn verify(bundle: &[u8], artifact: &[u8; 32], commit: &str, policy: &Policy) -> Result<()>
+crate: pub mod testdata
+crate::oid: pub const COMMIT: &str
+crate::oid: pub const ENVIRONMENT: &str
+crate::oid: pub const ISSUER: &str
+crate::oid: pub const REF: &str
+crate::oid: pub const REPOSITORY: &str
+crate::oid: pub const RUNNER: &str
+crate::oid: pub const SIGNER: &str
+crate::oid: pub const TRIGGER: &str
+crate::testdata: pub const GH_CLI_BUNDLE: &str
+crate::testdata: pub const GH_CLI_COMMIT: &str
+crate::testdata: pub const GH_CLI_TARBALL: &str
+crate::testdata: pub const SIGSTORE_TRUST: &str
