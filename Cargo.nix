@@ -8084,6 +8084,14 @@ rec {
         libName = "commonty_monty_docs";
         dependencies = [
           {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }

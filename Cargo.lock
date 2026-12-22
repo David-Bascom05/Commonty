@@ -2139,6 +2139,7 @@ dependencies = [
 name = "commonty-monty-docs"
 version = "0.1.0"
 dependencies = [
+ "commonty-monty",
  "commonty-monty-api",
  "hex",
  "serde",

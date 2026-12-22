@@ -20,6 +20,7 @@ pub mod keyword;
 pub mod page;
 pub mod passage;
 pub mod vector;
+pub mod w1;
 
 pub use bundle::{Bundle, BundleError};
 pub use index::{DocsIndex, DocsSettings};

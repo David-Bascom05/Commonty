@@ -11,6 +11,7 @@ crate: pub mod keyword
 crate: pub mod page
 crate: pub mod passage
 crate: pub mod vector
+crate: pub mod w1
 crate: pub use bundle::
 crate: pub use index::
 crate: pub use passage::
@@ -201,3 +202,8 @@ crate::vector: pub struct HashEmbedder :: pub dim: usize
 crate::vector: pub trait Embedder
 crate::vector: pub trait Embedder :: fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String>
 crate::vector: pub trait Embedder :: fn id(&self) -> String
+crate::w1: impl ask::Generate for Handoff<'_>
+crate::w1: pub struct Handoff<'a>
+crate::w1: pub struct Handoff<'a> :: pub job: &'a dyn Generate
+crate::w1: pub struct Handoff<'a> :: pub max_tokens: usize
+crate::w1: pub struct Handoff<'a> :: pub seed: u64
