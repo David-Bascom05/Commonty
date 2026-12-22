@@ -17,6 +17,8 @@ use commonty_monty_api::Manifest;
 pub enum Expect {
     Go(&'static str),
     Run(&'static str),
+    /// An app action; its parameters are the decision model's to fill.
+    Do(&'static str),
     /// The model must not guess: a question that needs a bigger model.
     Hand,
 }
@@ -63,4 +65,23 @@ pub fn sample_items(m: &Manifest) -> Vec<commonty_monty_api::IndexItem> {
             updated: 0,
         })
         .collect()
+}
+
+/// agent.md's requests plus the ones W8's actions need. Music, Dictation and
+/// the AI app add these to agent.md in their own pull requests (#356, #366,
+/// #361); until then this is the one place they are declared.
+pub fn requests() -> commonty_monty_api::RequestSet {
+    use commonty_monty_api::Effect::Change;
+    commonty_monty_api::RequestSet::agent()
+        .with("music.play", Change)
+        .with("music.pause", Change)
+        .with("music.resume", Change)
+        .with("music.next", Change)
+        .with("music.previous", Change)
+        .with("music.queue", Change)
+        .with("music.volume", Change)
+        .with("dictation.start", Change)
+        .with("dictation.stop", Change)
+        .with("ai.chat.new", Change)
+        .with("ai.chat.open", commonty_monty_api::Effect::Read)
 }

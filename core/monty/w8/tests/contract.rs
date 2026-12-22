@@ -1,13 +1,11 @@
 //! W8's contract tests: what each app may and may not tell Monty.
 
 use commonty_monty_api::mock::MockApp;
-use commonty_monty_api::{
-    kit, validate_manifest, Action, Effect, Limits, Origin, RequestSet, Share, Step,
-};
-use commonty_monty_w8::{manifests, passwords, phrasings, sample_items, Expect};
+use commonty_monty_api::{kit, validate_manifest, Action, Effect, Limits, Origin, Share, Step};
+use commonty_monty_w8::{manifests, passwords, phrasings, requests, sample_items, Expect};
 
 fn validate(m: &commonty_monty_api::Manifest) -> Result<(), Vec<commonty_monty_api::Problem>> {
-    let p = validate_manifest(m, &RequestSet::agent(), &Limits::default());
+    let p = validate_manifest(m, &requests(), &Limits::default());
     if p.is_empty() {
         Ok(())
     } else {
@@ -21,7 +19,7 @@ fn every_manifest_passes_the_validator() {
         validate(&m).unwrap_or_else(|e| panic!("{}: {e:#?}", m.app));
         kit::assert_clean(kit::check_app(
             &MockApp::new(m.clone()).with_items(sample_items(&m)),
-            &RequestSet::agent(),
+            &requests(),
             &Limits::default(),
         ));
     }
@@ -153,6 +151,7 @@ fn phrasings_name_real_places_and_routines_and_cover_every_routine() {
                     m.app,
                     p.text
                 ),
+                Expect::Do(id) => assert!(m.action(id).is_some(), "{}: {}", m.app, p.text),
                 Expect::Hand => {}
             }
         }
@@ -216,4 +215,37 @@ fn no_two_apps_publish_the_same_phrase() {
             }
         }
     }
+}
+
+#[test]
+fn every_action_has_a_phrasing_and_a_real_request() {
+    let reqs = requests();
+    for m in manifests() {
+        for a in &m.actions {
+            assert!(
+                phrasings(&m.app)
+                    .iter()
+                    .any(|p| matches!(p.expect, Expect::Do(x) if x == a.id)),
+                "no phrasing runs {}",
+                a.id
+            );
+            assert!(
+                reqs.floor(&a.request).is_some(),
+                "{} names {}",
+                a.id,
+                a.request
+            );
+            // Nothing W8 publishes is risky or can spend or send anything.
+            assert!(a.effect < Effect::Risky, "{}", a.id);
+        }
+    }
+}
+
+#[test]
+fn passwords_still_has_no_action_after_actions_landed() {
+    assert!(passwords::manifest().actions.is_empty());
+    assert!(commonty_monty_w8::ai::manifest()
+        .actions
+        .iter()
+        .all(|a| !a.id.contains("rule")));
 }

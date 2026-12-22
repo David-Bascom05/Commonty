@@ -4,7 +4,7 @@
 
 use crate::build::*;
 use crate::{Expect, Phrasing};
-use commonty_monty_api::Manifest;
+use commonty_monty_api::{Effect, Manifest};
 
 pub fn manifest() -> Manifest {
     Manifest {
@@ -111,7 +111,24 @@ pub fn manifest() -> Manifest {
                 ],
             ),
         ],
-        actions: vec![],
+        actions: vec![
+            action(
+                "dictation.start",
+                "Start dictating",
+                "Start listening and typing what is said",
+                vec![],
+                Effect::Change,
+                "dictation.start",
+            ),
+            action(
+                "dictation.stop",
+                "Stop dictating",
+                "Stop listening",
+                vec![],
+                Effect::Change,
+                "dictation.stop",
+            ),
+        ],
         index: index(&["dictation", "meeting"], false),
         state: state(&[]),
     }
@@ -155,6 +172,14 @@ pub fn phrasings() -> &'static [Phrasing] {
         Phrasing {
             text: "my phone is too slow at dictating",
             expect: Run("dictation.use-helper"),
+        },
+        Phrasing {
+            text: "start dictating",
+            expect: Do("dictation.start"),
+        },
+        Phrasing {
+            text: "stop listening",
+            expect: Do("dictation.stop"),
         },
         Phrasing {
             text: "summarise my last meeting",

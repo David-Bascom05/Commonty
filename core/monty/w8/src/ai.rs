@@ -4,7 +4,7 @@
 
 use crate::build::*;
 use crate::{Expect, Phrasing};
-use commonty_monty_api::{Manifest, Origin, Share};
+use commonty_monty_api::{Effect, Manifest, Origin, Param, ParamType, Share};
 
 pub fn manifest() -> Manifest {
     Manifest {
@@ -45,7 +45,10 @@ pub fn manifest() -> Manifest {
         ],
         // Chat, rules and connectors take no action from Monty in this pull
         // request. Rules never will (monty.md).
-        actions: vec![],
+        actions: vec![
+            action("ai.start-chat", "Start a chat", "Start a new chat with a first message", vec![Param::new("first", ParamType::Text { max: 400 })], Effect::Change, "ai.chat.new"),
+            action("ai.open-chat", "Open a chat", "Open one of your past chats", vec![item("chat", "chat")], Effect::Read, "ai.chat.open"),
+        ],
         index: index(&["chat"], false),
         state: state(&[
             ("chat-title", Origin::Foreign, Share::Decide),
@@ -101,6 +104,14 @@ pub fn phrasings() -> &'static [Phrasing] {
         Phrasing {
             text: "turn off your memory",
             expect: Run("ai.memory-tour"),
+        },
+        Phrasing {
+            text: "start a chat about my holiday plans",
+            expect: Do("ai.start-chat"),
+        },
+        Phrasing {
+            text: "open my chat about taxes",
+            expect: Do("ai.open-chat"),
         },
         Phrasing {
             text: "why is the sky blue",

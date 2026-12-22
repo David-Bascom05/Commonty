@@ -1,7 +1,8 @@
 //! Small constructors so the manifests read as data.
 
 use commonty_monty_api::{
-    Control, FieldSpec, IndexSpec, Origin, Place, Routine, ScreenRoute, Share, StateSchema, Step,
+    Action, Control, Effect, FieldSpec, IndexSpec, Origin, Param, ParamType, Place, Routine,
+    ScreenRoute, Share, StateSchema, Step,
 };
 
 pub fn place(id: &str, title: &str, description: &str, say: &[&str], route: &str) -> Place {
@@ -76,4 +77,28 @@ pub fn state(fields: &[(&str, Origin, Share)]) -> StateSchema {
             })
             .collect(),
     }
+}
+
+pub fn action(
+    id: &str,
+    title: &str,
+    description: &str,
+    params: Vec<Param>,
+    effect: Effect,
+    request: &str,
+) -> Action {
+    Action {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        params,
+        effect,
+        request: request.into(),
+        undo: None,
+        needs: Some(id.split('.').next().unwrap_or("").into()),
+    }
+}
+
+pub fn item(name: &str, kind: &str) -> Param {
+    Param::new(name, ParamType::Item { kind: kind.into() })
 }

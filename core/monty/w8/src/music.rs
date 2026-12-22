@@ -3,7 +3,7 @@
 
 use crate::build::*;
 use crate::{Expect, Phrasing};
-use commonty_monty_api::{Manifest, Origin, Share};
+use commonty_monty_api::{Effect, Manifest, Origin, Param, ParamType, Share};
 
 pub fn manifest() -> Manifest {
     Manifest {
@@ -46,7 +46,15 @@ pub fn manifest() -> Manifest {
                     say("Switch it on, then paste the address into the other app."),
                 ]),
         ],
-        actions: vec![],
+        actions: vec![
+            action("music.play", "Play", "Play an album, playlist, podcast or station from the library", vec![item("what", "album")], Effect::Change, "music.play"),
+            action("music.pause", "Pause", "Pause what is playing", vec![], Effect::Change, "music.pause"),
+            action("music.resume", "Resume", "Carry on playing", vec![], Effect::Change, "music.resume"),
+            action("music.next", "Next song", "Skip to the next song in the queue", vec![], Effect::Change, "music.next"),
+            action("music.previous", "Previous song", "Go back to the previous song", vec![], Effect::Change, "music.previous"),
+            action("music.queue-add", "Add to queue", "Add an album or playlist to the end of the queue", vec![item("what", "album")], Effect::Change, "music.queue"),
+            action("music.volume", "Set volume", "Set the volume from 0 to 100", vec![Param::new("level", ParamType::Int { lo: 0, hi: 100 })], Effect::Change, "music.volume"),
+        ],
         index: index(&["album", "artist", "playlist", "podcast", "station"], true),
         state: state(&[
             ("now-playing", Origin::Foreign, Share::Decide),
@@ -119,6 +127,34 @@ pub fn phrasings() -> &'static [Phrasing] {
         Phrasing {
             text: "connect a subsonic app",
             expect: Run("music.subsonic-setup"),
+        },
+        Phrasing {
+            text: "pause the music",
+            expect: Do("music.pause"),
+        },
+        Phrasing {
+            text: "carry on playing",
+            expect: Do("music.resume"),
+        },
+        Phrasing {
+            text: "skip this song",
+            expect: Do("music.next"),
+        },
+        Phrasing {
+            text: "go back a song",
+            expect: Do("music.previous"),
+        },
+        Phrasing {
+            text: "play the white album",
+            expect: Do("music.play"),
+        },
+        Phrasing {
+            text: "add this album to the queue",
+            expect: Do("music.queue-add"),
+        },
+        Phrasing {
+            text: "turn the volume down to 20",
+            expect: Do("music.volume"),
         },
         Phrasing {
             text: "who played drums on this album",
