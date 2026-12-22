@@ -492,24 +492,26 @@ keys). Line conversations have no screen.
 
 ### Limited keys: Git's side
 
-One kind of key serves all of Commonty; its record, making, listing,
-cancelling, end date and proofs are designed with Files (not built). Git
-brings the actions a key can name, each limited to repositories:
+One kind of key serves all of Commonty (limited-keys.md, `core/accounts/limited`,
+built apart from this page). Its `Repository` service declares what a key can
+name: a repository and branch patterns, and these actions. Git does not serve
+them yet. Where each is checked:
 
-| action | allows | checked |
-| --- | --- | --- |
-| read | clone, fetch, read records | by holding the repository's read key; a box never holds it |
-| push | move branches matching the key's patterns, never delete or force unless named | by every reader, on the signed tip |
-| talk | open issues and pull requests, comment, review | by every reader, on the batch |
-| check | set a check on a commit | by every reader, on the check record |
-| merge | merge, queue | by every reader, on the tip and the queue record |
-| manage | settings and rulesets | never, unless given |
+| action | checked |
+| --- | --- |
+| `fetch` | by whoever holds the repository's read key; a box never holds a private one |
+| `create-branch`, `push`, `force-push`, `delete-branch` | by every reader, on the signed tip |
+| `comment`, `open-pull` | by every reader, on the batch |
+| `merge` (queueing included) | by every reader, on the tip and the queue record |
 
 A box or the Worker is not trusted to hold a key to its limits. It may refuse
-early what it can see is outside them (a public repository's refs and
-records, signatures, a cancelled or ended key), and every reader checks again
-from the signed records, so a box that does not check gains nothing. A key
-never widens its maker's rung, and never passes a ruleset its maker would not.
+early what it can see is outside them, and every reader checks again from the
+signed records, so a box that does not check gains nothing. A key never widens
+its maker's rung, and never passes a ruleset its maker would not. Settings and
+rulesets are no key's action.
+
+Still wanted there: an action for setting a check on a commit, so that a
+script's status can be a required check.
 
 ### Notifications
 
