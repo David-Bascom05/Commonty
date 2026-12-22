@@ -9,7 +9,7 @@ with subtest("a signed release is tried and kept, without a restart"):
 
 with subtest("a commit GitHub has not passed is not signed"):
     before = laptop.succeed("cat /tmp/release/release.json")
-    for outcome in ["failure", "pending", "missing", "branch", "foreign", "off-main", "unprotected", "tag-main"]:
+    for outcome in ["failure", "pending", "missing", "skipped", "branch", "foreign", "off-main", "unprotected", "tag-main"]:
         laptop.succeed(f"echo {outcome} > /tmp/github-checks")
         refusal = publish("broken", refused=True)
         assert "Nothing is signed" in refusal, refusal
