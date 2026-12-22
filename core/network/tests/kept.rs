@@ -1024,7 +1024,7 @@ fn a_flood_of_early_records_from_one_sender_never_pushes_out_anothers() {
     let flood: Vec<Vec<u8>> = (100..(100 + kept::MOST_EARLY_PER_SENDER as u8 + 20))
         .map(|n| kept::chain_record(&Person::new(n, &[("laptop", n)]).chain))
         .collect();
-    let (_, refused) = k.take_from(&flood, now(), flooder);
+    let (_, refused, _) = k.take_from(&flood, now(), flooder);
     assert!(refused.iter().all(|r| *r == Refused::Early), "{refused:?}");
     assert_eq!(k.early_held_from(&flooder), kept::MOST_EARLY_PER_SENDER, "a sender keeps only its share");
     assert_eq!(k.early_held_from(&honest), 1, "and pushes out none of another's");
@@ -1057,13 +1057,12 @@ fn early_records_held_are_bounded_in_all_and_per_account() {
     let per = kept::MOST_EARLY_PER_SENDER;
     let accounts = kept::MOST_EARLY / kept::MOST_EARLY_COPIES;
     let chains: Vec<Vec<u8>> = (0..accounts).map(|i| kept::chain_record(&Person::new(100 + i as u8, &[("laptop", 100 + i as u8)]).chain)).collect();
-    // one account from five senders: held four times
-    for s in 1..=5u8 {
-        k.take_from(&chains[..1], now(), [s; 32]);
+    // one account from five senders: held four times; the fifth asks again
+    for s in 1..=4u8 {
+        assert!(!k.take_from(&chains[..1], now(), [s; 32]).2);
     }
+    assert!(k.take_from(&chains[..1], now(), [5; 32]).2, "a copy not held asks for everything again");
     assert_eq!(k.early_held(), kept::MOST_EARLY_COPIES);
-    assert!(k.take_again(), "a copy not held asks for everything again");
-    assert!(!k.take_again(), "asking clears it");
     // senders at their share, each account in its copies, until all is full
     for s in 0..(kept::MOST_EARLY / per) {
         let from = (s * per) % accounts;
@@ -1072,10 +1071,9 @@ fn early_records_held_are_bounded_in_all_and_per_account() {
     assert_eq!(k.early_held(), kept::MOST_EARLY);
     // one more sender, for an account nobody sent: nothing held, none pushed out
     let other = kept::chain_record(&Person::new(250, &[("laptop", 250)]).chain);
-    k.take_from(&[other], now(), [200; 32]);
+    assert!(k.take_from(&[other], now(), [200; 32]).2);
     assert_eq!(k.early_held(), kept::MOST_EARLY);
     assert_eq!(k.early_held_from(&[200; 32]), 0);
-    assert!(k.take_again());
     let _ = w;
 }
 
@@ -1090,7 +1088,72 @@ fn a_log_page_past_the_log_held_asks_for_everything_again() {
         Rec::Log { records, .. } => records,
         _ => unreachable!(),
     } }.encode();
-    assert_eq!(k.take_from(&[late], now(), [3; 32]).1, vec![Refused::Early]);
+    let (_, refused, again) = k.take_from(&[late], now(), [3; 32]);
+    assert_eq!(refused, vec![Refused::Early]);
     assert_eq!(k.early_held(), 0);
-    assert!(k.take_again());
+    assert!(again, "asked for everything again, for this batch alone");
+    // a batch beside it that held what it brought asks nothing
+    assert!(!k.take_from(&[kept::chain_record(&w.alice.chain)], now(), [4; 32]).2);
+}
+
+// What is held runs out: a record that will never fit (its account never
+// counted) frees its sender's share after EARLY_FOR
+#[test]
+fn an_early_record_runs_out() {
+    let w = World::new();
+    let k = w.keeper();
+    let t = now();
+    let stray = kept::chain_record(&Person::new(240, &[("laptop", 240)]).chain);
+    k.take_from(&[stray], t, [9; 32]);
+    assert_eq!(k.early_held(), 1);
+    // anything taken later than EARLY_FOR lets it go
+    k.take_from(&[b"{}".to_vec()], t + kept::EARLY_FOR, [1; 32]);
+    assert_eq!(k.early_held(), 0);
+}
+
+// The hold costs nothing a follower can use: a batch that keeps nothing an
+// early record waits for looks at none of them, so a full hold and a flood
+// of junk batches cost what the junk costs; a head looks only at the
+// chains it counts. Times are printed for the record.
+#[test]
+fn a_full_hold_costs_a_junk_batch_nothing() {
+    let w = World::new();
+    let records = w.u.records();
+    let head = w.u.signed_head().unwrap();
+    let k = w.keeper();
+    k.take(&kept::log_pages(&records), now());
+    let per = kept::MOST_EARLY_PER_SENDER;
+    let accounts = kept::MOST_EARLY / kept::MOST_EARLY_COPIES;
+    let chains: Vec<Vec<u8>> = (0..accounts).map(|i| kept::chain_record(&Person::new(100 + i as u8, &[("laptop", 100 + i as u8)]).chain)).collect();
+    let t = std::time::Instant::now();
+    for s in 0..(kept::MOST_EARLY / per) {
+        let from = (s * per) % accounts;
+        k.take_from(&chains[from..from + per], now(), [10 + s as u8; 32]);
+    }
+    let fill = t.elapsed();
+    assert_eq!(k.early_held(), kept::MOST_EARLY);
+    // a thousand junk batches beside the full hold
+    let junk: Vec<Vec<u8>> = (0..16).map(|i| format!("{{\"kind\":\"junk\",\"n\":{i}}}").into_bytes()).collect();
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
+        k.take_from(&junk, now(), [3; 32]);
+    }
+    let flood = t.elapsed();
+    // the head: only alice's and bob's chains are looked at, none of the held
+    let t = std::time::Instant::now();
+    k.take(&[Rec::Head { head }.encode()], now());
+    let head_take = t.elapsed();
+    // what each batch cost before (58c726c6): every held record decoded and
+    // its chain checked again, under the write lock
+    let t = std::time::Instant::now();
+    for c in &chains {
+        let Some(Rec::Chain { chain }) = Rec::decode(c) else { unreachable!() };
+        let a = Account::decode(&base64::engine::general_purpose::STANDARD.decode(chain).unwrap()).unwrap();
+        assert!(a.valid());
+    }
+    let one_retry = t.elapsed() * (kept::MOST_EARLY / accounts) as u32;
+    let bytes: usize = chains.iter().map(|c| c.len()).sum::<usize>() * kept::MOST_EARLY_COPIES;
+    eprintln!("hold filled ({} records, {bytes} bytes) in {fill:?}; 1000 junk batches in {flood:?} (before: {one_retry:?} per batch, {:?} for 1000); a head beside the full hold in {head_take:?}", kept::MOST_EARLY, one_retry * 1000);
+    assert!(flood < std::time::Duration::from_secs(2), "{flood:?}");
+    assert_eq!(k.early_held(), kept::MOST_EARLY, "none of the held is counted by the log");
 }

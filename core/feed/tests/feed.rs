@@ -588,13 +588,16 @@ async fn records_do_not_go_round_the_boxes() {
 struct NeedsHead {
     head: std::sync::atomic::AtomicBool,
     chains: std::sync::atomic::AtomicUsize,
-    again: std::sync::atomic::AtomicBool,
 }
 
 impl commonty_feed::hub::Carry for NeedsHead {
     fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.take_from(recs, &[0; 32]).0
+    }
+    fn take_from(&self, recs: Vec<Vec<u8>>, _: &Key) -> (Vec<Vec<u8>>, bool) {
         use std::sync::atomic::Ordering::SeqCst;
         let mut kept = vec![];
+        let mut again = false;
         for r in recs {
             match r.as_slice() {
                 b"head" if !self.head.swap(true, SeqCst) => kept.push(r),
@@ -602,14 +605,11 @@ impl commonty_feed::hub::Carry for NeedsHead {
                     self.chains.fetch_add(1, SeqCst);
                     kept.push(r)
                 }
-                b"chain" => self.again.store(true, SeqCst),
+                b"chain" => again = true,
                 _ => {}
             }
         }
-        kept
-    }
-    fn again(&self) -> bool {
-        self.again.swap(false, std::sync::atomic::Ordering::SeqCst)
+        (kept, again)
     }
     fn all(&self) -> Vec<Vec<u8>> {
         vec![]
