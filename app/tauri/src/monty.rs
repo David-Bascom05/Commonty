@@ -167,6 +167,8 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
         }
         Req::Close => {
             if let Some(s) = slot.as_mut() {
+                // the pass needs a model; with none it adds nothing
+                s.finish(&NoRuntime, t);
                 s.close();
             }
             vec![]

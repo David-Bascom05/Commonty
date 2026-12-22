@@ -294,6 +294,12 @@ impl Session {
         self.buttons.clear();
     }
 
+    /// The end-of-conversation pass over the member's own messages only.
+    pub fn finish(&mut self, backend: &dyn Generate, now: u64) -> usize {
+        let msgs = crate::memory_pass::MemberMessages::new(self.chat.msgs.iter().filter(|m| m.from_member).map(|m| m.text.clone()));
+        crate::memory_pass::run(backend, &mut self.memory, &msgs, &self.chat.id, now)
+    }
+
     pub fn last_message_id(&self) -> Option<MessageId> {
         self.chat.msgs.last().map(|m| MessageId(m.id))
     }

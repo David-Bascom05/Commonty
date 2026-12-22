@@ -16,6 +16,7 @@ pub mod grammar;
 pub mod handoff;
 pub mod margin;
 pub mod memory;
+pub mod memory_pass;
 pub mod org;
 pub mod persist;
 pub mod persona;

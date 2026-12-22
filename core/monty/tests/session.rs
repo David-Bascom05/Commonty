@@ -191,3 +191,19 @@ fn events_are_plain_typed_records() {
     let j = Event::Execute { action: "files.move".into(), args: vec![("x".into(), Value::Int(1))] }.to_json();
     assert!(j.get("args").is_none());
 }
+
+#[test]
+fn finishing_a_chat_runs_the_pass_over_the_members_words() {
+    let reg = registry();
+    let st = state();
+    let b = Scripted::new(vec![]);
+    let s = Settings::default();
+    let rules = AllowAll;
+    let mut sess = Session::new("c1", "files", "files.home", 0);
+    sess.send("what's your favourite programming language", &env(&b, &reg, &st, &[], &rules, &s, 1));
+    let b2 = Scripted::text(r#"["Asks about languages"]"#);
+    assert_eq!(sess.finish(&b2, 9), 1);
+    let p = &b2.seen.borrow()[0].prompt;
+    assert!(p.contains("favourite programming language") && !p.contains("Python, naturally"), "Monty's own words are not in it");
+    assert!(sess.memory.notes()[0].new);
+}
