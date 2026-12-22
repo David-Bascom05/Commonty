@@ -5132,6 +5132,10 @@ rec {
             packageId = "commonty-transport";
           }
           {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];

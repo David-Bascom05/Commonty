@@ -1422,6 +1422,7 @@ dependencies = [
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-voice",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",

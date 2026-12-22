@@ -29,6 +29,7 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as dictationScreens from "./screens/dictation/dictation.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 import { askCrash } from "./crash.js";
@@ -64,6 +65,7 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...dictationScreens.screens,
 };
 
 let current = null;

@@ -740,3 +740,12 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         _ => Err("no such network action".into()),
     }
 }
+
+/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
+/// library of meetings and notes
+#[tauri::command(async)]
+pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.dictation(&action)
+}
+

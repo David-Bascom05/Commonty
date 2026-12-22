@@ -77,6 +77,7 @@ mod games_worlds;
 mod walk_computers;
 mod walk_crash;
 mod computers;
+mod dictation;
 mod images;
 mod walk_movies;
 
@@ -124,6 +125,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::dictation,
         commands::apps,
         commands::agent,
         commands::network,
