@@ -1,0 +1,164 @@
+# commonty-mail: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod index
+crate: pub mod keys
+crate: pub mod member
+crate: pub mod monty
+crate: pub mod open
+crate: pub mod sealed
+crate: pub mod summary
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub label: Option<String>
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub members_only: bool
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub sent: bool
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub spam: bool
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub text: Option<String>
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub to: Option<String>
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub unread: bool
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Index
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Index :: pub entries: Vec<Entry>
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub attachments: u32
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub checks: Checks
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub date: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub from: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub from_address: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub hash: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub id: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub labels: Vec<String>
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub member: bool
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub read: bool
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub received: u64
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub sent: bool
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub size: u64
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub spam: Option<bool>
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub subject: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub to: String
+crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub unverified: bool
+crate::index: impl Entry
+crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
+crate::index: impl Index
+crate::index: impl Index :: pub fn add(&mut self, e: Entry) -> bool
+crate::index: impl Index :: pub fn decode(b: &[u8]) -> Option<Index>
+crate::index: impl Index :: pub fn encode(&self) -> Vec<u8>
+crate::index: impl Index :: pub fn get_mut(&mut self, id: &str) -> Option<&mut Entry>
+crate::index: impl Index :: pub fn list(&self, f: &Filter) -> Vec<&Entry>
+crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
+crate::index: impl Index :: pub fn unread(&self) -> usize
+crate::keys: pub fn mail_public(g: &GenKeys) -> Result<Key, Error>
+crate::keys: pub fn mail_secret(g: &GenKeys) -> Key
+crate::keys: pub fn secret_for(ring: &Ring, gen: u64) -> Option<Key>
+crate::member: pub fn hex(b: &[u8]) -> String
+crate::member: pub fn seal_for_member(recipient: &Key, gen: u64, account: &Key, device: &dyn KeySigner, mut summary: Summary, raw: &[u8]) -> Result<Sealed, Error>
+crate::member: pub fn signed_part(id: &Id, account: &Key, recipient: &Key, to: &str, json: &[u8], raw: &[u8]) -> Vec<u8>
+crate::member: pub fn unhex(s: &str) -> Option<Vec<u8>>
+crate::monty: impl IndexProvider for MailApp
+crate::monty: impl MailApp
+crate::monty: impl MailApp :: pub fn new(index: Index) -> MailApp
+crate::monty: impl MontyApp for MailApp
+crate::monty: pub const APP: &str
+crate::monty: pub const INDEX_DEFAULT_ON: bool
+crate::monty: pub fn index_items(index: &Index, lim: &Limits) -> Vec<IndexItem>
+crate::monty: pub fn item_id(message: &str) -> String
+crate::monty: pub fn manifest() -> Manifest
+crate::monty: pub fn must_ask(effect: Effect, tainted: bool, named_allow: bool) -> bool
+crate::monty: pub fn rule_allows(rule: &str, action: &Action) -> bool
+crate::monty: pub fn tainted(state: &AppState, shortlist: &[IndexItem]) -> bool
+crate::monty: pub struct MailApp
+crate::monty: pub struct MailApp :: pub index: Index
+crate::monty: pub struct MailApp :: pub open: Option<Entry>
+crate::monty: pub struct MailApp :: pub place: String
+crate::monty: pub struct MailApp :: pub selected: Vec<String>
+crate::monty: pub struct MailApp :: pub visible: Vec<Entry>
+crate::open: #[derive(Clone, Debug)] pub struct Opened
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub id: Id
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub origin: Origin
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub raw: Vec<u8>
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub summary: Summary
+crate::open: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Origin
+crate::open: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Origin :: Member(Key)
+crate::open: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Origin :: Outside
+crate::open: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Origin :: Unverified
+crate::open: impl Opened
+crate::open: impl Opened :: pub fn can_reply(&self) -> bool
+crate::open: pub fn open_mail(secret: &Key, sealed: &Sealed, me: &Me, devices_of: impl Fn(&Key) -> Vec<Key>) -> Result<Opened, Error>
+crate::open: pub struct Me<'a>
+crate::open: pub struct Me<'a> :: pub addresses: &'a[String]
+crate::open: pub struct Me<'a> :: pub hold_keys: &'a[Key]
+crate::open: pub struct Me<'a> :: pub public: Key
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub enc: Key
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub gen: u64
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub id: Id
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub summary: Vec<u8>
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Sealed
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Sealed :: pub head: Head
+crate::sealed: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Sealed :: pub pieces: Vec<Vec<u8>>
+crate::sealed: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate::sealed: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Crypto
+crate::sealed: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Malformed(&'static str)
+crate::sealed: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Tampered(&'static str)
+crate::sealed: #[derive(Debug, PartialEq, Eq)] pub enum Error :: TooLarge
+crate::sealed: impl Head
+crate::sealed: impl Head :: pub fn decode(b: &[u8]) -> Result<Head, Error>
+crate::sealed: impl Head :: pub fn encode(&self) -> Vec<u8>
+crate::sealed: impl Opener
+crate::sealed: impl Opener :: pub fn done(&self) -> bool
+crate::sealed: impl Opener :: pub fn new(secret: &Key, head: &Head) -> Result<Opener, Error>
+crate::sealed: impl Opener :: pub fn next(&mut self, piece: &[u8]) -> Result<(Vec<u8>, bool), Error>
+crate::sealed: impl Sealed
+crate::sealed: impl Sealed :: pub fn decode(b: &[u8]) -> Result<Sealed, Error>
+crate::sealed: impl Sealed :: pub fn encode(&self) -> Vec<u8>
+crate::sealed: impl Sealer
+crate::sealed: impl Sealer :: pub fn finish(mut self) -> Result<Sealed, Error>
+crate::sealed: impl Sealer :: pub fn id(&self) -> Id
+crate::sealed: impl Sealer :: pub fn new(public: &Key, gen: u64, summary: &[u8]) -> Result<Sealer, Error>
+crate::sealed: impl Sealer :: pub fn with_keys(id: Id, gen: u64, enc: Key, keys: Keys, summary: &[u8]) -> Result<Sealer, Error>
+crate::sealed: impl Sealer :: pub fn write(&mut self, mut data: &[u8]) -> Result<(), Error>
+crate::sealed: impl std::error::Error for Error
+crate::sealed: impl std::fmt::Display for Error
+crate::sealed: impl<'a> Reader<'a>
+crate::sealed: pub const MAGIC: &[u8; 8]
+crate::sealed: pub fn keys_from(secret: &Key, head: &Head) -> Result<Keys, Error>
+crate::sealed: pub fn keys_to(public: &Key, id: &Id) -> Result<(Key, Keys), Error>
+crate::sealed: pub fn open(secret: &Key, sealed: &Sealed) -> Result<(Vec<u8>, Vec<u8>), Error>
+crate::sealed: pub fn open_summary(secret: &Key, head: &Head) -> Result<Vec<u8>, Error>
+crate::sealed: pub fn public_of(secret: &Key) -> Result<Key, Error>
+crate::sealed: pub fn random_id() -> Result<Id, Error>
+crate::sealed: pub fn seal(public: &Key, gen: u64, summary: &[u8], raw: &[u8]) -> Result<Sealed, Error>
+crate::sealed: pub struct Keys
+crate::sealed: pub struct Opener
+crate::sealed: pub struct Sealer
+crate::sealed: pub type Id = [u8; 16]
+crate::sealed: pub type Key = [u8; 32]
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Proof
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Proof :: Hold { key: Key, sig: [u8; 64]}
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Proof :: Member { account: Key, device: Key, sig: [u8; 64]}
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Proof :: None
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Envelope
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Envelope :: pub json: Vec<u8>
+crate::summary: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Envelope :: pub proof: Proof
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Checks
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Checks :: pub dkim: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Checks :: pub dmarc: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Checks :: pub spf: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub checks: Checks
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub date: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub from: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub from_address: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub received: u64
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub sender: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub sent_to: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub size: u64
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub subject: String
+crate::summary: #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)] pub struct Summary :: pub to: String
+crate::summary: impl Envelope
+crate::summary: impl Envelope :: pub fn decode(mut b: &[u8]) -> Result<Envelope, Error>
+crate::summary: impl Envelope :: pub fn encode(&self) -> Vec<u8>
+crate::summary: impl Summary
+crate::summary: impl Summary :: pub fn decode(b: &[u8]) -> Option<Summary>
+crate::summary: impl Summary :: pub fn encode(&self) -> Vec<u8>
+crate::summary: pub const NO_REPLY: &str
+crate::summary: pub fn hold_envelope(id: &Id, recipient: &Key, json: Vec<u8>, hold: &dyn commonty_storage::keys::KeySigner) -> Envelope
+crate::summary: pub fn hold_signed(id: &Id, recipient: &Key, json: &[u8]) -> Vec<u8>
+crate::summary: pub fn seal_from_hold(recipient: &Key, gen: u64, summary: &Summary, raw: &[u8], hold: &dyn commonty_storage::keys::KeySigner) -> Result<crate::sealed::Sealed, Error>

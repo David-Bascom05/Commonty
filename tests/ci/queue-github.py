@@ -12,7 +12,8 @@ import sys
 STATE = os.environ["FAKE_STATE"]
 ORIGIN = os.environ["FAKE_ORIGIN"]
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
-         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
+         "storage.yml": "storage-required", "vm.yml": "vm-required"}
 
 
 def load():
@@ -194,6 +195,10 @@ def api(s, method, path, body):
         cs = [dict(c, app={"slug": c["app"]}) for c in s["checks"] if c["head_sha"] == rest[1]
               and c["name"] == q.get("check_name", c["name"])]
         return 200, {"check_runs": cs}
+    if rest == ["activity"]:
+        # the repository's pushes, newest first, as GitHub lists them
+        acts = [a for a in s.get("activity", []) if a["ref"] == q.get("ref", a["ref"])]
+        return 200, list(reversed(acts))
     if rest[0] == "statuses" and method == "POST":
         x = {"sha": rest[1], "context": body["context"], "state": body["state"],
              "target_url": body.get("target_url"), "creator": s.get("token_actor", "github-actions[bot]")}
@@ -288,10 +293,14 @@ def main():
                             "head_repo": args[3] if len(args) > 3 else s["repo"], "state": "open",
                             "labels": [], "events": [], "created": now(s)}
         git("update-ref", f"refs/pull/{n}/head", s["prs"][str(n)]["head_sha"])
+        s.setdefault("activity", []).append({"ref": f"refs/heads/{args[1]}", "activity_type": "branch_creation",
+                                             "after": s["prs"][str(n)]["head_sha"], "timestamp": now(s)})
     elif cmd == "sync":  # number: the branch moved
         pr = s["prs"][args[0]]
         pr["head_sha"] = rev(f"refs/heads/{pr['ref']}")
         git("update-ref", f"refs/pull/{args[0]}/head", pr["head_sha"])
+        s.setdefault("activity", []).append({"ref": f"refs/heads/{pr['ref']}", "activity_type": "push",
+                                             "after": pr["head_sha"], "timestamp": now(s)})
     elif cmd == "label":
         code, _ = api(s, "POST", f"repos/{s['repo']}/issues/{args[0]}/labels", {"labels": [args[1]]})
     elif cmd == "run":  # workflow branch event actor conclusion sha: a finished run, its id printed
