@@ -686,3 +686,24 @@ fn backup_size_and_estimate() {
     let e = w.c.backup_estimate(10_000_000, &text(2_000_000, 24), &Compression::Fixed(3));
     assert!(e.stored < 5_000_000);
 }
+
+// a commit that finds its last pieces in an open bundle closes the bundle and
+// tells the sender, so a backup never waits for the clock sync to start it
+#[test]
+fn commit_hands_its_last_bundle_to_the_sender() {
+    let mut w = world();
+    w.c.upload_elsewhere = true;
+    let before = w.c.writes().now().count;
+    let s = w.c.backup_begin().unwrap();
+    // small enough to sit in an open bundle
+    let refs = w.c.backup_put(s, &noise(40_000, 9)[..], &Compression::Fixed(3)).unwrap();
+    let id = BackupId::new("laptop", w.c.now()).unwrap();
+    let e = w.c.backup_commit(s, &id, b"rec", &refs).unwrap_err();
+    assert!(matches!(e, commonty_storage::Error::NotUploaded(_)), "{e}");
+    assert!(w.c.writes().now().count > before, "the sender was not told");
+    assert!(w.c.unsent());
+    // what the sender does next (no sync called): it takes the sealed bundle up
+    w.c.upload_elsewhere = false;
+    w.c.backup_commit(s, &id, b"rec", &refs).unwrap();
+    assert_eq!(w.c.backup_list().len(), 1);
+}
