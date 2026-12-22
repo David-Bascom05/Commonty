@@ -31,12 +31,22 @@ impl Client {
 
     /// The agent at `address`
     pub fn connect_at(address: &std::path::Path, service: Service, interactive: bool) -> Result<(Client, Value), String> {
+        Self::hello(address, Hello { version: VERSION, service, interactive, repo: None })
+    }
+
+    /// As git's remote helper for `repo` ("owner/name") connects
+    pub fn connect_git(repo: &str) -> Result<(Client, Value), String> {
+        let address = ipc::address().map_err(|e| format!("{NOT_RUNNING} ({e})"))?;
+        let interactive = std::io::stderr().is_terminal();
+        Self::hello(&address, Hello { version: VERSION, service: Service::Git, interactive, repo: Some(repo.into()) })
+    }
+
+    fn hello(address: &std::path::Path, hello: Hello) -> Result<(Client, Value), String> {
         let s = ipc::connect(address).map_err(|e| match e.kind() {
             std::io::ErrorKind::PermissionDenied => format!("not connected: {e}"),
             _ => NOT_RUNNING.to_string(),
         })?;
         let mut c = Client { s, said: None };
-        let hello = Hello { version: VERSION, service, interactive };
         frame::write_json(&mut c.s, &hello).map_err(|_| NOT_RUNNING.to_string())?;
         let v = c.answer()?;
         Ok((c, v))

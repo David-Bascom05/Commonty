@@ -15,6 +15,7 @@ crate::client: impl Client :: pub fn call(&mut self, req: &Request) -> Result<Va
 crate::client: impl Client :: pub fn call_with(&mut self, req: &Request, input: &mut dyn Read) -> Result<Value, String>
 crate::client: impl Client :: pub fn connect(service: Service) -> Result<Client, String>
 crate::client: impl Client :: pub fn connect_at(address: &std::path::Path, service: Service, interactive: bool) -> Result<(Client, Value), String>
+crate::client: impl Client :: pub fn connect_git(repo: &str) -> Result<(Client, Value), String>
 crate::client: impl Client :: pub fn connect_with(service: Service) -> Result<(Client, Value), String>
 crate::client: impl Client :: pub fn into_halves(self) -> Result<crate::ipc::Halves, String>
 crate::client: impl Client :: pub fn take(&mut self, to: &mut dyn Write, most: u64) -> Result<u64, String>
@@ -264,6 +265,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub write: bool
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub interactive: bool
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub repo: Option<String>
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub service: Service
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Hello :: pub version: u32
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct ReleaseAsset
@@ -315,7 +317,7 @@ crate::proto: pub fn hidden(c: char) -> bool
 crate::proto: pub fn parse(json: &[u8]) -> Result<Request, String>
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Risk { program: Program, risk: Risk }
-crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Use { program: Program, service: Service }
+crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Use { program: Program, service: Service, repo: Option<String> }
 crate::server: impl Drop for Incoming
 crate::server: impl Question
 crate::server: impl Question :: pub fn program(&self) -> &Program

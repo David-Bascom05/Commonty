@@ -23,7 +23,8 @@ const UNLOCK_WAIT: Duration = Duration::from_secs(600);
 /// What the person is asked
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
-    Use { program: Program, service: Service },
+    /// `repo`: what git's remote helper was started for
+    Use { program: Program, service: Service, repo: Option<String> },
     Risk { program: Program, risk: Risk },
 }
 
@@ -37,10 +38,19 @@ impl Question {
     /// "<Program> wants to use Git", "<Program> wants to force-push main …"
     pub fn words(&self) -> String {
         match self {
-            Question::Use { program, service } => format!("{} wants to use {}", program.label(), service.name()),
+            Question::Use { program, service, repo: Some(repo) } => {
+                format!("git wants to use {} for {repo} (started by {})", service.name(), program.label())
+            }
+            Question::Use { program, service, repo: None } => format!("{} wants to use {}", program.label(), service.name()),
             Question::Risk { program, risk } => format!("{} wants to {}", program.label(), risk.words()),
         }
     }
+}
+
+// "owner/name" as usernames and repositories are spelled, nothing else
+fn repo_named(r: &str) -> bool {
+    let part = |s: &str| !s.is_empty() && s.len() <= 100 && !s.starts_with(['.', '-']) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    r.split_once('/').is_some_and(|(o, n)| part(o) && part(n))
 }
 
 /// The rest of a connection both ways, as `Reply::Pipe` hands it on
@@ -564,7 +574,10 @@ impl Server {
         let per_run = level == proto::Level::Ask && service != Service::Photos;
         let mut this_run = false;
         if per_run || decided != Decision::Allowed {
-            let q = Question::Use { program: program.clone(), service };
+            // git's word for the repository, shown only if it reads as one:
+            // the Allow is for the program that started git, for all of Git
+            let repo = hello.repo.as_deref().filter(|r| service == Service::Git && repo_named(r)).map(String::from);
+            let q = Question::Use { program: program.clone(), service, repo };
             let yes = if per_run { self.ask_once(&mut s, q, permit) } else { self.ask(&mut s, q, permit) };
             match yes {
                 Ok(true) => this_run = per_run,
@@ -831,6 +844,19 @@ mod tests {
     // silent access), and its Allow is kept for its file, across locks,
     // until Stop; reads and changes then go on unasked at the default level
     #[cfg(unix)]
+    #[test]
+    fn gits_question_names_git_and_the_repository_first() {
+        let program = Program { path: "/usr/bin/bash".into(), digest: String::new(), process: None };
+        let ask = |repo: Option<&str>| Question::Use { program: program.clone(), service: Service::Git, repo: repo.map(Into::into) }.words();
+        let by = program.label();
+        assert_eq!(ask(Some("ann/tool")), format!("git wants to use Git for ann/tool (started by {by})"));
+        assert_eq!(ask(None), format!("{by} wants to use Git"));
+        for bad in ["tool", "ann/", "ann/a b", "ann/x\ny", "../x", "a/b/c"] {
+            assert!(!repo_named(bad), "{bad}");
+        }
+        assert!(repo_named("ann/github--o--r"));
+    }
+
     #[test]
     fn asked_once_then_kept_across_calls_and_locks_until_stop() {
         #[derive(Default)]

@@ -39,7 +39,10 @@ terminal borrows the app's unlocked session instead:
 3. Each service has its own switch, off to start with (cli.md). The first
    time a program asks for a service, reads too, the app shows "<Program>
    wants to use <Service>", the program's path under it, its level from now
-   on (cli.md, Levels), and Allow and Deny. Allow,
+   on (cli.md, Levels), and Allow and Deny. When git's remote helper asks, the
+   line names git and the repository first and what started it second ("git
+   wants to use Git for ann/tool (started by bash)"): the Allow is still that
+   program's, for all of Git. Allow,
    for a program known by its file (Who is asking), is remembered on this
    device until Stop or Developer settings is turned off, across locks and
    restarts (Remembered); for one known by its process it lasts until the

@@ -710,8 +710,19 @@ function code(p, host, root) {
 function emptyRepo(p, host, repo) {
   const address = host.web ? httpsOf(p, repo) : `commonty://${p.owner}/${p.repo}`;
   const lines = host.web ? [`git clone ${address}`] : [`git remote add origin ${address}`, `git push -u origin ${repo.defaultBranch || "main"}`];
+  // pushing is a program using the app: said first, while that is off
+  const off = el("div", { className: "push-off" });
+  off.hidden = true;
+  host.programs?.().then((st) => {
+    if (!st || st.git) return;
+    off.replaceChildren(
+      el("span", { text: "Before git can push here, turn on program access and its Git switch in Developer settings." }),
+      el("c-button", { label: "Developer settings", size: "small", onclick: () => st.open() }));
+    off.hidden = false;
+  }).catch(() => {});
   return el("div", { className: "card empty-repo" },
     el("b", { text: "Nothing here yet" }),
+    off,
     host.web ? el("span", { text: "Its owner has not pushed to it yet." }) : el("span", { text: "Push to it from a repository on this computer:" }),
     host.web ? null : el("pre", { className: "push" }, el("code", { text: lines.join("\n") }), copyButton(lines.join("\n"), "Copy the commands")));
 }

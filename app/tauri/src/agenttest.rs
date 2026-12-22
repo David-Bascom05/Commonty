@@ -264,7 +264,7 @@ fn answer_of(s: &mut commonty_agent::ipc::Stream) -> Result<serde_json::Value, S
 fn hello() -> Result<commonty_agent::ipc::Stream, String> {
     let address = commonty_agent::ipc::default_address().map_err(|e| e.to_string())?;
     let mut s = commonty_agent::ipc::connect(&address).map_err(|e| e.to_string())?;
-    frame::write_json(&mut s, &Hello { version: VERSION, service: Service::Git, interactive: false }).map_err(|e| e.to_string())?;
+    frame::write_json(&mut s, &Hello { version: VERSION, service: Service::Git, interactive: false, repo: None }).map_err(|e| e.to_string())?;
     answer_of(&mut s)?;
     Ok(s)
 }
@@ -352,7 +352,7 @@ fn steps(t: &T) {
          git push -q commonty://ann/garden main; cd ..; git clone -q commonty://ann/garden c; cd c;\
          echo two >> a; git commit -qam two; git push -q origin main; git push -q origin main:topic",
     );
-    t.answer(&format!("{} wants to use Git", t.term()), true);
+    t.answer(&format!("git wants to use Git for ann/garden (started by {})", t.term()), true);
     t.finish("stock git clone and push through the app", a, true);
     if t.asked() != before + 1 {
         fail(format!("{} questions for one program's git, not one: {:?}", t.asked() - before, t.agent().asked()));
@@ -369,7 +369,7 @@ fn steps(t: &T) {
     // Deny, for another program: refused, and not asked again
     let before = t.asked();
     let b = t.sh_in("other", "git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
-    t.answer(&format!("{} wants to use Git", t.term_in("other")), false);
+    t.answer(&format!("git wants to use Git for ann/garden (started by {})", t.term_in("other")), false);
     let out = t.finish("a program said no to", b, false);
     if out.matches("you said no").count() != 2 || t.asked() != before + 1 {
         fail(format!("Deny did not hold without asking again: {out}"));
@@ -488,7 +488,7 @@ fn steps(t: &T) {
     }
     t.unlock_in_the_window();
     let script = std::env::split_paths(&t.path).map(|d| d.join("script")).find(|p| p.is_file()).unwrap_or_default();
-    t.answer(&format!("{} wants to use Git", T::label(&script)), true);
+    t.answer(&format!("git wants to use Git for ann/garden (started by {})", T::label(&script)), true);
     let status = d.wait().unwrap_or_else(|e| fail(e.to_string()));
     let _ = reader.join();
     let text = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -507,7 +507,7 @@ fn steps(t: &T) {
         go.display()
     ));
     let key = commonty_agent::peer::program(e.id()).map(|p| p.key()).unwrap_or_default();
-    t.answer(&format!("{} wants to use Git", t.term()), true);
+    t.answer(&format!("git wants to use Git for ann/garden (started by {})", t.term()), true);
     t.wait("the program used Git", 60, || {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
@@ -518,7 +518,7 @@ fn steps(t: &T) {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
     });
     let _ = std::fs::write(&go, b"");
-    t.answer(&format!("{} wants to use Git", t.term()), false);
+    t.answer(&format!("git wants to use Git for ann/garden (started by {})", t.term()), false);
     t.finish("stopped, then asked again and said no to", e, false);
 
     // locking ends every connection and approval

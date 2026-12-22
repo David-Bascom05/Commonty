@@ -389,7 +389,7 @@ fn a_reader_takes_the_owner_from_the_names_log_not_the_box() {
 
     let log = Arc::new(NamesMap([("ann".to_string(), ann), ("bob".to_string(), bob)].into()));
     let reader = |site: &str| Local::new(&p("bob-git"), "bob").with_site(site).with_names(log.clone()).with_counter(Arc::new(SendCounter(names_key.clone())), Some(names_key.verifying_key().to_bytes()));
-    let issues = |l: &Local, bc: &mut Client| l.run(bc, Action::Issues { owner: Some("ann".into()), repo: "demo".into(), kind: None, state: None }).unwrap();
+    let issues = |l: &Local, bc: &mut Client| l.run(bc, Action::Issues { owner: Some("ann".into()), repo: "demo".into(), kind: None, state: None, q: None }).unwrap();
     let one = |l: &Local, bc: &mut Client| l.run(bc, Action::Issue { owner: Some("ann".into()), repo: "demo".into(), number: 1 }).unwrap();
 
     // the real box: ann's, checked, and her name shown for her issue

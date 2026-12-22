@@ -34,6 +34,14 @@ const host = {
   me,
   get data() { return own; },
   go: (href) => go("git", { to: href }),
+  // whether programs, git among them, may use the app; null where none can
+  async programs() {
+    if (status?.gitReadOnly) return null;
+    const st = await invoke("agent", { action: { do: "state" } });
+    const git = Boolean(st.on && st.services?.some((s) => s.name === "git" && s.on));
+    // off altogether: the page that turns it on; else the Git switch
+    return { git, open: () => (st.on ? go("settings", { tab: "developer" }) : go("devOn")) };
+  },
   toast,
   fail,
 };

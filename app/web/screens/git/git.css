@@ -189,6 +189,8 @@ c-repohead .forked a { color: var(--link); }
 .git .readme-body .plain { margin: 0; font: 13px/21px var(--mono); white-space: pre-wrap; }
 .git .empty-repo { display: flex; flex-direction: column; gap: 10px; padding: 28px 32px; font-size: 15px; }
 .git .empty-repo b { font-size: 18px; }
+.git .empty-repo .push-off { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.git .empty-repo .push-off[hidden] { display: none; }
 .git .empty-repo .push { position: relative; margin: 6px 0 0; padding: 14px 56px 14px 16px; background: var(--bar); border: 1px solid var(--line-soft); border-radius: var(--r); font: 13px/22px var(--mono); white-space: pre-wrap; }
 .git .empty-repo .push .sq { position: absolute; top: 10px; right: 10px; }
 

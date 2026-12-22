@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 
 /// The app's agent for Git, and the account's username it answered with
 pub fn connect() -> Result<(Agent, String), String> {
-    let (agent, hello) = Agent::connect_with(Service::Git)?;
+    named(Agent::connect_with(Service::Git)?)
+}
+
+fn named((agent, hello): (Agent, serde_json::Value)) -> Result<(Agent, String), String> {
     let username = hello["username"]
         .as_str()
         .ok_or("the Commonty app is not signed in to an account")?
@@ -45,7 +48,7 @@ fn save(file: &Path, bytes: &[u8]) -> Result<(), String> {
 impl Helper {
     pub fn open(url: &str) -> Result<Helper, String> {
         let (owner, repo) = repo::parse_url(url)?;
-        let (agent, username) = connect()?;
+        let (agent, username) = named(Agent::connect_git(&format!("{owner}/{repo}"))?)?;
         // a repository git runs this in sends its large files through
         // git-lfs-commonty, set up here once
         if let Some(d) = std::env::var_os("GIT_DIR") {

@@ -596,7 +596,7 @@ impl Agent {
                     "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
-                    "level": matches!(q, Question::Use { program, service } if program.process.is_none()
+                    "level": matches!(q, Question::Use { program, service, .. } if program.process.is_none()
                         && (*service == Service::Photos || self.kept.level(&AppKeep(app), program, *service) != commonty_agent::proto::Level::Ask)) })
         });
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()

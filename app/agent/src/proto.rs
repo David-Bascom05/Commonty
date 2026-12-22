@@ -116,6 +116,10 @@ pub struct Hello {
     /// the command's error output is a terminal: a person is waiting
     #[serde(default)]
     pub interactive: bool,
+    /// git's remote helper: the repository it was started for, "owner/name",
+    /// for the question to name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 /// One ref git pushes: to `dst`, from `src` (None deletes it)
