@@ -101,7 +101,7 @@ fn tell(host: &Mutex<Host>) {
     }
     for (id, uid, notice) in list {
         let d = commonty_compute_box::host::dirs(&c, &id);
-        let told = commonty_compute_box::qmp::agent(&d.agent(), uid, Duration::from_secs(20))
+        let told = commonty_compute_box::qmp::agent(&d.agent_chan(), uid, Duration::from_secs(20))
             .and_then(|mut a| commonty_compute_box::qmp::write_guest_file(&mut a, commonty_compute_box::host::NOTICE, notice.to_string().as_bytes()));
         if let Err(e) = told {
             eprintln!("computer {id}: not told of its newer image: {e}");
@@ -334,8 +334,14 @@ fn run() -> Result<String, String> {
         ["now", path] => sock_ask(path, "now.sock"),
         ["wake", path] => sock_ask(path, "wake.sock"),
         ["game", path] => sock_ask(path, "game.sock"),
-        ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
+        ["pipe", socket] => pipe_main(Path::new(socket), None).map(|_| String::new()),
+        ["pipe", socket, port] => pipe_main(Path::new(socket), Some(port.parse().map_err(|_| "pipe: an odd port")?)).map(|_| String::new()),
         ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
+        ["ch-links", links, macs @ ..] => commonty_compute_box::ch::links_main(Path::new(links), macs).map(|_| String::new()),
+        ["ch-run", links, n, "--", vmm, args @ ..] => {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            commonty_compute_box::ch::ch_run_main(Path::new(links), n.parse().map_err(|_| "ch-run: an odd count")?, vmm, &args).map(|_| String::new())
+        }
         _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG | now CONFIG | wake CONFIG | game CONFIG".into()),
     }
 }

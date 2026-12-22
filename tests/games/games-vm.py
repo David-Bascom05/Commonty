@@ -112,3 +112,15 @@ with subtest("stop is the egg's, and the game is gone after it"):
     print(game.succeed("tail -n 30 /home/commonty-game/game.log; ps -eo pid,pgid,args | grep -v ']$'"))
     game.wait_until_fails("curl -sf http://127.0.0.1:8080/index.html", timeout=30)
     game.succeed("systemctl is-active commonty-game.service")
+
+with subtest("the vsock game channel answers the host alone"):
+    # Cloud Hypervisor's game channel is vsock port 1025; a process of the
+    # guest's own, over vsock's loopback (loaded here; the image never loads
+    # it), is taken and closed unanswered
+    game.succeed("modprobe vsock_loopback")
+    game.wait_until_succeeds(
+        "python3 -c 'import socket; s=socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(10); "
+        's.connect((1, 1025)); s.sendall(b"{\\"do\\":\\"status\\",\\"id\\":1}\\n"); '
+        'assert s.recv(100) == b"", "answered a guest process"\'',
+        timeout=30,
+    )

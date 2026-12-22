@@ -1,5 +1,8 @@
 import json, shlex
 
+ENGINE = nix.get("engine", "cloud-hypervisor")
+CH = ENGINE == "cloud-hypervisor"
+
 ID = "0123456789abcdef"
 CONF = "/etc/commonty-compute/config.json"
 GIB = 1 << 30
@@ -97,7 +100,24 @@ with subtest("it starts as its own user, on its owner's private network"):
     net48 = ":".join(dns.split(":")[:3]) + ":"
     addr[0] = [a for a in internet.succeed(f"dig +short AAAA craft.alice.internal @{dns}").split() if a.startswith(net48)][0]
     box.succeed(f"test \"$(stat -c %u /var/lib/commonty-compute/computers/{ID}/root.qcow2)\" = 62500")
-    box.succeed(f"qemu-img info -U /var/lib/commonty-compute/computers/{ID}/root.qcow2 | grep -q 'encrypted: yes'")
+    if CH:
+        # Cloud Hypervisor runs it, as its user, with seccomp and Landlock,
+        # and its disks are on a dataset encrypted with its own key
+        box.succeed("ps -eo uid,comm | grep -E '^ *62500 cloud-hyperviso'")
+        box.succeed("pgrep -u 62500 -a cloud-hyperviso | grep -- '--seccomp true --landlock'")
+        box.succeed(f"test \"$(zfs get -H -o value encryption,keyformat,keylocation,encryptionroot tank/compute/commonty-computer-{ID} | tr '\\n' ' ')\" = "
+                    f"'aes-256-gcm hex file:///var/lib/commonty-compute/keys/{ID} tank/compute/commonty-computer-{ID} '")
+        box.fail(f"qemu-img info -U /var/lib/commonty-compute/computers/{ID}/root.qcow2 | grep -q 'encrypted: yes'")
+        # its private network's tap in a namespace of its own, with no address or route
+        box.fail(f"ip -n commonty-{ID} -4 addr | grep -q inet")
+        box.fail(f"ip -n commonty-{ID} -6 addr | grep -q inet6")
+        box.succeed(f"test -z \"$(ip -n commonty-{ID} route)\"")
+        # passt carries its internet as its user
+        box.succeed("ps -eo uid,comm | grep -E '^ *62500 passt'")
+    else:
+        # QEMU is the unit's own process (nixpkgs' wrapper names it .qemu-system-...)
+        box.succeed(f"ps -o comm= -p $(systemctl show -P MainPID commonty-computer-{ID}.service) | grep -q qemu-system")
+        box.succeed(f"qemu-img info -U /var/lib/commonty-compute/computers/{ID}/root.qcow2 | grep -q 'encrypted: yes'")
     booted()
 
 with subtest("the seed: the owner's login, /home on its own disk, public DNS"):
@@ -106,7 +126,10 @@ with subtest("the seed: the owner's login, /home on its own disk, public DNS"):
     internet.succeed(ssh("sudo -n true"))
     internet.wait_until_succeeds(ssh("resolvectl dns | grep -q 1.1.1.1"), timeout=60)
     internet.fail(ssh("resolvectl dns | grep -q 10.0.2.3"))
-    internet.succeed(ssh("systemctl is-active qemu-guest-agent"))
+    internet.succeed(ssh("systemctl is-active " + ("commonty-guest-agent" if CH else "qemu-guest-agent")))
+    if CH:
+        # the agent's vsock port: no process of the guest's reaches it over loopback
+        internet.fail(ssh("lsmod | grep -q vsock_loopback"))
 
 with subtest("from inside: the internet, and nothing of the box or its home"):
     def curl(url):
@@ -119,6 +142,8 @@ with subtest("from inside: the internet, and nothing of the box or its home"):
 
 with subtest("save now quiesces through the guest agent"):
     assert order(dict(do="save-now", id=ID))["save"] == 1
+    if CH:
+        box.succeed(f"zfs list -t snapshot -H -o name | grep -Fx tank/compute/commonty-computer-{ID}@save-1")
     internet.succeed(ssh("echo kept > /home/dana/keep && sudo touch /etc/rebuild-marker && sync"))
 
 with subtest("the computer's user can plant nothing root opens"):
@@ -128,7 +153,8 @@ with subtest("the computer's user can plant nothing root opens"):
     box.fail(as_vm + f"touch /var/lib/commonty-compute/computers/{ID}/planted")
     box.succeed(f"test \"$(stat -c %u {run})\" = 0 && test \"$(stat -c %u {run}/vm)\" = 62500")
     # its own socket swapped for a link to the box's orders: refused, never followed as root
-    box.succeed(as_vm + f"sh -c 'rm {run}/vm/agent.sock && ln -s /run/commonty-compute/orders.sock {run}/vm/agent.sock'")
+    agent = "vsock.sock" if CH else "agent.sock"
+    box.succeed(as_vm + f"sh -c 'rm {run}/vm/{agent} && ln -s /run/commonty-compute/orders.sock {run}/vm/{agent}'")
     refused(dict(do="save-now", id=ID))
     box.succeed("systemctl is-active commonty-compute.service")
 

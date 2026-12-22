@@ -1,6 +1,8 @@
-//! Fixed installed QEMU adapter. All workflow execution occurs in the guest;
-//! the controller never provides a host executable, mount, device or argument.
+//! Fixed installed VM adapter, on QEMU or Cloud Hypervisor (docs/design/ci.md,
+//! VM engines). All workflow execution occurs in the guest; the controller
+//! never provides a host executable, mount, device or argument.
 use commonty_ci_client::{Architecture, Input, Network, Os};
+use commonty_vmm::{ch, Engine, Engines};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -22,6 +24,22 @@ pub struct Image {
     /// a newer image answers for the label now; this one only for its hash
     #[serde(default)]
     pub previous: bool,
+    /// the engines its guest boots and talks on (QEMU's fw_cfg and
+    /// virtio-serial; Cloud Hypervisor's disks and vsock): QEMU alone for
+    /// an image made before Cloud Hypervisor
+    #[serde(default = "commonty_vmm::qemu_only")]
+    pub engines: Vec<Engine>,
+}
+
+/// Cloud Hypervisor, as installed with the box's release
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudHypervisor {
+    pub binary: PathBuf,
+    /// its UEFI firmware (OVMF's CLOUDHV build)
+    pub firmware: PathBuf,
+    /// the user-mode network behind a job's NIC (commonty_vmm::passt)
+    pub passt: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +58,12 @@ pub struct Installed {
     /// Windows 11 requires (none: the box runs no Windows)
     #[serde(default)]
     pub windows: Option<WindowsFirmware>,
+    /// none: QEMU runs every job
+    #[serde(default)]
+    pub cloud_hypervisor: Option<CloudHypervisor>,
+    /// which engine runs Linux jobs and which Windows jobs
+    #[serde(default)]
+    pub engines: Engines,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +93,17 @@ pub const WINDOWS_REQUEST: &[u8; 8] = b"CMTCIRQ1";
 pub const WINDOWS_SOURCE: &[u8; 8] = b"CMTCISR1";
 pub const WINDOWS_OUTPUT: &[u8; 8] = b"CMTCIOU1";
 pub const SECTOR: u64 = 512;
+
+/// A Linux guest on Cloud Hypervisor (no fw_cfg, no virtio-serial): the
+/// request on a read-only disk of this serial, starting with the
+/// `WINDOWS_REQUEST` sector as a Windows guest's does, the source on one of
+/// its own (still /dev/vdb), and the result on vsock to the host (CID 2)
+pub const REQUEST_SERIAL: &str = "cmtci-request";
+pub const SOURCE_SERIAL: &str = "cmtci-source";
+pub const RESULT_PORT: u32 = 1027;
+/// the job's VM: each attempt's vsock is its own Unix socket, so every VM
+/// may have the same CID
+pub const GUEST_CID: u32 = 3;
 
 impl Installed {
     /// The image the job runs on and its SHA-256: the one named by hash, or
@@ -116,6 +151,28 @@ impl Installed {
         Ok(image)
     }
 
+    /// The engine this job runs on: the box's choice for its OS, if its
+    /// image boots there and the box has it; QEMU otherwise
+    pub fn engine(&self, input: &Input, image: &str) -> Result<Engine, String> {
+        let image = self.chosen(input, image)?;
+        let installed: &[Engine] = if self.cloud_hypervisor.is_some() {
+            &[Engine::Qemu, Engine::CloudHypervisor]
+        } else {
+            &[Engine::Qemu]
+        };
+        let engine = self.engines.pick(image.os == Os::Windows, &image.engines, installed);
+        // no Windows image boots on Cloud Hypervisor yet: no virtio drivers
+        // in it, and no Secure Boot without SMM (docs/design/ci.md, VM engines)
+        if image.os == Os::Windows && engine == Engine::CloudHypervisor {
+            return Err("Windows jobs do not run on Cloud Hypervisor yet".into());
+        }
+        Ok(engine)
+    }
+
+    /// The job's disk. On QEMU an overlay encrypted by QEMU with the job's
+    /// key; on Cloud Hypervisor, which reads no encrypted qcow2, a plain
+    /// overlay on the attempt's dataset, which ZFS encrypts with a key made
+    /// for the attempt and never written (disks.rs)
     pub fn create_disk(
         &self,
         input: &Input,
@@ -124,6 +181,7 @@ impl Installed {
         key: &Path,
         virtual_size: u64,
     ) -> Result<Command, String> {
+        let engine = self.engine(input, image)?;
         let image = self.chosen(input, image)?;
         // a thin overlay on the shared image: its size is only what the
         // guest sees, never reserved; what the job writes is capped while
@@ -135,16 +193,19 @@ impl Installed {
             safe_option_path(path)?;
         }
         let mut command = Command::new(&self.qemu_img);
-        command
-            .env_clear()
-            .args(["create", "--object"])
-            .arg(format!("secret,id=jobkey,file={}", key.display()))
-            .args(["-f", "qcow2", "-b"])
-            .arg(&image.path)
-            .args(["-F", "qcow2", "-o"])
-            .arg("encrypt.format=luks,encrypt.key-secret=jobkey")
-            .arg(disk)
-            .arg(virtual_size.to_string());
+        command.env_clear().arg("create");
+        if engine == Engine::CloudHypervisor {
+            command.args(["-f", "qcow2", "-b"]).arg(&image.path).args(["-F", "qcow2"]);
+        } else {
+            command
+                .arg("--object")
+                .arg(format!("secret,id=jobkey,file={}", key.display()))
+                .args(["-f", "qcow2", "-b"])
+                .arg(&image.path)
+                .args(["-F", "qcow2", "-o"])
+                .arg("encrypt.format=luks,encrypt.key-secret=jobkey");
+        }
+        command.arg(disk).arg(virtual_size.to_string());
         Ok(command)
     }
 
@@ -236,7 +297,65 @@ impl Installed {
     }
 }
 
+/// A Linux job on Cloud Hypervisor: passt for its network when it has one
+/// (started first, its socket waited for), then the VM
+pub struct ChLaunch {
+    pub passt: Option<(Command, PathBuf)>,
+    pub vm: Command,
+}
+
 impl Installed {
+    /// A Linux job's VM on Cloud Hypervisor: seccomp and Landlock on, no
+    /// console, no API socket (nothing talks to it; it runs and is killed),
+    /// the serial port discarded; its disks (the overlay, the source and the
+    /// request, both read-only), vsock for the result, and a NIC only for an
+    /// outbound job (`commonty_vmm::passt`, under the same egress firewall)
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch_ch(
+        &self,
+        input: &Input,
+        image: &str,
+        disk: &Path,
+        request: &Path,
+        source: &Path,
+        vsock: &Path,
+        net: &Path,
+    ) -> Result<ChLaunch, String> {
+        let chosen = self.chosen(input, image)?;
+        if self.engine(input, image)? != Engine::CloudHypervisor || chosen.os != Os::Linux {
+            return Err("this job does not run on Cloud Hypervisor".into());
+        }
+        let installed = self.cloud_hypervisor.as_ref().ok_or("this box has no Cloud Hypervisor")?;
+        let outbound = input.network == Network::Outbound;
+        let machine = ch::Machine {
+            firmware: &installed.firmware,
+            cpus: input.requirements.cpu_millis.div_ceil(1000),
+            nested: false,
+            // the same 256 MiB of the admitted memory left to the VMM as QEMU's
+            memory_mib: input.requirements.memory_bytes / (1024 * 1024) - 256,
+            disks: vec![
+                ch::Disk { path: disk, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: None, id: None },
+                ch::Disk { path: source, format: ch::Format::Raw, readonly: true, serial: Some(SOURCE_SERIAL), id: None },
+                ch::Disk { path: request, format: ch::Format::Raw, readonly: true, serial: Some(REQUEST_SERIAL), id: None },
+            ],
+            net: outbound.then_some(ch::Net { socket: net, mac: "52:54:00:12:34:56" }),
+            taps: vec![],
+            vsock: Some(ch::Vsock { cid: GUEST_CID, socket: vsock }),
+            serial: None,
+            reads: vec![&chosen.path],
+            api: None,
+            balloon: false,
+        };
+        let mut vm = Command::new(&installed.binary);
+        vm.env_clear().args(machine.args()?);
+        let passt = if outbound {
+            Some((commonty_vmm::passt::command(&installed.passt, net)?, net.to_path_buf()))
+        } else {
+            None
+        };
+        Ok(ChLaunch { passt, vm })
+    }
+
     /// A Windows guest's machine: q35 with SMM and Secure Boot firmware, a
     /// TPM (swtpm, `tpm` its socket), AHCI disks and an e1000e NIC, all with
     /// drivers in Windows itself. The request and result travel on raw
@@ -360,6 +479,7 @@ mod tests {
                     virtual_size: 1 << 20,
                     name: None,
                     previous: false,
+                    engines: commonty_vmm::qemu_only(),
                 },
             )]),
             host_os: Os::Linux,
@@ -368,7 +488,7 @@ mod tests {
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
-            windows: None,
+            windows: None, cloud_hypervisor: None, engines: Default::default(),
         };
         let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
         let command = installed
@@ -408,6 +528,7 @@ mod tests {
                     virtual_size: 1 << 20,
                     name: None,
                     previous: false,
+                    engines: commonty_vmm::qemu_only(),
                 },
             )]),
             host_os: Os::Linux,
@@ -417,6 +538,8 @@ mod tests {
             maximum_memory_bytes: 4 << 30,
             maximum_scratch_bytes: 1 << 30,
             windows: Some(WindowsFirmware { code: "/ovmf/code.fd".into(), vars: "/ovmf/vars.fd".into(), swtpm: "/swtpm".into() }),
+            cloud_hypervisor: None,
+            engines: Default::default(),
         };
         let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
         let command = installed
@@ -456,6 +579,7 @@ mod tests {
             virtual_size: 1 << 20,
             name: Some(name.into()),
             previous,
+            engines: commonty_vmm::qemu_only(),
         };
         let installed = Installed {
             qemu: "/qemu".into(),
@@ -471,12 +595,83 @@ mod tests {
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
-            windows: None,
+            windows: None, cloud_hypervisor: None, engines: Default::default(),
         };
         assert_eq!(installed.image(&input("commonty")).unwrap().0, &"2".repeat(64));
         assert_eq!(installed.image(&input(&"1".repeat(64))).unwrap().0, &"1".repeat(64));
         assert!(installed.image(&input("android")).is_err());
         assert!(installed.image(&input(&"4".repeat(64))).is_err());
         assert!(installed.image(&input("Not A Label")).is_err());
+    }
+
+    // the same job on Cloud Hypervisor: seccomp and Landlock on, no console,
+    // no API socket, its serial port discarded, its backing image only read,
+    // and a NIC (behind passt) only for an outbound job
+    #[test]
+    fn cloud_hypervisor_launch_keeps_the_rules() {
+        let input = |network: &str, os: &str| -> Input {
+            serde_json::from_value(serde_json::json!({
+                "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+                "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+                "workflow_digest": "d".repeat(64), "job_name": "test",
+                "engine_revision": commonty_ci_client::ENGINE_REV,
+                "target": {"os": os, "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+                "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+                "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+                "network": network, "effect": "Unknown", "event": "push", "branch": "main",
+                "secrets": []
+            }))
+            .unwrap()
+        };
+        let installed = |os: Os, engines: Vec<Engine>, ch: bool| Installed {
+            qemu: "/qemu".into(),
+            qemu_img: "/qemu-img".into(),
+            images: BTreeMap::from([(
+                "e".repeat(64),
+                Image { path: "/image.qcow2".into(), os, architecture: Architecture::X86_64, firmware: None, virtual_size: 1 << 20, name: None, previous: false, engines },
+            )]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+            windows: None,
+            cloud_hypervisor: ch.then(|| CloudHypervisor { binary: "/ch".into(), firmware: "/CLOUDHV.fd".into(), passt: "/passt".into() }),
+            engines: Default::default(),
+        };
+        let both = vec![Engine::Qemu, Engine::CloudHypervisor];
+        let e = "e".repeat(64);
+        let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
+        let i = installed(Os::Linux, both.clone(), true);
+        // Linux on Cloud Hypervisor by default; QEMU where the image or the box lacks it
+        assert_eq!(i.engine(&input("None", "Linux"), &e).unwrap(), Engine::CloudHypervisor);
+        assert_eq!(installed(Os::Linux, commonty_vmm::qemu_only(), true).engine(&input("None", "Linux"), &e).unwrap(), Engine::Qemu);
+        assert_eq!(installed(Os::Linux, both.clone(), false).engine(&input("None", "Linux"), &e).unwrap(), Engine::Qemu);
+        // Windows stays on QEMU
+        assert_eq!(i.engines.pick(true, &both, &both), Engine::Qemu);
+        let args = |c: &Command| -> Vec<String> { c.get_args().map(|a| a.to_string_lossy().into_owned()).collect() };
+        let none = i.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock")).unwrap();
+        assert!(none.passt.is_none());
+        let a = args(&none.vm);
+        commonty_vmm::ch::check(&a, false, false, 0).unwrap();
+        let all = a.join(" ");
+        assert!(!all.contains("--net") && all.contains("--serial null") && all.contains("--console off"), "{all}");
+        assert!(all.contains("--landlock-rules path=/image.qcow2,access=r") && all.contains("serial=cmtci-request") && all.contains("cid=3"), "{all}");
+        assert!(all.contains("nested=off") && all.contains("size=768M"), "{all}");
+        let out = i.launch_ch(&input("Outbound", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock")).unwrap();
+        let all = args(&out.vm).join(" ");
+        assert!(all.contains("--net vhost_user=true,socket=/run/commonty-ci-x/net.sock") && all.contains("shared=on"), "{all}");
+        let passt = args(&out.passt.unwrap().0).join(" ");
+        assert!(passt.contains("--tcp-ports none") && passt.contains("--no-map-gw"), "{passt}");
+        // a job's disk on Cloud Hypervisor is a plain overlay (its dataset is
+        // encrypted, disks.rs); on QEMU, encrypted by QEMU
+        let d = args(&i.create_disk(&input("None", "Linux"), &e, &p("disk"), &p("key"), 1 << 20).unwrap()).join(" ");
+        assert!(!d.contains("encrypt") && d.contains("-b /image.qcow2"), "{d}");
+        let q = installed(Os::Linux, commonty_vmm::qemu_only(), true);
+        let d = args(&q.create_disk(&input("None", "Linux"), &e, &p("disk"), &p("key"), 1 << 20).unwrap()).join(" ");
+        assert!(d.contains("encrypt.format=luks"), "{d}");
+        assert!(q.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("r"), &p("s"), &p("v"), &p("n")).is_err());
+        assert!(i.launch_ch(&input("None", "Linux"), &e, &p("disk,x"), &p("r"), &p("s"), &p("v"), &p("n")).is_err());
     }
 }

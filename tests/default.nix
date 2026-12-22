@@ -826,16 +826,28 @@ in
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
+  # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
+  # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" { timeout = 900; script = "ci-vm"; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
   ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { timeout = 1200; script = "ci-vm-thin"; };
+  # an outbound job reaches the internet and nothing of the box or its LAN
+  ci-egress = vm "ci" "ci-egress" { timeout = 900; };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" { timeout = 900; script = "ci-egress"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
   compute-boot = vm "compute" "compute-boot" { timeout = 2400; };
+  # the same on QEMU (docs/design/compute.md, VM engines)
+  compute-boot-qemu = vm "compute" "compute-boot-qemu" { timeout = 2400; script = "compute-boot"; };
   # computers beside the real storage service, its router and attach socket
   compute-storage = vm "compute" "compute-storage" { timeout = 1800; };
+  compute-storage-qemu = vm "compute" "compute-storage-qemu" { timeout = 1800; script = "compute-storage"; };
+  # a game server on Cloud Hypervisor, its runner reached over its vsock game channel
+  compute-games = vm "compute" "compute-games" { timeout = 1800; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image

@@ -25,6 +25,7 @@ pub mod games;
 pub mod host;
 pub mod now;
 pub mod order;
+pub mod ch;
 pub mod qemu;
 pub mod qmp;
 pub mod seed;

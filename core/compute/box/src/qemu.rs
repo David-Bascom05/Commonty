@@ -16,6 +16,9 @@ pub struct Installed {
     pub images: PathBuf,
     /// the box offers nested virtualisation
     pub nested: bool,
+    /// disks QEMU leaves unencrypted: a computer on Cloud Hypervisor, whose
+    /// disks are on a dataset ZFS encrypts with its key (crate::ch)
+    pub plain: bool,
 }
 
 /// Where one computer's files are on the box. Both directories are root's
@@ -59,6 +62,47 @@ impl Dirs {
     pub fn game(&self) -> PathBuf {
         self.vm().join("game.sock")
     }
+    /// Cloud Hypervisor's (crate::ch): its REST API
+    pub fn api(&self) -> PathBuf {
+        self.vm().join("api.sock")
+    }
+    /// Cloud Hypervisor's vsock: the guest agent's and the game channel's way
+    pub fn vsock(&self) -> PathBuf {
+        self.vm().join("vsock.sock")
+    }
+    /// passt's, behind the internet NIC
+    pub fn net(&self) -> PathBuf {
+        self.vm().join("net.sock")
+    }
+    /// where the private networks' links are handed to the VM's supervisor
+    pub fn links(&self) -> PathBuf {
+        self.vm().join("links.sock")
+    }
+    /// The guest agent: a vsock port on Cloud Hypervisor (its vsock socket
+    /// is there), a virtio-serial port's socket on QEMU
+    pub fn agent_chan(&self) -> Chan {
+        if std::fs::symlink_metadata(self.vsock()).is_ok() {
+            Chan { socket: self.vsock(), port: Some(crate::ch::AGENT_PORT) }
+        } else {
+            Chan { socket: self.agent(), port: None }
+        }
+    }
+    /// A game server's channel, the same way
+    pub fn game_chan(&self) -> Chan {
+        if std::fs::symlink_metadata(self.vsock()).is_ok() {
+            Chan { socket: self.vsock(), port: Some(crate::ch::GAME_PORT) }
+        } else {
+            Chan { socket: self.game(), port: None }
+        }
+    }
+}
+
+/// A line into the guest: a socket in the computer's `vm` directory, and on
+/// Cloud Hypervisor the guest's vsock port behind it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chan {
+    pub socket: PathBuf,
+    pub port: Option<u32>,
 }
 
 /// The game channel's name in the guest: /dev/virtio-ports/commonty.game.0
@@ -88,14 +132,15 @@ impl Installed {
     pub fn make_root(&self, c: &Computer, image: &Path, d: &Dirs) -> Result<Command, String> {
         c.check()?;
         let mut cmd = Command::new(&self.qemu_img);
-        cmd.env_clear()
-            .args(["create", "--object"])
-            .arg(Self::secret(&d.key())?)
-            .args(["-f", "qcow2", "-b"])
-            .arg(safe(image)?)
-            .args(["-F", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"])
-            .arg(safe(&d.root())?)
-            .arg(c.root_bytes.to_string());
+        cmd.env_clear().arg("create");
+        if !self.plain {
+            cmd.arg("--object").arg(Self::secret(&d.key())?);
+        }
+        cmd.args(["-f", "qcow2", "-b"]).arg(safe(image)?).args(["-F", "qcow2"]);
+        if !self.plain {
+            cmd.args(["-o", "encrypt.format=luks,encrypt.key-secret=disk"]);
+        }
+        cmd.arg(safe(&d.root())?).arg(c.root_bytes.to_string());
         Ok(cmd)
     }
 
@@ -103,12 +148,13 @@ impl Installed {
     pub fn make_home(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
         c.check()?;
         let mut cmd = Command::new(&self.qemu_img);
-        cmd.env_clear()
-            .args(["create", "--object"])
-            .arg(Self::secret(&d.key())?)
-            .args(["-f", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"])
-            .arg(safe(&d.home())?)
-            .arg(c.home_bytes.to_string());
+        cmd.env_clear().arg("create");
+        if self.plain {
+            cmd.args(["-f", "qcow2"]);
+        } else {
+            cmd.arg("--object").arg(Self::secret(&d.key())?).args(["-f", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"]);
+        }
+        cmd.arg(safe(&d.home())?).arg(c.home_bytes.to_string());
         Ok(cmd)
     }
 
@@ -122,12 +168,11 @@ impl Installed {
                 continue;
             }
             let mut cmd = Command::new(&self.qemu_img);
-            cmd.env_clear()
-                .args(["resize", "--object"])
-                .arg(Self::secret(&d.key())?)
-                .arg("--image-opts")
-                .arg(format!("driver=qcow2,file.driver=file,file.filename={},encrypt.key-secret=disk", safe(&disk)?))
-                .arg(bytes.to_string());
+            cmd.env_clear().arg("resize");
+            if !self.plain {
+                cmd.arg("--object").arg(Self::secret(&d.key())?);
+            }
+            cmd.arg("--image-opts").arg(self.opts(&disk)?).arg(bytes.to_string());
             out.push(cmd);
         }
         Ok(out)
@@ -137,12 +182,21 @@ impl Installed {
     /// external data file, checked before the box works on it
     pub fn info(&self, disk: &Path, d: &Dirs) -> Result<Command, String> {
         let mut cmd = Command::new(&self.qemu_img);
-        cmd.env_clear()
-            .args(["info", "--output=json", "--object"])
-            .arg(Self::secret(&d.key())?)
-            .arg("--image-opts")
-            .arg(format!("driver=qcow2,file.driver=file,file.filename={},encrypt.key-secret=disk", safe(disk)?));
+        cmd.env_clear().args(["info", "--output=json"]);
+        if !self.plain {
+            cmd.arg("--object").arg(Self::secret(&d.key())?);
+        }
+        cmd.arg("--image-opts").arg(self.opts(disk)?);
         Ok(cmd)
+    }
+
+    /// A disk named for qemu-img: always as qcow2, never probed
+    fn opts(&self, disk: &Path) -> Result<String, String> {
+        let mut o = format!("driver=qcow2,file.driver=file,file.filename={}", safe(disk)?);
+        if !self.plain {
+            o.push_str(",encrypt.key-secret=disk");
+        }
+        Ok(o)
     }
 
     /// Run the computer. The box starts it as the compute service's user, in
@@ -323,7 +377,7 @@ mod tests {
     }
 
     fn installed() -> Installed {
-        Installed { qemu: "/q".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false }
+        Installed { qemu: "/q".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false, plain: false }
     }
 
     fn dirs() -> Dirs {
@@ -399,6 +453,19 @@ mod tests {
         assert!(installed().launch(&computer(), &d).is_err());
         let d = Dirs { run: "relative".into(), ..dirs() };
         assert!(installed().launch(&computer(), &d).is_err());
+    }
+
+    // on Cloud Hypervisor the disks are plain qcow2 (ZFS encrypts them):
+    // no key handed to qemu-img, the backing file still the box's image
+    #[test]
+    fn plain_disks_for_cloud_hypervisor() {
+        let i = Installed { plain: true, ..installed() };
+        let r = args(&i.make_root(&computer(), Path::new("/images/debian-x.qcow2"), &dirs()).unwrap()).join(" ");
+        assert!(!r.contains("encrypt") && !r.contains("secret") && r.contains("-b /images/debian-x.qcow2 -F qcow2"), "{r}");
+        let h = args(&i.make_home(&computer(), &dirs()).unwrap()).join(" ");
+        assert!(!h.contains("encrypt") && h.contains("-f qcow2"), "{h}");
+        let n = args(&i.info(&dirs().home(), &dirs()).unwrap()).join(" ");
+        assert!(n.contains("driver=qcow2,file.driver=file") && !n.contains("secret"), "{n}");
     }
 
     #[test]

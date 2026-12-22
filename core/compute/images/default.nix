@@ -3,7 +3,9 @@
 # first time a computer is made from it, so a disk's backing file outlives
 # the release that brought it. `os`: nixos (nixos.nix) or games (games.nix,
 # a game server's).
-{ pkgs, lib, os ? "nixos" }:
+# `runtimes`: a game server's image with SteamCMD, Wine and the rest, or
+# without them (a test's: the runner and the channel only)
+{ pkgs, lib, os ? "nixos", runtimes ? true }:
 let
   image = import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs lib;
@@ -11,10 +13,17 @@ let
     config =
       (import (pkgs.path + "/nixos") {
         system = pkgs.stdenv.hostPlatform.system;
-        configuration = ./. + "/${os}.nix";
+        configuration = { imports = [ (./. + "/${os}.nix") ]; } // lib.optionalAttrs (os == "games") {
+          commonty.gameGuest.runtimes = runtimes;
+        };
       }).config;
     format = "qcow2";
-    partitionTableType = "legacy";
+    # BIOS for QEMU, UEFI for Cloud Hypervisor (computer.nix); the engines
+    # it boots on beside it, read by the compute service
+    partitionTableType = "hybrid";
+    postVM = ''
+      echo '["qemu","cloud-hypervisor"]' > $out/engines.json
+    '';
     diskSize = "auto";
     additionalSpace = "512M";
   };

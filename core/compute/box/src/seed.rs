@@ -39,6 +39,10 @@ pub fn hostname(c: &Computer) -> String {
     out.chars().take(48).collect::<String>().trim_end_matches('-').to_string()
 }
 
+/// The guest agent on vsock port 1024 (crate::ch::AGENT_PORT), for the
+/// distributions' images
+const VSOCK_AGENT: &str = "[Unit]\nDescription=The guest agent on vsock (Cloud Hypervisor)\nConditionPathExistsGlob=/sys/bus/virtio/drivers/vmw_vsock_virtio_transport/virtio*\nAfter=systemd-modules-load.service\n\n[Service]\nExecStart=qemu-ga -m vsock-listen -p 3:1024\nRestart=always\nRestartSec=1\n\n[Install]\nWantedBy=multi-user.target\n";
+
 /// The seed for one boot generation: cloud-init acts once per instance id,
 /// so a rebuild (a new generation) sets the new system disk up again
 /// `nets`: its settings on each private network, in the order of its NICs
@@ -91,6 +95,16 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
         config["fs_setup"] = json!([{"label": "home", "filesystem": "ext4", "device": "/dev/vdb", "overwrite": false}]);
         config["mounts"] = json!([["LABEL=home", "/home", "ext4", "defaults,nofail,x-systemd.device-timeout=30s", "0", "2"]]);
         runcmd.push(json!(["systemctl", "enable", "--now", "qemu-guest-agent"]));
+        // on Cloud Hypervisor the agent listens on vsock (only where the
+        // vsock device is), and no process of the guest's reaches it over
+        // vsock's loopback
+        config["write_files"].as_array_mut().unwrap().extend([
+            json!({"path": "/etc/systemd/system/commonty-guest-agent.service", "content": VSOCK_AGENT, "permissions": "0644"}),
+            json!({"path": "/etc/modprobe.d/commonty-vsock.conf", "content": "blacklist vsock_loopback\ninstall vsock_loopback /bin/false\n", "permissions": "0644"}),
+            json!({"path": "/etc/modules-load.d/commonty-vsock.conf", "content": "vmw_vsock_virtio_transport\n", "permissions": "0644"}),
+        ]);
+        runcmd.push(json!(["modprobe", "vmw_vsock_virtio_transport"]));
+        runcmd.push(json!(["systemctl", "enable", "--now", "commonty-guest-agent"]));
     }
     runcmd.push(json!(["systemctl", "try-restart", "systemd-resolved"]));
     config["users"] = json!([me]);
@@ -185,7 +199,14 @@ mod tests {
         assert_eq!(c["mounts"][0][1], "/home");
         assert_eq!(c["fs_setup"][0]["overwrite"], false, "a rebuild keeps /home");
         assert_eq!(c["packages"][0], "qemu-guest-agent");
-        assert!(!all.contains("vsock"));
+        let files = c["write_files"].to_string();
+        assert!(files.contains("vsock-listen -p 3:1024") && files.contains("install vsock_loopback /bin/false"), "{files}");
+        // vsock carries the guest agent alone (David, 2026-12-22): never SSH
+        // or anything else, and only where the guest has the vsock device
+        let units: Vec<&str> = c["write_files"].as_array().unwrap().iter().filter_map(|f| f["content"].as_str()).filter(|t| t.contains("vsock-listen")).collect();
+        assert_eq!(units.len(), 1, "{all}");
+        assert!(units[0].contains("ExecStart=qemu-ga -m vsock-listen -p 3:1024\n") && units[0].contains("ConditionPathExistsGlob=/sys/bus/virtio/drivers/vmw_vsock_virtio_transport/"), "{}", units[0]);
+        assert!(!all.contains("sshd-vsock") && !all.contains("ssh-vsock") && !all.contains("vhost"), "{all}");
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);
     }

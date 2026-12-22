@@ -131,16 +131,101 @@ impl Runner {
     /// box is not on the other end (it closed its line); it is read again a
     /// moment later.
     pub fn serve_channel(self: &Arc<Self>, port: PathBuf) {
+        let mut said = false;
         let f = loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(&port) {
                 Ok(f) => break f,
-                Err(e) => eprintln!("{}: {e}", port.display()),
+                // said once: on Cloud Hypervisor there is no such port
+                Err(e) if !said => {
+                    eprintln!("{}: {e}", port.display());
+                    said = true;
+                }
+                Err(_) => {}
             }
             std::thread::sleep(Duration::from_secs(1));
         };
         loop {
             self.serve_lines(&f, &f);
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Runner {
+    /// The game channel on Cloud Hypervisor: vsock `port`, from the host
+    /// alone (CID 2), one connection at a time, the same lines as the
+    /// virtio-serial port's
+    pub fn serve_vsock(self: &Arc<Self>, port: u32) {
+        let listener = loop {
+            match vsock::listen(port) {
+                Ok(l) => break l,
+                Err(e) => eprintln!("vsock port {port}: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        };
+        loop {
+            match vsock::accept(&listener) {
+                Ok((conn, 2)) => {
+                    let Ok(to) = conn.try_clone() else { continue };
+                    self.serve_lines(&conn, to);
+                }
+                // anything but the host (another VM cannot reach it; a
+                // process of this guest's over loopback must not)
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("vsock port {port}: {e}");
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+    }
+}
+
+mod vsock {
+    use std::fs::File;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    #[repr(C)]
+    struct SockaddrVm {
+        family: libc::sa_family_t,
+        reserved: u16,
+        port: u32,
+        cid: u32,
+        flags: u8,
+        zero: [u8; 3],
+    }
+
+    pub fn listen(port: u32) -> std::io::Result<OwnedFd> {
+        // SAFETY: plain socket calls on a descriptor owned at once; the
+        // address is a sockaddr_vm of the size given
+        unsafe {
+            let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let fd = OwnedFd::from_raw_fd(fd);
+            let a = SockaddrVm { family: libc::AF_VSOCK as _, reserved: 0, port, cid: libc::VMADDR_CID_ANY, flags: 0, zero: [0; 3] };
+            if libc::bind(fd.as_raw_fd(), &a as *const SockaddrVm as *const libc::sockaddr, std::mem::size_of::<SockaddrVm>() as u32) != 0
+                || libc::listen(fd.as_raw_fd(), 4) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(fd)
+        }
+    }
+
+    /// A connection and its peer's CID
+    pub fn accept(l: &OwnedFd) -> std::io::Result<(File, u32)> {
+        // SAFETY: accept into a sockaddr_vm of the size given; the new
+        // descriptor is owned at once
+        unsafe {
+            let mut a: SockaddrVm = std::mem::zeroed();
+            let mut len = std::mem::size_of::<SockaddrVm>() as libc::socklen_t;
+            let fd = libc::accept4(l.as_raw_fd(), &mut a as *mut SockaddrVm as *mut libc::sockaddr, &mut len, libc::SOCK_CLOEXEC);
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok((File::from(OwnedFd::from_raw_fd(fd)), a.cid))
         }
     }
 }

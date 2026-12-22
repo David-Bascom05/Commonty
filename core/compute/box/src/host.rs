@@ -71,6 +71,12 @@ pub struct Config {
     /// `now.sock` without one
     #[serde(default)]
     pub now_gid: Option<u32>,
+    /// none: QEMU runs every computer (docs/design/compute.md, VM engines)
+    #[serde(default)]
+    pub cloud_hypervisor: Option<crate::ch::Installed>,
+    /// which engine new Linux computers get
+    #[serde(default)]
+    pub engines: commonty_vmm::Engines,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +105,25 @@ pub struct Record {
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_start: Option<u64>,
+    /// the engine it was made for, kept: its disks are that engine's (QEMU
+    /// encrypts its own; on Cloud Hypervisor ZFS does). Before Cloud
+    /// Hypervisor, every computer was QEMU's
+    #[serde(default = "qemu")]
+    pub engine: commonty_vmm::Engine,
+}
+
+fn qemu() -> commonty_vmm::Engine {
+    commonty_vmm::Engine::Qemu
+}
+
+/// The engines an OS image boots on, as its build says (`engines.json`
+/// beside the image the box offers); QEMU alone without one
+pub fn image_engines(images: &Path, os: Os) -> Vec<commonty_vmm::Engine> {
+    fs::canonicalize(images.join(format!("{}.qcow2", os.label())))
+        .ok()
+        .and_then(|real| fs::read(real.with_file_name("engines.json")).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(commonty_vmm::qemu_only)
 }
 
 /// Where signed time comes from: the pinned Roughtime operators, or a
@@ -522,7 +547,54 @@ fn wait_for(path: &Path, secs: u64) -> Result<(), String> {
 impl Job {
     fn installed(&self) -> Installed {
         let c = &self.config;
-        Installed { qemu: c.qemu.clone(), qemu_img: c.qemu_img.clone(), images: c.images.clone(), nested: c.nested }
+        let plain = self.record.as_ref().is_some_and(|r| r.engine == commonty_vmm::Engine::CloudHypervisor);
+        Installed { qemu: c.qemu.clone(), qemu_img: c.qemu_img.clone(), images: c.images.clone(), nested: c.nested, plain }
+    }
+
+    /// Cloud Hypervisor, for a computer made for it
+    fn ch(&self) -> Result<&crate::ch::Installed, String> {
+        self.config.cloud_hypervisor.as_ref().ok_or_else(|| "this box no longer has Cloud Hypervisor".to_string())
+    }
+
+    fn on_ch(&self) -> bool {
+        self.record.as_ref().is_some_and(|r| r.engine == commonty_vmm::Engine::CloudHypervisor)
+    }
+
+    /// The engine a new computer gets: the box's choice for Linux where its
+    /// image boots on it, the box has it and its disks can be encrypted
+    /// there (the computers' directory on ZFS); QEMU otherwise
+    fn pick(&self, os: Os) -> commonty_vmm::Engine {
+        let Some(ch) = &self.config.cloud_hypervisor else { return commonty_vmm::Engine::Qemu };
+        let installed = [commonty_vmm::Engine::Qemu, commonty_vmm::Engine::CloudHypervisor];
+        let e = self.config.engines.pick(false, &image_engines(&self.config.images, os), &installed);
+        if e == commonty_vmm::Engine::CloudHypervisor && crate::ch::dataset(ch, &self.config.state.join("computers"), self.id()).is_err() {
+            return commonty_vmm::Engine::Qemu;
+        }
+        e
+    }
+
+    fn dataset(&self) -> Result<String, String> {
+        crate::ch::dataset(self.ch()?, &self.config.state.join("computers"), self.id())
+    }
+
+    fn zfs(&self, args: &[&str]) -> Result<String, String> {
+        let mut c = Command::new(&self.ch()?.zfs);
+        c.env_clear().args(args);
+        run(c)
+    }
+
+    /// A Cloud Hypervisor computer's dataset mounted at `at`, its key loaded
+    /// (unloaded after the box restarted)
+    fn mounted(&self, at: &Path) -> Result<(), String> {
+        let ds = self.dataset()?;
+        let mountpoint = self.zfs(&["get", "-H", "-o", "value", "mountpoint", &ds])?;
+        if Path::new(mountpoint.trim()) != at {
+            self.zfs(&["set", &format!("mountpoint={}", at.display()), &ds])?;
+        }
+        if self.zfs(&["get", "-H", "-o", "value", "mounted", &ds])?.trim() != "yes" {
+            self.zfs(&["mount", "-l", &ds])?;
+        }
+        Ok(())
     }
 
     fn id(&self) -> &str {
@@ -577,7 +649,13 @@ impl Job {
                 }
                 if r.trashed.is_none() {
                     self.shut_down(&r, 90);
-                    fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                    let trash = self.config.state.join("trash").join(self.id());
+                    if r.engine == commonty_vmm::Engine::CloudHypervisor {
+                        // its dataset moves, not its files
+                        self.mounted(&trash)?;
+                    } else {
+                        fs::rename(self.dirs().disks, &trash).map_err(|e| e.to_string())?;
+                    }
                     r.running = false;
                     r.asleep = false;
                     r.trashed = Some(now());
@@ -586,7 +664,11 @@ impl Job {
             }
             Order::Restore { .. } => {
                 let mut r = self.known()?;
-                fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
+                if r.engine == commonty_vmm::Engine::CloudHypervisor {
+                    self.mounted(&self.dirs().disks)?;
+                } else {
+                    fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
+                }
                 r.trashed = None;
                 r.closing_start = None;
                 Ok((Change::Set(r), json!({"restored": self.id()})))
@@ -601,7 +683,12 @@ impl Job {
                         return Err("signed time is not 90 days past the close yet".into());
                     }
                 }
-                fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                if self.known()?.engine == commonty_vmm::Engine::CloudHypervisor {
+                    self.zfs(&["destroy", "-r", &self.dataset()?])?;
+                    let _ = fs::remove_dir_all(self.config.state.join("trash").join(self.id()));
+                } else {
+                    fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                }
                 let _ = fs::remove_file(self.key());
                 Ok((Change::Remove, json!({"purged": self.id()})))
             }
@@ -629,8 +716,11 @@ impl Job {
     /// qemu-img), then its key and sockets wiped
     fn halt(&self) {
         let u = unit(self.id());
-        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+        for name in [format!("{u}.service"), format!("{u}-img.service"), format!("{u}-net.service")] {
             let _ = Command::new(&self.config.systemctl).args(["stop", &name]).status();
+        }
+        if let Some(ch) = &self.config.cloud_hypervisor {
+            let _ = crate::ch::netns_down(ch, self.id()).output();
         }
         // std's remove_dir_all never follows a link it finds inside
         let _ = fs::remove_dir_all(self.dirs().run);
@@ -643,8 +733,11 @@ impl Job {
         self.halt();
         let d = self.dirs();
         root_dir(&d.run, 0o711)?;
-        let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
-        create_file(&d.key(), &key, uid, 0o400)?;
+        // on Cloud Hypervisor ZFS holds the key, never the computer's user
+        if !self.on_ch() {
+            let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
+            create_file(&d.key(), &key, uid, 0o400)?;
+        }
         fs::create_dir(d.vm()).map_err(|e| e.to_string())?;
         let vm = fs::File::open(d.vm()).map_err(|e| e.to_string())?;
         fchown(&vm, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
@@ -685,14 +778,36 @@ impl Job {
             .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut key))
             .map_err(|e| format!("random: {e}"))?;
         replace_file(&self.key(), hex::encode(key).as_bytes(), 0, 0o600)?;
+        let engine = self.pick(c.os);
+        let on_ch = engine == commonty_vmm::Engine::CloudHypervisor;
         let made = (|| {
-            let d = self.stage(uid)?;
-            root_dir(&d.disks, 0o711)?;
-            self.make_root(c, &backing, &d, uid)?;
-            self.make_home(c, &d, uid)
+            if on_ch {
+                // its disks' dataset first, encrypted with its key, at the
+                // directory its disks go in
+                let ch = self.ch()?;
+                run(crate::ch::make_dataset(ch, &self.dataset()?, &self.key(), &self.dirs().disks))?;
+                let d = self.stage(uid)?;
+                let _ = fs::remove_file(d.key());
+                root_dir(&d.disks, 0o711)?;
+                let i = Installed { plain: true, ..self.installed() };
+                create_file(&d.root(), b"", uid, 0o600)?;
+                self.img(uid, c, &d, i.make_root(c, &backing, &d)?)?;
+                create_file(&d.home(), b"", uid, 0o600)?;
+                self.img(uid, c, &d, i.make_home(c, &d)?).map(|_| ())
+            } else {
+                let d = self.stage(uid)?;
+                root_dir(&d.disks, 0o711)?;
+                self.make_root(c, &backing, &d, uid)?;
+                self.make_home(c, &d, uid)
+            }
         })();
         self.halt();
         if let Err(e) = made {
+            if on_ch {
+                if let Ok(ds) = self.dataset() {
+                    let _ = self.zfs(&["destroy", "-r", &ds]);
+                }
+            }
             let _ = fs::remove_dir_all(self.dirs().disks);
             let _ = fs::remove_file(self.key());
             return Err(e);
@@ -710,8 +825,9 @@ impl Job {
             events: vec![],
             asleep: false,
             closing_start: None,
+            engine,
         };
-        Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
+        Ok((Change::Set(r), json!({"created": c.id, "uid": uid, "engine": engine.label()})))
     }
 
     /// The seed made in a directory only root reaches, then moved in whole
@@ -743,6 +859,16 @@ impl Job {
             r.running = true;
             return Ok((Change::Set(r), json!({"running": self.id(), "already": true})));
         }
+        if r.engine == commonty_vmm::Engine::CloudHypervisor {
+            let started = self.start_ch(&r);
+            if let Err(e) = started {
+                self.halt();
+                return Err(e);
+            }
+            r.running = true;
+            r.asleep = false;
+            return Ok((Change::Set(r), json!({"running": self.id()})));
+        }
         let started = (|| {
             let d = self.stage(r.uid)?;
             self.check(r.uid, &r, &d)?;
@@ -770,10 +896,49 @@ impl Job {
         Ok((Change::Set(r), json!({"running": self.id()})))
     }
 
+    /// On Cloud Hypervisor: its disks' dataset mounted, its namespace with
+    /// a tap pair on each private network, passt in a unit of its own, the
+    /// VM's unit (its supervisor), and the links handed to the supervisor,
+    /// which then starts Cloud Hypervisor
+    fn start_ch(&self, r: &Record) -> Result<(), String> {
+        let ch = self.ch()?.clone();
+        self.halt();
+        self.mounted(&self.dirs().disks)?;
+        let d = self.stage(r.uid)?;
+        self.check(r.uid, r, &d)?;
+        let mut links = Vec::new();
+        for n in &r.settings.networks {
+            links.push(attach::request(&self.config.attach, n)?);
+        }
+        let nets: Vec<attach::Settings> = links.iter().map(|(s, _)| s.clone()).collect();
+        self.seed(r, &d, &nets)?;
+        run(crate::ch::netns_add(&ch, self.id()))?;
+        crate::ch::quiet_netns(self.id())?;
+        for c in crate::ch::netns_up(&ch, self.id(), r.uid, links.len()) {
+            run(c)?;
+        }
+        let taps = crate::ch::open_taps(self.id(), links.len())?;
+        let u = unit(self.id());
+        let sd = &self.config.systemd_run;
+        run(Installed::unit(sd, &format!("{u}-net"), r.uid, &r.settings, &d, &crate::ch::passt(&ch, &d)?, false)?)?;
+        wait_for(&d.net(), 20)?;
+        let vm = crate::ch::launch(&ch, &r.settings, &d, &r.backing, self.config.nested)?;
+        run(Installed::unit(sd, &u, r.uid, &r.settings, &d, &vm, false)?)?;
+        if !links.is_empty() {
+            let handed = links.into_iter().zip(taps).map(|((set, link), (pa, pb))| (set.mac, pa, pb, link)).collect();
+            crate::ch::hand_links(&d.links(), r.uid, handed, Duration::from_secs(60))?;
+        }
+        wait_for(&d.api(), 20)
+    }
+
     /// Asked to shut down; stopped outright if it has not in `secs`
     fn shut_down(&self, r: &Record, secs: u64) {
         if self.running() {
-            let asked = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"system_powerdown"}"#));
+            let asked = if r.engine == commonty_vmm::Engine::CloudHypervisor {
+                crate::ch::api(&self.dirs(), r.uid, "PUT", "/api/v1/vm.power-button", None, Duration::from_secs(10)).map(|_| serde_json::Value::Null)
+            } else {
+                qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"system_powerdown"}"#))
+            };
             if let Err(e) = asked {
                 eprintln!("{}: not asked to shut down: {e}", self.id());
             }
@@ -793,16 +958,23 @@ impl Job {
         }
         let n = r.saves + 1;
         let d = self.dirs();
-        let mut agent = qmp::agent(&d.agent(), r.uid, Duration::from_secs(60))?;
+        let mut agent = qmp::agent(&d.agent_chan(), r.uid, Duration::from_secs(60))?;
         let steps = qemu::save_now(n);
         if let Err(e) = agent.ask(&steps[0].1) {
             // a freeze that failed or timed out may have frozen some
             // filesystems: thawed on a fresh line, as its line may be gone
             drop(agent);
-            let _ = qmp::agent(&d.agent(), r.uid, Duration::from_secs(30)).and_then(|mut a| a.ask(&steps[2].1));
+            let _ = qmp::agent(&d.agent_chan(), r.uid, Duration::from_secs(30)).and_then(|mut a| a.ask(&steps[2].1));
             return Err(format!("freezing the guest's filesystems: {e}"));
         }
-        let marked = qmp::qmp(&d.qmp(), r.uid, Duration::from_secs(30)).and_then(|mut q| q.ask(&steps[1].1)).map_err(|e| format!("marking the changed blocks: {e}"));
+        // what changed since the last save: QEMU's dirty bitmaps, or on
+        // Cloud Hypervisor (which has none) a snapshot of the disks' dataset
+        let marked = if r.engine == commonty_vmm::Engine::CloudHypervisor {
+            self.dataset().and_then(|ds| self.zfs(&["snapshot", &format!("{ds}@save-{n}")])).map(|_| serde_json::Value::Null)
+        } else {
+            qmp::qmp(&d.qmp(), r.uid, Duration::from_secs(30)).and_then(|mut q| q.ask(&steps[1].1))
+        }
+        .map_err(|e| format!("marking the changed blocks: {e}"));
         let thawed = agent.ask(&steps[2].1).map_err(|e| format!("thawing the guest's filesystems: {e}"));
         marked?;
         thawed?;
@@ -811,7 +983,15 @@ impl Job {
     }
 
     fn resize(&self, mut r: Record, to: &Computer) -> Result<(Change, Value), String> {
-        if self.running() {
+        if self.running() && r.engine == commonty_vmm::Engine::CloudHypervisor {
+            // disks grow at once; cores and memory at the next start
+            for (id, from, size) in [("root", r.settings.root_bytes, to.root_bytes), ("home", r.settings.home_bytes, to.home_bytes)] {
+                if size != from {
+                    let body = json!({"id": id, "desired_size": size}).to_string();
+                    crate::ch::api(&self.dirs(), r.uid, "PUT", "/api/v1/vm.resize-disk", Some(&body), Duration::from_secs(30))?;
+                }
+            }
+        } else if self.running() {
             // disks grow at once; cores and memory at the next start
             let mut q = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(30))?;
             for (node, from, size) in [("root", r.settings.root_bytes, to.root_bytes), ("home", r.settings.home_bytes, to.home_bytes)] {
@@ -820,6 +1000,9 @@ impl Job {
                 }
             }
         } else {
+            if r.engine == commonty_vmm::Engine::CloudHypervisor {
+                self.mounted(&self.dirs().disks)?;
+            }
             let d = self.stage(r.uid)?;
             let grown = self.check(r.uid, &r, &d).and_then(|_| {
                 self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
@@ -844,6 +1027,9 @@ impl Job {
         // the computer as it was
         if wipe || r.settings.os != Os::Games {
             crate::games::forget(&self.dirs().disks)?;
+        }
+        if r.engine == commonty_vmm::Engine::CloudHypervisor {
+            self.mounted(&self.dirs().disks)?;
         }
         let d = self.stage(r.uid)?;
         let made = (|| {

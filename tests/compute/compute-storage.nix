@@ -9,7 +9,7 @@
 # issue`, the users log, chains and the controller's placements under its
 # test keys), told to the storage service's feed socket as the control
 # agent tells it placements.
-{ inputs, self }:
+{ inputs, self, engine ? "cloud-hypervisor" }:
 { lib, pkgs, ... }:
 let
   privnet = pkgs.callPackage ../../core/network/package.nix { testing = true; };
@@ -64,7 +64,20 @@ let
     os.setuid(uid)
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(60)
-    s.connect(f"/run/commonty-compute/{cid}/vm/agent.sock")
+    vm = f"/run/commonty-compute/{cid}/vm"
+    if os.path.exists(f"{vm}/vsock.sock"):
+        # Cloud Hypervisor: the agent is the guest's vsock port 1024
+        s.connect(f"{vm}/vsock.sock")
+        s.sendall(b"CONNECT 1024\n")
+        line = b""
+        while not line.endswith(b"\n"):
+            b = s.recv(1)
+            if not b:
+                sys.exit("nothing listens on the guest's agent port yet")
+            line += b
+        assert line.startswith(b"OK "), line
+    else:
+        s.connect(f"{vm}/agent.sock")
     f = s.makefile("rw")
 
 
@@ -100,8 +113,11 @@ let
   '';
 in
 {
-  # the box is a container on the test's host, so its computers run on the
-  # host's KVM beside it (tests/lib/box-container.nix)
+  # on Cloud Hypervisor (the computers' state on ZFS, as on a box) and on
+  # QEMU (compute-storage-qemu); the box is a container on the test's host,
+  # so its computers run on the host's KVM beside it (tests/lib/box-container.nix)
+  name = lib.mkForce (if engine == "qemu" then "compute-storage-qemu" else "compute-storage");
+  passthru.scriptEnv = { inherit engine; };
   containers.box =
     { config, ... }:
     {
@@ -110,6 +126,23 @@ in
         ../../os/services/compute
         ../lib/box-container.nix
       ];
+      commonty.compute.engines.linux = engine;
+      boot.supportedFilesystems = lib.optional (engine != "qemu") "zfs";
+      boot.zfs.forceImportRoot = false;
+      networking.hostId = "c0c0c0c0";
+      # the pool a sparse file the host's ZFS module opens (tests/ci/zfs-spool.nix)
+      systemd.services.compute-state-pool = lib.mkIf (engine != "qemu") {
+        wantedBy = [ "multi-user.target" ];
+        before = [ "commonty-compute.service" ];
+        requiredBy = [ "commonty-compute.service" ];
+        path = [ config.boot.zfs.package pkgs.coreutils ];
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        script = ''
+          truncate -s 32G /var/lib/commonty-test-zfs/compute0
+          zpool create -f -O mountpoint=none -O compression=off tank /var/lib/commonty-test-zfs/compute0
+          zfs create -o mountpoint=/var/lib/commonty-compute tank/compute
+        '';
+      };
       networking.firewall.enable = false;
       commonty.storage = {
         enable = true;

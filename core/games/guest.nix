@@ -3,7 +3,8 @@
 # /home/container, as the eggs expect, with the runtimes eggs reach for:
 # SteamCMD inside steam-run (a usual Linux's libraries), Wine with a virtual
 # display for Windows servers, Java, .NET, Mono, Python. The box speaks to
-# the runner on the game channel, /dev/virtio-ports/commonty.game.0, and
+# the runner on the game channel, /dev/virtio-ports/commonty.game.0 on
+# QEMU or vsock port 1025 on Cloud Hypervisor (from the host only), and
 # hands it the spec there after each start (kept for the boot in
 # /run/commonty-game/spec.json, which a test may put there instead); the
 # VM's own use is /run/commonty-game/control.sock. The runner's state (its
@@ -135,7 +136,7 @@ in
     serviceConfig = {
       User = "container";
       Group = "container";
-      ExecStart = "${runner}/bin/commonty-game-runner --spec /run/commonty-game/spec.json --channel /dev/virtio-ports/commonty.game.0 /home/commonty-game /home/container /run/commonty-game/control.sock";
+      ExecStart = "${runner}/bin/commonty-game-runner --spec /run/commonty-game/spec.json --channel /dev/virtio-ports/commonty.game.0 --vsock 1025 /home/commonty-game /home/container /run/commonty-game/control.sock";
       # the game's stop takes up to a minute, then the save
       TimeoutStopSec = 120;
       KillMode = "mixed";

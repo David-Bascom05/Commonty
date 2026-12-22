@@ -18,6 +18,14 @@ let
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";
+      # Linux jobs on Cloud Hypervisor, Windows jobs on QEMU
+      # (docs/design/ci.md, VM engines; cfg.engines)
+      cloud_hypervisor = {
+        binary = lib.getExe' pkgs.cloud-hypervisor "cloud-hypervisor";
+        firmware = "${pkgs.OVMF-cloud-hypervisor.fd}/FV/CLOUDHV.fd";
+        passt = lib.getExe' pkgs.passt "passt";
+      };
+      engines = cfg.engines;
     } // lib.optionalAttrs (builtins.elem "windows" cfg.images.build || builtins.elem "windows-lean" cfg.images.build) {
       # Windows guests boot UEFI with Secure Boot and a TPM of their own
       windows = (pkgs.callPackage ../../../core/ci/images/windows { }).firmware;
@@ -35,6 +43,17 @@ in {
     installed = lib.mkOption {
       type = lib.types.attrs; default = { };
       description = "Signed guest image catalog, actual host architecture and explicit resource ceilings.";
+    };
+    engines = lib.mkOption {
+      type = lib.types.submodule {
+        options = {
+          linux = lib.mkOption { type = lib.types.enum [ "qemu" "cloud-hypervisor" ]; default = "cloud-hypervisor"; };
+          # Cloud Hypervisor only once Windows passes its VM tests there on Intel and AMD
+          windows = lib.mkOption { type = lib.types.enum [ "qemu" "cloud-hypervisor" ]; default = "qemu"; };
+        };
+      };
+      default = { };
+      description = "The VM engine each OS's jobs run on, where the job's image boots on it; QEMU otherwise.";
     };
     uid = lib.mkOption { type = lib.types.ints.between 1 65535; default = 62401; description = "Stable dedicated CI UID, also used by the independently checked egress firewall."; };
     privateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/commonty-ci-private"; };
@@ -69,9 +88,11 @@ in {
         UMask = "0077";
       };
     };
-    # QEMU user networking provides no forwarded inbound ports. This independent
-    # host rule prevents its outbound sockets reaching local/LAN/metadata/job
-    # services, including a public address assigned to this host itself.
+    # QEMU's user networking and passt (Cloud Hypervisor's) provide no
+    # forwarded inbound ports, and both open the job's connections as sockets
+    # of the CI user. This independent host rule prevents those outbound
+    # sockets reaching local/LAN/metadata/job services, including a public
+    # address assigned to this host itself.
     networking.nftables.enable = true;
     networking.nftables.tables.commonty-ci = {
       family = "inet";

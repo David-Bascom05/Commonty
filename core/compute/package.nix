@@ -22,6 +22,7 @@ let
       commonty-compute-box = crate ./box;
       commonty-accounts-core = crate ../accounts/core;
       commonty-games-core = crate ../games/core;
+      commonty-vmm = crate ../vmm;
     }).workspaceMembers;
 in
 if runTests then
