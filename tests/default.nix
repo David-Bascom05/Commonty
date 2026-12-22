@@ -27,17 +27,17 @@ let
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
         imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
-        testScript =
-          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
-          + pkgs.lib.concatMapStrings builtins.readFile helpers
-          + builtins.readFile ./${area}/${script}.py;
-        defaults.virtualisation.restrictNetwork = true;
         # a test's VMs have no hardware for firmware or microcode, and no one
         # reads their manuals
         defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
         defaults.hardware.cpu.amd.updateMicrocode = pkgs.lib.mkForce false;
         defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         defaults.documentation.enable = pkgs.lib.mkDefault false;
+        testScript =
+          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
+          + pkgs.lib.concatMapStrings builtins.readFile helpers
+          + builtins.readFile ./${area}/${script}.py;
+        defaults.virtualisation.restrictNetwork = true;
       }
     );
   # a box of each architecture must at least evaluate, whichever machine
