@@ -1,0 +1,68 @@
+# Scratch (never merged): app.yml's arm64 platforms steps and the arm64
+# bundle on macos-26, cold, then minimum.py on the bundle.
+name: mac26-build
+on:
+  push:
+    branches: [ci/mac26-build]
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      PROFILE: quick
+      TAURI_CLI: 2.13.1
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - run: |
+          sw_vers; uname -m; xcodebuild -version | head -2; xcrun --show-sdk-version; rustc -V
+          echo "image: $ImageOS $ImageVersion"
+      - name: Dependencies without debug info
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'TOML'
+          [profile.dev.package."*"]
+          debug = false
+          [profile.dev.build-override]
+          debug = false
+          TOML
+      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
+      - run: cargo build -p commonty
+      - run: |
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      - run: cargo test -p commonty-agent
+      - run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app -p commonty-loopback
+      - run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+      - run: cargo install --locked "tauri-cli@$TAURI_CLI"
+      - name: The commands
+        run: |
+          cargo build --profile "$PROFILE" -p commonty-agent -p commonty-git --bins
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p tauri/binaries
+          for c in commonty-cli git-remote-commonty git-lfs-commonty; do
+            cp "../target/$PROFILE/$c" "tauri/binaries/$c-$triple"
+          done
+      - name: Build
+        run: |
+          key=$(mktemp -d)/throwaway.key
+          cargo tauri signer generate --ci -w "$key" -p ''
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile "$PROFILE"
+      - name: The oldest macOS it runs on
+        working-directory: target/quick/bundle/macos
+        run: python3 -I "$GITHUB_WORKSPACE/.github/macos/minimum.py" Commonty.app 10.13 11.0
