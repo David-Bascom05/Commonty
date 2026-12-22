@@ -362,6 +362,9 @@ the listing are handed in.
 
 ### Identity, and waiting: the plan (not built)
 
+The failures behind it, the seeds and how to run them are in
+`docs/internal/drive-stage-plan.md`.
+
 The stage works out which file is which from names, which version a person
 saw from the newest listing, and now and then from equal bytes. Those three
 guesses are behind half of the simulator's failures. In this order:
@@ -373,13 +376,19 @@ guesses are behind half of the simulator's failures. In this order:
    its file's number. Where identity is lost the answer is a new file, the
    old one kept.
 2. The listing says what became of a version the stage holds (saved over by,
-   renamed to, deleted), from the parents storage already records. A space
-   keeps no history: there an unclear case is a new file.
+   renamed to, deleted), from the parents storage already records. It stays
+   on the device: boxes and Workers learn nothing new. A space keeps no
+   history: there an unclear case is a new file.
 3. Assertions in the stage, on in the simulator: a file is in one place; a
    deletion names a version that was seen and that no waiting change needs;
    nothing lands on a version not seen; every new byte is stored, staged or
    replaced by someone who saw it; a refused step changes nothing.
-4. Then waiting. Today nothing holds back a call the service refused. The
+4. A quit, as a person sees it. A file they had saved is there with its new
+   bytes. A rename or deletion that had not been sent is undone: the file is
+   where it was, and they do it again. One that had been sent and not
+   answered is asked about at the next start, never forgotten, and shows as
+   it turned out.
+5. Then waiting. Today nothing holds back a call the service refused. The
    plan stays due, so the worker makes it again at its next turn: every 2 s
    on Linux, and at once in the shared worker (files-drive-2 `worker.rs`),
    where `take` ends every commit by waking the worker.
