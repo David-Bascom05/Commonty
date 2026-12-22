@@ -86,7 +86,6 @@ jobs:
           python3 -B .github/tests/test_changes.py
           python3 -B .github/tests/test_cache.py
           python3 -B .github/tests/test_macos.py
-          python3 -B .github/tests/test_linux_only.py
       # a merge queue run's changes against the main it is built on;
       # everything else (main, tags, other dispatches) runs
       # everything

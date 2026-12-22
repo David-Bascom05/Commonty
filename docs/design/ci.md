@@ -715,9 +715,10 @@ runner for nothing.
   branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
   `platforms`, `android`; `.github/proven.py` checks the run behind it).
   Main's run of a tree proven for a job builds that job's tests without
-  running them (cache mode); other runs off main skip it. A queue run that
-  ran Linux alone proves Linux alone: main runs Windows and the Macs in
-  full.
+  running them (cache mode), except the Macs, which main skips on a tree
+  proven for `platforms` (Macs are the scarce machines, below); other runs
+  off main skip it. A queue run that ran Linux alone proves Linux alone:
+  main runs Windows and the Macs in full.
 - `app-required` is the run's result. A job counts when it passed, or when
   it was skipped and the changes job's plan (`run_<job>=false`) said it was
   not needed. A needed job that was skipped, a failed or cancelled one, or a
@@ -971,20 +972,18 @@ How it works:
   1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
   of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
   minutes, with four or fewer 10 to 16% and under 2 minutes). So:
-  - main asks for no Mac on a tree the queue proved (`proven.py`, the
-    platforms job): its Mac tests and bundles there would only refresh the
-    caches. A merge the queue did not test runs them on main as before.
+  - main asks for no Mac on a tree the queue proved: its Mac tests and
+    bundles there would only refresh the caches. A merge the queue did not
+    test runs them on main as before. The skip rests on `.github/proven.py`
+    and is exactly as strong as it: its trust in a `proven-app-<tree>-<job>`
+    artifact found by name is what #440 replaces with GitHub's own record of
+    the run and its gate job's steps.
   - the caches and the Mac bundles are refreshed once a day instead, by
     app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
     window): every system's tests in cache mode and every bundle, after
     waiting until no queue run wants a Mac. It is then the only place Mac
     bundles are built between releases, so a failure opens (or comments on)
     an issue at once rather than waiting for release night.
-  - a change only to code compiled for Linux alone asks for no Windows or
-    Mac (`.github/linux_only.py`): only when every changed line sits wholly
-    inside an item whose `#[cfg(...)]` is false on Windows and macOS for
-    every setting of the other names (features, test); a file it cannot read
-    or a line outside such an item asks for them.
 - A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
   against one Xcode's SDK is never restored into another when a label moves
   to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,

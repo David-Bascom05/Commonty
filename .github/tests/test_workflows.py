@@ -170,6 +170,13 @@ class Macs(unittest.TestCase):
         self.assertIn("windows-latest", got["platform_os"])
         self.assertIn("linux-x86_64", got["bundles"])
 
+    def test_a_push_to_main_of_an_unproven_tree_keeps_both_macs(self):
+        # a merge the queue did not test (by hand, past it) runs its Macs on main
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        self.assertIn('"os":"macos-latest","platform":"darwin-aarch64"', got["bundles"])
+        self.assertIn('"os":"macos-15-intel","platform":"darwin-x86_64"', got["bundles"])
+        self.assertEqual(got["platform_os"], '["windows-latest","macos-latest","macos-15-intel"]')
+
     def test_everything_else_keeps_every_mac(self):
         got = self.systems(ALL="true", MAIN_PROVEN="false")
         for mac in ("macos-latest", "macos-15-intel"):

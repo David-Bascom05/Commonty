@@ -14,7 +14,7 @@ PURE = "core/photos/core"  # stands for a crate with no code for one system
 SYSTEM_CRATE = "core/storage/store"
 
 
-def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,), at=None):
+def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,)):
     head, base, lines = head or {}, base or {}, lines or {}
 
     def tree(d):
@@ -25,8 +25,7 @@ def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,
     def reasons_of(fs):
         reasons.extend(changes.platform_reasons(
             fs, lambda f: head.get(f, "fn f() { 1 + 1 }\n"), lambda f: base.get(f),
-            lambda f: lines.get(f, ["    let a = 1;"]), tree,
-            changed_at=(lambda f: at.get(f, ([1], []))) if at is not None else None))
+            lambda f: lines.get(f, ["    let a = 1;"]), tree))
         return reasons
 
     out = changes.plan(files, reasons_of)
@@ -129,37 +128,6 @@ class Plan(unittest.TestCase):
         self.assertTrue(out["platforms"])
         out, _ = decide(["app/tauri/src/walk.rs"])
         self.assertFalse(out["platforms"])
-
-    def test_a_change_inside_linux_only_code_runs_linux_alone(self):
-        # #392: walk.rs changed only under cfg(target_os = "linux") and still
-        # asked for Windows and the Macs
-        f = "app/tauri/src/walk.rs"
-        text = ("fn shared() {}\n"
-                "#[cfg(target_os = \"linux\")]\n"
-                "fn linux() {\n"
-                "    let a = 1;\n"
-                "}\n"
-                "#[cfg(windows)]\n"
-                "fn win() {}\n")
-        out, _ = decide([f], head={f: text}, base={f: text}, at={f: ([4], [4])})
-        self.assertFalse(out["platforms"])
-        # the same change outside the Linux-only item still asks for them
-        out, _ = decide([f], head={f: text}, base={f: text}, at={f: ([1], [1])})
-        self.assertTrue(out["platforms"])
-        # one changed line outside is enough
-        out, _ = decide([f], head={f: text}, base={f: text}, at={f: ([1, 4], [])})
-        self.assertTrue(out["platforms"])
-        # without line numbers (no diff to read), as before: every system
-        out, _ = decide([f], head={f: text}, base={f: text})
-        self.assertTrue(out["platforms"])
-
-    def test_a_crate_with_code_for_one_system_runs_linux_alone_for_linux_only_lines(self):
-        f = SYSTEM_CRATE + "/src/lib.rs"
-        text = "#[cfg(all(unix, not(target_os = \"macos\")))]\nmod linux {\n    pub fn a() {}\n}\n"
-        out, _ = decide([f], head={f: text}, base={f: text}, at={f: ([3], [3])})
-        self.assertFalse(out["platforms"])
-        out, _ = decide([f], head={f: text}, base={f: text}, at={f: ([5], [])})
-        self.assertTrue(out["platforms"])
 
     def test_one_platform_file_among_web_files_needs_every_system(self):
         out, _ = decide(["app/web/a.js", "app/web/b.css", "app/tauri/src/commands.rs"])
