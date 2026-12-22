@@ -719,7 +719,13 @@ impl Stage {
                     }
                 }
                 Local::File { stage, origin: Some((o, _)) } if claims.get(o) == Some(&p) => {
-                    out.push(one(Op::Rename { from: o.clone(), to: p.clone(), over: replaced(p), then: *stage }, vec![p.clone(), o.clone()]));
+                    // the place it left settles with it, unless a new file is
+                    // there now: that one commits on its own, after it
+                    let mut spots = vec![p.clone()];
+                    if !matches!(self.overlay.get(o).map(|x| &x.local), Some(Local::File { .. })) {
+                        spots.push(o.clone());
+                    }
+                    out.push(one(Op::Rename { from: o.clone(), to: p.clone(), over: replaced(p), then: *stage }, spots));
                 }
                 Local::File { stage, origin: Some((o, _)) } => {
                     // half of a move into another root waits as its deletion does
@@ -967,14 +973,38 @@ fn depth(op: &Op) -> usize {
     at.path.matches('/').count()
 }
 
-// a rename that frees a name goes before the one onto it
+// a rename that frees a name goes before what lands on it (a rename, a
+// folder's, a copy, a save, a new folder): a folder renamed onto the name
+// another folder leaves, or a file made where one was renamed away from, in
+// the same commit, never lands on what is still there (found by the Android
+// provider's model test: files lost under another folder, a new file saved
+// as a conflict beside the one leaving)
 fn order_renames(out: &mut [Planned]) {
     let n = out.len();
+    // what a rename moves away from, and where it lands
+    fn from(op: &Op) -> Option<&Spot> {
+        match op {
+            Op::Rename { from, .. } | Op::RenameFolder { from, .. } => Some(from),
+            _ => None,
+        }
+    }
+    fn to(op: &Op) -> Option<&Spot> {
+        match op {
+            Op::Rename { to, .. } | Op::RenameFolder { to, .. } | Op::Copy { to, .. } => Some(to),
+            Op::Put { at, .. } | Op::MakeFolder { at } => Some(at),
+            _ => None,
+        }
+    }
+    // x leaves the name y lands on, a folder above it, or (y a folder) a
+    // name inside the folder y lands on
+    let frees = |x: &Op, y: &Op| match (from(x), to(y)) {
+        (Some(f), Some(t)) => f == t || t.inside(f) || (matches!(y, Op::RenameFolder { .. }) && f.inside(t)),
+        _ => false,
+    };
     for _ in 0..n {
         let mut moved = false;
         for i in 0..n {
             for j in i + 1..n {
-                let frees = |x: &Op, y: &Op| matches!((x, y), (Op::Rename { from, .. }, Op::Rename { to, .. }) if from == to);
                 if frees(&out[j].op, &out[i].op) {
                     out.swap(i, j);
                     moved = true;
