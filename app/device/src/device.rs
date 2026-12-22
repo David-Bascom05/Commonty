@@ -641,6 +641,7 @@ impl Device {
             services.extend(["files", "home"]);
         }
         if !services.is_empty() {
+            crate::hooks::synced(self, &services);
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
@@ -813,6 +814,7 @@ impl Device {
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
+            let before = self.read_copy().ok();
             let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
                 return false;
             };
@@ -830,6 +832,9 @@ impl Device {
                     }
                 }
                 Err(e) => eprintln!("sync on a signal: {e}"),
+            }
+            if let (Some(before), Ok(after)) = (before, self.read_copy()) {
+                self.refreshed(&before, after);
             }
         }
         // an album read again into Photos' cache; a shared library or

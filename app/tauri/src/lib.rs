@@ -439,6 +439,16 @@ pub fn run() {
                     if !told.get() {
                         tell::feed(&handle, &p);
                     }
+                    // what the signal's topics did not name (mail's files), and
+                    // Photos again now its library is read
+                    let named = p.services();
+                    let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner()))
+                        .into_iter()
+                        .filter(|s| *s == "photos" || !named.contains(s))
+                        .collect();
+                    if !changed.is_empty() {
+                        tell::changed(&handle, &changed);
+                    }
                 }
             });
             let handle = app.handle().clone();
