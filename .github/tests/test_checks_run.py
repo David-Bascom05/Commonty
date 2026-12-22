@@ -10,7 +10,11 @@ import re
 import shutil
 import subprocess
 import tomllib
+import sys
 import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -67,6 +71,7 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "test_runner.Setup"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/ci/queue.sh": (".github/workflows/vm.yml", "bash tests/ci/queue.sh"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
@@ -196,6 +201,9 @@ class Files(unittest.TestCase):
 
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))
+        # app.yml tests the units units.py names: every crate on main
+        if 'cargo test $NORUN "${p[@]}"' in text(".github/workflows/app.yml"):
+            ran |= set(units.graph()[0].values())
         for package, short in CHECKED.items():
             for s in short.split():
                 name = NAMES.get(s, "commonty" if s == "agent" else f"commonty-{s}")
@@ -206,7 +214,7 @@ class Files(unittest.TestCase):
 
     def test_a_package_check_has_its_integration_tests_in_its_source(self):
         """a fileset without tests/ leaves them out without a word"""
-        all_crates = crates()
+        all_crates, left = crates(), []
         for package, short in CHECKED.items():
             body = text(package)
             for s in short.split():
@@ -216,7 +224,9 @@ class Files(unittest.TestCase):
                     continue
                 sub = os.path.relpath(folder, os.path.dirname(package))
                 wanted = "./tests" if sub == "." else f"./{sub}/tests"
-                self.assertTrue(wanted in body or '(dir + "/tests")' in body, f"{package} leaves out {folder}/tests")
+                if wanted not in body and '(dir + "/tests")' not in body:
+                    left.append(f"{package} leaves out {folder}/tests")
+        self.assertEqual(left, [])
 
 
 if __name__ == "__main__":

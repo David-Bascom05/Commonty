@@ -30,7 +30,7 @@ let
         commonty-photos-core = crate ./core [ ./core/tests ];
         commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
         commonty-photos-render = crate ./render [ ./render/tests ./render/fonts ];
-        commonty-photos-store = crate ./store [ ];
+        commonty-photos-store = crate ./store [ ./store/tests ];
         commonty-photos-import = crate ./import [ ./import/tests ];
       }).workspaceMembers;
 in

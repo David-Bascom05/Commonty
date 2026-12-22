@@ -26,6 +26,7 @@ let
         fileset = lib.fileset.unions [
           ./testing/Cargo.toml
           ./testing/src
+          ./testing/tests
         ];
       };
       commonty-network = lib.fileset.toSource {
