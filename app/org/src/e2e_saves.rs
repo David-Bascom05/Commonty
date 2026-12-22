@@ -1,6 +1,6 @@
 //! A save into an organisation's space through the app's own path (`Reach`
-//! and the network), on boxes with a retention service and on boxes without
-//! one: it never fails for want of protection.
+//! and the network), on boxes with a retention service, without one and of
+//! 0.46: it never fails for want of protection.
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
@@ -103,4 +103,9 @@ fn a_shared_save_on_boxes_with_a_retention_service() {
 #[test]
 fn a_shared_save_on_boxes_without_a_retention_service() {
     a_shared_save_on(Kind::Plain);
+}
+
+#[test]
+fn a_shared_save_on_boxes_of_0_46() {
+    a_shared_save_on(Kind::V046);
 }

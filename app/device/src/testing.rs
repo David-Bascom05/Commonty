@@ -144,6 +144,8 @@ pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
 // a box as the end-to-end tests of shared saves and mail run one
 #[derive(Clone, Copy)]
 pub enum Kind {
+    /// a box of 0.46: a call it does not know is answered "bad request"
+    V046,
     /// with the retention service, as os/services/storage runs a box
     Retaining,
     /// without one
@@ -157,6 +159,7 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
     use commonty_storage::boxes::DirStore;
     use commonty_storage_net::remote::{spec, Route};
     use std::sync::Arc;
+    let old = matches!(kind, Kind::V046);
     let store = match kind {
         Kind::Retaining => {
             let authority = Arc::new(DirStore::create_local(dir).unwrap());
@@ -167,9 +170,10 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
             });
             DirStore::remote(dir, &socket, 0)
         }
-        Kind::Plain => DirStore::create(dir).unwrap(),
+        Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap(),
     };
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+    let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
@@ -184,4 +188,17 @@ pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commont
 
 pub fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+// A stand-in for a box of 0.46: it answers a call added since (wire.rs, Op
+// 12 and up) as that release answers one it does not know
+struct OldBox(std::sync::Arc<commonty_storage_net::server::PieceServer>);
+
+impl commonty_storage_net::disks::Handle for OldBox {
+    fn handle(&self, frame: &[u8]) -> Vec<u8> {
+        match commonty_storage_net::wire::Request::open(frame) {
+            Ok((request, _)) if request.op as u8 > 11 => self.0.handle(&[]),
+            _ => self.0.handle(frame),
+        }
+    }
 }

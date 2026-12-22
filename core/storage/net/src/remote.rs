@@ -427,7 +427,14 @@ impl RemoteStore {
                         }
                         return Ok(a);
                     }
-                    Err(e) => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
+                    // a call the box does not know (one added since its
+                    // release) it cannot read, so it answers "bad" to no
+                    // request at all. Signed by the box; replayed, it denies
+                    // no more than dropping the answer would
+                    Err(e) => match Answer::open(&bytes, &self.key, &[0; 32]) {
+                        Ok(a) if a.status == Status::Bad => return Ok(a),
+                        _ => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
+                    },
                 },
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => last = e,
@@ -447,15 +454,9 @@ impl RemoteStore {
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
         let ans = self.call(op, name, a, b, body)?;
-        let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),
-            // the box's own signed answer (Answer::open checked it)
-            Status::NotFound => Err(commonty_storage::boxes::absent(name)),
-            Status::Refused => Err(io::Error::new(io::ErrorKind::PermissionDenied, why())),
-            Status::Bad => Err(io::Error::new(io::ErrorKind::InvalidInput, why())),
-            Status::Stale => Err(io::Error::new(io::ErrorKind::TimedOut, why())),
-            Status::Failed => Err(io::Error::other(why())),
+            _ => Err(answered(name, ans)),
         }
     }
 
@@ -485,6 +486,19 @@ impl RemoteStore {
         let body = self.ok(Op::Spot, stripe, piece as u64, leaf, vec![])?;
         spot_answer(&body)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad spot answer"))
+    }
+}
+
+// what a box's answer other than "done" means to the caller (the box's own
+// signed answer: Answer::open checked it)
+fn answered(name: &str, ans: Answer) -> io::Error {
+    let why = || String::from_utf8_lossy(&ans.body).into_owned();
+    match ans.status {
+        Status::NotFound => commonty_storage::boxes::absent(name),
+        Status::Refused => io::Error::new(io::ErrorKind::PermissionDenied, why()),
+        Status::Bad => io::Error::new(io::ErrorKind::InvalidInput, why()),
+        Status::Stale => io::Error::new(io::ErrorKind::TimedOut, why()),
+        Status::Ok | Status::Failed => io::Error::other(why()),
     }
 }
 
@@ -632,7 +646,18 @@ impl PieceStore for RemoteStore {
         if limit == 0 || limit > 1024 || after.len() > crate::wire::MOST_NAME {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid inventory page"));
         }
-        let names = names_of(&self.ok(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec())?);
+        let ans = self.call(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec())?;
+        let names = match ans.status {
+            Status::Ok => names_of(&ans.body),
+            // a box from before pages (0.46) lists a folder whole
+            Status::Bad => {
+                let mut all = names_of(&self.ok(Op::List, prefix, 0, 0, vec![])?);
+                all.sort();
+                all.dedup();
+                commonty_storage::boxes::page_of(all, after, limit)?
+            }
+            _ => return Err(answered(prefix, ans)),
+        };
         if names.len() > limit || names.iter().any(|n| !n.starts_with(prefix) || n.as_str() <= after || !crate::server::name_ok(n))
             || names.windows(2).any(|w| w[0] >= w[1]) {
             return Err(hostile("invalid signed inventory page"));

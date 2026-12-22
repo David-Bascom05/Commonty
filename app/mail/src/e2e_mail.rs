@@ -12,6 +12,8 @@
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
+use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
+use commonty_storage::boxes::DirStore;
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
@@ -400,4 +402,111 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
             .unwrap_err();
         assert!(err.contains("older"), "{err}");
     }
+}
+
+// Mail taken in through the app's own path (`Reach` and the network): kept,
+// shown, and the mail service's copy dropped once the boxes hold it
+fn mail_taken_in_on(kind: Kind) {
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let names = SigningKey::from_bytes(&[91; 32]);
+    let users_key = SigningKey::from_bytes(&[92; 32]);
+    let hold = SigningKey::from_bytes(&[93; 32]);
+    let owner_key = [5; 32];
+    let (admin, admin_public) = commonty_app_device::testing::ssh_key(tmp.path());
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
+    let (addr, svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let (_node, port) = mail_worker(&url, &tmp.path().join("notices"), &names, &users_key, &hold);
+    let mail = format!("http://127.0.0.1:{port}");
+    let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&u, &admin, Speaker::public(&first));
+    u.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = u.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+
+    let dir = tmp.path().join("ann");
+    let ann = Device::with_parts(
+        &dir,
+        Box::new(FileStore::new(dir.join("keys"))),
+        Config {
+            transport: Arc::new(Http::new(&url)),
+            owner: Some(owner_key),
+            admins: vec![admin_public.clone()],
+            boxes: vec![],
+            mail_url: Some(mail.clone()),
+            mail_keys: vec![hold.verifying_key().to_bytes()],
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        },
+        None,
+        None,
+    );
+    let secret = new_secret().unwrap();
+    u.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+    ann.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: "ann".into() }).unwrap();
+    ann.test_sign_up(pin()).unwrap();
+
+    let owner = ann.test_storage_root();
+    let key = SigningKey::from_bytes(&[21; 32]);
+    let public = key.verifying_key().to_bytes();
+    let names_public = Speaker::public(&names);
+    let box_dir = tmp.path().join("box");
+    let spec = serve_box(&rt, &box_dir, kind, owner, box_gate(public, owner_key, names_public, &url), key);
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.with_client_mut(|c| {
+        c.know_box(place_id(&public), &spec, "box").map_err(|e| e.to_string())?;
+        ann.net.connect(c);
+        c.sync().map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .unwrap();
+    pump(&svc, &mail, now());
+
+    let raw = b"From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: Your order\r\n\r\nwelcome ann\r\n";
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let r = agent.post(&format!("{mail}/test/email")).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(&raw[..]).unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    // the box's mail program fetches it into its queue for ann
+    let queue = box_dir.join("o").join(hex::encode(owner));
+    DirStore::create(&queue).unwrap();
+    assert_eq!(ann.test_box_fetch(&queue), 1);
+    let queued = || std::fs::read_dir(queue.join("mail")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(queued(), 1);
+
+    assert_eq!(ann.take_in_mail().unwrap(), 1);
+    let l = list(&ann, MailFilter::default());
+    assert_eq!(l["entries"][0]["subject"], "Your order");
+    // still at the mail service? another box asking it says
+    let another = tmp.path().join("another");
+    DirStore::create(&another).unwrap();
+    // one home: protection is best effort, and the copies go as soon as the
+    // boxes hold the message
+    assert_eq!(ann.test_box_fetch(&another), 0, "the mail service's copy");
+    assert_eq!(queued(), 0, "the box's copy");
+    // looked again: nothing new, nothing lost
+    assert_eq!(ann.take_in_mail().unwrap(), 0);
+    assert_eq!(list(&ann, MailFilter::default())["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn mail_on_a_box_with_a_retention_service_is_taken_in() {
+    mail_taken_in_on(Kind::Retaining);
+}
+
+#[test]
+fn mail_on_a_box_without_a_retention_service_is_taken_in() {
+    mail_taken_in_on(Kind::Plain);
+}
+
+#[test]
+fn mail_on_a_box_of_0_46_is_taken_in() {
+    mail_taken_in_on(Kind::V046);
 }
