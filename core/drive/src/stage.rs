@@ -737,6 +737,7 @@ impl Stage {
         }
         self.became.clear();
         self.follow_deletions();
+        self.follow_replaced(tree);
     }
 
     // another device renamed a file held, or saved over it
@@ -808,6 +809,35 @@ impl Stage {
                     self.doomed.insert(v, e);
                 }
                 (Some(_), None) => {}
+            }
+        }
+    }
+
+    // a version the person deleted or replaced takes another name as the
+    // file beside it goes (a conflict copy becomes the plain one): it still
+    // goes, by its version
+    fn follow_replaced(&mut self, tree: &Tree) {
+        let away: Vec<(Spot, VersionId)> = self
+            .overlay
+            .iter()
+            .filter_map(|(s, e)| match e.local {
+                Local::Gone { folder: false, .. } => e.over.filter(|v| stored_as(tree, s, Kind::File).and_then(|n| n.version) != Some(*v)).map(|v| (s.clone(), v)),
+                _ => None,
+            })
+            // not one they moved: that goes where they put it
+            .filter(|(_, v)| !self.overlay.versions.get(&key(*v)).is_some_and(|n| self.overlay.carry.contains_key(n)))
+            .collect();
+        if away.is_empty() {
+            return;
+        }
+        let want: BTreeSet<VersionId> = away.iter().map(|x| x.1).collect();
+        let listed: BTreeSet<VersionId> = tree.nodes().filter_map(|n| n.version.filter(|v| want.contains(v))).collect();
+        for (s, v) in away {
+            if listed.contains(&v) {
+                if let Some(e) = self.overlay.get(&s).cloned() {
+                    self.overlay.remove(&s);
+                    self.doomed.insert(v, e);
+                }
             }
         }
     }
