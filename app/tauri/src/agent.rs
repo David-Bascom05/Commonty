@@ -3,8 +3,10 @@
 //! which puts the commands on PATH and opens the door (commonty_agent's
 //! server). The app answers each request itself, with its own client, and
 //! asks the person in its window. Locking ends everything
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use crate::agent_kept;
-use crate::device::Device;
+use commonty_app_device::device::Device;
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -259,7 +261,7 @@ impl Backend for AppBackend {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
         // allowed again: its count of originals starts again
-        crate::photos_agent::originals().allowed(&q.program().key());
+        commonty_app_photos::photos_agent::originals().allowed(&q.program().key());
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 
@@ -276,7 +278,7 @@ impl Backend for AppBackend {
                     return device.shared_git_agent(&owner, *request, input, confirm);
                 }
                 let me = self.username().ok_or("this device is not signed in to an account")?;
-                let local = crate::git::local(&device.dir.join("git"), &me);
+                let local = commonty_app_git::git::local(&device.dir.join("git"), &me);
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
                     device.with_client_mut(|c| {
                         f(c);
@@ -756,7 +758,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     }
     let device = app.state::<Device>();
     let me = device.with_client(|c| Ok(c.device_key().public()))?;
-    crate::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;
+    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;
     let agent = app.state::<Agent>();
     agent.put_commands()?;
     commonty_git::lfs::install();
