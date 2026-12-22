@@ -15,6 +15,7 @@ crate: pub mod ai
 crate: pub mod dictation
 crate: pub mod music
 crate: pub mod passwords
+crate: pub mod screens
 crate::ai: pub fn manifest() -> Manifest
 crate::ai: pub fn phrasings() -> &'static[Phrasing]
 crate::build: pub fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: Effect, request: &str) -> Action
@@ -33,3 +34,29 @@ crate::music: pub fn manifest() -> Manifest
 crate::music: pub fn phrasings() -> &'static[Phrasing]
 crate::passwords: pub fn manifest() -> Manifest
 crate::passwords: pub fn phrasings() -> &'static[Phrasing]
+crate::screens: pub fn ai_state(s: &AiScreen) -> AppState
+crate::screens: pub fn album_item(id: &str, title: &str, artist: &str, year: Option<u32>) -> IndexItem
+crate::screens: pub fn artist_item(id: &str, name: &str, albums: usize) -> IndexItem
+crate::screens: pub fn chat_item(id: &str, title: &str) -> IndexItem
+crate::screens: pub fn dictation_item(id: &str, title: &str, meeting: bool) -> IndexItem
+crate::screens: pub fn dictation_state(s: &DictationScreen) -> AppState
+crate::screens: pub fn music_state(s: &MusicScreen) -> AppState
+crate::screens: pub fn playlist_item(id: &str, name: &str, songs: usize) -> IndexItem
+crate::screens: pub struct AiScreen<'a>
+crate::screens: pub struct AiScreen<'a> :: pub chat_title: Option<&'a str>
+crate::screens: pub struct AiScreen<'a> :: pub model: &'a str
+crate::screens: pub struct AiScreen<'a> :: pub place: &'a str
+crate::screens: pub struct AiScreen<'a> :: pub route: &'a str
+crate::screens: pub struct DictationScreen<'a>
+crate::screens: pub struct DictationScreen<'a> :: pub language: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub listening: bool
+crate::screens: pub struct DictationScreen<'a> :: pub mode: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub model: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub place: &'a str
+crate::screens: pub struct MusicScreen<'a>
+crate::screens: pub struct MusicScreen<'a> :: pub library: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub now_playing: Option<&'a str>
+crate::screens: pub struct MusicScreen<'a> :: pub output: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub place: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub queue_length: usize
+crate::screens: pub struct MusicScreen<'a> :: pub visible: Vec<(String, String, String)>
