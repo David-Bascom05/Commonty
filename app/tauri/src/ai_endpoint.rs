@@ -6,6 +6,7 @@
 //! every request. A model endpoint only: no Commonty data and no tools of
 //! ours. Each answer carries its provenance in `commonty.provenance` and
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
+use crate::ai::AiDevice;
 use crate::ai::{candidates, AppRunner, Https};
 use crate::device::{now, Device};
 use axum::body::Body;

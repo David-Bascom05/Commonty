@@ -1,0 +1,61 @@
+# commonty-ai-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod queue
+crate: pub mod shape
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: NotShared
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: QueueFull
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: SessionBusy
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: TooFast
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: TooLong
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: TooManyImages
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Refused :: TooMuchOutput
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap :: All
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap :: Half
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap :: Night
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap :: Off
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Cap :: Quarter
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub concurrent_per_session: u32
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub context: u32
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub images: u32
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub output: u32
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub per_minute: u32
+crate::queue: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub queue: usize
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub class: Class
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub context: u32
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub id: u64
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub images: u32
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub output: u32
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Asked :: pub session: [u8; 16]
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Start
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Start :: pub clear: bool
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Start :: pub id: u64
+crate::queue: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Start :: pub slot: u32
+crate::queue: impl Cap
+crate::queue: impl Cap :: pub fn for_others(self, slots: u32, hour: u32) -> u32
+crate::queue: impl Default for Limits
+crate::queue: impl Queue
+crate::queue: impl Queue :: pub fn ask(&mut self, a: Asked, now: u64, hour: u32) -> Result<usize, Refused>
+crate::queue: impl Queue :: pub fn counts(&self) -> BTreeMap<String, u32>
+crate::queue: impl Queue :: pub fn done(&mut self, id: u64, output: u32)
+crate::queue: impl Queue :: pub fn new(slots: u32, limits: Limits, cap: Cap) -> Queue
+crate::queue: impl Queue :: pub fn next(&mut self, hour: u32) -> Option<Start>
+crate::queue: impl Queue :: pub fn waiting(&self) -> usize
+crate::queue: pub struct Queue
+crate::queue: pub struct Queue :: pub cap: Cap
+crate::queue: pub struct Queue :: pub family_allowed: bool
+crate::queue: pub struct Queue :: pub limits: Limits
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadNumber(&'static str)
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadRole
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadText
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoMessages
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotAnObject
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooLong
+crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooManyMessages
+crate::shape: pub const MAX_MESSAGES: usize
+crate::shape: pub const MAX_TEXT: usize
+crate::shape: pub const MAX_TOKENS: u64
+crate::shape: pub fn rewrite(request: &Value) -> Result<Value, Refused>

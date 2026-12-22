@@ -1,6 +1,7 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 #[allow(unused_imports)]
+use crate::ai::AiDevice;
 use crate::services::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};

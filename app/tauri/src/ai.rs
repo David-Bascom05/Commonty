@@ -114,7 +114,22 @@ fn str_of(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(String::from)
 }
 
-impl Device {
+/// What the AI app adds to the device (the device is another crate now)
+pub(crate) trait AiDevice {
+    fn ai_read(&self, path: &str) -> Option<Vec<u8>>;
+    fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    fn ai_settings(&self) -> Settings;
+    fn ai_keys(&self) -> Vec<Key>;
+    fn ai_apps(&self) -> Vec<AppKey>;
+    fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String>;
+    fn ai_chats(&self) -> Vec<Value>;
+    fn ai_chat(&self, id: &str) -> Result<Chat, String>;
+    fn ai_meta(&self, id: &str) -> Meta;
+    fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
+    fn ai_send(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
+}
+
+impl AiDevice for Device {
     fn ai_read(&self, path: &str) -> Option<Vec<u8>> {
         self.with_client(|c| c.get(path).map_err(|e| e.to_string())).ok()
     }
@@ -126,19 +141,19 @@ impl Device {
         })
     }
 
-    pub(crate) fn ai_settings(&self) -> Settings {
+    fn ai_settings(&self) -> Settings {
         self.ai_read(SETTINGS).and_then(|b| serde_json::from_slice::<Settings>(&b).ok()).unwrap_or_default().clean()
     }
 
-    pub(crate) fn ai_keys(&self) -> Vec<Key> {
+    fn ai_keys(&self) -> Vec<Key> {
         self.ai_read(KEYS).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub(crate) fn ai_apps(&self) -> Vec<AppKey> {
+    fn ai_apps(&self) -> Vec<AppKey> {
         self.ai_read(APPS).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub(crate) fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
+    fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
         let merged = openai::merge_keys(&self.ai_apps(), keys);
         self.ai_write(APPS, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)
     }
@@ -185,7 +200,7 @@ impl Device {
     }
 
     /// The window's `ai` command
-    pub fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String> {
+    fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("state") => {
                 let ai = app.state::<Ai>();

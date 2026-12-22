@@ -1,0 +1,48 @@
+# commonty-ai-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Later
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: No
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Yes
+crate: #[derive(Debug, PartialEq)] pub enum Outcome
+crate: #[derive(Debug, PartialEq)] pub enum Outcome :: Done(String)
+crate: #[derive(Debug, PartialEq)] pub enum Outcome :: Failed(String)
+crate: #[derive(Debug, PartialEq)] pub enum Outcome :: Paused { call: ToolCall }
+crate: #[derive(Debug, PartialEq)] pub enum Outcome :: TurnLimit
+crate: pub fn run(s: &Session<'_>, model: &mut dyn Model, tools: &mut dyn Tools, messages: &mut Vec<Message>, ask: &mut dyn FnMut(&ToolCall) -> Answer) -> Outcome
+crate: pub mod command
+crate: pub mod filetools
+crate: pub mod folder
+crate: pub struct Session<'a>
+crate: pub struct Session<'a> :: pub max_turns: usize
+crate: pub struct Session<'a> :: pub member: &'a Rules
+crate: pub struct Session<'a> :: pub mode: Mode
+crate: pub struct Session<'a> :: pub program: Option<&'a Rules>
+crate: pub struct Turn
+crate: pub struct Turn :: pub calls: Vec<ToolCall>
+crate: pub struct Turn :: pub text: String
+crate: pub trait Model
+crate: pub trait Model :: fn turn(&mut self, messages: &[Message], tools: &[Tool]) -> Result<Turn, String>
+crate: pub trait Tools
+crate: pub trait Tools :: fn in_folder(&self, call: &ToolCall) -> bool
+crate: pub trait Tools :: fn request(&self, call: &ToolCall) -> Result<Request, String>
+crate: pub trait Tools :: fn run(&mut self, call: &ToolCall) -> Result<String, String>
+crate: pub trait Tools :: fn specs(&self) -> Vec<Tool>
+crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged
+crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub change: bool
+crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub risky: bool
+crate::command: pub fn judge(cmd: &str) -> Judged
+crate::filetools: impl Tools for FileTools
+crate::filetools: pub struct FileTools
+crate::filetools: pub struct FileTools :: pub folder: Folder
+crate::folder: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::folder: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Io(String)
+crate::folder: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotText
+crate::folder: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Outside
+crate::folder: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooBig
+crate::folder: impl Folder
+crate::folder: impl Folder :: pub fn new(root: &Path) -> std::io::Result<Folder>
+crate::folder: impl Folder :: pub fn read(&self, p: &str) -> Result<String, Refused>
+crate::folder: impl Folder :: pub fn resolve(&self, p: &str) -> Result<PathBuf, Refused>
+crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result<(), Refused>
+crate::folder: pub const MAX_READ: usize
+crate::folder: pub struct Folder

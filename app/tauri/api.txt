@@ -56,6 +56,26 @@ crate::agenttest: pub fn on() -> bool
 crate::agenttest: pub fn run(app: tauri::AppHandle)
 crate::agenttest: pub fn seen_status()
 crate::agenttest: pub fn start()
+crate::ai: #[derive(Default)] pub struct Ai
+crate::ai: impl AiDevice for Device
+crate::ai: impl Http for Https
+crate::ai: impl Runner for AppRunner<'_>
+crate::ai: pub const APPS: &str
+crate::ai: pub const KEYS: &str
+crate::ai: pub const SETTINGS: &str
+crate::ai: pub fn candidates(keys: &[Key], model: &str) -> Vec<Candidate>
+crate::ai: pub struct AppRunner<'a>
+crate::ai: pub struct AppRunner<'a> :: pub http: &'a dyn Http
+crate::ai: pub struct AppRunner<'a> :: pub keys: &'a[Key]
+crate::ai: pub struct Https
+crate::ai_endpoint: #[cfg(target_os = "linux")] pub fn owner_in(table: &str, peer: SocketAddr, ours: SocketAddr) -> Result<Option<u32>, ()>
+crate::ai_endpoint: #[cfg(target_os = "linux")] pub fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32>
+crate::ai_endpoint: impl Drop for Running
+crate::ai_endpoint: pub const OFFERED: bool
+crate::ai_endpoint: pub const PORT: u16
+crate::ai_endpoint: pub fn set(app: &AppHandle, on: bool) -> Result<Value, String>
+crate::ai_endpoint: pub struct Running
+crate::ai_endpoint: pub struct Running :: pub port: u16
 crate::background: #[cfg(desktop)] pub const BACKGROUND_ARG: &str
 crate::background: #[cfg(desktop)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
@@ -66,6 +86,7 @@ crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -150,6 +171,7 @@ crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), S
 crate::walk: pub fn run(app: tauri::AppHandle)
 crate::walk: pub fn start()
 crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
+crate::walk_ai: pub fn ai(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
 crate::walk_crash: pub fn settings() -> (bool, bool)
