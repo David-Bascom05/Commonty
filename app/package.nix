@@ -57,6 +57,11 @@ let
       defaultCrateOverrides = pkgs.defaultCrateOverrides // {
         commonty-app-core = _: { src = crate ./core; };
         commonty-app-keystore = _: { src = crate ./keystore; };
+        # device backups' app side and the crates it stands on (docs/design/device-backups.md)
+        commonty-app-backup = _: { src = crate ./backup; };
+        commonty-backup = _: { src = crate ../core/backup; };
+        commonty-storage = _: { src = crate ../core/storage/store; };
+        commonty-storage-core = _: { src = crate ../core/storage/core; };
         tss-esapi-sys = _: {
           nativeBuildInputs = [ pkg-config ];
           buildInputs = [ tpm2-tss ];
@@ -169,6 +174,10 @@ if runTests then
     {
       name = "keystore";
       path = (rust.tested pure.commonty-app-keystore).test;
+    }
+    {
+      name = "backup";
+      path = (rust.tested pure.commonty-app-backup).test;
     }
     {
       name = "window";

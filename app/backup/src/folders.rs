@@ -138,20 +138,22 @@ pub fn entry_of(p: &Path, m: &std::fs::Metadata) -> (Entry, u64) {
     e.mtime_ns = ns(m.modified());
     e.atime_ns = ns(m.accessed());
     e.btime_ns = m.created().ok().map(|t| ns(Ok(t)));
-    let mut ino = 0;
+    #[cfg(not(unix))]
+    let ino = 0;
     #[cfg(unix)]
-    {
+    let ino = {
         use std::os::unix::fs::MetadataExt;
         e.mode = m.mode();
         e.uid = m.uid();
         e.gid = m.gid();
         e.ctime_ns = m.ctime().saturating_mul(1_000_000_000).saturating_add(m.ctime_nsec());
-        ino = m.ino() ^ m.dev().rotate_left(32);
+        let id = m.ino() ^ m.dev().rotate_left(32);
         if kind == Kind::File && m.nlink() > 1 {
-            e.hardlink = Some(ino);
+            e.hardlink = Some(id);
         }
         e.xattrs = xattrs(p);
-    }
+        id
+    };
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -475,10 +477,8 @@ pub fn back_up<S: Sink>(store: &mut S, device: &str, time: u64, scanned: &Scan, 
         }
         Ok(())
     })();
-    if let Err(e) = result {
-        // a stop keeps the session for a resume: dedup skips what went up
-        return Err(e);
-    }
+    // a stop keeps the session for a resume: dedup skips what went up
+    result?;
     snap.scanned_files = b.files;
     snap.scanned_bytes = b.bytes;
     snap.took_secs = crate::now().saturating_sub(started);
