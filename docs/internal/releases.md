@@ -102,7 +102,7 @@ about the exact commit being released:
   API names main's commit, and GitHub's compare of the two says main is the
   commit or comes after it.
 - The newest run of each workflow of the floor (`app`, `os`, `proofs`,
-  `storage`; `REQUIRED` in `core/cli/src/releases/checks.rs`) for the push of
+  `deps`, `storage`; `REQUIRED` in `core/cli/src/releases/checks.rs`) for the push of
   that commit to main, in this repository, finished with success; and each
   check the protection requires ran in those runs and passed every time.
 
