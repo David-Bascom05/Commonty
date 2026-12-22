@@ -1,0 +1,223 @@
+# commonty-ci-client: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Architecture
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Architecture :: Aarch64
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Architecture :: X86_64
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Network
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Network :: None
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Network :: Outbound
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Os
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Os :: Linux
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Os :: MacOs
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Os :: Windows
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Failed
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: NothingChecked
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Partial
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Verified
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub assignment: JobAssignment
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub eligibility_receipt: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub expires: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub input_digest: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub issued: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub target_key: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub actions: Option<commonty_ci_workflow::actions::Lock>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub branch: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub context: Option<commonty_ci_workflow::context::Context>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub deployment: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub effect: EffectClass
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub engine_revision: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub event: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub fork: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub job: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub job_name: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub network: Network
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub private: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub requirements: ResourceRequest
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub revision: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub secrets: Vec<String>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub source: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub target: Target
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub timeout_seconds: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub version: u32
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub workflow: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub workflow_digest: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub artifacts: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub assignment: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub attempt: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub box_epoch: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub engine_revision: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub generation: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub image: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub input_digest: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub job: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub log: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub target: Target
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Output :: pub verdict: Verdict
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub payload: Vec<u8>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub signature: Vec<u8>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Target
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Target :: pub architecture: Architecture
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Target :: pub entitlements: Vec<String>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Target :: pub image: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Target :: pub os: Os
+crate: impl Input
+crate: impl Input :: pub fn architecture(&self) -> String
+crate: impl Input :: pub fn capabilities(&self) -> Vec<String>
+crate: impl Input :: pub fn git_source(&self) -> bool
+crate: impl Input :: pub fn validate(&self) -> Result<(), String>
+crate: impl Output
+crate: impl Output :: pub fn matches(&self, assignment: &JobAssignment, input: &Input, input_digest: &str, image: &str) -> bool
+crate: impl zeroize::Zeroize for Signed
+crate: pub const ENGINE_REV: &str
+crate: pub const MAX_MANIFEST: usize
+crate: pub const MOST_GRANT_SECONDS: u64
+crate: pub fn approve_candidate(result: &mut commonty_control_worker::protocol::AttemptResult, key: &dyn Subject) -> Result<(), String>
+crate: pub fn attempt_id(a: &JobAssignment) -> String
+crate: pub fn digest(bytes: &[u8]) -> String
+crate: pub fn image_label(s: &str) -> bool
+crate: pub fn open_input(ciphertext: &[u8], key: &[u8; 32], job: &str) -> Result<Vec<u8>, String>
+crate: pub fn relative_path(path: &str) -> bool
+crate: pub fn seal_input(plaintext: &[u8], key: &[u8; 32], job: &str) -> Result<Vec<u8>, String>
+crate: pub fn sign_approval(output: &Output, key: &dyn Subject) -> Result<Signed, String>
+crate: pub fn sign_grant(grant: &Grant, key: &dyn Subject) -> Result<Signed, String>
+crate: pub fn sign_input(input: &Input, key: &dyn Subject) -> Result<Signed, String>
+crate: pub fn verify_approval(signed: &Signed, key: &VerifyingKey) -> Result<Output, String>
+crate: pub fn verify_grant(signed: &Signed, key: &VerifyingKey, assignment: &JobAssignment, target_key: &str, input_bytes: &[u8], now: u64) -> Result<Grant, String>
+crate: pub fn verify_input(signed: &Signed, key: &VerifyingKey) -> Result<Input, String>
+crate: pub mod b64
+crate: pub mod blob
+crate: pub mod objects
+crate: pub mod oidc
+crate: pub mod private
+crate: pub mod public
+crate: pub mod start
+crate: pub mod subject
+crate: pub mod transport
+crate::b64: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error>
+crate::b64: pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error>
+crate::blob: pub fn open(mut input: impl Read, mut output: impl Write, key: &[u8; 32], job: &[u8; 32]) -> Result<(), String>
+crate::blob: pub fn seal(mut input: impl Read, mut output: impl Write, key: &[u8; 32], job: &[u8; 32]) -> Result<(), String>
+crate::objects: pub const BASE: &str
+crate::objects: pub const MOST: u64
+crate::objects: pub const PART: usize
+crate::objects: pub fn get(store: &dyn PieceStore, object: &ObjectRef) -> Result<Vec<u8>, String>
+crate::objects: pub fn put(stores: &[&dyn PieceStore], bytes: &[u8]) -> Result<ObjectRef, String>
+crate::oidc: pub fn claims(context: &Context, environment: Option<&str>, public: bool) -> Claims
+crate::oidc: pub fn grant(account: [u8; 32], device: &SigningKey, request: GrantFor) -> Result<String, String>
+crate::oidc: pub struct GrantFor<'a>
+crate::oidc: pub struct GrantFor<'a> :: pub audiences: Vec<String>
+crate::oidc: pub struct GrantFor<'a> :: pub claims: Claims
+crate::oidc: pub struct GrantFor<'a> :: pub expires: u64
+crate::oidc: pub struct GrantFor<'a> :: pub job: &'a str
+crate::oidc: pub struct GrantFor<'a> :: pub now: u64
+crate::oidc: pub struct GrantFor<'a> :: pub placed: bool
+crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept
+crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub assignment: JobAssignment
+crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub input: Input
+crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub job: String
+crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub output_key: [u8; 32]
+crate::private: #[derive(Serialize, Deserialize)] pub struct Deliveries
+crate::private: #[derive(Serialize, Deserialize)] pub struct Deliveries :: pub assignment: JobAssignment
+crate::private: #[derive(Serialize, Deserialize)] pub struct Deliveries :: pub execute: String
+crate::private: #[derive(Serialize, Deserialize)] pub struct Deliveries :: pub prepare: String
+crate::private: pub const PERMIT_SECONDS: u64
+crate::private: pub fn open_results(kept: &Kept, result: &[u8], log: &[u8], artifacts: &[u8]) -> Result<(Output, Vec<u8>, Vec<u8>), String>
+crate::private: pub fn output_scope(job: &str, purpose: &str) -> [u8; 32]
+crate::private: pub fn prepare(mut input: Input, bundle: &[u8], subject: &dyn crate::subject::Subject, owner: &SigningKey, info: &TransportInfo, pins: &Pins, sequence: u64, now: u64) -> Result<Prepared, String>
+crate::private: pub struct Prepared
+crate::private: pub struct Prepared :: pub deliveries: Vec<u8>
+crate::private: pub struct Prepared :: pub kept: Kept
+crate::private: pub struct Prepared :: pub source: Vec<u8>
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub input: Input
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub job: String
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub manifest: Vec<u8>
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub manifest_key: [u8; 32]
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub output_key: [u8; 32]
+crate::public: #[derive(Clone, Serialize, Deserialize)] pub struct Made :: pub signed: Signed
+crate::public: impl Made
+crate::public: impl Made :: pub fn deliveries(&self, assignment: &JobAssignment, prepare: &Envelope, start: &Envelope, subject: &dyn Subject, info: &TransportInfo, pins: &Pins, now: u64) -> Result<Vec<u8>, String>
+crate::public: impl Made :: pub fn input_digest(&self) -> Result<String, String>
+crate::public: impl Made :: pub fn kept(&self, assignment: &JobAssignment) -> Kept
+crate::public: impl Made :: pub fn manifest_digest(&self) -> String
+crate::public: impl Made :: pub fn new(mut input: Input, subject: &dyn Subject) -> Result<Made, String>
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub grant: Signed
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub input: Signed
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub permit: Envelope
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub assignment: u64
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub box_epoch: Option<u64>
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub execute: bool
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub input: String
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub scope: String
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub sequence: Option<u64>
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Permit :: pub target: Option<String>
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub controller: String
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub controller_epoch: u64
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub fleet: String
+crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Pins :: pub target: String
+crate::start: impl Checked
+crate::start: impl Checked :: pub fn expires(&self) -> u64
+crate::start: impl Checked :: pub fn grant(&self) -> &Grant
+crate::start: impl Checked :: pub fn grant_digest(&self) -> &str
+crate::start: impl Checked :: pub fn input(&self) -> &Input
+crate::start: impl Checked :: pub fn input_digest(&self) -> &str
+crate::start: impl Checked :: pub fn owner_sequence(&self) -> Option<u64>
+crate::start: pub fn verify(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
+crate::start: pub fn verify_preparation(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
+crate::start: pub struct Checked
+crate::subject: pub use commonty_storage::keys::KeySigner as Subject
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub box_epoch: u64
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub box_key: String
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub encryption_key: String
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub fleet: String
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub protocol: u32
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub release: String
+crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub signature: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk :: pub attempt: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk :: pub bytes: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk :: pub expires: u64
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk :: pub offset: u64
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk :: pub signature: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub attempt: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub digest: String
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub expires: u64
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub limit: u32
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub offset: u64
+crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Read :: pub signature: String
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Delivery
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Delivery :: pub assignment: JobAssignment
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Delivery :: pub stage: Stage
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Material
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Material :: pub name: String
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Material :: pub reference: String
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Material :: pub value: String
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub evidence: Evidence
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub manifest: Vec<u8>
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub manifest_key: [u8; 32]
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub output_key: [u8; 32]
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub secrets: Vec<Material>
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub source_key: [u8; 32]
+crate::transport: #[derive(Serialize, Deserialize)] pub struct Stage :: pub source_length: u64
+crate::transport: impl Drop for Material
+crate::transport: impl Drop for Stage
+crate::transport: impl Stage
+crate::transport: impl Stage :: pub fn verify_manifest(&self, assignment: &JobAssignment) -> Result<(), String>
+crate::transport: impl TransportInfo
+crate::transport: impl TransportInfo :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::transport: impl TransportInfo :: pub fn verify(&self, fleet: &str, target: &str, assignment: &JobAssignment) -> Result<[u8; 32], String>
+crate::transport: pub const CHUNK: usize
+crate::transport: pub const MAX_DELIVERY: usize
+crate::transport: pub fn open(ciphertext: &[u8], key: &crypto_box::SecretKey) -> Result<Delivery, String>
+crate::transport: pub fn seal(delivery: &Delivery, subject: &dyn crate::subject::Subject, info: &TransportInfo, pins: &crate::start::Pins, owner: Option<&str>, now: u64) -> Result<Vec<u8>, String>
+crate::transport: pub fn verify_signature(bytes: &[u8], signature: &str, subject: &str) -> Result<(), String>

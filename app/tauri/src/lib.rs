@@ -1,88 +1,50 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
-mod account;
 mod agent;
 mod agent_kept;
 mod agenttest;
-mod apps;
 mod background;
-mod boxes;
 mod commands;
-mod control;
-mod device;
-mod devkey;
-mod games_covers;
-mod git;
-mod guests;
-mod gitworld;
-mod mail;
-mod map;
-mod org;
-mod photos;
-mod plans;
-mod reads;
-mod photos_agent;
-mod photos_albums;
-mod movies;
-mod movies_convert;
-mod movies_cast;
-mod movies_cast_auth;
-mod movies_airplay;
-mod photos_fit;
-mod photos_mend;
-mod photos_import;
-mod photos_backup;
-mod ownership;
-mod shared;
-// the admin's command runs on Linux and Mac only
-#[cfg(all(test, unix))]
-mod e2e;
-#[cfg(all(test, unix))]
-mod e2e_mail;
-#[cfg(all(test, unix))]
-mod e2e_git;
-#[cfg(all(test, unix))]
-mod e2e_org;
-#[cfg(all(test, unix))]
-mod e2e_guests;
-#[cfg(all(test, unix))]
-mod e2e_recovery;
-#[cfg(all(test, unix))]
-mod e2e_close;
-mod net;
-mod online;
-mod oslock;
-mod signin;
-mod feed;
-mod privnet;
-mod notify;
 mod frametest;
 mod headless;
 mod livecheck;
+mod oslock;
+mod services;
 mod smoke;
+mod tell;
 mod testexit;
 mod titlebar;
-#[cfg(any(desktop, target_os = "android"))]
-mod updater;
-#[cfg(target_os = "android")]
-mod android;
 mod walk;
-mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
-mod games;
-mod games_worlds;
 mod walk_computers;
 mod walk_crash;
-mod computers;
 // Commonty AI: chat, keys, the endpoint (docs/design/ai.md)
 mod ai;
 mod ai_endpoint;
 mod walk_ai;
-mod images;
 mod walk_movies;
+
+// the device and the services, each a crate of its own (services.rs), by
+// the names the shell has always used for them
+#[cfg(target_os = "android")]
+pub(crate) use commonty_app_device::android;
+pub(crate) use commonty_app_device::{control, crash, device, net};
+#[cfg(target_os = "android")]
+pub(crate) use commonty_app_device::{feed, notify, signin};
+#[cfg(target_os = "linux")]
+pub(crate) use commonty_app_device::privnet;
+pub(crate) use commonty_app_photos::{map, photos, photos_backup};
+#[cfg(desktop)]
+pub(crate) use commonty_app_movies::movies;
+pub(crate) use commonty_app_movies::movies_convert;
+pub(crate) use commonty_app_games::{games, games_covers};
+#[cfg(any(desktop, target_os = "android"))]
+pub(crate) use commonty_app_updater::updater;
+#[allow(unused_imports)]
+use services::prelude::*;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -245,6 +207,8 @@ pub fn run() {
         }
     }
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
+    // the services told what the device does, before anything opens it
+    services::register();
     headless::isolate();
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
@@ -364,6 +328,8 @@ pub fn run() {
             let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // the commit reports name (app/tauri/build.rs)
+            crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
             if !walk::on() && !agenttest::on() && !frametest::on() {
@@ -467,7 +433,7 @@ pub fn run() {
                 // the disk; mail and shared spaces once they are read in too
                 let early = !p.has(commonty_feed::Topic::Mail) && p.shared.is_empty();
                 let told = std::cell::Cell::new(false);
-                let taken = || if early && !told.replace(true) { feed::tell(&handle, &p) };
+                let taken = || if early && !told.replace(true) { tell::feed(&handle, &p) };
                 if device.sync_on_signal(&p, &taken) {
                     if p.has(commonty_feed::Topic::Mail) {
                         new_mail(&handle, &device);
@@ -477,7 +443,7 @@ pub fn run() {
                         }
                     }
                     if !told.get() {
-                        feed::tell(&handle, &p);
+                        tell::feed(&handle, &p);
                     }
                 }
             });
@@ -517,7 +483,7 @@ pub fn run() {
                 // each screen showing it reads it again, from the device
                 let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
                 if !changed.is_empty() {
-                    reads::tell(&handle, &changed);
+                    tell::changed(&handle, &changed);
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
@@ -534,7 +500,7 @@ pub fn run() {
                 // asked only while the window is in front
                 if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {
-                        online::tell(&handle, offline);
+                        tell::online(&handle, offline);
                     }
                 }
             });

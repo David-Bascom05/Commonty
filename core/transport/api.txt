@@ -1,0 +1,154 @@
+# commonty-transport: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(feature = "relay")] pub mod relay
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Box
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Device
+crate: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct NodeKey(pub[u8; 32])
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Path
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Path :: Direct(SocketAddr)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Path :: Other
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Path :: Relayed(String)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NodeAddr
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NodeAddr :: pub direct: Vec<SocketAddr>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NodeAddr :: pub key: NodeKey
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NodeAddr :: pub relays: Vec<String>
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct Peer
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct Peer :: pub kind: Kind
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct Peer :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct Peer :: pub owner: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec :: pub mapped: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec :: pub pin: [u8; 32]
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec :: pub qad: u16
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec :: pub url: String
+crate: #[derive(Debug)] pub enum Error
+crate: #[derive(Debug)] pub enum Error :: Closed(String)
+crate: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate: #[derive(Debug)] pub enum Error :: Refused(String)
+crate: #[derive(Debug)] pub enum Error :: Unreachable(String)
+crate: #[derive(Default)] pub struct Roster
+crate: impl From<Error> for io::Error
+crate: impl From<io::Error> for Error
+crate: impl NodeAddr
+crate: impl NodeAddr :: pub fn new(key: NodeKey) -> NodeAddr
+crate: impl NodeAddr :: pub fn parse(key: NodeKey, spec: &str) -> Option<NodeAddr>
+crate: impl NodeAddr :: pub fn spec(&self) -> String
+crate: impl NodeKey
+crate: impl NodeKey :: pub fn from_hex(s: &str) -> Option<NodeKey>
+crate: impl NodeKey :: pub fn hex(&self) -> String
+crate: impl RelaySpec
+crate: impl RelaySpec :: pub fn addr(&self) -> Option<SocketAddr>
+crate: impl RelaySpec :: pub fn host(&self) -> Option<String>
+crate: impl RelaySpec :: pub fn mapped(addr: SocketAddr, qad: u16, pin: [u8; 32]) -> RelaySpec
+crate: impl RelaySpec :: pub fn new(addr: SocketAddr, qad: u16, pin: [u8; 32]) -> RelaySpec
+crate: impl RelaySpec :: pub fn parse(s: &str) -> Option<RelaySpec>
+crate: impl Roster
+crate: impl Roster :: pub fn boxes(&self) -> Vec<NodeKey>
+crate: impl Roster :: pub fn get(&self, key: &NodeKey) -> Option<Peer>
+crate: impl Roster :: pub fn new() -> Arc<Roster>
+crate: impl Roster :: pub fn remove(&self, key: &NodeKey)
+crate: impl Roster :: pub fn replace(&self, all: HashMap<NodeKey, Peer>)
+crate: impl Roster :: pub fn set(&self, key: NodeKey, peer: Peer)
+crate: impl Trust for Roster
+crate: impl fmt::Debug for NodeKey
+crate: impl fmt::Display for Error
+crate: impl fmt::Display for NodeKey
+crate: impl fmt::Display for RelaySpec
+crate: impl std::error::Error for Error
+crate: pub const REFUSED: u32
+crate: pub mod iroh
+crate: pub mod mem
+crate: pub struct Stream
+crate: pub struct Stream :: pub recv: RecvHalf
+crate: pub struct Stream :: pub send: SendHalf
+crate: pub trait Connection: Send + Sync
+crate: pub trait Connection: Send + Sync :: fn accept(&self) -> BoxFuture<'_, Result<Stream, Error>>
+crate: pub trait Connection: Send + Sync :: fn alpn(&self) -> &[u8]
+crate: pub trait Connection: Send + Sync :: fn close(&self, reason: &str)
+crate: pub trait Connection: Send + Sync :: fn closed(&self) -> BoxFuture<'_, ()>
+crate: pub trait Connection: Send + Sync :: fn key(&self) -> NodeKey
+crate: pub trait Connection: Send + Sync :: fn max_datagram(&self) -> Option<usize>
+crate: pub trait Connection: Send + Sync :: fn open(&self) -> BoxFuture<'_, Result<Stream, Error>>
+crate: pub trait Connection: Send + Sync :: fn path(&self) -> Path
+crate: pub trait Connection: Send + Sync :: fn peer(&self) -> &Peer
+crate: pub trait Connection: Send + Sync :: fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>>
+crate: pub trait Connection: Send + Sync :: fn send_datagram(&self, data: Bytes) -> Result<(), Error>
+crate: pub trait Transport: Send + Sync
+crate: pub trait Transport: Send + Sync :: fn accept(&self) -> BoxFuture<'_, Option<Conn>>
+crate: pub trait Transport: Send + Sync :: fn addr(&self) -> NodeAddr
+crate: pub trait Transport: Send + Sync :: fn close(&self) -> BoxFuture<'_, ()>
+crate: pub trait Transport: Send + Sync :: fn dial<'a>(&'a self, to: &'a NodeAddr, alpn: &'a[u8]) -> BoxFuture<'a, Result<Conn, Error>>
+crate: pub trait Transport: Send + Sync :: fn key(&self) -> NodeKey
+crate: pub trait Trust: Send + Sync + 'static
+crate: pub trait Trust: Send + Sync + 'static :: fn check<'a>(&'a self, key: &'a NodeKey) -> BoxFuture<'a, Option<Peer>>
+crate: pub type Conn = Arc<dyn Connection>
+crate: pub type RecvHalf = Box<dyn AsyncRead + Send + Unpin>
+crate: pub type SendHalf = Box<dyn AsyncWrite + Send + Unpin>
+crate::iroh: impl Config
+crate::iroh: impl Config :: pub fn new(secret: [u8; 32], trust: Arc<dyn Trust>) -> Config
+crate::iroh: impl Connection for IrohConn
+crate::iroh: impl Drop for IrohConn
+crate::iroh: impl EndpointHooks for Gate
+crate::iroh: impl IrohTransport
+crate::iroh: impl IrohTransport :: pub async fn bind(config: Config) -> Result<Arc<IrohTransport>, Error>
+crate::iroh: impl IrohTransport :: pub async fn online(&self, max: Duration) -> bool
+crate::iroh: impl IrohTransport :: pub async fn pinned(&self) -> Vec<RelaySpec>
+crate::iroh: impl IrohTransport :: pub async fn set_pinned(&self, pinned: &[RelaySpec]) -> Result<(), Error>
+crate::iroh: impl IrohTransport :: pub async fn set_relays(&self, urls: &[String]) -> Result<(), Error>
+crate::iroh: impl IrohTransport :: pub async fn set_token(&self, token: Option<String>)
+crate::iroh: impl IrohTransport :: pub fn endpoint(&self) -> &Endpoint
+crate::iroh: impl ServerCertVerifier for Pinned
+crate::iroh: impl Transport for IrohTransport
+crate::iroh: impl std::fmt::Debug for Gate
+crate::iroh: pub fn endpoint_addr(to: &NodeAddr, ours: &[RelayUrl]) -> Result<EndpointAddr, Error>
+crate::iroh: pub fn pin_of(cert_der: &[u8]) -> [u8; 32]
+crate::iroh: pub fn relay_tls(pins: Pins, roots: &[Vec<u8>]) -> ::iroh::tls::CaTlsConfig
+crate::iroh: pub fn sound(urls: &[String], pinned: &[RelaySpec]) -> (Vec<String>, Vec<RelaySpec>)
+crate::iroh: pub struct Config
+crate::iroh: pub struct Config :: pub alpns: Vec<Vec<u8>>
+crate::iroh: pub struct Config :: pub bind: Vec<SocketAddr>
+crate::iroh: pub struct Config :: pub pinned: Vec<RelaySpec>
+crate::iroh: pub struct Config :: pub relay_only: bool
+crate::iroh: pub struct Config :: pub relay_roots: Vec<Vec<u8>>
+crate::iroh: pub struct Config :: pub relay_token: Option<String>
+crate::iroh: pub struct Config :: pub relays: Vec<String>
+crate::iroh: pub struct Config :: pub secret: [u8; 32]
+crate::iroh: pub struct Config :: pub trust: Arc<dyn Trust>
+crate::iroh: pub struct IrohTransport
+crate::iroh: pub type Pins = Arc<RwLock<HashMap<IpAddr, [u8; 32]>>>
+crate::mem: #[derive(Default)] pub struct Hub
+crate::mem: impl Connection for Side
+crate::mem: impl Hub
+crate::mem: impl Hub :: pub fn new() -> Arc<Hub>
+crate::mem: impl Hub :: pub fn node(self: &Arc<Hub>, key: NodeKey, trust: Arc<dyn Trust>, alpns: Vec<Vec<u8>>) -> Arc<MemTransport>
+crate::mem: impl Transport for MemTransport
+crate::mem: pub struct MemTransport
+crate::relay: #[derive(Clone)] pub struct RelayCert
+crate::relay: #[derive(Clone)] pub struct RelayCert :: pub cert: Vec<u8>
+crate::relay: impl AccessControl for Gate
+crate::relay: impl Mapping
+crate::relay: impl Mapping :: pub fn again(&self)
+crate::relay: impl Mapping :: pub fn external(&self) -> Option<(SocketAddrV4, SocketAddrV4)>
+crate::relay: impl Mapping :: pub fn new(tcp: u16, udp: u16) -> Mapping
+crate::relay: impl Relay
+crate::relay: impl Relay :: pub async fn shutdown(self)
+crate::relay: impl Relay :: pub async fn spawn(listen: SocketAddr, url: &str, admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
+crate::relay: impl Relay :: pub async fn spawn_public(tcp: SocketAddr, udp: SocketAddr, cert: &RelayCert, urls: &[String], admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
+crate::relay: impl Relay :: pub async fn spawn_public_on(listener: std::net::TcpListener, udp: SocketAddr, cert: &RelayCert, urls: &[String], admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
+crate::relay: impl Relay :: pub async fn spawn_tls(listener: std::net::TcpListener, tls: rustls::ServerConfig, qad: Option<SocketAddr>, url: &str, admit: Arc<dyn Admit>, rate: u32) -> Result<Relay, String>
+crate::relay: impl Relay :: pub fn http_addr(&self) -> Option<SocketAddr>
+crate::relay: impl Relay :: pub fn https_addr(&self) -> Option<SocketAddr>
+crate::relay: impl Relay :: pub fn kick(&self, key: &NodeKey) -> bool
+crate::relay: impl Relay :: pub fn quic_addr(&self) -> Option<SocketAddr>
+crate::relay: impl RelayCert
+crate::relay: impl RelayCert :: pub fn load_or_make(dir: &Path) -> Result<RelayCert, String>
+crate::relay: impl RelayCert :: pub fn make() -> Result<RelayCert, String>
+crate::relay: impl RelayCert :: pub fn pin(&self) -> [u8; 32]
+crate::relay: impl RelayCert :: pub fn server_config(&self) -> Result<rustls::ServerConfig, String>
+crate::relay: impl std::fmt::Debug for Gate
+crate::relay: pub async fn probe(spec: &RelaySpec, secret: [u8; 32]) -> Result<(), String>
+crate::relay: pub struct Mapping
+crate::relay: pub struct Relay
+crate::relay: pub trait Admit: Send + Sync + 'static
+crate::relay: pub trait Admit: Send + Sync + 'static :: fn admit<'a>(&'a self, key: &'a NodeKey, token: Option<String>) -> BoxFuture<'a, bool>
+crate::relay: pub trait Admit: Send + Sync + 'static :: fn left(&self, _key: &NodeKey)
