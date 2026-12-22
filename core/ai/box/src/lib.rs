@@ -5,5 +5,7 @@
 //! answered and keeping nothing.
 //!
 //! - `queue`: classes, fairness, abuse limits, the owner's cap, slot pinning
+//! - `shape`: the fixed shape every request is rewritten into
 
 pub mod queue;
+pub mod shape;
