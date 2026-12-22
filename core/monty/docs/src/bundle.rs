@@ -33,6 +33,7 @@ pub struct Bundle {
 pub enum BundleError {
     Io(String),
     DuplicatePage(String),
+    ReservedPage(String),
     Format(String),
     Hash,
 }
@@ -42,6 +43,7 @@ impl std::fmt::Display for BundleError {
         match self {
             BundleError::Io(e) => write!(f, "docs bundle: {e}"),
             BundleError::DuplicatePage(id) => write!(f, "docs bundle: two help pages are called {id}"),
+            BundleError::ReservedPage(id) => write!(f, "docs bundle: a help page cannot be called {id}, the Help place is"),
             BundleError::Format(e) => write!(f, "docs bundle: {e}"),
             BundleError::Hash => write!(f, "docs bundle: its hash does not match its content"),
         }
@@ -53,6 +55,9 @@ impl Bundle {
     /// Make the bundle from pages already read. Order is by page id, so the same input gives the same bytes.
     pub fn from_pages(version: &str, mut pages: Vec<Page>, max_chunk_bytes: usize) -> Result<Bundle, BundleError> {
         pages.sort_by(|a, b| a.id.cmp(&b.id));
+        if let Some(p) = pages.iter().find(|p| p.id == "docs") {
+            return Err(BundleError::ReservedPage(p.id.clone()));
+        }
         for w in pages.windows(2) {
             if w[0].id == w[1].id {
                 return Err(BundleError::DuplicatePage(w[0].id.clone()));

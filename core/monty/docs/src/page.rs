@@ -63,7 +63,7 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
     let body = strip_placeholders(text.get(header_bytes.min(text.len())..).unwrap_or(""));
     let id = id.unwrap_or_else(|| file_stem.to_string());
     if !valid_id(&id) {
-        return Err(format!("help page id {id:?} must be lower-case letters, digits, '-', '.' or '_' (give `id:` in its header)"));
+        return Err(format!("help page id {id:?} must be lower-case words of letters and digits joined by '-' (give `id:` in its header)"));
     }
     let title = title
         .filter(|t| !t.is_empty())
@@ -72,11 +72,12 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
     Ok(Some(Page { id, title, section, description, routine, body }))
 }
 
-/// Ids appear in links and in citations: lower-case letters, digits, `-`, `.`, `_`.
+/// Ids appear in links, in citations and in the Help place ids (`help.<id>`, which W2's validator holds to
+/// lower-case words joined by `-`): lower-case letters, digits and `-` between them.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
-        && id.len() <= 64
-        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_'))
+        && id.len() <= 48
+        && id.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
 }
 
 fn first_heading(body: &str) -> Option<String> {
