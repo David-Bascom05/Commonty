@@ -70,7 +70,8 @@
       }
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "minimumSystemVersion": "10.13"
     },
     "linux": {
       "deb": {

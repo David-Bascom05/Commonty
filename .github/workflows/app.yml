@@ -16,6 +16,12 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
+  # once a day, the Macs' caches and bundles: main asks for no Mac on a tree
+  # the queue proved, so this is where they are built between releases
+  # (docs/design/ci.md). 01:30 UTC, outside the release train's 04:15 to
+  # 07:15 window, at the hour GitHub served Macs best in December 2026
+  schedule:
+    - cron: "30 1 * * *"
 
 permissions:
   contents: read
@@ -55,6 +61,7 @@ jobs:
       android: ${{ steps.changes.outputs.android }}
       packaging: ${{ steps.changes.outputs.packaging }}
       bundles: ${{ steps.bundles.outputs.bundles }}
+      platform_os: ${{ steps.bundles.outputs.platform_os }}
       tree: ${{ steps.proven.outputs.tree }}
       linux_proven: ${{ steps.proven.outputs.linux_proven }}
       walk_proven: ${{ steps.proven.outputs.walk_proven }}
@@ -88,6 +95,8 @@ jobs:
           python3 -B .github/tests/test_units.py
           python3 -B .github/tests/test_api.py
           python3 -B .github/tests/test_build_scripts.py
+          python3 -B .github/tests/test_macos.py
+          python3 -B .github/tests/test_web.py
       # no icon but the ones app/logo makes, and Tauri's default nowhere
       - name: The icons
         run: python3 -B app/logo/scan.py
@@ -105,18 +114,6 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # every system's bundles for a tag, a dispatch by hand and every push
-      # to main (which keeps each system's packages' cache warm,
-      # docs/design/ci.md, Caches from main); the merge queue's run of a
-      # change to the packaging bundles Linux's only, for linux-clean
-      - id: bundles
-        env:
-          ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-        run: |
-          linux='{"os":"ubuntu-24.04","platform":"linux-x86_64"}'
-          others='{"os":"windows-latest","platform":"windows-x86_64"},{"os":"macos-latest","platform":"darwin-aarch64"},{"os":"macos-15-intel","platform":"darwin-x86_64"}'
-          if [ "$ALL" = true ]; then bundles="[$linux,$others]"; else bundles="[$linux]"; fi
-          echo "bundles=$bundles" | tee -a "$GITHUB_OUTPUT"
       # A tree is proven for a job when an earlier run of app.yml on main, or
       # on a queue branch the queue dispatched, ran that job on that very
       # commit's tree and passed: app-required leaves a
@@ -135,6 +132,30 @@ jobs:
             echo "$job proven for tree $tree: $proven"
             echo "${job}_proven=$proven" >> "$GITHUB_OUTPUT"
           done
+      # every system's bundles and tests for a tag, a dispatch by hand, the
+      # daily refresh and a push to main the queue did not test; a push to
+      # main of a tree the queue proved asks for no Mac (its Mac tests and
+      # bundles would only refresh the caches, which the daily run does: the
+      # Macs are the scarce machines, docs/design/ci.md). The merge queue's
+      # run of a change to the packaging bundles Linux's only, for linux-clean
+      - id: bundles
+        env:
+          ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+          MAIN_PROVEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.proven.outputs.platforms_proven == 'true' }}
+        run: |
+          linux='{"os":"ubuntu-24.04","platform":"linux-x86_64"}'
+          windows='{"os":"windows-latest","platform":"windows-x86_64"}'
+          macs='{"os":"macos-latest","platform":"darwin-aarch64"},{"os":"macos-15-intel","platform":"darwin-x86_64"}'
+          if [ "$MAIN_PROVEN" = true ]; then
+            bundles="[$linux,$windows]"
+            platform_os='["windows-latest"]'
+            echo "a tree the queue proved: no Mac on main; the daily run refreshes theirs"
+          else
+            if [ "$ALL" = true ]; then bundles="[$linux,$windows,$macs]"; else bundles="[$linux]"; fi
+            platform_os='["windows-latest","macos-latest","macos-15-intel"]'
+          fi
+          echo "bundles=$bundles" | tee -a "$GITHUB_OUTPUT"
+          echo "platform_os=$platform_os" | tee -a "$GITHUB_OUTPUT"
       # which jobs run, the one place app-required checks a skip against
       - id: plan
         env:
@@ -150,7 +171,7 @@ jobs:
           ANDROID_PROVEN: ${{ steps.proven.outputs.android_proven }}
           OFF_MAIN: ${{ github.ref != 'refs/heads/main' }}
           APP_TAG: ${{ startsWith(github.ref, 'refs/tags/app-v') }}
-          DISPATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.base == '' }}
+          DISPATCH: ${{ (github.event_name == 'workflow_dispatch' && inputs.base == '') || github.event_name == 'schedule' }}
           QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.base != '' }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
@@ -467,10 +488,57 @@ jobs:
   # The queue's run has them only when the change needs them (changes.py,
   # platforms); main always does. On a tree proven for them: a tag skips
   # them, main builds the tests (MODE cache) and runs nothing
+  # the daily refresh asks for its Macs only once no queue run wants one
+  # (the account has five, and the queue's runs are what merges), checked
+  # right before they would start, after Linux, the walk and Android
+  mac-window:
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    needs: [linux, walk, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          busy() {
+            gh run list -R "$GITHUB_REPOSITORY" --limit 60 --json databaseId,headBranch,status \
+              --jq '.[] | select(.status != "completed") | select(.headBranch | startswith("queue/")) | .databaseId' |
+            while read -r id; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                --jq '.jobs[] | select((.labels | join(",")) | test("macos")) | select(.status != "completed") | .id'
+            done | grep -q .
+          }
+          while busy; do
+            echo "a queue run wants a Mac: waiting"
+            sleep 120
+          done
+
+  # the daily refresh is the only place the Mac bundles are built between
+  # releases: when it fails, an issue says so at once, never on release night
+  refresh-failed:
+    if: always() && github.event_name == 'schedule' && needs.app-required.result != 'success'
+    needs: [app-required]
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The daily Mac refresh failed"
+          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          body="app.yml's daily run failed: $RUN. It is the only place the Mac bundles are built between releases (docs/design/ci.md)."
+          if [ -n "$n" ]; then gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          echo "::error title=daily Mac refresh::$body"
+
   platforms:
-    needs: [changes, linux, walk, android]
+    needs: [changes, linux, walk, android, mac-window]
     if: >-
-      !cancelled() && needs.changes.outputs.run_platforms == 'true' &&
+      !cancelled() && needs.changes.outputs.run_platforms == 'true' && needs.mac-window.result != 'failure' &&
       (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
       (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
@@ -482,7 +550,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, macos-15-intel]
+        os: ${{ fromJSON(needs.changes.outputs.platform_os) }}
     runs-on: ${{ matrix.os }}
     # a hung step must never hold one of the few Mac runners for hours
     timeout-minutes: 180
@@ -605,12 +673,12 @@ jobs:
   # linux-clean
   bundle:
     if: >-
-      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_bundle == 'true' &&
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_bundle == 'true' && needs.mac-window.result != 'failure' &&
       (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
       (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
       (needs.platforms.result == 'success' || (needs.platforms.result == 'skipped' && needs.changes.outputs.run_platforms != 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
-    needs: [changes, linux, walk, platforms, android]
+    needs: [changes, linux, walk, platforms, android, mac-window]
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -653,6 +721,11 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+      # the oldest macOS the Apple-silicon build runs on, said rather than
+      # left to the SDK: arm64's own floor, as the released 0.12 has
+      # (.github/macos/minimum.py checks the bundle)
+      - if: matrix.platform == 'darwin-aarch64'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
       - if: steps.tauri-cli.outputs.cache-hit != 'true'
         run: cargo install --locked "tauri-cli@$TAURI_CLI"
       - if: steps.tauri-cli.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -699,6 +772,14 @@ jobs:
             target/${{ env.PROFILE }}/bundle/deb/Commonty_*.deb
             target/${{ env.PROFILE }}/bundle/rpm/Commonty-*.rpm
           if-no-files-found: error
+      # Info.plist's 10.13 and no binary newer than the system's floor, as
+      # 0.12 shipped: a newer SDK or runner image never raises it unseen
+      - name: The oldest macOS it runs on
+        if: runner.os == 'macOS'
+        working-directory: target/${{ env.PROFILE }}/bundle/macos
+        env:
+          FLOOR: ${{ matrix.platform == 'darwin-aarch64' && '11.0' || '10.13' }}
+        run: python3 -I "$GITHUB_WORKSPACE/.github/macos/minimum.py" Commonty.app 10.13 "$FLOOR"
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
