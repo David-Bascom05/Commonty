@@ -84,6 +84,7 @@ crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::V
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn projects(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
 crate::commands: pub fn scan_code(device: State<'_, Device>) -> Result<String, String>
@@ -121,6 +122,12 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::projects: impl commonty_app_device::hooks::Service for Hooks
+crate::projects: pub fn forget()
+crate::projects: pub fn handle(who: &str, device: &str, action: &Value) -> Result<Value, String>
+crate::projects: pub fn new_id() -> String
+crate::projects: pub fn now() -> i64
+crate::projects: pub fn register()
 crate::services: pub fn register()
 crate::services: pub mod prelude
 crate::services::prelude: pub use commonty_app_computers::prelude::*
@@ -167,5 +174,6 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

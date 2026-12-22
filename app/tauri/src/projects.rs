@@ -30,17 +30,21 @@ pub fn handle(who: &str, device: &str, action: &Value) -> Result<Value, String> 
     w.handle(action, now())
 }
 
-/// Locking forgets it, as it forgets every other plaintext: told by the
-/// device's hooks (commonty_app_device::hooks), not named by it
-struct Projects;
+/// Locking forgets it, as it forgets every other plaintext
+pub fn forget() {
+    *WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
-impl commonty_app_device::hooks::Service for Projects {
+// Projects' part in the device's own work (commonty_app_device::hooks)
+struct Hooks;
+
+impl commonty_app_device::hooks::Service for Hooks {
     fn forget(&self, _device: &commonty_app_device::device::Device) {
-        *WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        forget();
     }
 }
 
-/// Projects, told what the device does
+/// Projects told what the device does (services.rs)
 pub fn register() {
-    commonty_app_device::hooks::register("projects", &Projects);
+    commonty_app_device::hooks::register("projects", &Hooks);
 }
