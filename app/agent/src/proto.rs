@@ -642,6 +642,7 @@ struct Talk {
     number: u64,
     writes: bool,
     merges: bool,
+    publishes: bool,
 }
 
 fn talk(action: &serde_json::Value) -> Result<Talk, String> {
@@ -649,7 +650,7 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let what = s("do").ok_or("not an action")?;
     let (writes, merges) = match what {
         "issues" | "issue" | "pullDiff" => (false, false),
-        "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "importGitHub" | "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
         "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
         "merge" | "queueSetting" => (true, true),
         _ => return Err(format!("{what:?} is not something programs do")),
@@ -665,7 +666,13 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
             return Err("not an owner for this".into());
         }
     }
-    Ok(Talk { repo: r.into(), number: action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0), writes, merges })
+    // an import that makes the repository public is asked about, as making
+    // one public is; it is into the member's own, so no owner is named
+    let publishes = what == "importGitHub" && action.get("public").and_then(serde_json::Value::as_bool) == Some(true);
+    if what == "importGitHub" && action.get("owner").is_some() {
+        return Err("not an owner for this".into());
+    }
+    Ok(Talk { repo: r.into(), number: action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0), writes, merges, publishes })
 }
 
 impl Request {
@@ -789,7 +796,11 @@ impl Request {
             Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             // merging, now or by the queue, and the rules the queue sets
-            Request::GitTalk { action } => talk(action).ok().filter(|t| t.merges).map(|t| Risk::Merge { repo: t.repo, number: t.number }),
+            Request::GitTalk { action } => talk(action).ok().and_then(|t| match t {
+                t if t.merges => Some(Risk::Merge { repo: t.repo, number: t.number }),
+                t if t.publishes => Some(Risk::MakePublic { repo: t.repo }),
+                _ => None,
+            }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
@@ -1154,6 +1165,18 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn an_import_that_publishes_is_asked_about() {
+        let req = |extra: serde_json::Value| {
+            let mut action = json!({ "do": "importGitHub", "repo": "garden", "from": "octo/garden" });
+            action.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Request::GitTalk { action }
+        };
+        assert_eq!(req(json!({})).risk(), None);
+        assert!(matches!(req(json!({ "public": true })).risk(), Some(Risk::MakePublic { repo }) if repo == "garden"));
+        assert!(req(json!({ "owner": "bob" })).check().is_err());
     }
 
     #[test]

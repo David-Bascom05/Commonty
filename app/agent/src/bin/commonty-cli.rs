@@ -29,6 +29,7 @@ commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
 commonty git action-add <repo> <owner/repo@ref>
+commonty git import-github <owner/name> [--as <name>] [--public]   (again to bring it up to date; GITHUB_TOKEN for a private one)
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
@@ -109,8 +110,13 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "as"])?;
     let req = match what {
+        "import-github" => {
+            let [from] = plain.as_slice() else { return Err("git import-github <owner/name> [--as <name>] [--public]".into()) };
+            let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
+            return import(from, named.get("as").map(String::as_str), named.contains_key("public"), token);
+        }
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
         "release-download" => return release_download(&plain),
@@ -194,6 +200,23 @@ fn git(args: &[String]) -> Result<(), String> {
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
     }
+    Ok(())
+}
+
+// the report as JSON: what was brought, what was left as it is here, and why
+fn import(from: &str, repo: Option<&str>, public: bool, token: Option<String>) -> Result<(), String> {
+    let name = match repo {
+        Some(r) => r,
+        None => from.trim_end_matches('/').trim_end_matches(".git").rsplit('/').next().unwrap_or(""),
+    };
+    let mut action = json!({ "do": "importGitHub", "from": from, "repo": name, "public": public });
+    if let Some(t) = token {
+        action["token"] = json!(t);
+    }
+    let req = Request::GitTalk { action };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    println!("{}", serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?);
     Ok(())
 }
 

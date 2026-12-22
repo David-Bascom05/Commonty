@@ -111,6 +111,17 @@ pub enum Action {
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
     Releases { repo: String },
+    // a repository brought from GitHub, or brought up to date (import.rs)
+    #[serde(rename = "importGitHub")]
+    ImportGitHub {
+        from: String,
+        #[serde(default)]
+        repo: Option<String>,
+        #[serde(default)]
+        public: bool,
+        #[serde(default)]
+        token: Option<String>,
+    },
     ReleaseNew {
         repo: String,
         tag: String,
@@ -1290,6 +1301,13 @@ impl Local {
                 Ok(serde_json::json!({ "path": dest }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
+            Action::ImportGitHub { from, repo, public, token } => {
+                let (owner, name) = crate::import::parse(&from)?;
+                let source = crate::import::Source { owner: &owner, repo: &name, token: token.as_deref().filter(|t| !t.is_empty()) };
+                let report = crate::import::repository(c, self, source, repo.as_deref(), public)?;
+                self.forget(repo.as_deref().unwrap_or(&name));
+                to_json(report)
+            }
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let keep = crate::releases::list(c, &repo)?.into_iter().find(|r| r.tag == tag).map(|r| r.assets).unwrap_or_default();

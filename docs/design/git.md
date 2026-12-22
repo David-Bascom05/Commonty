@@ -913,6 +913,46 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+## Importing from GitHub
+
+A member brings a GitHub repository into one of their own with
+`commonty git import-github owner/name`, and runs the same command again to
+bring it up to date. It runs on their device (core/git/remote/src/import.rs),
+with their keys; GitHub is only read. Nothing here moves the Commonty
+repository itself: that is a later decision.
+
+Brought: branches and tags; issues and pull requests with their numbers
+(a number GitHub no longer has is filled by a closed placeholder, up to 100
+in a row); comments and line comments; labels; published releases and their
+files. A merged or closed pull request whose branch is gone keeps its commits
+under a `github-pull/<n>` tag, an open one from a fork on a `pull/<n>` branch.
+
+Not brought, for now: LFS files, wikis, projects, milestones, assignees,
+reactions, draft releases, repository settings and branch rules, secrets, and
+workflow runs.
+
+**Running it again.** Each thing imported ends with a line naming its address
+on GitHub, its author there, and hashes of what was written. A later run takes
+GitHub's change only where the thing here is still what an import wrote;
+otherwise it is left and listed under `kept`. Branches and tags move only
+forward, except a pull request's own branch still where the last import left
+it. Only lines in the member's own records count, so another person cannot
+steer an import by writing the same line.
+
+**Visibility.** The repository is private unless `--public` is given, which is
+refused unless GitHub says the source is public and is asked about in the app.
+A private source is never imported into a public repository, nor any source
+into a repository holding unrelated work.
+
+**What a stranger's text can do.** Issues and comments are written by anyone.
+An imported one mentions nobody here (a zero-width space follows each `@`);
+a GitHub review, an approval included, is a comment and satisfies no rule; the
+import's pushes raise no workflow. The workflows brought in are the repository's from then on, though: a later push or schedule runs them as any other, on the member's own runners. Release files are fetched by their number
+from GitHub's API, never from an address in an answer, so a token goes to no
+other host; the token is used for this run and kept nowhere.
+
+Tests: core/git/box/tests/import.rs, against a stand-in GitHub.
+
 ## Pages
 
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app

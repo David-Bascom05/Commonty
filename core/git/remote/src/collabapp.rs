@@ -442,11 +442,16 @@ fn oid_bytes(s: &str) -> Vec<u8> {
 
 // a batch of the member's records, sealed and stored where it belongs
 pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String> {
+    write_at(c, h, repo, records, repo::now())
+}
+
+// as `write`, the batch dated `time`
+pub(crate) fn write_at(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body], time: u64) -> Result<(), String> {
     h.writable()?;
     let me = c.owner();
     let key = c.device_key();
     let place = if h.mine { Place::Own { public: h.public } } else { Place::Theirs { owner: h.owner } };
-    let b = talk::seal(&h.rid, &me, h.mine, key.as_ref(), repo::now(), None, records)?;
+    let b = talk::seal(&h.rid, &me, h.mine, key.as_ref(), time, None, records)?;
     talk::store(c, repo, &place, &b)?;
     Ok(())
 }

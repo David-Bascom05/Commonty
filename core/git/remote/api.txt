@@ -13,6 +13,7 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod import
 crate: pub mod lfs
 crate: pub mod mirrors
 crate: pub mod notify
@@ -75,6 +76,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: D
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Fork { owner: String, repo: String, name: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Images { repo: String, reference: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ImportGitHub { from: String, repo: Option<String>, public: bool, token: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issues { owner: Option<String>, repo: String, kind: Option<String>, state: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Last { repo: String, reference: Option<String>, path: Option<String>}
@@ -420,6 +422,27 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub comments: usize
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub issues: usize
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub kept: Vec<String>
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub notes: Vec<String>
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub public: bool
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub pulls: usize
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub refs: usize
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub releases: usize
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub repo: String
+crate::import: #[derive(Default, Debug, Serialize)] pub struct Report :: pub updated: usize
+crate::import: impl Api<'_>
+crate::import: impl Here
+crate::import: impl Run<'_, '_>
+crate::import: pub fn parse(from: &str) -> Result<(String, String), String>
+crate::import: pub fn quiet(s: &str) -> String
+crate::import: pub fn repository(c: &mut dyn Storage, local: &Local, from: Source, into: Option<&str>, public: bool) -> Result<Report, String>
+crate::import: pub struct Source<'a>
+crate::import: pub struct Source<'a> :: pub owner: &'a str
+crate::import: pub struct Source<'a> :: pub repo: &'a str
+crate::import: pub struct Source<'a> :: pub token: Option<&'a str>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
 crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String>
