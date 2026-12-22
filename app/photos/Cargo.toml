@@ -1,0 +1,43 @@
+[package]
+name = "commonty-app-photos"
+description = "The app's Photos: the library, albums, sharing, import, backup and the map (docs/design/photos.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+commonty-app-org = { path = "../org" }
+commonty-agent = { path = "../agent" }
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-keys = { path = "../../core/accounts/keys" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-feed = { path = "../../core/feed" }
+commonty-photos-core = { path = "../../core/photos/core" }
+commonty-photos-import = { path = "../../core/photos/import" }
+commonty-photos-render = { path = "../../core/photos/render" }
+commonty-photos-store = { path = "../../core/photos/store" }
+commonty-storage = { path = "../../core/storage/store" }
+commonty-storage-net = { path = "../../core/storage/net" }
+commonty-movies-convert = { path = "../../core/movies/convert" }
+base64 = "0.22"
+blake3 = "1"
+getrandom = "0.2"
+hex = "0.4"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-keystore = { path = "../keystore" }
+commonty-app-authn = { path = "../authn" }
+# the end-to-end test of a video: Photos' and Movies' players
+commonty-app-movies = { path = "../movies", features = ["testing"] }
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+ed25519-dalek = "2"

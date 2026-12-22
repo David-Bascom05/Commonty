@@ -4,6 +4,8 @@
 //! notification (WTSRegisterSessionNotification) and suspend. Mac: the
 //! screen-locked distributed notification and the workspace going to sleep.
 //! Phones lock the app when it leaves the screen (lib.rs)
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::sync::Arc;
 
 pub type OnLock = Arc<dyn Fn() + Send + Sync>;
