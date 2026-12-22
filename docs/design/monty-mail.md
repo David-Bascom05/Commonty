@@ -46,7 +46,7 @@ PR 2 (stacked on #378): the stand-in is gone; Mail implements `MontyApp` from
 item ids are `mail:<id>`; `mail.send`'s body is capped at 4000 bytes by W2's limit (longer mail goes through a hand-off).
 
 Next:
-- Move `core/mail/seal/tests/monty/mail.jsonl` (72 cases in W3's format: six phrasings for each place, routine and action, and six subject-injection cases) into `tests/monty/eval/` with a `mail@v1` fixture, once W3 lands. `tests/monty_eval.rs` is Mail's five-phrasings check until then.
+- `core/mail/seal/tests/monty/mail.jsonl` (72 cases in W3's format) with the `mail@v1` fixture in `tests/monty/fixtures/`: W3's `check` accepts them (1079 cases sound) and the oracle decider scores them 100%. They stay in Mail's crate until a real model line exists: W3's recorded `floor` line is a word-overlap stand-in, and adding them to `tests/monty/eval/` drops it (action 34.4 to 31.3, wrong-action 9.43 to 10.38), and a line is never lowered. Move them in the PR that records the first model line. `tests/monty_eval.rs` is Mail's five-phrasings check meanwhile.
 - `data-monty` marks on the Mail screens (`app/web/screens`) once W2's UI hooks land.
 - Hook `state_of` and `index_items` to the app's screens and the sealed device index.
 - PR 2, needs W1's panel: actions through the rules, ask cards, `mail.tour` run.
