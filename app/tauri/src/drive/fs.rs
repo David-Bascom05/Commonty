@@ -4,74 +4,37 @@
 //! staged changes over it, never the client or the device's state. Reads
 //! go by each file's plan; writes go to a sealed scratch and are recorded
 //! with the drive core's stage, which the worker commits between the
-//! sync's steps. `fuse.rs` puts this on `/dev/fuse`; the tests call it
-//! directly.
-use super::read::{self, Chunked, Env, Kept, ReadErr, Source};
+//! sync's steps. `fuse.rs` puts this on `/dev/fuse`, Android's provider
+//! (provider.rs) calls it as documents; the tests call it directly.
+// the calls only FUSE makes are not used on Android
+#![cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) use super::local::{Notice, Snap};
+use super::local::{lock, Host, Layer, Local};
+use super::read::{self, Env, Kept, ReadErr, Source};
 use super::scratch::{Below, Scratch};
-use commonty_drive::guard::Question;
 use commonty_drive::names;
 use commonty_drive::stage::{self, Event, Refused, Stage, Staged, Target};
 use commonty_drive::store::{Root, Spot, StageId};
 use commonty_drive::tree::{Home, Id, Kind, Node, Tree};
-use commonty_storage::client::Plans;
 use commonty_drive::VersionId;
-use fuser::{Errno, FileAttr, FileType, INodeNo};
+use super::posix::{Errno, FileAttr, FileType, INodeNo};
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub(crate) type Res<T> = Result<T, Errno>;
-
-/// How long an open waits while the app's unlock window shows
-pub(crate) const LOCKED_WAIT: Duration = Duration::from_secs(30);
-/// The most one call waits on the boxes
-pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
 const O_ACCMODE: i32 = 0o3;
 const O_TRUNC: i32 = 0o1000;
 const O_EXCL: i32 = 0o200;
 pub(crate) const KEEP: &str = "user.commonty.keep";
 
-/// What the drive shows: the tree, and while unlocked each own file's plan
-#[derive(Default)]
-pub(crate) struct Snap {
-    pub tree: Arc<Tree>,
-    pub plans: Plans,
-    pub unlocked: bool,
-    /// each space file's reader, while unlocked (its keys go at the lock)
-    pub shared: HashMap<Spot, Arc<dyn Chunked>>,
-}
-
-/// What the app is told (the page shows it when it is ready to)
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Notice {
-    /// a file opened while locked: the unlock window shows
-    Unlock,
-    /// a file not on this device opened while no box answers
-    Offline(String),
-    /// a change kept on this device, and why
-    Refused(Spot, String),
-    /// a file uploading or downloading, how far; None once done
-    Syncing(Spot, Option<u8>),
-    /// a change made here waiting to upload, or not any more
-    Waiting(Spot, bool),
-    /// a change in a space the person may only view: kept on this device
-    /// (true: the edge refused it), or refused at once (false)
-    ViewOnly(Spot, bool),
-    /// "A program deleted 1,240 files in Commonty"
-    Question(Question),
-}
-
-/// What the drive needs of the app
-pub(crate) trait Backend: Send + Sync {
-    /// no box answers now
-    fn offline(&self) -> bool;
-    fn tell(&self, n: Notice);
-    /// the worker has something to do
-    fn kick(&self);
+/// What the drive needs of the app on Linux and Android, besides what
+/// every layer does
+pub(crate) trait Backend: Host {
     fn pinned(&self, id: &Id) -> bool;
     /// "Keep on this device" on or off
     fn pin(&self, tree: &Tree, id: &Id, on: bool) -> Res<()>;
@@ -79,8 +42,6 @@ pub(crate) trait Backend: Send + Sync {
     /// more of an open file kept here
     fn fetched(&self, id: &Id, kept: u64);
     fn closed(&self, id: &Id);
-    /// seconds, as the stage counts them
-    fn now(&self) -> u64;
 }
 
 /// What an inode stands for: never what it is shown as
@@ -205,31 +166,45 @@ struct Handle {
 }
 
 pub(crate) struct Fs {
-    snap: Mutex<Arc<Snap>>,
-    unlocked: Condvar,
-    pub(crate) stage: Mutex<Stage>,
+    local: Local,
     inodes: Mutex<Inodes>,
     handles: Mutex<HashMap<u64, Arc<Handle>>>,
-    pub(crate) scratches: Mutex<HashMap<StageId, Arc<Scratch>>>,
-    pub(crate) kept: Arc<Kept>,
     backend: Arc<dyn Backend>,
-    next: AtomicU64,
-    scratch_dir: PathBuf,
-    dir: PathBuf,
-    pub(crate) locked_wait: Duration,
-    pub(crate) deadline: Duration,
     uid: u32,
     gid: u32,
+    // the caller a call came from, as the guard counts it: a process on
+    // Linux (`program`), the calling app's uid on Android
+    who: Box<dyn Fn(u32) -> String + Send + Sync>,
     // the version each inode last opened at: the kernel's page cache is
     // kept while it is unchanged
     seen: Mutex<HashMap<u64, Option<VersionId>>>,
     // "Free up space" on files open or with a change not committed: their
     // kept chunks go when that ends
     freeing: Mutex<std::collections::HashSet<Id>>,
+    // the documents' ids, as Android's provider hands them out (provider.rs)
+    docs: Mutex<super::provider::Docs>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+impl std::ops::Deref for Fs {
+    type Target = Local;
+    fn deref(&self) -> &Local {
+        &self.local
+    }
+}
+
+impl std::ops::DerefMut for Fs {
+    fn deref_mut(&mut self) -> &mut Local {
+        &mut self.local
+    }
+}
+
+impl Layer for Fs {
+    fn local(&self) -> &Local {
+        &self.local
+    }
+    fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id> {
+        Fs::freed_later(self, pinned)
+    }
 }
 
 fn tree_id(s: &Spot, folder: bool) -> Id {
@@ -244,7 +219,7 @@ fn stored<'t>(tree: &'t Tree, s: &Spot) -> Option<&'t Node> {
     tree.get(&tree_id(s, false)).or_else(|| tree.get(&tree_id(s, true)))
 }
 
-fn key_of(n: &Node) -> Key {
+pub(crate) fn key_of(n: &Node) -> Key {
     let utf8 = |p: &[u8]| String::from_utf8(p.to_vec()).ok();
     let k = match &n.home {
         Home::Root => Some(Key::Root),
@@ -300,7 +275,7 @@ pub(crate) fn program(pid: u32) -> String {
     }
 }
 
-pub(crate) const UNKNOWN: &str = "an unknown program";
+pub(crate) use super::local::UNKNOWN;
 
 fn name_str(name: &OsStr) -> Res<&str> {
     name.to_str().ok_or(Errno::EINVAL)
@@ -331,53 +306,44 @@ impl Fs {
     pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs {
         use std::os::unix::fs::MetadataExt;
         let me = std::fs::metadata("/proc/self").ok();
-        let start = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
         Fs {
-            snap: Mutex::new(Arc::new(Snap::default())),
-            unlocked: Condvar::new(),
-            stage: Mutex::new(Stage::new()),
+            local: Local::new(dir, backend.clone()),
             inodes: Mutex::new(Inodes::default()),
             handles: Mutex::new(HashMap::new()),
-            scratches: Mutex::new(HashMap::new()),
-            kept: Arc::new(Kept::new(&dir.join("chunks"))),
             backend,
-            next: AtomicU64::new(start),
-            scratch_dir: dir.join("scratch"),
-            dir: dir.to_path_buf(),
-            locked_wait: LOCKED_WAIT,
-            deadline: DEADLINE,
             uid: me.as_ref().map_or(0, |m| m.uid()),
             gid: me.as_ref().map_or(0, |m| m.gid()),
             seen: Mutex::new(HashMap::new()),
             freeing: Mutex::new(Default::default()),
+            docs: Mutex::new(Default::default()),
+            who: Box::new(program),
         }
     }
 
-    /// Where the drive keeps its sealed chunks and scratches
-    pub fn kept_dir(&self) -> &Path {
-        &self.dir
+    /// Callers named by `who` instead of by their process (Android)
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn callers(mut self, who: impl Fn(u32) -> String + Send + Sync + 'static) -> Fs {
+        self.who = Box::new(who);
+        self
+    }
+
+    fn program(&self, caller: u32) -> String {
+        (self.who)(caller)
     }
 
     pub fn backend(&self) -> &Arc<dyn Backend> {
         &self.backend
     }
 
-    pub fn snap(&self) -> Arc<Snap> {
-        lock(&self.snap).clone()
-    }
-
-    /// A new snapshot in, the one it replaced back
-    pub fn swap(&self, s: Snap) -> Arc<Snap> {
-        let old = std::mem::replace(&mut *lock(&self.snap), Arc::new(s));
-        self.unlocked.notify_all();
-        old
+    /// The documents' ids the provider hands out
+    pub fn docs(&self) -> std::sync::MutexGuard<'_, super::provider::Docs> {
+        lock(&self.docs)
     }
 
     /// The device locked: the plans and their keys go, the tree stays
     /// listed; no byte is read until the unlock
     pub fn locked(&self) {
-        let tree = self.snap().tree.clone();
-        self.swap(Snap { tree, unlocked: false, ..Default::default() });
+        self.local.lock_snap();
         for h in lock(&self.handles).values() {
             *lock(&h.memo) = None;
             if let HBody::Stored { src, .. } = &mut *lock(&h.body) {
@@ -396,27 +362,9 @@ impl Fs {
         Errno::EROFS
     }
 
-    fn offline_fn(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
-        let b = self.backend.clone();
-        Arc::new(move || b.offline())
-    }
-
     // unlocked now, or after the unlock window was shown and answered in time
     fn wait_unlocked(&self) -> Res<Arc<Snap>> {
-        let mut s = lock(&self.snap);
-        if s.unlocked {
-            return Ok(s.clone());
-        }
-        self.backend.tell(Notice::Unlock);
-        let until = Instant::now() + self.locked_wait;
-        while !s.unlocked {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Errno::EACCES);
-            }
-            s = self.unlocked.wait_timeout(s, left).unwrap_or_else(|e| e.into_inner()).0;
-        }
-        Ok(s.clone())
+        self.local.wait_unlocked().map_err(|e| read_errno(&e))
     }
 
     pub fn ino(&self, k: &Key) -> u64 {
@@ -521,6 +469,13 @@ impl Fs {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
+    }
+
+    /// A folder's entries by name, as listed now (with the staged changes)
+    pub fn list(&self, key: &Key) -> Vec<(String, Entry)> {
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        self.children_in(&snap, &stage, key).into_iter().filter_map(|(n, k)| Some((n, self.entry_in(&snap, &stage, &k)?))).collect()
     }
 
     fn child_in(&self, snap: &Snap, stage: &Stage, parent: &Key, name: &str) -> Option<Key> {
@@ -642,10 +597,7 @@ impl Fs {
     }
 
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
-        let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
-        let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
-        lock(&self.scratches).insert(id, s.clone());
-        Ok(s)
+        self.local.new_scratch(below).map_err(|_| Errno::EIO)
     }
 
     // the handle's writes start: a scratch over what it reads, recorded as
@@ -740,7 +692,7 @@ impl Fs {
             memo: Mutex::new(None),
             last_end: AtomicU64::new(u64::MAX),
             wrote: AtomicBool::new(false),
-            program: program(pid),
+            program: self.program(pid),
         };
         if truncate {
             self.start_writing(&h, true)?;
@@ -844,7 +796,7 @@ impl Fs {
             memo: Mutex::new(None),
             last_end: AtomicU64::new(u64::MAX),
             wrote: AtomicBool::new(false),
-            program: program(pid),
+            program: self.program(pid),
         };
         self.start_writing(&h, true)?;
         let fh = self.add_handle(h);
@@ -869,7 +821,7 @@ impl Fs {
     pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr> {
         let (spot, _) = self.create_at(parent, name)?;
         let snap = self.snap();
-        lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+        lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         self.backend.kick();
         let key = Key::Store(spot);
         let e = self.entry(&key).ok_or(Errno::EIO)?;
@@ -905,7 +857,7 @@ impl Fs {
             if folder && !self.children_in(&snap, &stage, &e.key).is_empty() {
                 return Err(Errno::ENOTEMPTY);
             }
-            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &program(pid), self.backend.now()).map_err(errno)?;
+            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         }
         self.backend.kick();
         Ok(())
@@ -973,9 +925,9 @@ impl Fs {
             let mut stage = lock(&self.stage);
             // an empty folder replaced goes first
             if over.as_ref().is_some_and(|o| o.kind == Kind::Folder) {
-                stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+                stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
             }
-            stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+            stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         }
         lock(&self.inodes).moved(&a, &b);
         for h in lock(&self.handles).values() {
@@ -1040,6 +992,31 @@ impl Fs {
             }
         }
         Ok(())
+    }
+
+    /// Every byte an open file reads is on this device: written here, or
+    /// each chunk of its version kept (offline, any other fails at once)
+    pub fn here(&self, fh: u64) -> Res<bool> {
+        let h = self.handle(fh)?;
+        let body = lock(&h.body);
+        Ok(match &*body {
+            HBody::Empty | HBody::Scratch(_) => true,
+            HBody::Stored { src: Some(src), .. } => self.kept.whole(src),
+            HBody::Stored { src: None, .. } => false,
+        })
+    }
+
+    /// An open file's size now, its writes so far included
+    pub fn size(&self, fh: u64) -> Res<u64> {
+        let h = self.handle(fh)?;
+        let k = lock(&h.key).clone();
+        Ok(self.entry(&k).map_or(0, |e| e.size))
+    }
+
+    /// How many files are open now
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn open_handles(&self) -> usize {
+        lock(&self.handles).len()
     }
 
     /// Links, device files and pipes are not synced
@@ -1162,26 +1139,6 @@ impl Fs {
         out
     }
 
-    /// Every staged file's bytes still waited on or written now; the rest go
-    pub fn drop_unused_scratches(&self) {
-        let staged = lock(&self.stage).stage_ids();
-        lock(&self.scratches).retain(|id, s| staged.contains(id) || s.writers() > 0);
-    }
-
-    /// This device was removed from the account: everything kept of the
-    /// files goes, and the folder lists nothing
-    pub fn revoked(&self) {
-        self.kept.clear();
-        *lock(&self.stage) = Stage::new();
-        lock(&self.scratches).clear();
-        self.swap(Snap::default());
-    }
-
-    /// The scratch behind a staged file's bytes
-    pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>> {
-        lock(&self.scratches).get(&id).cloned()
-    }
-
     /// The parent's inode and the name, for each key the kernel was told of
     pub fn known_entry(&self, tree: &Tree, n: &Node) -> Option<(u64, String)> {
         let parent = tree.get(n.parent.as_ref()?)?;
@@ -1191,15 +1148,6 @@ impl Fs {
     /// The inode of a tree node, if the kernel knows it
     pub fn known_node(&self, n: &Node) -> Option<u64> {
         self.known(&key_of(n))
-    }
-
-    /// Questions answered: "Delete them" or "Put them back"
-    pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot> {
-        let snap = self.snap();
-        // only the deletions the question covered: any after stay held and are asked about anew
-        let back = lock(&self.stage).answer_upto(&snap.tree, program, delete, upto, self.backend.now());
-        self.backend.kick();
-        back
     }
 }
 

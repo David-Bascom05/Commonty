@@ -282,6 +282,9 @@ pub struct Planned {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub committed: Vec<Op>,
+    /// what each committed call made, beside `committed` (a save's new
+    /// version, which a platform layer marks its copy in sync with)
+    pub made: Vec<Option<VersionId>>,
     /// refused by the core or the edge: kept on this device, marked
     pub refused: Vec<(Spot, String)>,
     /// stopped for now (offline, the client out)
@@ -888,6 +891,7 @@ impl Stage {
                         }
                     }
                     report.committed.push(p.op);
+                    report.made.push(made);
                 }
                 // waits for the next step, the rest of its root with it
                 Err(StoreError::Later(e)) => {

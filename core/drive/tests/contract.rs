@@ -29,3 +29,15 @@ fn system_and_editor_litter_never_leaves_the_device() {
     assert!(litter("draft.tmp", true) && !litter("draft.tmp", false), "a .tmp only while it is open");
     assert!(!litter("notes.txt", false));
 }
+
+#[test]
+fn a_name_is_compared_as_ntfs_compares_it() {
+    use commonty_drive::names::upcase;
+    assert_eq!(upcase('a'), 'A');
+    assert_eq!(upcase('A'), 'A');
+    assert_eq!(upcase('é'), 'É');
+    assert_eq!(upcase('1'), '1');
+    // one character to one: a capital that grows keeps the letter itself
+    assert_eq!(upcase('ß'), 'ß');
+    assert_eq!(upcase('\u{1FB3}'), '\u{1FBC}');
+}

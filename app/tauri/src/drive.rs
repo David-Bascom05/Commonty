@@ -4,7 +4,9 @@
 //! "Space for recent things" (recent.rs); what the Files screen asks of it
 //! (what each name is on this device, renames, deletions, new folders,
 //! Trash) and the drive's notes (drive_notes.rs); and each system's layer
-//! (Linux: FUSE at ~/Commonty, `linux.rs`).
+//! (Linux: FUSE at ~/Commonty, `linux.rs`; Windows: Cloud Files at
+//! %USERPROFILE%\Commonty, `windows.rs`; Android: a DocumentsProvider,
+//! `android.rs`), with the worker they share (`worker.rs`).
 use commonty_app_device::device::Device;
 use commonty_app_org::prelude::*;
 use commonty_drive::cache::{Cache, Pins, Room};
@@ -16,23 +18,43 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "linux")]
 mod bookmarks;
 mod content;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+mod cf;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod fs;
 #[cfg(target_os = "linux")]
 mod fuse;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
+mod local;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod posix;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod provider;
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 mod read;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 mod scratch;
 #[cfg(target_os = "linux")]
 mod walk_load;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod win;
+#[cfg(windows)]
+mod windows;
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
+mod worker;
 #[cfg(all(test, target_os = "linux"))]
 mod fs_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod provider_tests;
+#[cfg(all(test, windows))]
+mod win_tests;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
@@ -159,9 +181,33 @@ fn save_pins(dir: &Path, held: &Held) -> Result<(), String> {
     commonty_storage::boxes::atomic_write(dir, PINS, &sealed, None).map_err(|e| e.to_string())
 }
 
+/// Something of the drive's kept in its folder sealed under the drive's
+/// key (Android's document ids): only while the key is held (unlocked)
+#[cfg(target_os = "android")]
+pub(crate) fn keep_sealed(dir: &Path, name: &str, plain: &[u8]) -> Result<(), String> {
+    let h = held().lock().unwrap_or_else(|e| e.into_inner());
+    let held = h.get(dir).ok_or("locked")?;
+    let sealed = commonty_storage::crypto::seal(&held.key, name.as_bytes(), plain).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(&dir.join("drive"), name, &sealed, None).map_err(|e| e.to_string())
+}
+
+/// The same read back: None when nothing was kept, an error while locked or
+/// when what was kept does not open
+#[cfg(target_os = "android")]
+pub(crate) fn read_sealed(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let sealed = match std::fs::read(dir.join("drive").join(name)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let h = held().lock().unwrap_or_else(|e| e.into_inner());
+    let held = h.get(dir).ok_or("locked")?;
+    commonty_storage::crypto::open(&held.key, name.as_bytes(), &sealed).map(Some).map_err(|e| e.to_string())
+}
+
 /// The same with the pins already held, never read in (that needs the
 /// client): what the drive's callbacks use. None while locked
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "android", windows)), allow(dead_code))]
 pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: bool) -> Option<T> {
     let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
     let held = h.get_mut(dir)?;
@@ -178,7 +224,11 @@ pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: b
 pub(crate) fn start(app: &tauri::AppHandle) {
     #[cfg(target_os = "linux")]
     linux::start(app);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    android::start(app);
+    #[cfg(windows)]
+    windows::start(app);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     let _ = app;
 }
 
@@ -187,22 +237,26 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 pub(crate) fn switched(device: &Device) {
     #[cfg(target_os = "linux")]
     let _ = linux::status(device);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    let _ = android::status(device);
+    #[cfg(windows)]
+    let _ = windows::status(device);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     let _ = device;
 }
 
 /// This device was removed from the account: the drive's kept chunks go
 pub(crate) fn revoked() {
-    #[cfg(target_os = "linux")]
-    linux::revoked();
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    worker::revoked();
 }
 
 /// At an unlock: staged saves left from before (a quit, a crash) taken in;
 /// the drive's own from this sitting wait for its worker, which commits
 /// them in order with the renames and deletions around them
 pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
-    #[cfg(target_os = "linux")]
-    if linux::take_leftovers_now(client) {
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    if worker::take_leftovers_now(client) {
         return;
     }
     if let Err(e) = client.take_staged() {
@@ -214,16 +268,20 @@ pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
 fn status(device: &Device) -> Value {
     #[cfg(target_os = "linux")]
     return linux::status(device);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    return android::status(device);
+    #[cfg(windows)]
+    return windows::status(device);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     json!({ "on": device.settings().drive, "mounted": false, "problem": Value::Null })
 }
 
 /// The mass deletion held: "Delete them" or "Put them back", up to the
 /// question's last deletion (those after are asked about anew)
 pub(crate) fn mass_answer(program: &str, delete: bool, upto: u64) -> Result<Value, String> {
-    #[cfg(target_os = "linux")]
-    return linux::answer(program, delete, upto);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    return worker::answer(program, delete, upto);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     {
         let _ = (program, delete, upto);
         Err("the drive's layer is not on this system yet".into())
@@ -233,13 +291,17 @@ pub(crate) fn mass_answer(program: &str, delete: bool, upto: u64) -> Result<Valu
 /// The folder shown in the file manager (the first run's Open folder)
 pub(crate) fn open_folder(app: &tauri::AppHandle) {
     #[cfg(target_os = "linux")]
-    if let Some(p) = linux::mount_point() {
+    let at = linux::mount_point();
+    #[cfg(windows)]
+    let at = windows::folder();
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(p) = at {
         use tauri_plugin_opener::OpenerExt;
         if let Err(e) = app.opener().open_path(p.to_string_lossy(), None::<&str>) {
             eprintln!("drive: the folder not opened: {e}");
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = app;
 }
 
@@ -256,9 +318,9 @@ pub(crate) fn walk(action: &Value) -> Result<Value, String> {
 
 /// The client in hand at an unlock or a sync: the drive's tree and plans
 pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
-    #[cfg(target_os = "linux")]
-    linux::synced(device, c);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    worker::synced(device, c);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     let _ = (device, c);
 }
 
@@ -270,8 +332,8 @@ pub(crate) fn forget(dir: &Path) {
         all.remove(dir);
     }
     space_folders().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != dir);
-    #[cfg(target_os = "linux")]
-    linux::locked();
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    worker::locked();
 }
 
 /// "Space for recent things" changed, or what the other recent caches hold.
@@ -661,6 +723,9 @@ impl DriveExt for Device {
                     },
                     true,
                 )?;
+                // the system's own pin set the same (Explorer's), and read back
+                #[cfg(any(target_os = "linux", target_os = "android", windows))]
+                worker::keep(&id, on)?;
                 // "Free up space": the kept bytes leave this device now (a
                 // file open or with a change not committed, once that ends)
                 if !on {
@@ -681,9 +746,9 @@ impl DriveExt for Device {
 
 // the files' kept bytes off this device now, by the system's layer
 fn free_up(ids: &[Id]) -> Vec<Id> {
-    #[cfg(target_os = "linux")]
-    return linux::free_up(ids);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    return worker::free_up(ids);
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     {
         let _ = ids;
         Vec::new()
