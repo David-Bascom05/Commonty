@@ -132,16 +132,13 @@ services! {
     Mail(mail) "Mail" {
         ops { Send "Sending mail" "is", Receive "Receiving mail" "is" }
         errors {
-            DatabaseUnreachable => Down [Send, Receive],
-            QueueStuck => Slow [Receive]
+            DatabaseUnreachable => Down [Send, Receive]
         }
     }
     Git(git) "Git" {
         ops { Fetch "Fetching code" "is", Push "Pushing code" "is" }
         errors {
-            DatabaseUnreachable => Down [Fetch, Push],
-            RepositoryUnreachable => Down [Fetch],
-            CertificateExpired => Down [Fetch, Push]
+            DatabaseUnreachable => Down [Fetch, Push]
         }
     }
     Network(network) "App network" {
@@ -149,8 +146,7 @@ services! {
         errors {
             DatabaseUnreachable => Down [Connect],
             TooFewBoxes => Down [Connect],
-            BoxesDisputed => Slow [Connect],
-            CertificateExpired => Down [Connect]
+            BoxesDisputed => Slow [Connect]
         }
     }
     Computers(computers) "Computers and games" {
@@ -166,8 +162,7 @@ services! {
         ops { Pages "The website" "is", Download "App downloads" "are" }
         errors {
             PageMissing => Down [Pages],
-            ReleaseIndexUnreachable => Down [Download],
-            CertificateExpired => Down [Pages, Download]
+            ReleaseIndexUnreachable => Down [Download]
         }
     }
     Status(status) "Status page" {

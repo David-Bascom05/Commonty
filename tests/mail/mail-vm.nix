@@ -6,13 +6,15 @@
 { pkgs, lib, ... }:
 let
   service = pkgs.runCommand "mail-service" { } ''
-    mkdir -p $out
-    cp ${../../workers/mail/worker.js} $out/worker.js
-    cp ${../../workers/mail/push.js} $out/push.js
-    cp ${../../workers/mail/arc.js} $out/arc.js
-    cp ${../../workers/mail/local.mjs} $out/local.mjs
-    cp ${../../workers/mail/serve.mjs} $out/serve.mjs
-    cp ${./helper.mjs} $out/helper.mjs
+    mkdir -p $out/mail $out/status
+    cp ${../../workers/mail/worker.js} $out/mail/worker.js
+    cp ${../../workers/mail/push.js} $out/mail/push.js
+    cp ${../../workers/mail/arc.js} $out/mail/arc.js
+    cp ${../../workers/mail/local.mjs} $out/mail/local.mjs
+    cp ${../../workers/mail/serve.mjs} $out/mail/serve.mjs
+    cp ${../../workers/status/beat.js} $out/status/beat.js
+    cp ${../../workers/status/types.js} $out/status/types.js
+    cp ${./helper.mjs} $out/mail/helper.mjs
   '';
   mail = pkgs.callPackage ../../core/mail/package.nix { };
   rep = n: s: lib.concatStrings (lib.genList (_: s) n);
@@ -20,7 +22,7 @@ in
 {
   name = "mail-vm";
   passthru.scriptEnv = {
-    service = "${service}";
+    service = "${service}/mail";
     account = rep 32 "a1";
     space = rep 32 "bb";
   };
@@ -45,7 +47,7 @@ in
           # no DNS here: sender checks stay unverified, as they must without Cloudflare's key
           DOH = "http://127.0.0.1:9";
         };
-        serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/serve.mjs";
+        serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/mail/serve.mjs";
       };
     };
     box = {

@@ -40,6 +40,7 @@
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
 import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
+import { Book, alive, answerStatus, broadcaster, observed } from '../status/beat.js';
 
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -538,6 +539,8 @@ export class Directory {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
+    // the status check: a row of nobody's
+    if (path === '/internal/alive') return (await alive(this.storage, now())) ? json({ ok: true }) : text(500, 'not read back');
     if (path === '/internal/account') {
       const t = await this.table();
       const a = t.accounts[url.searchParams.get('account')];
@@ -945,6 +948,7 @@ export class Hold {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === '/internal/alive') return (await alive(this.storage, now())) ? json({ ok: true }) : text(500, 'not read back');
     this.purged ||= !!await this.storage.get('terminal-purge');
     const account = JSON.parse(request.headers.get('x-account') ?? 'null');
     if (path === '/internal/policy') {
@@ -1407,15 +1411,33 @@ async function accountOf(env, account) {
 const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
+// how mail is doing (docs/design/uptime.md): counts in memory, and an own
+// check that the directory and a hold of nobody's keep what they are given
+const mailBook = new Book('mail');
+const publishers = new WeakMap();
+
+function statusOf(env) {
+  if (!publishers.has(env)) {
+    publishers.set(env, broadcaster({ mail: mailBook }, async () => {
+      const ok = await Promise.all([directory(env), hold(env, 'status')].map((o) => o
+        .fetch('https://mail/internal/alive').then((r) => r.ok, () => false)));
+      return { mail: ok.every(Boolean) ? [] : [{ kind: 'own', of: 'database-unreachable' }] };
+    }));
+  }
+  return publishers.get(env);
+}
+
 export default {
   async email(message, env) {
-    await receive(message, env);
+    // a rejection is a right refusal; a throw is mail that was not received
+    await observed([[mailBook, 'receive']], () => receive(message, env), now);
   },
 
   async fetch(request, env) {
     try {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/status' && request.method === 'GET') return await answerStatus(statusOf(env));
     if (path === '/mail/watch') return await watchHold(request, env);
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);
@@ -1441,7 +1463,8 @@ export default {
       if (!policyAllows(to.policy, 'write', now(), to.issued)) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
       headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
-      return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
+      return await observed([[mailBook, 'send']],
+        () => hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' })), now);
     }
     if (HOLD_OPS.includes(op)) {
       const body = await request.text();

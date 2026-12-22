@@ -125,3 +125,41 @@ export function broadcaster(books, checks) {
     return answer.body;
   };
 }
+
+// slower than this, a request counts as slow
+export const SLOW_MS = 5000;
+
+// `handle()` answered and counted in `marks` ([[book, operation]]). A 5xx or a
+// throw is a fault of the service's own; any other answer, a refusal among
+// them, is not. Nothing of the request is looked at or kept
+export async function observed(marks, handle, seconds = () => Math.floor(Date.now() / 1000), faulty = (answer) => answer?.status >= 500) {
+  const began = performance.now();
+  const note = (failed) => {
+    const slow = performance.now() - began > SLOW_MS;
+    for (const [book, op] of marks) book.note(op, failed, slow, seconds());
+  };
+  try {
+    const answer = await handle();
+    note(faulty(answer));
+    return answer;
+  } catch (error) {
+    note(true);
+    throw error;
+  }
+}
+
+// the published state as a public answer: only the typed beats
+export async function answerStatus(publish) {
+  const body = await publish(Math.floor(Date.now() / 1000));
+  return new Response(JSON.stringify(body), {
+    headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${KEPT}`, 'access-control-allow-origin': '*' },
+  });
+}
+
+// a row written, read back and removed: an own check's look at the store
+export async function alive(storage, stamp) {
+  await storage.put('status-check', stamp);
+  const got = await storage.get('status-check');
+  await storage.delete('status-check');
+  return got === stamp;
+}

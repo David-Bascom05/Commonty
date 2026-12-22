@@ -22,11 +22,13 @@
     "mail": {
       "script": "commonty-mail-v2",
       "modules": [
-        { "name": "worker.js", "path": "workers/mail/worker.js" },
-        { "name": "arc.js", "path": "workers/mail/arc.js" },
-        { "name": "push.js", "path": "workers/mail/push.js" }
+        { "name": "mail/worker.js", "path": "workers/mail/worker.js" },
+        { "name": "mail/arc.js", "path": "workers/mail/arc.js" },
+        { "name": "mail/push.js", "path": "workers/mail/push.js" },
+        { "name": "status/beat.js", "path": "workers/status/beat.js" },
+        { "name": "status/types.js", "path": "workers/status/types.js" }
       ],
-      "main_module": "worker.js",
+      "main_module": "mail/worker.js",
       "compatibility_date": "2026-12-01",
       "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Directory", "Hold"] }],
       "bindings": [
@@ -73,7 +75,9 @@
       "script": "commonty-os-storage",
       "modules": [
         { "name": "storage/worker.js", "path": "workers/storage/worker.js" },
-        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" }
+        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" },
+        { "name": "status/beat.js", "path": "workers/status/beat.js" },
+        { "name": "status/types.js", "path": "workers/status/types.js" }
       ],
       "main_module": "storage/worker.js",
       "compatibility_date": "2026-11-01",

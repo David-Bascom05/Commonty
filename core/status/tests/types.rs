@@ -3,13 +3,17 @@
 use commonty_status::*;
 
 #[test]
-fn the_workers_types_are_these() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workers/status/types.js");
-    if std::env::var_os("WRITE_STATUS_TYPES").is_some() {
-        std::fs::write(&path, js()).unwrap();
+fn the_workers_and_the_pages_types_are_these() {
+    // two copies of one file: the Workers are deployed alone, and the app's
+    // pages (which the status page and the mockup use too) are built into it
+    for to in ["../../workers/status/types.js", "../../app/web/status/types.js"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(to);
+        if std::env::var_os("WRITE_STATUS_TYPES").is_some() {
+            std::fs::write(&path, js()).unwrap();
+        }
+        let kept = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(kept == js(), "{to} is stale: WRITE_STATUS_TYPES=1 cargo test -p commonty-status");
     }
-    let kept = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(kept == js(), "workers/status/types.js is stale: WRITE_STATUS_TYPES=1 cargo test -p commonty-status");
 }
 
 fn every<K: Kinds>() {
@@ -84,7 +88,7 @@ fn requests_say_failing_only_when_enough_of_them_do() {
 #[test]
 fn an_error_keeps_its_since_and_beats_only_rise() {
     let mut b = Book::<mail::Svc>::default();
-    let stuck = [Error::Own(mail::Own::QueueStuck)];
+    let stuck = [Error::Own(mail::Own::DatabaseUnreachable)];
     let first = b.beat(&stuck, 100);
     let second = b.beat(&stuck, 100);
     assert!(second.seq > first.seq);

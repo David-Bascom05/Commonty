@@ -51,6 +51,7 @@
 // place pieces by what it signed.
 
 import { signedByBox } from '../unlock/worker.js';
+import { Book, alive, answerStatus, broadcaster, observed } from '../status/beat.js';
 
 const SKEW = 120;
 const LEASE_FOR = 600;
@@ -1076,6 +1077,10 @@ export class Mailbox {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    // the status check's mailbox, which is no box's
+    if (path === '/internal/alive') {
+      return (await alive(this.ctx.storage, now())) ? text(200, 'ok') : text(500, 'not read back');
+    }
     if (path === '/connect') {
       const pair = new WebSocketPair();
       if (!(await this.accept(pair[1], Number(request.headers.get('x-commonty-at'))))) {
@@ -1240,9 +1245,27 @@ export class Storage {
     // new "this box is mine" slots today, by keyed address: in memory only,
     // never written, and gone when the object is evicted
     this.mineRates = new Map();
+    // how Files and Photos are doing (docs/design/uptime.md): counts in
+    // memory, and an own check of the store
+    this.books = { files: new Book('files'), photos: new Book('photos') };
+    this.publish = broadcaster(this.books, async () => {
+      const ok = await alive(this.storage, now()).catch(() => false);
+      const errors = ok ? [] : [{ kind: 'own', of: 'database-unreachable' }];
+      return { files: errors, photos: errors };
+    });
   }
 
   async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/internal/status') return json(await this.publish(now()));
+    // an upload is claimed and committed here; a download asks where
+    const op = { '/storage/claim': 'upload', '/storage/commit': 'upload', '/storage/where': 'download' }[path];
+    if (!op) return this.handle(request);
+    const marks = [[this.books.files, op], [this.books.photos, op === 'download' ? 'view' : op]];
+    return observed(marks, () => this.handle(request), now);
+  }
+
+  async handle(request) {
     // the first request starts the spot checks
     if ((await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
@@ -3119,11 +3142,35 @@ export async function feedConnecting(url, env) {
 
 const object = (space, name) => space.get(space.idFromName(name));
 
+// the app network's relay, as this isolate sees it
+const relayBook = new Book('network');
+const publishers = new WeakMap();
+
+// files, photos (the object's) and the app network (the relay's): each one's
+// beat; a part that cannot answer is left out, which counts against it
+function statusOf(env) {
+  if (!publishers.has(env)) {
+    publishers.set(env, broadcaster({ network: relayBook }, async () => {
+      const ok = await object(env.MAILBOX, 'status').fetch('https://mailbox/internal/alive').then((r) => r.ok, () => false);
+      return { network: ok ? [] : [{ kind: 'own', of: 'database-unreachable' }] };
+    }));
+  }
+  return publishers.get(env);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
+      if (path === '/status' && request.method === 'GET') {
+        return await answerStatus(async (t) => {
+          const mine = await statusOf(env)(t);
+          const kept = await object(env.STORAGE, 'fleet').fetch('https://storage/internal/status')
+            .then((r) => (r.ok ? r.json() : { beats: [] }), () => ({ beats: [] }));
+          return { beats: [...kept.beats, ...mine.beats] };
+        });
+      }
       if (path === '/relay/connect') {
         if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
         const box = await connecting(url, env);
@@ -3188,7 +3235,10 @@ export default {
           [RELAY_FROM_HEADER]: peeked.from,
           [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
         };
-        const answer = await object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
+        const answer = await observed([[relayBook, 'connect']],
+          // a box that is not connected is that box's trouble, not the network's
+          async () => object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame }), now,
+          (a) => a.status === 500);
         if (answer.status === 429 && answer.headers.get(SPENT_HEADER) === 'box') relayHold(relayCountsFor(env).holds, box, t + (Number(answer.headers.get('retry-after')) || 60), t);
         return withBudget(answer, quiet);
       }

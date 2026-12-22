@@ -110,23 +110,10 @@ export const SERVICES = {
   },
   "git": {
     "errors": {
-      "certificate-expired": {
-        "ops": [
-          "fetch",
-          "push"
-        ],
-        "state": "down"
-      },
       "database-unreachable": {
         "ops": [
           "fetch",
           "push"
-        ],
-        "state": "down"
-      },
-      "repository-unreachable": {
-        "ops": [
-          "fetch"
         ],
         "state": "down"
       }
@@ -151,12 +138,6 @@ export const SERVICES = {
           "receive"
         ],
         "state": "down"
-      },
-      "queue-stuck": {
-        "ops": [
-          "receive"
-        ],
-        "state": "slow"
       }
     },
     "name": "Mail",
@@ -220,12 +201,6 @@ export const SERVICES = {
           "connect"
         ],
         "state": "slow"
-      },
-      "certificate-expired": {
-        "ops": [
-          "connect"
-        ],
-        "state": "down"
       },
       "database-unreachable": {
         "ops": [
@@ -345,13 +320,6 @@ export const SERVICES = {
   },
   "website": {
     "errors": {
-      "certificate-expired": {
-        "ops": [
-          "pages",
-          "download"
-        ],
-        "state": "down"
-      },
       "page-missing": {
         "ops": [
           "pages"

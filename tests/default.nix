@@ -540,7 +540,17 @@ in
         ];
       }
       ''
-        mkdir unlock alerts storage mail
+        mkdir unlock alerts storage mail status
+        cp ${../workers/status/beat.js} status/beat.js
+        cp ${../workers/status/types.js} status/types.js
+        cp ${../workers/status/core.js} status/core.js
+        cp ${../workers/status/worker.js} status/worker.js
+        cp ${../workers/status/admin.js} status/admin.js
+        cp ${../workers/status/local.mjs} status/local.mjs
+        cp ${../workers/status/worker.test.mjs} status/worker.test.mjs
+        mkdir -p app/web/status
+        cp ${../app/web/status/words.js} app/web/status/words.js
+        cp ${../app/web/status/types.js} app/web/status/types.js
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
@@ -556,7 +566,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs status/worker.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -583,6 +593,7 @@ in
         cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        mkdir -p repo/workers/status
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
         cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
         cp ${../fleet/workers.json} repo/fleet/workers.json
@@ -597,7 +608,9 @@ in
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
         # commonty.org: built from its pages, the docs and the app's fonts
-        mkdir -p site/workers/site site/docs site/app/web
+        mkdir -p site/workers/site site/workers/status site/docs site/app/web
+        cp ${../workers/status/beat.js} site/workers/status/beat.js
+        cp ${../workers/status/types.js} site/workers/status/types.js
         cp -r ${../workers/site}/. site/workers/site/
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies

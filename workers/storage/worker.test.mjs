@@ -1,3 +1,4 @@
+import { accept } from '../status/beat.js';
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as sign_, verify as edVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -2577,4 +2578,48 @@ test('a chain from a checkpoint stands only on a root already trusted', async ()
   let changed = null;
   try { changed = decodeAccount(bytes); } catch { changed = null; }
   assert.equal(changed === null || (await accountCheck(changed, owner)) === null, true);
+});
+
+// the status of files, photos and the app network (docs/design/uptime.md)
+async function statusBeats(env) {
+  const answer = await worker.fetch(new Request('https://storage/status'), env);
+  assert.equal(answer.status, 200);
+  const body = await answer.json();
+  assert.deepEqual(Object.keys(body), ['beats']);
+  const beats = {};
+  for (const b of body.beats) {
+    assert.equal(accept(b.service, b), b, `${b.service}: a beat the types do not name`);
+    beats[b.service] = b.errors.map((h) => h.error);
+  }
+  return beats;
+}
+
+test('files, photos and the network say they work, and nothing else', async () => {
+  const { env } = await service();
+  assert.deepEqual(await statusBeats(env), { files: [], photos: [], network: [] });
+});
+
+test('a store that will not write makes each of them say so', async () => {
+  const { env } = await service();
+  const no = () => { throw new Error('full'); };
+  env.STORAGE.get('fleet').kept.set = no;
+  env.MAILBOX.get('status').kept.set = no;
+  const gone = [{ kind: 'own', of: 'database-unreachable' }];
+  assert.deepEqual(await statusBeats(env), { files: gone, photos: gone, network: gone });
+});
+
+test('requests that fault count, and right refusals do not', async () => {
+  const stranger = await key('99'.repeat(32));
+  const refused = await service();
+  for (let i = 0; i < 25; i += 1) assert.equal((await refused.call(stranger, 'claim'))[0], 403);
+  assert.deepEqual((await statusBeats(refused.env)).files, []);
+
+  const broken = await service();
+  const { kept } = broken.env.STORAGE.get('fleet');
+  const get = kept.get.bind(kept);
+  kept.get = (k) => { if (k !== 'status-check') throw new Error('gone'); return get(k); };
+  for (let i = 0; i < 20; i += 1) assert.equal((await broken.call(boxA, 'claim'))[0], 500);
+  const beats = await statusBeats(broken.env);
+  assert.deepEqual(beats.files, [{ kind: 'failing', of: 'upload' }]);
+  assert.deepEqual(beats.photos, [{ kind: 'failing', of: 'upload' }]);
 });

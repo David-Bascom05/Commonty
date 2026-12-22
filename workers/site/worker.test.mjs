@@ -1,3 +1,4 @@
+import { accept } from "../status/beat.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, existsSync, writeFileSync } from "node:fs";
@@ -350,4 +351,21 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
   assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
   assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/install\/ 302$/m);
+});
+
+// the status of the website and downloads (docs/design/uptime.md)
+test("the website says whether its page and release index are there", async () => {
+  const beat = async (files) => {
+    const env = { ASSETS: { fetch: async (r) => {
+      const found = files[new URL(r.url).pathname];
+      return found === undefined ? new Response("", { status: 404 }) : new Response(found);
+    } } };
+    const answer = await worker.fetch(new Request("https://commonty.org/status"), env);
+    const { beats } = await answer.json();
+    assert.equal(accept("website", beats[0]), beats[0]);
+    return beats[0].errors.map((h) => h.error.of);
+  };
+  assert.deepEqual(await beat({ "/": "page", "/version.json": '{"version":"0.12"}' }), []);
+  assert.deepEqual(await beat({ "/version.json": '{"version":"0.12"}' }), ["page-missing"]);
+  assert.deepEqual(await beat({ "/": "page", "/version.json": "oops" }), ["release-index-unreachable"]);
 });

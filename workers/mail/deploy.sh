@@ -26,7 +26,7 @@ import json, sys
 s = json.load(sys.stdin)["result"]
 bindings = [b for b in s["bindings"] if b["type"] != "secret_text"]
 print(json.dumps({
-  "main_module": "worker.js",
+  "main_module": "mail/worker.js",
   "compatibility_date": s.get("compatibility_date") or "2026-12-01",
   "bindings": bindings,
   "keep_bindings": ["secret_text"],
@@ -35,7 +35,9 @@ print(json.dumps({
   "logpush": False,
 }))')
 cf --request PUT "$api" --form "metadata=$metadata;type=application/json" \
-  --form "worker.js=@$here/worker.js;filename=worker.js;type=application/javascript+module" \
-  --form "arc.js=@$here/arc.js;filename=arc.js;type=application/javascript+module" \
-  --form "push.js=@$here/push.js;filename=push.js;type=application/javascript+module" | ok
+  --form "mail/worker.js=@$here/worker.js;filename=mail/worker.js;type=application/javascript+module" \
+  --form "mail/arc.js=@$here/arc.js;filename=mail/arc.js;type=application/javascript+module" \
+  --form "mail/push.js=@$here/push.js;filename=mail/push.js;type=application/javascript+module" \
+  --form "status/beat.js=@$here/../status/beat.js;filename=status/beat.js;type=application/javascript+module" \
+  --form "status/types.js=@$here/../status/types.js;filename=status/types.js;type=application/javascript+module" | ok
 echo "deployed $name"

@@ -10,7 +10,7 @@ import { accept, Book, broadcaster } from './beat.js';
 import { current, DAY, empty, publicView, SOURCES, tick } from './core.js';
 import { local } from './local.mjs';
 import { ORDER, SERVICES } from './types.js';
-import { sentences } from './words.js';
+import { sentences } from '../../app/web/status/words.js';
 import worker, { ASK, forget } from './worker.js';
 
 // time the test moves by hand; a whole day's start, so days are easy to read
@@ -205,7 +205,7 @@ test('a service says failing only from enough requests, and its own check twice'
   assert.deepEqual(book.beat([], now()).errors.map((h) => h.error), [{ kind: 'failing', of: 'upload' }]);
   assert.deepEqual(book.beat([], now() + 360).errors, [], 'the window passed');
   let found = [true, false];
-  const stuck = { kind: 'own', of: 'queue-stuck' };
+  const stuck = { kind: 'own', of: 'database-unreachable' };
   let runs = 0;
   const publish = broadcaster({ mail: new Book('mail') }, async () => (runs += 1, { mail: found.shift() ?? true ? [stuck] : [] }));
   assert.deepEqual((await publish(now())).beats[0].errors, [], 'a blip is not said');

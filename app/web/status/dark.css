@@ -1,0 +1,18 @@
+/* The kit's colours after dark, for the public page (and the mockup). The app
+   has no dark theme yet; its page takes one when the app does */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --ground: #0B1322; --paper: #121E31; --panel: #0F1A2B; --picked: #1B2C45;
+  --ink: #E5ECF4; --ink-2: #C9D7E6; --ink-3: #B5C5D8; --ink-4: #9FB4CC; --ink-off: #6E829B;
+  --line: #2A3A52; --line-soft: #1F2E45;
+  --ok-bg: #12352A; --ok-ink: #A9E3C6; --wait-bg: #3A2E12; --wait-ink: #F0C466;
+  --warn-bg: #42211A; --warn-ink: #F5B3A0; --danger: #E0664A; --st-ok: #7CCBA2; --st-ok-bar: #3E8E6A;
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0B1322; --paper: #121E31; --panel: #0F1A2B; --picked: #1B2C45;
+  --ink: #E5ECF4; --ink-2: #C9D7E6; --ink-3: #B5C5D8; --ink-4: #9FB4CC; --ink-off: #6E829B;
+  --line: #2A3A52; --line-soft: #1F2E45;
+  --ok-bg: #12352A; --ok-ink: #A9E3C6; --wait-bg: #3A2E12; --wait-ink: #F0C466;
+  --warn-bg: #42211A; --warn-ink: #F5B3A0; --danger: #E0664A; --st-ok: #7CCBA2; --st-ok-bar: #3E8E6A;
+}

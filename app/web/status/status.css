@@ -1,0 +1,44 @@
+/* The status rows, on the kit's colours (kit.css), in the app, on
+   status.commonty.org and in the mockup */
+.st { display: flex; flex-direction: column; gap: var(--s6); }
+.st-head { display: flex; align-items: center; gap: var(--s4); padding: var(--s5) var(--s6); border-radius: var(--r-xl); background: var(--ok-bg); color: var(--ok-ink); }
+.st-head h1, .st-head h2 { font-size: 22px; line-height: 1.3; }
+.st-head .st-dot { width: 14px; height: 14px; }
+.st-head.slow { background: var(--wait-bg); color: var(--wait-ink); }
+.st-head.down { background: var(--warn-bg); color: var(--warn-ink); }
+.st-rows, .st-incidents { list-style: none; margin: 0; padding: 0; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.st-row, .st-incident { padding: var(--s4) var(--s5); border-top: 1px solid var(--line-soft); }
+.st-row:first-child, .st-incident:first-child { border-top: 0; }
+.st-row h3, .st-incident h3 { font-size: 15px; }
+.st-line { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
+.st-state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.st-dot { display: inline-block; flex-shrink: 0; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.st-state.working { color: var(--st-ok); }
+.st-state.slow { color: var(--wait-ink); }
+.st-state.slow .st-dot { border-radius: 2px; }
+.st-state.down { color: var(--warn-ink); }
+.st-state.down .st-dot { border-radius: 0; transform: rotate(45deg); }
+.st-state.unheard { color: var(--ink-4); }
+.st-said { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
+.st-bar { display: flex; gap: 2px; height: 28px; margin-top: var(--s3); }
+.st-day { flex: 1 1 0; min-width: 1px; border-radius: 2px; }
+.st-day.working { background: var(--st-ok-bar); }
+.st-day.slow { background: var(--amber); }
+.st-day.down { background: var(--danger); }
+.st-day.unheard { background: repeating-linear-gradient(135deg, var(--ink-off) 0 2px, transparent 2px 4px); }
+.st-day.blank { background: var(--line-soft); opacity: .6; }
+.st-ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.st-incidents p { margin: 2px 0 0; font-size: 14px; }
+.st-when { color: var(--ink-4); }
+.st-incident.open h3::after { content: "Still going"; margin-left: var(--s2); padding: 2px 8px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+.st-words { color: var(--ink-2); }
+.st-notice { margin: 0; padding: var(--s3) var(--s5); border-radius: var(--r-md); background: var(--picked); font-size: 14px; }
+.st-method, .st-none { margin: 0; font-size: 13px; color: var(--ink-4); }
+.st-h { font-size: 17px; font-weight: 700; }
+:root { --st-ok: var(--green); --st-ok-bar: #3E8E6A; }
+@media (max-width: 560px) {
+  .st-bar { gap: 1px; height: 24px; }
+  .st-row, .st-incident { padding: var(--s3) var(--s4); }
+  .st-head { padding: var(--s4); }
+  .st-head h1, .st-head h2 { font-size: 19px; }
+}

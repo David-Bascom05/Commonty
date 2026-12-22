@@ -63,7 +63,7 @@ console.log(`assets: ${files.length} files, ${sent} new`);
 const config = { html_handling: "auto-trailing-slash", not_found_handling: "none" };
 for (const f of CONFIG_FILES) config[f.slice(1)] = readFileSync(join(dir, f), "utf8");
 const metadata = {
-  main_module: "worker.js",
+  main_module: "site/worker.js",
   compatibility_date: "2026-11-01",
   assets: { jwt, config },
   bindings: [{ type: "assets", name: "ASSETS" }],
@@ -72,8 +72,9 @@ const metadata = {
 };
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-for (const m of ["worker.js", "headers.mjs"]) {
-  form.append(m, new File([readFileSync(join(HERE, m))], m, { type: "application/javascript+module" }), m);
+// the status page's shared modules keep their place beside the Worker's own
+for (const m of ["site/worker.js", "site/headers.mjs", "status/beat.js", "status/types.js"]) {
+  form.append(m, new File([readFileSync(join(HERE, "..", m))], m, { type: "application/javascript+module" }), m);
 }
 await call(`${API}/scripts/${name}`, { method: "PUT", body: form });
 // the Worker answers only on its routes, not on workers.dev

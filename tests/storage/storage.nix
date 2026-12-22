@@ -113,7 +113,9 @@ let
     };
   };
   service = pkgs.runCommand "storage-service" { } ''
-    mkdir -p $out/storage $out/unlock
+    mkdir -p $out/storage $out/unlock $out/status
+    cp ${../../workers/status/beat.js} $out/status/beat.js
+    cp ${../../workers/status/types.js} $out/status/types.js
     cp ${../../workers/storage/worker.js} $out/storage/worker.js
     cp ${../../workers/storage/local.mjs} $out/storage/local.mjs
     cp ${../../workers/storage/serve.mjs} $out/storage/serve.mjs

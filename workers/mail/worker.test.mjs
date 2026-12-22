@@ -1,3 +1,4 @@
+import { accept } from '../status/beat.js';
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -1345,4 +1346,24 @@ test('a closed account: told when and until; erased: one last notice, then the a
   assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann', forget: true }))[0], 200);
   assert.equal(sent.at(-1).subject, 'Your Commonty account was erased');
   assert.deepEqual(calls.filter(([, method]) => method === 'DELETE').map(([url]) => url), ['https://cf.invalid/accounts/acct/email/routing/addresses/abc123']);
+});
+
+// the status of mail (docs/design/uptime.md)
+async function mailBeat(env) {
+  const answer = await worker.fetch(new Request('https://mail.example/status'), env);
+  assert.equal(answer.status, 200);
+  const { beats } = await answer.json();
+  assert.equal(beats.length, 1);
+  assert.equal(accept('mail', beats[0]), beats[0]);
+  return beats[0].errors.map((h) => h.error);
+}
+
+test('mail says it works, or that its store is gone', async () => {
+  const { env } = service();
+  assert.deepEqual(await mailBeat(env), []);
+  for (const space of ['DIRECTORY', 'HOLD']) {
+    const broken = service().env;
+    broken[space].get(space === 'HOLD' ? 'status' : 'directory').kept.set = () => { throw new Error('full'); };
+    assert.deepEqual(await mailBeat(broken), [{ kind: 'own', of: 'database-unreachable' }], space);
+  }
 });
