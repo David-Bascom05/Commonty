@@ -21,6 +21,9 @@ unsafe extern "C" {
     fn ce_whisper_text(w: *mut Raw, i: c_int) -> *const c_char;
     fn ce_whisper_no_speech(w: *mut Raw, i: c_int) -> c_float;
     fn ce_whisper_lang(w: *mut Raw) -> *const c_char;
+    fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
+    fn ce_llama_close(l: *mut Raw);
+    fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -122,6 +125,54 @@ impl Whisper {
             let language = if l.is_null() { String::new() } else { CStr::from_ptr(l).to_string_lossy().into_owned() };
             Ok(Recognised { language, segments })
         }
+    }
+}
+
+/// A chat model (GGUF) run greedily: temperature 0, no sampling choices.
+pub struct Llama {
+    raw: *mut Raw,
+    n_ctx: usize,
+}
+
+// As Whisper: one thread at a time through `&mut self`.
+unsafe impl Send for Llama {}
+
+impl Llama {
+    /// Opens a GGUF model with a context of `n_ctx` tokens. `gpu_layers` is
+    /// how many layers to offload where this build has a GPU backend (0: none).
+    pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error> {
+        let c = CString::new(path.to_str().ok_or(Error::Model)?).map_err(|_| Error::Model)?;
+        let n_ctx = n_ctx.clamp(256, 131_072);
+        // SAFETY: `c` is a valid NUL-terminated string for the call.
+        let raw = unsafe { ce_llama_open(c.as_ptr(), n_ctx as c_int, gpu_layers.min(1000) as c_int, threads.clamp(1, 64) as c_int) };
+        if raw.is_null() { Err(Error::Model) } else { Ok(Llama { raw, n_ctx }) }
+    }
+
+    /// One chat turn with the model's own template: an optional system text and the
+    /// user's, then at most `max_new` tokens of answer. Nothing is kept between calls.
+    pub fn chat(&mut self, system: &str, user: &str, max_new: usize) -> Result<String, Error> {
+        if user.is_empty() || max_new == 0 || max_new >= self.n_ctx {
+            return Err(Error::Audio);
+        }
+        let sys = CString::new(system).map_err(|_| Error::Language)?;
+        let usr = CString::new(user).map_err(|_| Error::Language)?;
+        // a token is at most a few bytes; the buffer is the most the answer can be
+        let cap = max_new * 16 + 1;
+        let mut out = vec![0u8; cap];
+        // SAFETY: out holds `cap` bytes; the layer writes at most cap-1 and a NUL.
+        let n = unsafe { ce_llama_chat(self.raw, sys.as_ptr(), usr.as_ptr(), max_new as c_int, out.as_mut_ptr() as *mut c_char, cap as c_int) };
+        if n < 0 {
+            return Err(Error::Engine);
+        }
+        out.truncate(n as usize);
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
+impl Drop for Llama {
+    fn drop(&mut self) {
+        // SAFETY: raw came from ce_llama_open and is closed once.
+        unsafe { ce_llama_close(self.raw) }
     }
 }
 

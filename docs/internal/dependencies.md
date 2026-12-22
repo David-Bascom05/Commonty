@@ -205,12 +205,12 @@ this table when it lands.
 
 ## Dictation engine (2026-12-22, PR #366)
 
-- whisper.cpp v1.9.6 (MIT), vendored in `core/ai/engine/vendor/whisper.cpp`
-  with its ggml: the library, the ggml CPU and Vulkan/Metal backends, the
-  headers and the licence; no examples, tests, bindings, models or the other
-  GPU backends. Built from source by `core/ai/engine/build.rs` (CMake) and
-  linked statically behind our own C layer (`native/shim.cpp`), as approved by
-  David on 2026-12-20. llama.cpp (clean-up) is added next to it against the
-  same ggml.
+- whisper.cpp v1.9.6 and llama.cpp b9999 (MIT), vendored in
+  `core/ai/engine/vendor/` with one ggml (llama.cpp's, the newer; whisper.cpp
+  builds against it): the libraries, the ggml CPU, Vulkan and Metal backends,
+  the headers and the licences; no examples, tests, servers, bindings, models
+  or the other GPU backends. Built from source by `core/ai/engine/build.rs`
+  (CMake) and linked statically behind our own C layers (`native/shim.cpp`,
+  `native/shim_llama.cpp`), as approved by David on 2026-12-20.
 - `core/ai/engine` tests also use `sha2` and `ureq` (already in the tree) to
   fetch and hash-check the pinned test model.
