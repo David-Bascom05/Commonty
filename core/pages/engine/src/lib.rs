@@ -137,7 +137,8 @@ impl Doc {
         self.peer
     }
 
-    fn own_counter(&self) -> i32 {
+    /// How many changes this device has made in the document, so far
+    pub fn own_counter(&self) -> i32 {
         self.doc.oplog_vv().get(&self.peer).copied().unwrap_or(0)
     }
 
@@ -157,6 +158,21 @@ impl Doc {
         let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
         self.taken = now;
         Ok(Some(bytes))
+    }
+
+    /// This device's changes from number `from` on, as one update, without
+    /// handing them out: the end of the range with the bytes, None when there
+    /// are none. A flush that failed asks again for the same range, and
+    /// several edits typed between two flushes go as one object
+    pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.commit();
+        let now = self.own_counter();
+        if now <= from {
+            return Ok(None);
+        }
+        let span = IdSpan::new(self.peer, from.max(0), now);
+        let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+        Ok(Some((now, bytes)))
     }
 
     // takes another device's update; refused whole, with the document as it
