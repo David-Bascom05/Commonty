@@ -115,7 +115,8 @@ with subtest("it starts as its own user, on its owner's private network"):
         # passt carries its internet as its user
         box.succeed("ps -eo uid,comm | grep -E '^ *62500 passt'")
     else:
-        box.succeed("ps -eo uid,comm | grep -E '^ *62500 qemu-system-x86'")
+        # QEMU is the unit's own process (nixpkgs' wrapper names it .qemu-system-...)
+        box.succeed(f"ps -o comm= -p $(systemctl show -P MainPID commonty-computer-{ID}.service) | grep -q qemu-system")
         box.succeed(f"qemu-img info -U /var/lib/commonty-compute/computers/{ID}/root.qcow2 | grep -q 'encrypted: yes'")
     booted()
 

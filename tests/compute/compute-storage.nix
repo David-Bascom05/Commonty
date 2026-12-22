@@ -71,7 +71,10 @@ let
         s.sendall(b"CONNECT 1024\n")
         line = b""
         while not line.endswith(b"\n"):
-            line += s.recv(1)
+            b = s.recv(1)
+            if not b:
+                sys.exit("nothing listens on the guest's agent port yet")
+            line += b
         assert line.startswith(b"OK "), line
     else:
         s.connect(f"{vm}/agent.sock")
