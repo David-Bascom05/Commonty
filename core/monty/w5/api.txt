@@ -1,0 +1,46 @@
+# commonty-monty-w5: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn manifests() -> Vec<Manifest>
+crate: pub mod files
+crate: pub mod movies
+crate: pub mod photos
+crate: pub mod phrasings
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub name: String
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub namespace: Option<String>
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub size: u64
+crate::files: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thing :: pub time: u64
+crate::files: impl IndexProvider for Files
+crate::files: impl MontyApp for Files
+crate::files: pub fn manifest() -> Manifest
+crate::files: pub fn normalise(path: &str) -> Option<String>
+crate::files: pub fn phrasings() -> Vec<Phrasing>
+crate::files: pub struct Files
+crate::files: pub struct Files :: pub folder: String
+crate::files: pub struct Files :: pub selected: Vec<String>
+crate::files: pub struct Files :: pub things: Vec<Thing>
+crate::movies: impl IndexProvider for Movies
+crate::movies: impl MontyApp for Movies
+crate::movies: pub fn manifest() -> Manifest
+crate::movies: pub fn phrasings() -> Vec<Phrasing>
+crate::movies: pub struct Movies
+crate::movies: pub struct Movies :: pub lib: Library
+crate::movies: pub struct Movies :: pub tab: String
+crate::movies: pub struct Movies :: pub visible: Vec<String>
+crate::photos: impl IndexProvider for Photos
+crate::photos: impl MontyApp for Photos
+crate::photos: pub fn day(t: i64) -> String
+crate::photos: pub fn manifest() -> Manifest
+crate::photos: pub fn phrasings() -> Vec<Phrasing>
+crate::photos: pub fn place_of(view: &str) -> &'static str
+crate::photos: pub struct Photos
+crate::photos: pub struct Photos :: pub backup: String
+crate::photos: pub struct Photos :: pub lib: Library
+crate::photos: pub struct Photos :: pub selected: Vec<String>
+crate::photos: pub struct Photos :: pub view: String
+crate::photos: pub struct Photos :: pub visible: Vec<String>
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing :: pub target: &'static str
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing :: pub text: &'static str
+crate::phrasings: pub fn all() -> Vec<(Manifest, Vec<Phrasing>)>
+crate::phrasings: pub fn check(m: &Manifest, set: &[Phrasing]) -> Vec<String>
+crate::phrasings: pub fn p(target: &'static str, text: &'static str) -> Phrasing

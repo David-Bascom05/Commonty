@@ -2153,6 +2153,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-monty-w5"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-movies-core",
+ "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
