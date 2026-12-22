@@ -43,6 +43,10 @@ pub trait Host: Send + Sync {
     fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
         None
     }
+    /// Emergency access: the holders and the keys (None: not available yet)
+    fn emergency(&self) -> Option<Arc<dyn crate::emergency::Emergency>> {
+        None
+    }
     /// The link service Sends are published to (None: Sends are not available)
     fn links(&self) -> Option<Arc<dyn crate::sends::Links>> {
         None
@@ -453,6 +457,53 @@ impl Api {
                     links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
                 }
                 o.vault.delete_send(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            // Emergency access: who may ask, the waits, the requests to refuse
+            Some("emergency") => {
+                let em = self.host.emergency();
+                let grants: Vec<Value> = o.vault.grants.values().cloned().collect();
+                let requests: Vec<Value> = em.as_ref().map(|e| e.requests().into_iter().map(|(g, who, at)| json!({ "grant": g, "grantee": who, "at": crate::vault::iso(at) })).collect()).unwrap_or_default();
+                return Ok(json!({ "available": em.is_some(), "grants": grants, "requests": requests, "waits": [1, 90], "defaultWait": crate::emergency::DEFAULT_WAIT_DAYS }));
+            }
+            Some("emergencyGrant") => {
+                let em = self.host.emergency().ok_or("emergency access needs the boxes and the users Worker, which this device does not reach yet")?;
+                let who = action["grantee"].as_str().map(str::trim).filter(|w| !w.is_empty() && w.len() <= 100 && w.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))).ok_or("who may ask")?.to_string();
+                if self.host.member().is_some_and(|(me, _)| me == who) {
+                    return Err("choose someone else".into());
+                }
+                let days = action["waitDays"].as_u64().and_then(|d| u32::try_from(d).ok()).unwrap_or(crate::emergency::DEFAULT_WAIT_DAYS);
+                // a grantee already named has their wait changed, not a second grant
+                let id = o.vault.grants.values().find(|g| g["grantee"] == who.as_str()).and_then(|g| g["id"].as_str().map(str::to_string)).unwrap_or_else(crate::keys::uuid);
+                let key = em.vault_key()?;
+                crate::emergency::grant(&id, days, &key, &em.devices(&who)?, em.boxes().as_ref(), em.worker().as_ref())?;
+                let r = json!({ "id": id, "grantee": who, "waitDays": days, "madeAt": crate::vault::iso(crate::vault::now_ms()) });
+                changed(o.vault.save_grant(store.as_ref(), r))?
+            }
+            Some("emergencyRefuse") => {
+                let em = self.host.emergency().ok_or("emergency access is not available here yet")?;
+                let id = id()?;
+                // both holders, whatever one of them answers: a refusal that reaches one is still a refusal
+                let (b, w) = (em.boxes().refuse(&id), em.worker().refuse(&id));
+                if b.is_err() && w.is_err() {
+                    return Err("no such grant".into());
+                }
+                Value::Null
+            }
+            Some("emergencyEnd") => {
+                let id = id()?;
+                o.vault.delete_grant(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                if let Some(em) = self.host.emergency() {
+                    em.boxes().end(&id);
+                    em.worker().end(&id);
+                    // access already given ends with a new epoch; the others' shares are made again from it
+                    em.rotate_vault_key()?;
+                    let key = em.vault_key()?;
+                    for g in o.vault.grants.values() {
+                        let (gid, who, days) = (g["id"].as_str().unwrap_or_default(), g["grantee"].as_str().unwrap_or_default(), g["waitDays"].as_u64().unwrap_or(7) as u32);
+                        crate::emergency::grant(gid, days, &key, &em.devices(who)?, em.boxes().as_ref(), em.worker().as_ref())?;
+                    }
+                }
                 Value::Null
             }
             Some("folder") => changed(o.vault.save_folder(store.as_ref(), action["id"].as_str(), action["name"].as_str().unwrap_or("")))?,

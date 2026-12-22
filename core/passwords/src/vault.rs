@@ -174,6 +174,8 @@ pub struct Vault {
     pub copies: BTreeMap<String, Copy>,
     /// Sends made here or in an app (`sends/<id>.json`, plain)
     pub sends: BTreeMap<String, Value>,
+    /// Emergency access grants made by this member (`emergency/<id>.json`)
+    pub grants: BTreeMap<String, Value>,
     /// the account's revision date: moved on every change, local or synced
     pub revision: i64,
     /// files that were not records (reported, never shown)
@@ -230,6 +232,13 @@ impl Vault {
                     None => v.skipped.push(s.name.clone()),
                 },
                 ("sends", Some(_)) => {}
+                ("emergency", None) => match parse_record(&s, "emergency") {
+                    Some(r) => {
+                        v.grants.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("emergency", Some(_)) => {}
                 // attachments are read when asked for, never indexed
                 ("files", _) => {}
                 _ => v.skipped.push(s.name.clone()),
@@ -454,6 +463,25 @@ impl Vault {
         store.put(&format!("sends/{id}.json"), &serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?).map_err(VaultError::Storage)?;
         self.sends.insert(id, record.clone());
         Ok(record)
+    }
+
+    /// A grant kept (new, or its wait changed)
+    pub fn save_grant(&mut self, store: &dyn Store, record: Value) -> Result<Value, VaultError> {
+        let id = record["id"].as_str().filter(|i| valid_id(i)).ok_or_else(|| VaultError::Bad("a grant has an id".into()))?.to_string();
+        store.put(&format!("emergency/{id}.json"), &serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?).map_err(VaultError::Storage)?;
+        self.grants.insert(id, record.clone());
+        self.touch();
+        Ok(record)
+    }
+
+    pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
+        if !self.grants.contains_key(id) {
+            return Err(VaultError::NotFound);
+        }
+        store.delete(&format!("emergency/{id}.json")).map_err(VaultError::Storage)?;
+        self.grants.remove(id);
+        self.touch();
+        Ok(())
     }
 
     /// A Send gone, with its sealed file

@@ -26,6 +26,7 @@ struct FakeHost {
     closed: Mutex<usize>,
     icons: IconHost,
     links: Arc<FakeLinks>,
+    emergency: Arc<FakeEmergency>,
     me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
 }
 
@@ -35,6 +36,44 @@ struct IconHost {
     off: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<String>>,
     dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+/// Emergency access's side: the two holders, the vault's key (new at each rotation), the grantee's devices
+struct FakeEmergency {
+    boxes: Arc<commonty_passwords::emergency::MemoryHolder>,
+    worker: Arc<commonty_passwords::emergency::MemoryHolder>,
+    key: Mutex<Vec<u8>>,
+    rotations: Mutex<usize>,
+    grantee: commonty_passwords::crypto::RsaKey,
+}
+
+impl Default for FakeEmergency {
+    fn default() -> Self {
+        FakeEmergency { boxes: Default::default(), worker: Default::default(), key: Mutex::new(vec![1; 32]), rotations: Mutex::new(0), grantee: commonty_passwords::crypto::RsaKey::new().unwrap() }
+    }
+}
+
+impl commonty_passwords::emergency::Emergency for FakeEmergency {
+    fn boxes(&self) -> Arc<dyn commonty_passwords::emergency::Holder> {
+        self.boxes.clone()
+    }
+    fn worker(&self) -> Arc<dyn commonty_passwords::emergency::Holder> {
+        self.worker.clone()
+    }
+    fn vault_key(&self) -> Result<Vec<u8>, String> {
+        Ok(self.key.lock().unwrap().clone())
+    }
+    fn rotate_vault_key(&self) -> Result<(), String> {
+        *self.key.lock().unwrap() = commonty_passwords::crypto::random::<32>().to_vec();
+        *self.rotations.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn devices(&self, account: &str) -> Result<Vec<Vec<u8>>, String> {
+        if account == "nobody" { Err("no such member".into()) } else { Ok(vec![self.grantee.public_spki()]) }
+    }
+    fn requests(&self) -> Vec<(String, String, i64)> {
+        vec![]
+    }
 }
 
 /// The link service's side: what is published under which link, and its limits
@@ -103,6 +142,9 @@ impl Host for FakeHost {
     }
     fn links(&self) -> Option<Arc<dyn commonty_passwords::sends::Links>> {
         Some(self.links.clone())
+    }
+    fn emergency(&self) -> Option<Arc<dyn commonty_passwords::emergency::Emergency>> {
+        Some(self.emergency.clone())
     }
 }
 
@@ -1007,4 +1049,56 @@ fn sends_from_the_screen() {
     api.screen(&json!({ "do": "sendDelete", "id": id })).unwrap();
     assert!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"].as_array().unwrap().is_empty());
     assert!(d.host.links.0.lock().unwrap().is_empty());
+}
+
+// Emergency access through the screen's API: a grant, its two shares, a refusal, an end
+// that moves the vault to a new epoch and escrows the others' shares again from it
+#[test]
+fn emergency_access() {
+    use commonty_passwords::emergency::{read, Holder, Refused, Time};
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let em = d.host.emergency.clone();
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "nobody", "waitDays": 7 })).is_err(), "someone who is not a member");
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "ana", "waitDays": 7 })).is_err(), "not oneself");
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 91 })).is_err());
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "bad name", "waitDays": 7 })).is_err());
+    let g = api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 3 })).unwrap();
+    let id = g["id"].as_str().unwrap().to_string();
+    assert!(em.boxes.holds(&id) && em.worker.holds(&id), "both holders have a share");
+    // the wait is by signed time: nothing out before it, both out after, and they open the vault's key
+    let t0 = 1_000_000_000_000i64;
+    em.worker.request(&id, Time::Worker(t0)).unwrap();
+    em.boxes.request(&id, Time::Boxes { earliest: t0, latest: t0 }).unwrap();
+    let day = 86_400_000;
+    assert_eq!(em.worker.release(&id, Time::Worker(t0 + 2 * day)), Err(Refused::TooEarly));
+    let ws = em.worker.release(&id, Time::Worker(t0 + 3 * day)).unwrap();
+    let bs = em.boxes.release(&id, Time::Boxes { earliest: t0 + 3 * day, latest: t0 + 3 * day }).unwrap();
+    assert_eq!(read(&bs, &ws, &em.grantee).unwrap(), vec![1u8; 32]);
+    // listed, with the wait
+    let list = api.screen(&json!({ "do": "emergency" })).unwrap();
+    assert_eq!((list["available"].clone(), list["grants"][0]["waitDays"].clone(), list["grants"][0]["grantee"].clone()), (json!(true), json!(3), json!("ben")));
+    // naming the same person again changes the wait, not a second grant
+    api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 10 })).unwrap();
+    assert_eq!(api.screen(&json!({ "do": "emergency" })).unwrap()["grants"].as_array().unwrap().len(), 1);
+    // a second grantee, then the first is ended: the vault moves to a new epoch and the second's shares are made again from it
+    let g2 = api.screen(&json!({ "do": "emergencyGrant", "grantee": "cat", "waitDays": 7 })).unwrap();
+    let id2 = g2["id"].as_str().unwrap().to_string();
+    api.screen(&json!({ "do": "emergencyEnd", "id": id })).unwrap();
+    assert!(!em.boxes.holds(&id) && !em.worker.holds(&id), "the shares are deleted");
+    assert_eq!(*em.rotations.lock().unwrap(), 1);
+    let t1 = t0 + 100 * day;
+    em.worker.request(&id2, Time::Worker(t1)).unwrap();
+    em.boxes.request(&id2, Time::Boxes { earliest: t1, latest: t1 }).unwrap();
+    let ws = em.worker.release(&id2, Time::Worker(t1 + 7 * day)).unwrap();
+    let bs = em.boxes.release(&id2, Time::Boxes { earliest: t1 + 7 * day, latest: t1 + 7 * day }).unwrap();
+    let new_key = read(&bs, &ws, &em.grantee).unwrap();
+    assert_eq!(new_key, *em.key.lock().unwrap());
+    assert_ne!(new_key, vec![1u8; 32], "the old key is not what the second grantee gets");
+    // a refusal reaches both holders
+    api.screen(&json!({ "do": "emergencyRefuse", "id": id2 })).unwrap();
+    assert_eq!(em.worker.release(&id2, Time::Worker(t1 + 90 * day)), Err(Refused::Refused));
+    assert_eq!(em.boxes.release(&id2, Time::Boxes { earliest: t1 + 90 * day, latest: t1 + 90 * day }), Err(Refused::Refused));
+    assert!(api.screen(&json!({ "do": "emergencyRefuse", "id": "nope" })).is_err());
 }
