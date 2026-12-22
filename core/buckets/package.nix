@@ -18,23 +18,34 @@ let
         ++ extra
       );
     };
-  buckets =
+  members =
     (rust.workspace {
       commonty-accounts-core = crate ../accounts/core [ ];
       commonty-accounts-limited = crate ../accounts/limited [ ];
       commonty-buckets = crate ./. [ ./tests ];
-    }).workspaceMembers.commonty-buckets;
+      commonty-buckets-files = crate ./files [ ./files/tests ];
+    }).workspaceMembers;
 in
 if runTests then
-  # the real S3 programs the client tests drive (tests/clients.rs)
-  (rust.tested buckets).override {
-    testInputs = [
-      pkgs.awscli2
-      pkgs.rclone
-      pkgs.restic
-      pkgs.nix
-    ];
-    testCrateFlags = [ "--include-ignored" ];
-  }
+  pkgs.linkFarm "commonty-buckets-tests" [
+    {
+      name = "commonty-buckets";
+      # the real programs the client tests drive (tests/clients.rs)
+      path =
+        ((rust.tested members.commonty-buckets).override {
+          testInputs = [
+            pkgs.awscli2
+            pkgs.rclone
+            pkgs.restic
+            pkgs.nix
+          ];
+          testCrateFlags = [ "--include-ignored" ];
+        }).test;
+    }
+    {
+      name = "commonty-buckets-files";
+      path = (rust.tested members.commonty-buckets-files).test;
+    }
+  ]
 else
-  buckets.build
+  members.commonty-buckets.build

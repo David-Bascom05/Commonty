@@ -1,0 +1,9 @@
+# commonty-buckets-files: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl View
+crate: impl<S: Spaces> Files<S>
+crate: impl<S: Spaces> Store for Files<S>
+crate: pub const OWN: &str
+crate: pub struct Files<S>(pub S)
+crate: pub trait Spaces: Send + Sync
+crate: pub trait Spaces: Send + Sync :: fn buckets(&self) -> Vec<Bucket>
+crate: pub trait Spaces: Send + Sync :: fn open(&self, bucket: &Bucket, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>

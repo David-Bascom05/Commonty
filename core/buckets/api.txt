@@ -82,6 +82,7 @@ crate::s3: #[derive(Default)] pub struct Keys :: pub seen: Seen
 crate::s3: impl Error
 crate::s3: impl Error :: pub fn reply(self) -> Reply
 crate::s3: impl From<Bad> for Error
+crate::s3: impl From<Failed> for Error
 crate::s3: impl Reply
 crate::s3: impl Request<'_>
 crate::s3: impl Server
@@ -113,10 +114,10 @@ crate::s3: pub struct Server :: pub buckets: BTreeMap<String, Thing>
 crate::s3: pub struct Server :: pub keys: RwLock<Keys>
 crate::s3: pub struct Server :: pub place: Place
 crate::s3: pub struct Server :: pub store: Arc<dyn Store>
-crate::service: pub fn delete(store: &dyn Store, permit: &Permit<Bucket>)
-crate::service: pub fn get(store: &dyn Store, permit: &Permit<Bucket>) -> Option<Object>
-crate::service: pub fn list(store: &dyn Store, permit: &Permit<Bucket>, after: &str, most: usize) -> Vec<(String, Object)>
-crate::service: pub fn put(store: &dyn Store, permit: &Permit<Bucket>, object: Object, expect: &Expect) -> bool
+crate::service: pub fn delete(store: &dyn Store, permit: &Permit<Bucket>) -> Result<(), Failed>
+crate::service: pub fn get(store: &dyn Store, permit: &Permit<Bucket>) -> Result<Option<Object>, Failed>
+crate::service: pub fn list(store: &dyn Store, permit: &Permit<Bucket>, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed>
+crate::service: pub fn put(store: &dyn Store, permit: &Permit<Bucket>, object: Object, expect: &Expect) -> Result<bool, Failed>
 crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad
 crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Body
 crate::sigv4: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Bad :: Checksum
@@ -146,10 +147,17 @@ crate::sigv4: pub struct Raw<'a> :: pub headers: &'a[(String, String)]
 crate::sigv4: pub struct Raw<'a> :: pub method: &'a str
 crate::sigv4: pub struct Raw<'a> :: pub path: &'a str
 crate::sigv4: pub struct Raw<'a> :: pub query: &'a str
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Failed
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Failed :: Name
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Failed :: Unavailable
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Absent
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Any
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Expect :: Etag(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub etag: String
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub modified: u64
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub size: u64
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub data: Arc<Vec<u8>>
 crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Object :: pub etag: String
@@ -161,11 +169,11 @@ crate::store: impl Held
 crate::store: impl Memory
 crate::store: impl Store for Memory
 crate::store: pub trait Store: Send + Sync
-crate::store: pub trait Store: Send + Sync :: fn delete(&self, bucket: &Bucket, name: &str)
-crate::store: pub trait Store: Send + Sync :: fn get(&self, bucket: &Bucket, name: &str) -> Option<Object>
-crate::store: pub trait Store: Send + Sync :: fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Vec<(String, Object)>
-crate::store: pub trait Store: Send + Sync :: fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> bool
-crate::store: pub trait Store: Send + Sync :: fn stored_by(&self, key: &str) -> u64
+crate::store: pub trait Store: Send + Sync :: fn delete(&self, bucket: &Bucket, name: &str) -> Result<(), Failed>
+crate::store: pub trait Store: Send + Sync :: fn get(&self, bucket: &Bucket, name: &str) -> Result<Option<Object>, Failed>
+crate::store: pub trait Store: Send + Sync :: fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed>
+crate::store: pub trait Store: Send + Sync :: fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> Result<bool, Failed>
+crate::store: pub trait Store: Send + Sync :: fn stored_by(&self, key: &str) -> Result<u64, Failed>
 crate::store: pub type Bucket = [u8; 32]
 crate::xml: pub fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str>
 crate::xml: pub fn element(name: &str, text: &str) -> String
