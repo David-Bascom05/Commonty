@@ -726,6 +726,11 @@ in
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
+
+  # what Projects publishes to Monty: manifest, state, index, phrasings
+  projects-monty = pkgs.callPackage ../core/projects/monty/package.nix { runTests = true; };
+  # what Pages publishes to Monty: manifest, state, index, phrasings
+  pages-monty = pkgs.callPackage ../core/pages/monty/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
