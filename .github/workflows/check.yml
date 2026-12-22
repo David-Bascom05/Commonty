@@ -30,6 +30,8 @@ jobs:
       - name: KVM for the build users
         run: |
           grep -m1 'model name' /proc/cpuinfo
+          # DIAG: only a Xeon 6975P-C runner is of use; any other stops here
+          grep -q 'Xeon(R) 6975P-C' /proc/cpuinfo || { echo "::error::not a 6975P-C"; exit 1; }
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm

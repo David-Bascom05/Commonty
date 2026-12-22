@@ -8,7 +8,8 @@
 let
   media = lib.importJSON ./media.json;
   guest = pkgs.callPackage ./guest.nix { };
-  ovmf = pkgs.OVMFFull.fd;
+  # DIAG: OVMF with its debug log on port 0x402
+  ovmf = (pkgs.OVMFFull.override { debug = true; }).fd;
   root = ''C:\ProgramData\Commonty\ci'';
   git = pkgs.fetchurl { inherit (media.git) url hash; name = "git-installer.exe"; };
   # PowerShell 7: the engine runs `shell: powershell` and `pwsh` steps with it

@@ -458,7 +458,8 @@ fn run_windows(
         config
             .installed
             .launch_windows(authorized.input(), image, disk, key, &request_disk, source_disk, &output_disk, &vars, &tpm)?
-            .stdout(Stdio::null())
+            // DIAG: QEMU's stdout is the firmware's debug log
+            .stdout(Stdio::inherit())
             .spawn()
             .map_err(|e| e.to_string())?,
     );

@@ -271,6 +271,8 @@ impl Installed {
             "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-no-reboot",
             "-machine", "q35,smm=on,accel=kvm", "-cpu", WINDOWS_CPU,
             "-global", "driver=cfi.pflash01,property=secure,value=on",
+            // DIAG: the firmware's debug log to the executor's stderr (the journal)
+            "-debugcon", "stdio", "-global", "isa-debugcon.iobase=0x402",
             "-smp",
         ]);
         command
