@@ -17,6 +17,10 @@ use std::sync::Mutex;
 
 pub struct Inner {
     session: Option<Session>,
+    /// false while what is kept could not be read: then nothing of it is used
+    /// or written (an unreadable file is not an empty one)
+    memory_ok: bool,
+    corrections_ok: bool,
     /// the face's counters live on this device only, never synced
     face: Face,
 }
@@ -25,7 +29,7 @@ pub struct Monty(Mutex<Inner>);
 
 impl Default for Monty {
     fn default() -> Self {
-        Monty(Mutex::new(Inner { session: None, face: Face::new(now() ^ 0xA5A5_5A5A) }))
+        Monty(Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true, face: Face::new(now() ^ 0xA5A5_5A5A) }))
     }
 }
 
@@ -55,8 +59,9 @@ enum Req {
     Close,
     /// Settings, Monty: what he remembers, visible and editable
     MemoryList,
-    MemoryEdit { id: u64, text: String },
-    MemoryDelete { id: u64 },
+    /// ids are 64-bit and travel as text: the window's numbers lose their low bits
+    MemoryEdit { id: String, text: String },
+    MemoryDelete { id: String },
     MemoryDeleteAll,
     MemorySwitch { on: bool },
     Face(FaceReq),
@@ -68,11 +73,25 @@ enum Req {
 pub struct DeviceStore<'a>(pub &'a crate::device::Device);
 
 impl Store for DeviceStore<'_> {
-    fn get(&self, name: &str) -> Option<Vec<u8>> {
-        self.0.get_file(name).ok()
+    /// Ok(None) only when there is no such file; a read that fails is an error
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        if !self.0.file_exists(name)? {
+            return Ok(None);
+        }
+        self.0.get_file(name).map(Some)
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.save_file(name, bytes)
+    }
+    /// What sync kept beside the file when two devices wrote it at once
+    /// ("name (conflict from device).json"); one that cannot be read is an error
+    fn conflict_copies(&self, name: &str) -> Result<Vec<Vec<u8>>, String> {
+        let listed = self.0.read_copy()?.list();
+        let mut out = vec![];
+        for l in listed.iter().filter(|l| l.conflict && l.path == name) {
+            out.push(self.0.get_file(&l.name)?);
+        }
+        Ok(out)
     }
 }
 
@@ -104,7 +123,6 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
     let req: Req = serde_json::from_value(action.clone()).map_err(|e| format!("not a monty request: {e}"))?;
     let mut guard = m.0.lock().map_err(|_| "monty is busy".to_string())?;
     let inner = &mut *guard;
-    let slot = &mut inner.session;
     let t = now();
     let settings = Settings::default();
     let registry = Registry::default();
@@ -126,31 +144,36 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
         _ => {}
     }
     if let Req::MemoryList | Req::MemoryEdit { .. } | Req::MemoryDelete { .. } | Req::MemoryDeleteAll | Req::MemorySwitch { .. } = &req {
-        let s = slot.get_or_insert_with(|| open(store, &AppState::default(), t));
+        ensure(inner, store, &AppState::default(), t);
+        if !inner.memory_ok {
+            return Err("What Monty remembers can't be read right now, so nothing was changed.".into());
+        }
+        let s = inner.session.as_mut().ok_or("no session")?;
         match &req {
-            Req::MemoryEdit { id, text } => s.memory.edit(*id, text).map_err(|e| format!("{e:?}"))?,
-            Req::MemoryDelete { id } => s.memory.delete(*id),
-            Req::MemoryDeleteAll => s.memory.delete_all(),
-            Req::MemorySwitch { on } => s.memory.on = *on,
+            Req::MemoryEdit { id, text } => s.memory.edit(id.parse().map_err(|_| "not a note")?, text, t).map_err(|e| format!("{e:?}"))?,
+            Req::MemoryDelete { id } => s.memory.delete(id.parse().map_err(|_| "not a note")?, t),
+            Req::MemoryDeleteAll => s.memory.delete_all(t),
+            Req::MemorySwitch { on } => s.memory.set_on(*on, t),
             _ => s.memory.mark_seen(),
+        }
+        if !matches!(req, Req::MemoryList) {
+            s.memory = save_memory(store, &s.memory)?;
         }
         let notes: Vec<_> = s
             .memory
             .notes()
             .iter()
-            .map(|n| serde_json::json!({ "id": n.id, "text": n.text, "created": n.created, "new": n.new, "why": n.from.as_ref().map(|f| f.0.clone()) }))
+            .map(|n| serde_json::json!({ "id": n.id.to_string(), "text": n.text, "created": n.created, "new": n.new, "why": n.from.as_ref().map(|f| f.0.clone()) }))
             .collect();
-        if !matches!(req, Req::MemoryList) {
-            save_memory(store, &s.memory)?;
-        }
         return Ok(serde_json::json!({ "on": s.memory.on, "notes": notes }));
     }
     let events = match req {
         Req::Send { text, state } => {
-            let s = slot.get_or_insert_with(|| open(store, &state, t));
+            ensure(inner, store, &state, t);
+            let s = inner.session.as_mut().ok_or("no session")?;
             s.send(&text, &env(&settings, &registry, &state, t))
         }
-        Req::Press { id } => match slot.as_mut() {
+        Req::Press { id } => match inner.session.as_mut() {
             Some(s) => s.press(id, &env(&settings, &registry, &AppState::default(), t)),
             None => vec![],
         },
@@ -160,13 +183,13 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
                 "always" => Choice::ApproveAlways,
                 _ => Choice::Cancel,
             };
-            match slot.as_mut() {
+            match inner.session.as_mut() {
                 Some(s) => s.approve(ask_id, c, &env(&settings, &registry, &AppState::default(), t)),
                 None => vec![],
             }
         }
         Req::Close => {
-            if let Some(s) = slot.as_mut() {
+            if let Some(s) = inner.session.as_mut() {
                 // the pass needs a model; with none it adds nothing
                 s.finish(&NoRuntime, t);
                 s.close();
@@ -175,20 +198,49 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
         }
         _ => vec![],
     };
-    if let Some(s) = slot.as_ref() {
-        // what the member corrected stays on this device, sealed with their files
-        save_corrections(store, &s.corrections)?;
-        save_memory(store, &s.memory)?;
+    let (memory_ok, corrections_ok) = (inner.memory_ok, inner.corrections_ok);
+    if let Some(s) = inner.session.as_mut() {
+        // what the member corrected stays on this device, sealed with their files;
+        // saving merges with what is there and never writes over what could not be read
+        if corrections_ok {
+            s.corrections = save_corrections(store, &s.corrections)?;
+        }
+        if memory_ok {
+            s.memory = save_memory(store, &s.memory)?;
+        }
     }
-    Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": slot.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
+    Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": inner.session.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
 }
 
-/// A session from what is kept: memory (on by default) and corrections.
-fn open(store: &dyn Store, state: &AppState, t: u64) -> Session {
-    let mut s = Session::new("monty", &state.app, &state.place, t);
-    s.memory = load_memory(store);
-    s.corrections = load_corrections(store);
-    s
+/// The session, made on first use, and what is kept read in. A file that
+/// cannot be read leaves that part off for now (nothing used, nothing
+/// written) and is tried again on the next request; it is never treated as
+/// empty.
+fn ensure(inner: &mut Inner, store: &dyn Store, state: &AppState, t: u64) {
+    let s = inner.session.get_or_insert_with(|| Session::new("monty", &state.app, &state.place, t));
+    if !inner.memory_ok || s.memory_loaded_at == 0 {
+        match load_memory(store) {
+            Ok(m) => {
+                s.memory = m;
+                inner.memory_ok = true;
+                s.memory_loaded_at = t.max(1);
+            }
+            Err(_) => {
+                s.memory.on = false;
+                inner.memory_ok = false;
+            }
+        }
+    }
+    if !inner.corrections_ok || s.corrections_loaded_at == 0 {
+        match load_corrections(store) {
+            Ok(c) => {
+                s.corrections = c;
+                inner.corrections_ok = true;
+                s.corrections_loaded_at = t.max(1);
+            }
+            Err(_) => inner.corrections_ok = false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -210,21 +262,35 @@ mod t {
     #[test]
     fn memory_is_listed_edited_switched_and_kept() {
         use commonty_monty::memory::Kind;
-        use commonty_monty::persist::{save_memory, load_memory};
+        use commonty_monty::persist::{load_memory, save_memory};
         let st = MemStore::default();
         let mut mem = commonty_monty::memory::Memory::default();
-        let id = mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap();
+        let id = mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap().to_string();
         save_memory(&st, &mem).unwrap();
         let m = super::Monty::default();
         let r = super::command(&m, &st, &json!({"do":"memory_list"})).unwrap();
         assert_eq!(r["on"], true);
         assert_eq!(r["notes"][0]["text"], "Anna is my sister");
+        assert_eq!(r["notes"][0]["id"], id, "ids travel as text");
         super::command(&m, &st, &json!({"do":"memory_edit","id":id,"text":"Anna is my cousin"})).unwrap();
-        assert_eq!(load_memory(&st).notes()[0].text, "Anna is my cousin");
+        assert_eq!(load_memory(&st).unwrap().notes()[0].text, "Anna is my cousin");
         super::command(&m, &st, &json!({"do":"memory_switch","on":false})).unwrap();
-        assert!(!load_memory(&st).on);
+        assert!(!load_memory(&st).unwrap().on);
         super::command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
-        assert!(load_memory(&st).notes().is_empty());
+        assert!(load_memory(&st).unwrap().notes().is_empty());
+    }
+
+    #[test]
+    fn a_memory_file_that_cannot_be_read_is_not_overwritten() {
+        use commonty_monty::persist::{Store, MEMORY_FILE};
+        let st = MemStore::default();
+        st.put(MEMORY_FILE, b"{damaged").unwrap();
+        let m = super::Monty::default();
+        assert!(super::command(&m, &st, &json!({"do":"memory_list"})).is_err());
+        assert!(super::command(&m, &st, &json!({"do":"memory_delete_all"})).is_err());
+        // chatting still works, and saves nothing over it
+        super::command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
+        assert_eq!(st.get(MEMORY_FILE).unwrap().unwrap(), b"{damaged");
     }
 
     #[test]
