@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "core/ci/core",
+    "core/pages/core",
+    "core/pages/engine",
     "core/ci/client",
     "core/ci/workflow",
     "core/ci/executor",
