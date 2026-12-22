@@ -928,6 +928,27 @@ Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
     clients call against the ones we answer) and the browser and Android
     clients' runs come with their driven tests.
 
+## Built against what is not there yet
+
+Sends, shared folders and emergency access are built against the interfaces
+the project's other parts are held to, with tests standing in for them, so
+that when those parts land only the app's side of each interface is left
+(`Links`, `Shared`, `Emergency` in `core/passwords`; the app returns none of
+them until then, and the screen and the apps say so rather than keep what
+no one can open):
+
+- `Links` (the public link page and the boxes serving it): publish a sealed
+  file under a link id with an end and a most-opens, withdraw it, and give
+  the address with the key after `#`.
+- `Shared` (the `vault` namespace and grants, through MLS): the folders the
+  member's grants reach, with their items; a write is checked by the storage
+  edge and on every device again.
+- `Emergency` (the boxes and the users Worker as holders, the vault's key,
+  the grantee's devices, the feed's requests): the two holders keep the rules
+  in `emergency.rs` (`MemoryHolder` is their reference form).
+
+A mismatch found when each lands is fixed then.
+
 ## Open questions
 
 None open: David answered the first five on 2026-12-20 (Decided). New
