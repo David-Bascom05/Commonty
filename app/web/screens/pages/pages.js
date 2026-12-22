@@ -400,8 +400,21 @@ function importer(section) {
         go("pages", { page: r.id });
       } catch (e) { fail(e); }
     } });
-  return el("div", { className: "pimport" }, pick,
-    el("button", { type: "button", className: "plain-btn", onclick: () => pick.click() }, icon("upload", 14), "Import Markdown"));
+  // a folder of Markdown files (Obsidian, Logseq, an unzipped Notion export)
+  const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of Markdown files",
+    onchange: async () => {
+      try {
+        const md = [...folder.files].filter((f) => /\.(md|markdown)$/i.test(f.name)).slice(0, 2000);
+        if (!md.length) throw new Error("No Markdown files in that folder");
+        const files = await Promise.all(md.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
+        const r = await ask({ do: "import_folder", section, files });
+        go("pages", { page: r.id });
+      } catch (e) { fail(e); }
+      folder.value = "";
+    } });
+  return el("div", { className: "pimport" }, pick, folder,
+    el("button", { type: "button", className: "plain-btn", onclick: () => pick.click() }, icon("upload", 14), "Import Markdown"),
+    el("button", { type: "button", className: "plain-btn", onclick: () => folder.click() }, icon("folder", 14), "Import a folder"));
 }
 
 // ---- the page's blocks ----

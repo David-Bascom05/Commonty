@@ -21,7 +21,7 @@
 .crumbs { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
 .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
 .plain-btn:hover { background: var(--panel); color: var(--navy); }
-.pimport { margin-top: 18px; padding: 0 4px; }
+.pimport { margin-top: 18px; padding: 0 4px; display: flex; flex-direction: column; align-items: flex-start; }
 .ptitle { font-size: 38px; font-weight: 800; letter-spacing: -.02em; color: var(--navy); outline: 0; margin: 0 0 20px; overflow-wrap: anywhere; }
 [contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--ink-5, var(--ink-4)); pointer-events: none; }
 .blocks { display: flex; flex-direction: column; }

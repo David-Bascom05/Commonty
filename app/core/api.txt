@@ -526,9 +526,12 @@ crate::pages: impl Pages :: pub fn snapshots(&self) -> Result<Vec<(DocId, Vec<u8
 crate::pages: impl Record for Owners<'_>
 crate::pages: pub const KINDS: &[&str]
 crate::pages: pub const MARKS: &[&str]
+crate::pages: pub const MAX_IMPORT_BYTES: usize
+crate::pages: pub const MAX_IMPORT_FILES: usize
 crate::pages: pub const MAX_TEXT: usize
 crate::pages: pub const PRIVATE: &str
 crate::pages: pub const ROOT: &str
+crate::pages: pub fn clean_name(name: &str) -> String
 crate::pages: pub fn diff(old: &str, new: &str) -> (usize, usize, String)
 crate::pages: pub fn hex(id: &DocId) -> String
 crate::pages: pub fn sidebar_id(section: &str) -> DocId

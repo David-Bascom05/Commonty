@@ -72,6 +72,7 @@ srv.listen(0, async () => {
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }
   await pg.keyboard.press('Escape');
+  if (!(await pg.locator('text=Import a folder').count())) { console.log('FAIL folder import button'); process.exitCode = 1; }
   if (!(await pg.locator('text=Import Markdown').count())) { console.log('FAIL import button'); process.exitCode = 1; }
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('settings', {tab:'pages'}); }); await pg.waitForTimeout(300);
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages3.png' });
