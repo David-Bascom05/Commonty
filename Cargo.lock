@@ -2291,6 +2291,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+]
+
+[[package]]
+name = "commonty-records-sim"
+version = "0.1.0"
+dependencies = [
+ "commonty-records",
+]
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [

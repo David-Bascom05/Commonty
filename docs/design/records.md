@@ -52,7 +52,7 @@ lists, model files, the Files tree, account logs.
 | Threat | Met by | Test |
 | --- | --- | --- |
 | A removed writer's later work has effect | cut-off per log in the access list | `sim`: `removed_writer` ; `proofs/model/Records` |
-| A removed writer backdates or inflates to win | order is derived from the batches, not stated | `sim`: `inflated_order` |
+| A removed writer backdates or inflates to win | the cut-off is the remover's; an inflated number pins nothing | `sim`: `inflated_order` |
 | A box alters, replays, reorders or withholds | signatures, per-log hash chain, sealed names | `codec` and `sim` fault tests |
 | Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
 | A lying checkpoint | every writer recomputes it before agreeing | `sim`: `lying_checkpoint` |
@@ -99,10 +99,15 @@ had seen is applied.
 ### Order
 
 Git's rule (`docs/design/git.md`): each write is numbered one past what its
-writer saw, with a fixed tie-break. The number is not stated in the batch. It
-is derived: one more than the highest number among what the batch saw, itself
-included in the chain. A stamp is `(number, log, n, index)`. Nobody can choose
-a number higher than the history behind it, and no clock is read.
+writer saw, with a fixed tie-break. A stamp is `(number, log, n, index)`; no
+clock is read.
+
+The number is stated in the batch and bounded: more than the writer's last, by
+at most 2^32. A writer who states a high number wins values written apart from
+theirs, which the tie-break would give them half the time anyway, and nothing
+written after seeing theirs: nobody can pin a value. Checking the number against
+the batches it saw would need batches that may since have been cut off or
+cleaned up.
 
 ### Rights
 
@@ -112,9 +117,9 @@ them. A removal names the log, the last batch that counts and its hash.
 
 - What counts is what the remover had seen. Work done apart from the removal
   does not count; it is listed to the person as not counted and kept 90 days.
-- Others' work that followed a batch that no longer counts stays. Causality and
-  effect are separate: a batch beyond the cut-off has no writes, and for the
-  order it is treated as the cut-off.
+- Others' work that followed a batch that no longer counts stays: what a batch
+  saw is only waited for up to each log's cut-off, so nothing waits for a batch
+  that will never count.
 - A writer who comes back gets a new log. A log has one cut-off, ever.
 - Removing a member rotates the store's key (storage.md, Keys).
 - Two admins removing each other apart: the chain is linear, so the second to
@@ -134,10 +139,15 @@ from record ids so that equal states give equal pages.
    agreement in its next batch.
 3. **Settled**: every open writer agreed. The batches it covers may go; boxes
    keep them 90 days.
-4. A later checkpoint that covers those agreeing batches may also forget:
-   deleted records, replaced values and removed set members stamped under the
-   settled frontier. Every batch still to come saw that frontier, so nothing
-   can arrive that needed them.
+4. A later checkpoint that covers those agreeing batches, and all that counts
+   of every removed log, may also forget records deleted under the settled
+   frontier. Every batch still to come saw
+   that frontier, so none was written apart from the deletion. A batch that had
+   not seen what was forgotten is not taken; its writer writes it again.
+
+Replaced values and removed set members leave nothing behind: a device applies
+a batch only after everything its writer saw, so a value once replaced cannot
+arrive again. Restoring a deleted record writes its fields again.
 
 A lying checkpoint never settles. A new device takes the last settled
 checkpoint and the batches after it.

@@ -11,6 +11,8 @@ members = [
     "core/compute/box",
     "core/control/worker",
     "core/control/agent",
+    "core/records/core",
+    "core/records/sim",
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",

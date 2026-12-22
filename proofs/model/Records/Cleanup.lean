@@ -48,16 +48,23 @@ theorem covered_and_rest [DecidableEq W] (S : Settled W) (held : Finset (Batch W
     deletable S held ∪ held.filter (fun b => ¬ covers S.frontier b) = held :=
   Finset.filter_union_filter_not_eq _ _
 
-/-- Forgetting is safe: once a later frontier `G` covers every open writer's agreement, every
-batch it does not cover saw the settled frontier. So nothing still to come can have been
-written apart from a deletion or a replacement stamped under it. -/
-theorem uncovered_saw_settled (S : Settled W) (G : Frontier W)
-    (hG : ∀ w, S.isOpen w → S.ack w ≤ G w) (b : Batch W) (ho : S.isOpen b.1)
-    (hb : ¬ covers G b) : ∀ x, S.frontier x ≤ S.seen b x := by
-  have : S.ack b.1 ≤ b.2 := le_trans (hG _ ho) (not_lt.1 hb)
-  exact S.agreed b.1 ho b.2 this
+/-- Forgetting is safe: once a later frontier `G` covers every open writer's agreement, and
+all that counts of every removed log (`cut`), every counted batch it does not cover saw the
+settled frontier. So nothing still to come can have been written apart from a deletion
+stamped under it. Without the second condition a removed writer's accepted batch, written
+before it had seen the frontier, could arrive after what it needs was forgotten. -/
+theorem uncovered_saw_settled (S : Settled W) (G : Frontier W) (cut : W → ℕ)
+    (hG : ∀ w, S.isOpen w → S.ack w ≤ G w) (hcut : ∀ w, ¬ S.isOpen w → cut w ≤ G w)
+    (b : Batch W) (counted : S.isOpen b.1 ∨ b.2 < cut b.1) (hb : ¬ covers G b) :
+    ∀ x, S.frontier x ≤ S.seen b x := by
+  have hG' : G b.1 ≤ b.2 := not_lt.1 hb
+  by_cases ho : S.isOpen b.1
+  · exact S.agreed b.1 ho b.2 (le_trans (hG _ ho) hG')
+  · rcases counted with h | h
+    · exact absurd h ho
+    · exact absurd (lt_of_lt_of_le h (le_trans (hcut _ ho) hG')) (lt_irrefl _)
 
-/-- Numbers are derived from what was seen: one past the greatest. -/
+/-- An honest writer numbers a batch one past the greatest number it has seen. -/
 def number (seenNumbers : Finset ℕ) : ℕ := seenNumbers.sup id + 1
 
 /-- So a write is numbered past everything its writer saw, and a forgotten value can never
