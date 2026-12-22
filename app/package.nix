@@ -11,6 +11,9 @@
   pkg-config,
   openssl,
   tpm2-tss,
+  # the microphone (cpal) and the ggml engine's CMake build (Dictation)
+  alsa-lib,
+  cmake,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
   webkitgtk_4_1,
@@ -60,6 +63,14 @@ let
         tss-esapi-sys = _: {
           nativeBuildInputs = [ pkg-config ];
           buildInputs = [ tpm2-tss ];
+        };
+        alsa-sys = _: {
+          nativeBuildInputs = [ pkg-config ];
+          buildInputs = [ alsa-lib ];
+        };
+        commonty-ai-engine = _: {
+          nativeBuildInputs = [ cmake ];
+          dontUseCmakeConfigure = true;
         };
       };
     }).workspaceMembers;
@@ -160,9 +171,12 @@ let
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
+      cmake
     ];
+    dontUseCmakeConfigure = true;
     buildInputs = [
       openssl
+      alsa-lib
       tpm2-tss
       udev
       webkitgtk_4_1
