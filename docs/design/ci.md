@@ -401,6 +401,42 @@ Decided 2026-12-07 (David):
   at most 20 tokens, each with its own `jti`. A grant is material like a
   secret: it follows the mode.
 
+### Repository secrets on queued jobs
+
+Built: `commonty git secret-set <repo> <NAME>` (the value on stdin), with
+`--branches` and `--workflows` to hold it to some; `secrets` lists names,
+never values; `secret-delete`. Each secret is one signed record in the
+owner's private storage (never beside a public repository), its value sealed
+to a key kept with it. When a queued job is sent, the device takes the names
+the job's text reads (the job and the workflow's `env`), keeps those the
+run's ref and workflow may have, and puts them in the sealed delivery to the
+owner's own box; the signed input names each by a random reference. Such a
+job goes only to the owner's hardware: this is the broker and owner's
+hardware modes; "no restrictions", environments' secrets and OIDC on queued
+jobs are not built.
+
+Threats, and the test for each:
+
+- A pull request from a fork reads a secret. A fork's job is given none
+  (`secrets_stay_the_owners_and_follow_their_repository`), and the box's
+  client refuses fork input with secrets.
+- A stranger's box is given one. A job that reads secrets is never carried as
+  a public job, and the client sends secret material only to the owner's
+  hardware (`sender_tests`).
+- A branch other than the ones a secret is held to reads it, or a tag or
+  pull request with a branch's name does: the same storage test.
+- A secret reaches a box in the clear outside a job: records are only in
+  private storage, checked for the value in every box file by the same test.
+- A job names a secret it was not meant to have: it gets only the names its
+  text reads, not the repository's others
+  (`a_job_reads_only_the_secrets_it_names`). Whoever can push a workflow to
+  an allowed branch can read its secrets, as on GitHub.
+- A secret leaves in a log, an output, a summary or an artifact: the guest
+  masks the log as it is written and the device again before storing it; an
+  output holding one is not passed on; artifacts and summaries holding one
+  as written are not kept. A job that encodes a secret gets past this, as on
+  GitHub.
+
 ## Logs
 
 - Public repositories' logs are public, secrets masked. Anyone with Write
@@ -1597,7 +1633,7 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- Secrets, OIDC tokens and environments on queued jobs; artifacts passed
+- OIDC tokens and environments (and their secrets) on queued jobs; artifacts passed
   between the jobs of a run; stopping a job already on a box.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.

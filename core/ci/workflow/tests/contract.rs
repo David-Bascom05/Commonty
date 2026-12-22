@@ -207,3 +207,11 @@ fn a_job_never_asks_for_more_than_the_boxs_owner_gives_one() {
     let image = &builtin()[0];
     assert_eq!(size(image, &asked, Size { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 40 }, Some(most)), most);
 }
+
+#[test]
+fn a_job_is_offered_only_the_secrets_it_names() {
+    let yaml = b"jobs: {a: {steps: [{run: 'echo ${{ secrets.ONE }}'}]}, b: {steps: []}}";
+    let names = commonty_ci_workflow::secrets::referenced(yaml, "a").unwrap();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["ONE"]);
+    assert!(commonty_ci_workflow::secrets::referenced(yaml, "b").unwrap().is_empty());
+}

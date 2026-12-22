@@ -24,6 +24,7 @@ crate: pub mod record
 crate: pub mod releases
 crate: pub mod repo
 crate: pub mod runs
+crate: pub mod secrets
 crate: pub mod serve
 crate: pub mod shared
 crate: pub mod signed
@@ -766,6 +767,23 @@ crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Concl
 crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub struct Runs
+crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named
+crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub branches: Vec<String>
+crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub name: String
+crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub set: u64
+crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub workflows: Vec<String>
+crate::secrets: pub const MOST: usize
+crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
+crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
+crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
+crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
+crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
+crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub struct Given
+crate::secrets: pub struct Given :: pub name: String
+crate::secrets: pub struct Given :: pub reference: String
+crate::secrets: pub struct Given :: pub value: Zeroizing<String>
+crate::secrets: pub struct Held(Named, Zeroizing<String>)
 crate::serve: impl Drop for Scratch
 crate::serve: impl Read for Scratch
 crate::serve: pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>

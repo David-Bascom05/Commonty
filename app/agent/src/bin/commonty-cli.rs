@@ -25,6 +25,9 @@ commonty git package-download <repo> <kind> <name> <version> <file> [<to> | -]
 commonty git package-delete <repo> <kind> <name> <version>
 commonty git caches <repo>
 commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
+commonty git secrets <repo>   (their names, never their values)
+commonty git secret-set <repo> <NAME> [--branches <a,b>] [--workflows <x.yml,y.yml>]   (the value on stdin)
+commonty git secret-delete <repo> <NAME>
 commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
@@ -108,7 +111,7 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows"])?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -134,6 +137,21 @@ fn git(args: &[String]) -> Result<(), String> {
             [r] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: None },
             [r, key] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: Some(key.clone()) },
             _ => return Err("git cache-delete <repo> [<key>]".into()),
+        },
+        "secrets" => Request::GitSecrets { repo: repo_arg(&plain)? },
+        "secret-set" => match plain.as_slice() {
+            [r, name] => {
+                let mut value = String::new();
+                std::io::stdin().read_to_string(&mut value).map_err(|e| e.to_string())?;
+                let value = value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string();
+                let list = |f: &str| named.get(f).map(|v| v.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+                Request::GitSecretSet { repo: repo_arg(std::slice::from_ref(r))?, name: name.clone(), value, branches: list("branches"), workflows: list("workflows") }
+            }
+            _ => return Err("git secret-set <repo> <NAME>, the value on stdin".into()),
+        },
+        "secret-delete" => match plain.as_slice() {
+            [r, name] => Request::GitSecretDelete { repo: repo_arg(std::slice::from_ref(r))?, name: name.clone() },
+            _ => return Err("git secret-delete <repo> <NAME>".into()),
         },
         "actions" => return actions(&repo_arg(&plain)?, false),
         "action-updates" => return actions(&repo_arg(&plain)?, true),

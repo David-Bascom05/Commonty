@@ -468,7 +468,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
     };
     info.signature = hex::encode(key(9).sign(&info.bytes().unwrap()).to_bytes());
     let now = host::now().unwrap();
-    let prepared = ci::private::prepare(input, &fs::read(&bundle).unwrap(), &key(3), &key(4), &info, &config().start_pins, now, now).unwrap();
+    let prepared = ci::private::prepare(input, &fs::read(&bundle).unwrap(), &key(3), &key(4), &info, &config().start_pins, now, now, &[]).unwrap();
     let store = space_store(root);
     let delivery = ci::objects::put(&[&store], &prepared.deliveries).unwrap();
     let source = ci::objects::put(&[&store], &prepared.source).unwrap();

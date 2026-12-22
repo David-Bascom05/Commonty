@@ -514,6 +514,7 @@ crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Recipient :: pub sealed: Vec<u8>
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub account: [u8; 32]
+crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub branches: Vec<String>
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub ciphertext: Vec<u8>
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub deleted: bool
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub name: String
@@ -523,6 +524,7 @@ crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub seq: u64
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub sig: [u8; 64]
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub signer: [u8; 32]
+crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SecretRecord :: pub workflows: Vec<String>
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub account: [u8; 32]
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub artifact_days: Option<u32>
@@ -536,9 +538,11 @@ crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub signer: [u8; 32]
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub warned_at: Option<u64>
 crate::secrets: impl SecretRecord
+crate::secrets: impl SecretRecord :: pub fn allows(&self, branch: &str, workflow: &str) -> bool
 crate::secrets: impl SecretRecord :: pub fn deletion(account: [u8; 32], scope: Scope, name: &str, seq: u64, device: &SigningKey) -> SecretRecord
 crate::secrets: impl SecretRecord :: pub fn open(&self, mine: &SecretKey) -> Result<Zeroizing<String>, String>
 crate::secrets: impl SecretRecord :: pub fn seal(account: [u8; 32], scope: Scope, name: &str, seq: u64, value: &str, recipients: &[[u8; 32]], device: &SigningKey) -> Result<SecretRecord, String>
+crate::secrets: impl SecretRecord :: pub fn signed_by(mut self, signer: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> SecretRecord
 crate::secrets: impl SecretRecord :: pub fn verify(&self) -> bool
 crate::secrets: impl SettingsRecord
 crate::secrets: impl SettingsRecord :: pub fn check(&self) -> Result<(), String>
@@ -550,6 +554,7 @@ crate::secrets: pub fn current(records: &[SecretRecord]) -> Vec<&SecretRecord>
 crate::secrets: pub fn for_job<'a>(records: &'a[SecretRecord], repo: &str, environment: Option<&str>) -> Vec<&'a SecretRecord>
 crate::secrets: pub fn mode_from(text: &str) -> Option<SecretMode>
 crate::secrets: pub fn name_ok(name: &str) -> bool
+crate::secrets: pub fn referenced(source: &[u8], job: &str) -> Result<std::collections::BTreeSet<String>, String>
 crate::secrets: pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>) -> (crate::Settings, SecretMode)
 crate::secrets::sig: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 64], D::Error>
 crate::secrets::sig: pub fn serialize<S: Serializer>(v: &[u8; 64], s: S) -> Result<S::Ok, S::Error>

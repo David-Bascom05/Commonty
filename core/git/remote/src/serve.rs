@@ -289,6 +289,18 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
             Ok(Reply::Json(json!({ "deleted": n })))
         }),
+        Request::GitSecrets { repo } => run(with, |c| {
+            let all = crate::secrets::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitSecretSet { repo, name, value, branches, workflows } => run(with, |c| {
+            crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, crate::repo::now())?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitSecretDelete { repo, name } => run(with, |c| {
+            crate::secrets::delete(c, &repo, &name)?;
+            Ok(Reply::Json(Value::Null))
+        }),
         Request::GitActions { repo } => run(with, |c| {
             Ok(Reply::Json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })))
         }),

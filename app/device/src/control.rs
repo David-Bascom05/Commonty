@@ -801,7 +801,7 @@ impl Device {
             resolved: None,
         };
         let input = for_box(input, image, &job.runs_on, &offer, box_key)?;
-        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new())?;
+        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[])?;
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
@@ -829,6 +829,7 @@ impl Device {
 
     /// Seals the job and its source to the box, puts them in the owner's space
     /// there and tells the box; returns what opens its results, and when
+    #[allow(clippy::too_many_arguments)]
     fn send_to_box(
         &self,
         control: &Control,
@@ -837,6 +838,7 @@ impl Device {
         input: commonty_ci_client::Input,
         bare: &std::path::Path,
         assignment: String,
+        secrets: &[(String, Zeroizing<String>, String)],
     ) -> Result<(commonty_ci_client::private::Kept, u64), String> {
         use commonty_ci_client::private;
         let box_key = a.box_key.as_str();
@@ -862,7 +864,7 @@ impl Device {
         getrandom::getrandom(subject_seed.as_mut()).map_err(|e| e.to_string())?;
         let subject = SigningKey::from_bytes(&subject_seed);
         let at = now();
-        let prepared = private::prepare(input, &bundle?, &subject, &owner, &offer.info, &pins, at, at)?;
+        let prepared = private::prepare(input, &bundle?, &subject, &owner, &offer.info, &pins, at, at, secrets)?;
         let (delivery, source, space) = self.with_client(|c| {
             let stores: Vec<_> = c.places().iter().filter_map(|p| c.store(p.id).cloned()).collect();
             let refs: Vec<&dyn commonty_storage::boxes::PieceStore> = stores.iter().map(|s| s.as_ref()).collect();
@@ -877,6 +879,19 @@ impl Device {
         };
         self.owner_call(control, a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
         Ok((prepared.kept.clone(), at))
+    }
+
+    /// What a queued job may read: the secrets its text names that its ref
+    /// and workflow may have. None for a fork's pull request
+    fn secrets_of(&self, local: &commonty_git::app::Local, spec: &commonty_git::dispatch::JobSpec) -> Result<Vec<(String, Zeroizing<String>, String)>, String> {
+        if spec.fork || spec.secrets == "none" {
+            return Ok(vec![]);
+        }
+        let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
+        let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
+        let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
+        let given = self.with_client_mut(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
     }
 
     /// The queued jobs that run on this account's own hardware, each sent to
@@ -929,7 +944,8 @@ impl Device {
                 // the run's check, for the box to sign
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
-                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub)?;
+                let secrets = self.secrets_of(local, &spec)?;
+                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets)?;
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
@@ -1009,12 +1025,35 @@ impl Device {
         let (output, log, artifacts) =
             commonty_ci_client::private::open_results(&p.kept, &get("result")?, &get("log")?, &get("artifacts")?)?;
         let name = p.spec.as_ref().and_then(|s| s.name.as_deref()).unwrap_or(&p.job_name);
-        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &log, &artifacts)?;
+        // the log is masked again here, before it is stored; an output that
+        // holds a secret is not passed on (GitHub drops it too)
+        let held: Vec<String> = match &p.spec {
+            Some(spec) => {
+                let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+                let local = crate::gitlocal::local(&self.dir.join("git"), &me);
+                self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
+            }
+            None => vec![],
+        };
+        let mut masked = Vec::new();
+        commonty_git::ci::mask(&log[..], &mut masked, &held)?;
+        // a public repository's artifacts are public: ones that hold a
+        // secret are not kept
+        let leaked = held.iter().any(|s| s.len() >= 4 && artifacts.windows(s.len()).any(|w| w == s.as_bytes()));
+        let kept_artifacts: &[u8] = if leaked {
+            masked.extend_from_slice(b"\ncommonty: the job's artifacts and summaries held a secret and were not kept\n");
+            &[]
+        } else {
+            &artifacts
+        };
+        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts)?;
         if report.outputs.iter().any(|o| o.name == "check") {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
-        self.moved_on(p, passed, commonty_git::runs::report_of(&artifacts).outputs)?;
+        let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
+        outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
+        self.moved_on(p, passed, outputs)?;
         Ok(run)
     }
 
@@ -1241,10 +1280,10 @@ fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
 }
 
 /// Whether it goes to the owner's own hardware now: approved, with a runner
-/// image, and needing nothing the sender cannot give yet (a secret, an OIDC
-/// token, an environment)
+/// image, and needing nothing the sender cannot give yet (an OIDC token, an
+/// environment). A secret goes only this way
 fn goes_home(spec: &commonty_git::dispatch::JobSpec) -> bool {
-    spec.runs != "wait" && !goes_public(spec) && spec.secrets == "none" && !spec.oidc && spec.environment.is_none() && spec.image.is_some()
+    spec.runs != "wait" && !goes_public(spec) && !spec.oidc && spec.environment.is_none() && spec.image.is_some()
 }
 
 impl Device {
@@ -1573,14 +1612,17 @@ mod sender_tests {
     fn a_public_linux_job_goes_to_any_box_and_the_rest_home() {
         let linux = spec(&["ubuntu-24.04"]);
         assert!(goes_public(&linux) && !goes_home(&linux));
+        // a job that reads a secret never goes to another's box
+        let mut secret = spec(&["ubuntu-24.04"]);
+        secret.secrets = "broker".into();
+        assert!(!goes_public(&secret) && goes_home(&secret));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
-        for hold in ["wait", "secrets", "oidc", "environment", "macos"] {
+        for hold in ["wait", "oidc", "environment", "macos"] {
             let mut s = spec(if hold == "macos" { &["no-such-label"] } else { &["ubuntu-24.04"] });
             s.runs = "owner-hardware".into();
             match hold {
                 "wait" => s.runs = "wait".into(),
-                "secrets" => s.secrets = "broker".into(),
                 "oidc" => s.oidc = true,
                 "environment" => s.environment = Some("production".into()),
                 _ => {}

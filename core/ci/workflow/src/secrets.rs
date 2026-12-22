@@ -43,6 +43,12 @@ pub struct SecretRecord {
     pub name: String,
     pub seq: u64,
     pub deleted: bool,
+    /// the branches (patterns, as `on:`'s) whose runs get it; empty, any
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<String>,
+    /// the workflow files whose runs get it, by name; empty, any
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<String>,
     pub recipients: Vec<Recipient>,
     pub nonce: [u8; 24],
     pub ciphertext: Vec<u8>,
@@ -118,6 +124,8 @@ impl SecretRecord {
             name: name.into(),
             seq,
             deleted: false,
+            branches: Vec::new(),
+            workflows: Vec::new(),
             recipients: Vec::new(),
             nonce: random::<24>()?,
             ciphertext: Vec::new(),
@@ -145,6 +153,8 @@ impl SecretRecord {
             name: name.into(),
             seq,
             deleted: true,
+            branches: Vec::new(),
+            workflows: Vec::new(),
             recipients: Vec::new(),
             nonce: [0; 24],
             ciphertext: Vec::new(),
@@ -154,10 +164,23 @@ impl SecretRecord {
         .sign(device)
     }
 
-    fn sign(mut self, device: &SigningKey) -> SecretRecord {
-        self.signer = device.verifying_key().to_bytes();
-        self.sig = device.sign(&message(&self)).to_bytes();
+    fn sign(self, device: &SigningKey) -> SecretRecord {
+        self.signed_by(device.verifying_key().to_bytes(), &|m| device.sign(m).to_bytes())
+    }
+
+    /// Signed (again) by a device whose key is not held here (a TPM's)
+    pub fn signed_by(mut self, signer: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> SecretRecord {
+        self.signer = signer;
+        self.sig = sign(&message(&self));
         self
+    }
+
+    /// Whether a run of `workflow` (its file) on `branch` may have it
+    pub fn allows(&self, branch: &str, workflow: &str) -> bool {
+        let file = workflow.rsplit('/').next().unwrap_or(workflow);
+        let mut budget = crate::glob::Budget::new(1 << 20);
+        (self.branches.is_empty() || crate::glob::included(&self.branches, branch, &mut budget) == Ok(true))
+            && (self.workflows.is_empty() || self.workflows.iter().any(|w| w == workflow || w == file))
     }
 
     /// Signed by `signer`; whether the signer speaks for the account is the
@@ -190,6 +213,36 @@ impl SecretRecord {
         );
         Ok(Zeroizing::new(String::from_utf8(plain.to_vec()).map_err(|_| "not text")?))
     }
+}
+
+/// The secret names a job's text reads (`secrets.NAME`, `secrets['NAME']`):
+/// the job itself and the workflow's `env`. A job is given only these; one
+/// that reads all of them at once (`toJSON(secrets)`) is given none by that.
+pub fn referenced(source: &[u8], job: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let document: yaml_serde::Value = yaml_serde::from_slice(source).map_err(|e| e.to_string())?;
+    let body = document.get("jobs").and_then(|j| j.get(job)).ok_or("no such job in the workflow")?;
+    let mut text = yaml_serde::to_string(body).map_err(|e| e.to_string())?;
+    if let Some(env) = document.get("env") {
+        text.push_str(&yaml_serde::to_string(env).map_err(|e| e.to_string())?);
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    for (at, _) in text.match_indices("secrets") {
+        if text[..at].chars().next_back().is_some_and(word) {
+            continue;
+        }
+        let rest = &text[at + "secrets".len()..];
+        let name = rest.strip_prefix('.').or_else(|| {
+            // quotes as written, or doubled by the YAML writer
+            rest.strip_prefix('[').map(|r| r.trim_start_matches([' ', '\'', '"']))
+        });
+        let Some(name) = name else { continue };
+        let name: String = name.chars().take_while(|c| word(*c)).collect::<String>().to_ascii_uppercase();
+        if name_ok(&name) {
+            names.insert(name);
+        }
+    }
+    Ok(names)
 }
 
 /// The newest record of each name (higher sequence, then signature on a
@@ -375,6 +428,33 @@ mod tests {
         let mut gone = all.clone();
         gone.push(SecretRecord::deletion([7; 32], Scope::Repository("tool".into()), "TOKEN", 3, &d));
         assert_eq!(open(for_job(&gone, "tool", None)), vec!["account"]);
+    }
+
+    #[test]
+    fn a_job_reads_only_the_secrets_it_names() {
+        let yaml = br#"
+env: {A: "${{ secrets.shared }}"}
+jobs:
+  one:
+    steps: [{run: 'x ${{ secrets.QUEUE_TOKEN }} ${{ secrets["OTHER_ONE"] }} ${{ mysecrets.NO }} ${{ secrets.GITHUB_TOKEN }}'}]
+  two:
+    steps: [{run: 'y ${{ secrets.THEIRS }}'}]
+"#;
+        let names: Vec<_> = referenced(yaml, "one").unwrap().into_iter().collect();
+        assert_eq!(names, ["OTHER_ONE", "QUEUE_TOKEN", "SHARED"]);
+    }
+
+    #[test]
+    fn a_secret_is_held_to_its_branches_and_workflows() {
+        let mut r = SecretRecord::deletion([7; 32], Scope::Account, "A", 1, &device());
+        assert!(r.allows("anything", ".github/workflows/x.yml"));
+        r.branches = vec!["main".into(), "release/**".into()];
+        r.workflows = vec!["queue.yml".into()];
+        assert!(r.allows("main", ".github/workflows/queue.yml"));
+        assert!(r.allows("release/1/2", ".github/workflows/queue.yml"));
+        assert!(!r.allows("feature", ".github/workflows/queue.yml"));
+        assert!(!r.allows("main", ".github/workflows/other.yml"));
+        assert!(!r.allows("12/merge", ".github/workflows/queue.yml"));
     }
 
     #[test]

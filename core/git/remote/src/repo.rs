@@ -1742,7 +1742,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1782,6 +1782,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     if let (Some((_, m)), _) = locate(c, to) {
         return Err(format!("{} is there already", m.repo));
     }
+    // read while the old name still has its record
+    let secrets = crate::secrets::held(c, repo)?;
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     if public {
@@ -1869,6 +1871,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         a.put_all(None, &private_runs)?;
         a.done()?;
     }
+    crate::secrets::renamed(c, repo, to, secrets)?;
     delete(c, repo)?;
     Ok(m)
 }
