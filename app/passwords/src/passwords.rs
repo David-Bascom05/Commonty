@@ -25,6 +25,34 @@ pub trait Shell: Send + Sync {
     fn show(&self);
 }
 
+/// The platform's fingerprint reader (Windows Hello, Touch ID, Android's biometric prompt), given
+/// by the window's shell where the platform has one
+pub trait Biometric: Send + Sync {
+    /// Whether this device has a reader with a fingerprint enrolled
+    fn available(&self) -> bool;
+    /// Asks for the fingerprint; Ok only when it was recognised
+    fn verify(&self, reason: &str) -> Result<(), String>;
+}
+
+static BIOMETRIC: OnceLock<Arc<dyn Biometric>> = OnceLock::new();
+
+/// The window's shell tells Passwords it has a reader
+pub fn set_biometric(b: Arc<dyn Biometric>) {
+    let _ = BIOMETRIC.set(b);
+}
+
+/// "Fingerprint, then PIN": with it on, the fingerprint is asked for first and the PIN
+/// step runs after it as ever, so it is a second thing asked for, never a way around the first.
+/// A setting that is on where the reader has gone (removed, none enrolled) refuses, so Passwords
+/// is not opened by the PIN alone against the member's own choice
+pub fn fingerprint_first(on: bool, reader: Option<&dyn Biometric>, reason: &str) -> Result<(), String> {
+    if !on {
+        return Ok(());
+    }
+    let r = reader.filter(|r| r.available()).ok_or("the fingerprint reader is not there: turn off Unlock with fingerprint in Settings, Passwords")?;
+    r.verify(reason).map_err(|_| "the fingerprint was not recognised".to_string())
+}
+
 /// This device's server, made once from the app's data folder
 static SERVER: OnceLock<Passwords> = OnceLock::new();
 
@@ -243,6 +271,7 @@ impl PasswordsExt for Device {
     }
 
     fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String> {
+        fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Open your passwords")?;
         let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
         server(&self.dir).unlock(
@@ -253,6 +282,7 @@ impl PasswordsExt for Device {
     }
 
     fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String> {
+        fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Let a Bitwarden app sign in")?;
         let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
         server(&self.dir).approve(
@@ -271,6 +301,8 @@ impl PasswordsExt for Device {
             v["on"] = serde_json::json!(on);
             v["minutes"] = serde_json::json!(minutes);
             v["icons"] = serde_json::json!(self.settings().passwords_icons);
+            v["fingerprintAvailable"] = serde_json::json!(BIOMETRIC.get().is_some_and(|b| b.available()));
+            v["fingerprint"] = serde_json::json!(self.settings().passwords_fingerprint);
             Ok(v)
         };
         let follow = |p: &Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };
@@ -295,6 +327,18 @@ impl PasswordsExt for Device {
                 p.set_up()?;
                 follow(p);
                 view(p, true)
+            }
+            // "Unlock with: Fingerprint, then PIN": turned on only with the fingerprint proven now, so
+            // a reader that does not work never locks the member out; off asks for it too
+            Some("fingerprint") => {
+                let on = action["on"].as_bool().ok_or("on or off")?;
+                let reader = BIOMETRIC.get().map(|b| b.as_ref());
+                if on && !reader.is_some_and(|r| r.available()) {
+                    return Err("this device has no fingerprint reader set up".into());
+                }
+                fingerprint_first(true, reader, if on { "Turn on unlocking with your fingerprint" } else { "Turn off unlocking with your fingerprint" })?;
+                self.change_settings(|s| s.passwords_fingerprint = on)?;
+                view(p, self.settings().passwords)
             }
             Some("trust") => {
                 p.trust()?;
@@ -388,6 +432,32 @@ mod tests {
         // a device whose own key is gone is never taken as a first use
         let empty = FileStore::new(dir.path().join("none"));
         assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
+    }
+
+    struct Reader { works: bool, there: bool, asked: std::sync::atomic::AtomicUsize }
+    impl super::Biometric for Reader {
+        fn available(&self) -> bool { self.there }
+        fn verify(&self, _: &str) -> Result<(), String> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.works { Ok(()) } else { Err("no".into()) }
+        }
+    }
+
+    // "Fingerprint, then PIN": off asks nothing; on asks first, and a fingerprint that fails, or a
+    // reader that has gone, refuses (the PIN alone never opens it against the member's choice)
+    #[test]
+    fn fingerprint_comes_first_and_never_replaces_the_pin() {
+        let ok = Reader { works: true, there: true, asked: Default::default() };
+        let bad = Reader { works: false, there: true, asked: Default::default() };
+        let gone = Reader { works: true, there: false, asked: Default::default() };
+        assert!(super::fingerprint_first(false, Some(&bad), "x").is_ok(), "off: not asked");
+        assert_eq!(bad.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(super::fingerprint_first(true, Some(&ok), "x").is_ok());
+        assert_eq!(ok.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(super::fingerprint_first(true, Some(&bad), "x").unwrap_err().contains("not recognised"));
+        assert!(super::fingerprint_first(true, Some(&gone), "x").unwrap_err().contains("not there"));
+        assert!(super::fingerprint_first(true, None, "x").unwrap_err().contains("not there"), "no reader at all");
+        assert_eq!(gone.asked.load(std::sync::atomic::Ordering::SeqCst), 0, "a reader that is not there is not asked");
     }
 
     #[test]

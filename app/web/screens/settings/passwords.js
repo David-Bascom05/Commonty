@@ -92,6 +92,15 @@ export function passwordsTab() {
         catch (err) { icons.checked = !on; fail(err); }
       });
       list.push(el("c-row", { icon: "globe", title: "Show website icons", meta: "Each site's own icon, fetched by this device", end: icons }));
+      if (s.fingerprintAvailable || s.fingerprint) {
+        const fp = el("c-toggle", { label: "Unlock with fingerprint, then PIN", checked: s.fingerprint });
+        fp.addEventListener("change", async (e) => {
+          const on = e.detail;
+          try { await ask({ do: "fingerprint", on }); toast("Saved"); }
+          catch (err) { fp.checked = !on; fail(err); }
+        });
+        list.push(el("c-row", { icon: "key", title: "Unlock with fingerprint", meta: "Your fingerprint first, then your PIN as ever", end: fp }));
+      }
       const n = s.signedIn.length;
       const apps = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: s.running ? (n ? `${n} signed in` : "None signed in") : s.problem ?? "Stopped", action: "Open" });
       apps.onaction = () => { page = "apps"; draw(last); };

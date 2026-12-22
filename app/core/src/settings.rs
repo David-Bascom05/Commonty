@@ -53,6 +53,10 @@ pub struct Settings {
     /// Passwords' "Show website icons" (passwords.md, Website icons): on
     /// unless turned off; off, the server fetches and serves no icon
     pub passwords_icons: bool,
+    /// Passwords' "Unlock with: Fingerprint, then PIN": the platform's fingerprint first, on
+    /// a device that has one; the PIN as ever after it. Set by the `passwords` command
+    /// (`fingerprint`), never by `set`
+    pub passwords_fingerprint: bool,
 }
 
 /// "Stay open after unlock": 15 minutes, 1 hour, 4 hours, or until Commonty locks (0);
@@ -88,6 +92,7 @@ impl Default for Settings {
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
+            passwords_fingerprint: false,
         }
     }
 }
@@ -156,6 +161,7 @@ impl Settings {
                 }
                 self.passwords_minutes = m;
             }
+            "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
             // one service at a time: {"mail": false}
             "previews" => {
