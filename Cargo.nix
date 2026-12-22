@@ -703,6 +703,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-voice-run" = rec {
+      packageId = "commonty-voice-run";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-run";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -5917,12 +5927,20 @@ rec {
         libName = "commonty_app_dictation";
         dependencies = [
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
           {
             name = "commonty-voice";
             packageId = "commonty-voice";
+          }
+          {
+            name = "commonty-voice-run";
+            packageId = "commonty-voice-run";
           }
           {
             name = "hex";
@@ -9379,6 +9397,44 @@ rec {
           {
             name = "cpal";
             packageId = "cpal";
+          }
+        ];
+
+      };
+      "commonty-voice-run" = rec {
+        crateName = "commonty-voice-run";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/run; };
+        libName = "commonty_voice_run";
+        dependencies = [
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "commonty-voice-mic";
+            packageId = "commonty-voice-mic";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 

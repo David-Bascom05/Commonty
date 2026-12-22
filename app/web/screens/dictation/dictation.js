@@ -79,7 +79,35 @@ function recordBar(redraw) {
     paint();
   };
   paint();
-  return el("div", { className: "dic-bar" }, pick, button, time, hint);
+  const note = el("input", { className: "dic-search", placeholder: "Your own note, at this moment", ariaLabel: "A note", maxLength: 2000,
+    onkeydown: async (e) => { if (e.key === "Enter" && note.value.trim() && recording) { try { await ask({ do: "note", text: note.value }); note.value = ""; } catch (x) { fail(x); } } } });
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, note);
+  const sync = () => { note.hidden = !(recording && recording.mode === "meeting"); };
+  const poll = setInterval(() => { if (!bar.isConnected) clearInterval(poll); else sync(); }, 500);
+  sync();
+  return bar;
+}
+
+// the models this device needs, downloaded once (each file hash-checked as it arrives)
+function modelsCard(redraw) {
+  const card = el("div", { className: "dic-models" });
+  let timer = null;
+  const paint = async () => {
+    try {
+      const { models } = await ask({ do: "models" });
+      const need = models.filter((m) => !m.ready);
+      if (!need.length) { clearInterval(timer); card.replaceChildren(); redraw?.(); return; }
+      card.replaceChildren(el("p", { className: "dic-hint", text: "Dictation needs its models on this device. They are checked as they arrive and never leave it." }),
+        ...need.map((m) => el("div", { className: "dic-model" },
+          el("span", { className: "dic-name", text: `${m.name} · ${(m.size / 1e6).toFixed(0)} MB` }),
+          m.got !== null && m.got !== undefined
+            ? el("span", { className: "dic-meta", text: `${Math.round((m.got / m.size) * 100)}%` })
+            : el("button", { type: "button", className: "dic-new", text: "Download", onclick: async () => { try { await ask({ do: "download", role: m.role }); clearInterval(timer); timer = setInterval(paint, 1000); paint(); } catch (e) { fail(e); } } }))));
+    } catch (e) { fail(e); }
+  };
+  paint();
+  card.leave = () => clearInterval(timer);
+  return card;
 }
 
 function historyRow(r) {
@@ -117,7 +145,7 @@ export const dictation = {
     query.addEventListener("input", load);
     const draw = () => {
       page.replaceChildren(sidebar("dictation"), el("main", { className: "dic-main" },
-        el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Record" }), recordBar(draw), query, list)));
+        el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Record" }), modelsCard(), recordBar(draw), query, list)));
       load();
     };
     draw();

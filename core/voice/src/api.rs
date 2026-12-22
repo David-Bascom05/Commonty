@@ -81,6 +81,29 @@ impl Api<'_> {
         self.files.put(path, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
+    /// What a recording runs with: the account's settings, this device's, the vocabulary.
+    pub fn current(&self) -> (Account, Device, Vocabulary) {
+        (self.account(), self.device_settings(), self.vocabulary())
+    }
+
+    /// Keeps a finished dictation in history (the account's keeping time decides before this is called).
+    pub fn keep_dictation(&self, r: &Record) -> Result<(), String> {
+        if !id_ok(&r.id) {
+            return Err("not a dictation id".into());
+        }
+        self.put(&r.path(), r)
+    }
+
+    /// Saves a finished meeting as an entry of the library: its notes document.
+    pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String> {
+        if !id_ok(&m.id) {
+            return Err("not a meeting id".into());
+        }
+        let e = Entry { id: m.id.clone(), kind: Kind::Meeting, folder: String::new(), title: m.title.chars().take(MOST_TITLE).collect(), text: m.document(), created: self.now, edited: self.now };
+        self.put(&format!("{LIBRARY}{}.json", e.id), &e)?;
+        Ok(e)
+    }
+
     pub fn run(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("state") => Ok(json!({
@@ -104,6 +127,9 @@ impl Api<'_> {
                 let d: Device = serde_json::from_value(action["device"].clone()).map_err(|_| "those settings")?;
                 if d.languages.len() > 8 || d.languages.iter().any(|l| l.len() > 8 || !l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')) {
                     return Err("not language codes".into());
+                }
+                if d.microphone.as_ref().is_some_and(|m| m.len() > 200 || m.chars().any(char::is_control)) {
+                    return Err("not a microphone".into());
                 }
                 if d.hotkey.len() > 60 || d.command_hotkey.len() > 60 || d.hotkey.chars().any(char::is_control) || d.command_hotkey.chars().any(char::is_control) {
                     return Err("not a shortcut".into());
@@ -308,6 +334,23 @@ pub mod tests {
         // a file whose name is not its id is ignored
         m.put("dictation/library/zzz.json", &serde_json::to_vec(&entry("other", "meeting", "", "t", "x")["entry"]).unwrap()).unwrap();
         assert_eq!(b.run(&json!({ "do": "state" })).unwrap()["counts"]["library"], 1);
+    }
+
+    #[test]
+    fn finished_recordings_are_kept_where_the_screens_look() {
+        let m = Mem::default();
+        let a = api(&m, 40);
+        let rec = Record { id: "d9".into(), text: "hello".into(), raw: "hello".into(), lang: None, mode: Mode::Raw, app: None, device: "x".into(), at: 40 };
+        a.keep_dictation(&rec).unwrap();
+        assert_eq!(a.run(&json!({ "do": "history" })).unwrap()["records"][0]["id"], "d9");
+        assert!(a.keep_dictation(&Record { id: "../d".into(), ..rec }).is_err());
+        let meet = crate::meeting::Meeting { id: "m9".into(), title: "Standup".into(), started: 1, lines: vec![], notes: vec![], summary: None };
+        let e = a.keep_meeting(&meet).unwrap();
+        assert!(e.text.starts_with("# Standup"));
+        let listed = a.run(&json!({ "do": "library", "folder": "", "kinds": ["meeting"] })).unwrap();
+        assert_eq!(listed["entries"][0]["id"], "m9");
+        let (acct, dev, voc) = a.current();
+        assert!(acct.clean_up && dev.hotkey == "Ctrl+Alt+Space" && voc.words.is_empty());
     }
 
     #[test]

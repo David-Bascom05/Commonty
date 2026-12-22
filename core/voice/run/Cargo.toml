@@ -1,0 +1,17 @@
+[package]
+name = "commonty-voice-run"
+description = "Running a dictation or a meeting on this device: the microphone, the engine and the models, joined (docs/design/dictation.md, How it fits together)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-ai-engine = { path = "../../ai/engine" }
+commonty-ai-runtime = { path = "../../ai/runtime" }
+commonty-voice = { path = ".." }
+commonty-voice-mic = { path = "../mic" }
+
+[dev-dependencies]
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

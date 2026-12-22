@@ -1,0 +1,41 @@
+# commonty-voice-run: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dictation
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Meeting
+crate: impl Capture for Live
+crate: impl Drop for Live
+crate: impl Engines
+crate: impl Engines :: pub fn from_store(dir: &Path, load_brain: bool) -> Result<Engines, String>
+crate: impl Recorder
+crate: impl Recorder :: pub fn cancel(&self)
+crate: impl Recorder :: pub fn level(&self) -> f32
+crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
+crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
+crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
+crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
+crate: impl Recorder :: pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder
+crate: impl Source for Microphone
+crate: pub const MEETING_SECONDS: usize
+crate: pub enum Finished
+crate: pub enum Finished :: Dictation(Dictated)
+crate: pub enum Finished :: Meeting(Meeting)
+crate: pub struct Context<'a>
+crate: pub struct Context<'a> :: pub account: &'a Account
+crate: pub struct Context<'a> :: pub app: Option<&'a str>
+crate: pub struct Context<'a> :: pub device: &'a Device
+crate: pub struct Context<'a> :: pub device_name: &'a str
+crate: pub struct Context<'a> :: pub id: &'a str
+crate: pub struct Context<'a> :: pub notes: &'a[(f32, String)]
+crate: pub struct Context<'a> :: pub now: u64
+crate: pub struct Context<'a> :: pub title: &'a str
+crate: pub struct Context<'a> :: pub vocab: &'a Vocabulary
+crate: pub struct Engines
+crate: pub struct Engines :: pub brain: Option<Ggml>
+crate: pub struct Engines :: pub ears: Ggml
+crate: pub struct Engines :: pub vad: Option<Mutex<Vad>>
+crate: pub struct Microphone
+crate: pub struct Recorder
+crate: pub trait Capture: Send
+crate: pub trait Capture: Send :: fn level(&self) -> f32
+crate: pub trait Source: Send + Sync
+crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String>

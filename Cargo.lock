@@ -1577,8 +1577,10 @@ dependencies = [
 name = "commonty-app-dictation"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-runtime",
  "commonty-app-device",
  "commonty-voice",
+ "commonty-voice-run",
  "hex",
  "serde_json",
 ]
@@ -2484,6 +2486,18 @@ version = "0.1.0"
 dependencies = [
  "commonty-voice",
  "cpal",
+]
+
+[[package]]
+name = "commonty-voice-run"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "commonty-voice",
+ "commonty-voice-mic",
+ "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]

@@ -21,6 +21,7 @@ members = [
     "core/ai/runtime",
     "core/voice",
     "core/voice/mic",
+    "core/voice/run",
     "core/network",
     "core/network/testing",
     "core/accounts/core",

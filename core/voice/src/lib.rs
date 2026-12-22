@@ -13,6 +13,7 @@ pub mod helper;
 pub mod history;
 pub mod library;
 pub mod meeting;
+pub mod models;
 pub mod pipeline;
 pub mod recording;
 pub mod session;

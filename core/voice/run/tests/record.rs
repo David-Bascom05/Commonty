@@ -1,0 +1,131 @@
+//! A recording from start to typed text, with the real engine on the CPU
+//! and a script standing in for the microphone (the cloud has none).
+use commonty_ai_engine::Ggml;
+use commonty_ai_runtime::backend::{Backend, LoadSpec};
+use commonty_voice::settings::{Account, Device};
+use commonty_voice::vocab::Vocabulary;
+use commonty_voice_run::{Capture, Context, Engines, Finished, Kind, Recorder, Source};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+const URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin";
+const SHA256: &str = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+
+fn model() -> PathBuf {
+    let hex = |b: &[u8]| -> String { Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() };
+    if let Ok(given) = std::env::var("COMMONTY_TEST_WHISPER_MODEL") {
+        let p = PathBuf::from(given);
+        assert_eq!(hex(&std::fs::read(&p).unwrap()), SHA256);
+        return p;
+    }
+    let dir = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = dir.join("ggml-tiny.en.bin");
+    if std::fs::read(&path).is_ok_and(|b| hex(&b) == SHA256) {
+        return path;
+    }
+    let mut body = Vec::new();
+    ureq::get(URL).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
+    assert_eq!(hex(&body), SHA256, "the downloaded model is not the pinned file");
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, &body).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    path
+}
+
+fn jfk() -> Vec<f32> {
+    include_bytes!("data/jfk.wav")[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+}
+
+fn words(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect()
+}
+
+/// Plays the recording into the sink when opened, and notes when it is closed.
+struct Script {
+    pcm: Vec<f32>,
+    closed: Arc<AtomicBool>,
+}
+
+struct Open(Arc<AtomicBool>);
+
+impl Capture for Open {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Source for Script {
+    fn open(&self, _: Option<&str>, mut sink: Box<dyn FnMut(&[f32]) + Send>) -> Result<Box<dyn Capture>, String> {
+        for chunk in self.pcm.chunks(1600) {
+            sink(chunk);
+        }
+        self.closed.store(false, Ordering::SeqCst);
+        Ok(Box::new(Open(self.closed.clone())))
+    }
+}
+
+fn recorder(closed: &Arc<AtomicBool>) -> Recorder {
+    let ears = Ggml::new();
+    ears.load(&LoadSpec { sha256: "t".into(), context: 0, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: 4 }, &model(), None).unwrap();
+    Recorder::with_engines(Arc::new(Script { pcm: jfk(), closed: closed.clone() }), Engines { ears, brain: None, vad: None })
+}
+
+fn ctx<'a>(account: &'a Account, device: &'a Device, vocab: &'a Vocabulary) -> Context<'a> {
+    Context { account, device, vocab, device_name: "test", app: Some("Firefox"), id: "r1", title: "Standup", now: 7, notes: &[] }
+}
+
+#[test]
+fn a_dictation_closes_the_microphone_first_and_types_what_was_said() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let r = recorder(&closed);
+    assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx(&Account::default(), &Device::default(), &Vocabulary::default())).is_err(), "not recording");
+    r.start(Kind::Dictation, None).unwrap();
+    assert_eq!(r.recording().map(|x| x.0), Some(Kind::Dictation));
+    assert_eq!(r.level(), 0.5);
+    assert!(r.start(Kind::Dictation, None).is_err(), "one at a time");
+    assert!(!closed.load(Ordering::SeqCst));
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
+    assert!(closed.load(Ordering::SeqCst), "the microphone is closed when recognition runs");
+    assert!(words(&done.outcome.text).contains("ask not what your country can do for you"), "{:?}", done.outcome.text);
+    assert_eq!(done.record.unwrap().app.as_deref(), Some("Firefox"));
+    assert!(r.recording().is_none());
+}
+
+#[test]
+fn a_meeting_is_a_transcript_with_the_persons_notes() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let r = recorder(&closed);
+    r.start(Kind::Meeting, None).unwrap();
+    let (a, d, v) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    let notes = [(3.0, "ask Sam".to_string())];
+    let c = Context { notes: &notes, ..ctx(&a, &d, &v) };
+    let Finished::Meeting(m) = r.stop(std::path::Path::new("/nonexistent"), &c).unwrap() else { panic!("not a meeting") };
+    assert!(words(&m.transcript()).contains("your country"), "{}", m.transcript());
+    assert!(m.document().contains("ask Sam") && m.document().contains("# Standup"));
+}
+
+#[test]
+fn cancel_closes_the_microphone_and_keeps_nothing() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let r = recorder(&closed);
+    r.start(Kind::Dictation, None).unwrap();
+    r.cancel();
+    assert!(closed.load(Ordering::SeqCst));
+    assert!(r.recording().is_none());
+    // and with nothing downloaded, stop says so rather than guessing
+    let fresh = Recorder::new(Arc::new(Script { pcm: jfk(), closed: closed.clone() }));
+    fresh.start(Kind::Dictation, None).unwrap();
+    let (a, d, v) = (Account::default(), Device::default(), Vocabulary::default());
+    let e = fresh.stop(&std::env::temp_dir().join("voice-run-empty-models"), &ctx(&a, &d, &v)).err().unwrap();
+    assert!(e.contains("not downloaded"), "{e}");
+}

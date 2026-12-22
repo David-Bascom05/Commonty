@@ -47,3 +47,6 @@
   .dic-page { flex-direction: column; }
   .dic-side { flex-direction: row; flex: none; padding: 6px; overflow-x: auto; border-right: 0; border-bottom: 1px solid #E3E0D8; }
 }
+
+.dic-models { display: flex; flex-direction: column; gap: 8px; }
+.dic-model { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #fff; border-radius: 12px; }

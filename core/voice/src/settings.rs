@@ -99,6 +99,8 @@ pub struct Device {
     pub command_hotkey: String,
     /// Let the member's other devices use this one (computers: on).
     pub helper: bool,
+    /// the microphone's name; none: the system's own
+    pub microphone: Option<String>,
 }
 
 impl Device {
@@ -109,6 +111,7 @@ impl Device {
             hotkey: if mac { "Fn".into() } else { "Ctrl+Alt+Space".into() },
             command_hotkey: if mac { "Fn+Shift".into() } else { "Ctrl+Alt+Shift+Space".into() },
             helper: !phone,
+            microphone: None,
         }
     }
 }

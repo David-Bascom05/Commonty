@@ -21,11 +21,12 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
+        commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
         commonty-ai-engine = crate ./engine [
           ./engine/build.rs
           ./engine/native
@@ -45,9 +46,10 @@ let
     url = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
     sha256 = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
   };
-  # CMake is only the engine's build tool: it configures nothing by itself
-  engine = members.commonty-ai-engine // {
-    build = members.commonty-ai-engine.build.override (old: {
+  # CMake is only the engine's build tool: it configures nothing by itself;
+  # every crate that links the engine builds it with CMake at hand
+  withCmake = m: m // {
+    build = m.build.override (old: {
       crateOverrides = old.crateOverrides // {
         commonty-ai-engine = _: {
           nativeBuildInputs = [ pkgs.cmake ];
@@ -64,5 +66,6 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
   { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
-  { name = "engine"; path = tested engine; }
+  { name = "voice-run"; path = tested (withCmake members.commonty-voice-run); }
+  { name = "engine"; path = tested (withCmake members.commonty-ai-engine); }
 ]

@@ -9,6 +9,7 @@ crate: pub mod helper
 crate: pub mod history
 crate: pub mod library
 crate: pub mod meeting
+crate: pub mod models
 crate: pub mod pipeline
 crate: pub mod recording
 crate: pub mod session
@@ -18,6 +19,9 @@ crate: pub mod text
 crate: pub mod transcript
 crate: pub mod vocab
 crate::api: impl Api<'_>
+crate::api: impl Api<'_> :: pub fn current(&self) -> (Account, Device, Vocabulary)
+crate::api: impl Api<'_> :: pub fn keep_dictation(&self, r: &Record) -> Result<(), String>
+crate::api: impl Api<'_> :: pub fn keep_meeting(&self, m: &crate::meeting::Meeting) -> Result<Entry, String>
 crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, String>
 crate::api: pub const HISTORY: &str
 crate::api: pub const LIBRARY: &str
@@ -224,6 +228,20 @@ crate::meeting: pub fn parts(m: &Meeting, max_chars: usize) -> Vec<String>
 crate::meeting: pub fn settled(speech: &[Speech], heard_to: f32) -> Vec<Speech>
 crate::meeting: pub fn whole_job(m: &Meeting, part_notes: &[String]) -> Vec<Message>
 crate::meeting: pub fn windows(speech: &[Speech]) -> Vec<Speech>
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Brain
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Ears
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Voice
+crate::models: pub fn built_in() -> Vec<Wanted>
+crate::models: pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
+crate::models: pub fn missing(store: &Store) -> Vec<Role>
+crate::models: pub fn ready(store: &Store, role: Role) -> Option<PathBuf>
+crate::models: pub fn wanted(role: Role) -> Wanted
+crate::models: pub struct Wanted
+crate::models: pub struct Wanted :: pub file: ModelFile
+crate::models: pub struct Wanted :: pub licence: &'static str
+crate::models: pub struct Wanted :: pub name: &'static str
+crate::models: pub struct Wanted :: pub role: Role
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Clean
 crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Code
@@ -299,6 +317,7 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub helper: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub hotkey: String
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub microphone: Option<String>
 crate::settings: impl Account
 crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
 crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>
