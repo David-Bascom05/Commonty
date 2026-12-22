@@ -252,6 +252,8 @@ pub struct Fleet {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    // Incremental integrity validation has not completed its required cycle.
+    pub scrub_pending: bool,
     pub stripes: usize,
     pub rebuilt: usize,
     pub removed: usize,
@@ -269,14 +271,18 @@ pub struct Report {
     // stripes missing any (status --json on a box)
     pub missing_pieces: usize,
     pub short_stripes: usize,
+    // redundant copies left out of the stripe record whose bytes a recovery
+    // commitment still pins: retained until the pin expires, then reclaimed
+    pub retained: usize,
 }
 
 impl Report {
     pub fn changed(&self) -> bool {
-        self.rebuilt + self.removed + self.bad_pieces + self.records_sent > 0
+        self.rebuilt + self.removed + self.retained + self.bad_pieces + self.records_sent > 0
     }
 
     pub fn add(&mut self, o: &Report) {
+        self.scrub_pending |= o.scrub_pending;
         self.stripes += o.stripes;
         self.rebuilt += o.rebuilt;
         self.removed += o.removed;
@@ -289,6 +295,7 @@ impl Report {
         self.throttled += o.throttled;
         self.missing_pieces += o.missing_pieces;
         self.short_stripes += o.short_stripes;
+        self.retained += o.retained;
     }
 }
 
@@ -326,28 +333,30 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
-fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
-    header_seen(store, st, piece) == Some(true)
-}
-
-// The same, None when the box could not be asked now: a request its relay
-// budget held back (WouldBlock, core/storage/net relay_budget.rs) says
-// nothing of the piece, so the holder counts as silent, never as having
-// lost it, and no rebuild or holder change follows from it
-fn header_seen(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+// Some(whether the box holds the piece whole at its header: its bytes against
+// the signed fingerprint, or its own word that it holds none), or None for
+// anything else (no answer, a forged or unreadable one, the relay's budget):
+// such a holder is silent, not lost, until its silence is long enough
+fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return Some(false);
     };
     let size = piece::header_size_for(st.piece_len) as u64;
-    let bytes = match store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return None,
-        Err(_) => return Some(false),
-    };
-    Some(match piece::parse_header(&bytes, fp) {
-        Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
-        Err(_) => false,
-    })
+    match store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) {
+        Ok(bytes) => Some(match piece::parse_header(&bytes, fp) {
+            Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
+            Err(_) => false,
+        }),
+        // only the store's own word that it holds no such piece; a forged or
+        // unreadable answer, a transport error or any other kind may come from
+        // the path, so it is silence and follows the silence deadline
+        Err(e) if crate::boxes::says_absent(&e) => Some(false),
+        Err(_) => None,
+    }
+}
+
+fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
+    header_state(store, st, piece) == Some(true)
 }
 
 // a place for each piece, no place used twice (augmenting paths; n is small)
@@ -488,6 +497,90 @@ pub struct Helpers<'a> {
     pub now: u64,
     // which of the box's own pieces this round reads in full
     pub full: FullCheck,
+    // how long each holder has not served its piece
+    pub quiet: &'a Quiet,
+}
+
+// When each holder (place, piece) first failed to serve its piece. A box that
+// stays up and answers everything else but never that one piece is silent for
+// that piece alone, and the piece is rebuilt once that silence passes the
+// deadline. Kept on disk, so a restart does not start the clocks again.
+pub struct Quiet {
+    file: Option<(std::path::PathBuf, String)>,
+    scale: u64,
+    // holder -> (first unanswered, last unanswered), in the caller's clock
+    since: Mutex<BTreeMap<String, (u64, u64)>>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+// a holder not asked about for this long has gone (rebuilt elsewhere, or its
+// stripe deleted): its clock is dropped
+const QUIET_FORGOTTEN: u64 = 4 * WEEK;
+const QUIET_MAX_FILE: u64 = 16 << 20;
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Quiet::new(None, 1)
+    }
+}
+
+impl Quiet {
+    fn new(file: Option<(std::path::PathBuf, String)>, scale: u64) -> Quiet {
+        Quiet { file, scale: scale.max(1), since: Mutex::new(BTreeMap::new()), dirty: false.into() }
+    }
+
+    // the clocks kept in `dir`/`name`; an unreadable file starts them again
+    pub fn open(dir: &std::path::Path, name: &str, scale: u64) -> Quiet {
+        use std::io::Read;
+        let q = Quiet::new(Some((dir.to_path_buf(), name.to_string())), scale);
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(dir.join(name))
+            .and_then(|f| f.take(QUIET_MAX_FILE + 1).read_to_end(&mut bytes));
+        if read.is_ok() && bytes.len() as u64 <= QUIET_MAX_FILE {
+            if let Ok(m) = serde_json::from_slice::<BTreeMap<String, (u64, u64)>>(&bytes) {
+                *q.since.lock().unwrap_or_else(|e| e.into_inner()) = m;
+            }
+        }
+        q
+    }
+
+    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+        format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
+    }
+
+    // the holder did not serve its piece now: how long it has not, counted
+    // from the first time
+    fn unanswered(&self, key: String, now: u64) -> u64 {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(key).or_insert((now, now));
+        e.1 = now.max(e.1);
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        now.saturating_sub(e.0).saturating_mul(self.scale)
+    }
+
+    // the holder answered for its piece (it serves it, or said it is gone)
+    fn answered(&self, key: &str) {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        if m.remove(key).is_some() {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    // writes the clocks down if they changed
+    pub fn save(&self, now: u64) -> std::io::Result<()> {
+        let Some((dir, name)) = &self.file else { return Ok(()) };
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let bytes = {
+            let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+            m.retain(|_, (_, last)| now.saturating_sub(*last).saturating_mul(self.scale) < QUIET_FORGOTTEN);
+            serde_json::to_vec(&*m).map_err(std::io::Error::other)?
+        };
+        crate::boxes::atomic_write(dir, name, &bytes, None).inspect_err(|_| {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+    }
 }
 
 // A box reads each of its own pieces in full once every `every` seconds, each
@@ -647,7 +740,56 @@ pub fn run_box(
     silence: &dyn Fn(u64) -> u64,
     h: &Helpers,
 ) -> Report {
-    let (arbiter, now) = (h.arbiter, h.now);
+    let mut report = Report::default();
+    let mut after = String::new();
+    loop {
+        match run_box_batch(fleet, me, owner, silence, h, &after, 32, u64::MAX) {
+            Ok((part, next, done, _, _)) => { report.add(&part); after = next; if done { break; } }
+            Err(_) => { report.waiting += 1; break; }
+        }
+    }
+    report
+}
+
+/// Bounded, resumable scan. The cursor advances only after the whole selected
+/// stripe work finishes. A failed listing is not an empty/completed inventory.
+#[allow(clippy::too_many_arguments)]
+pub fn run_box_batch(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, after: &str, limit: usize, read_budget: u64,
+) -> std::io::Result<(Report, String, bool, u64, usize)> {
+    let mine = fleet.stores[me].as_ref().ok_or_else(|| std::io::Error::other("local disk unavailable"))?;
+    let page = mine.list_page("stripes/", after, limit.clamp(1, 32))?;
+    let done = page.len() < limit.clamp(1, 32);
+    let mut selected = Vec::new();
+    let mut estimated = 0u64;
+    for name in &page {
+        // Charge the worst full local validation for each extant local copy.
+        // Header checks, repairs and replayed work after a crash remain safe.
+        let cost = if read_budget == u64::MAX { 0 } else { match mine.get(name).ok().and_then(|b| Stripe::decode(&b).ok()) {
+            Some(st) if crate::shared::check_stripe(&st).is_ok() && st.valid(owner) => {
+                let copies = (0..st.n()).filter(|i| mine.exists(&piece_name(&st.bundle, st.k, st.m, *i)).unwrap_or(true)).count() as u64;
+                copies.saturating_mul((piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len))
+            }
+            _ => 0,
+        }};
+        if cost > read_budget.saturating_sub(estimated) { break; }
+        estimated = estimated.saturating_add(cost);
+        selected.push(name.clone());
+    }
+    if selected.is_empty() && !page.is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
+    }
+    let complete = done && selected.len() == page.len();
+    let next = selected.last().cloned().unwrap_or_else(|| after.to_owned());
+    Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
+}
+
+fn run_box_names(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, names: &[String],
+) -> Report {
+    let (arbiter, now, quiet) = (h.arbiter, h.now, h.quiet);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
         return report;
@@ -664,19 +806,19 @@ pub fn run_box(
             }
         }
     };
-    for listed in mine.list("stripes/").unwrap_or_default() {
-        let Some(named) = parse_stripe_name(&listed) else {
+    for listed in names {
+        let Some(named) = parse_stripe_name(listed) else {
             continue;
         };
-        let Ok(bytes) = mine.get(&listed) else {
-            continue;
+        let Ok(bytes) = mine.get(listed) else {
+            report.waiting += 1; report.scrub_pending = true; continue;
         };
         let Ok(mut st) = Stripe::decode(&bytes) else {
-            continue;
+            report.waiting += 1; report.scrub_pending = true; continue;
         };
         // the record must be the owner's, and filed under its own name
-        if !st.valid(owner) || named != (st.bundle, st.k, st.m) {
-            continue;
+        if crate::shared::check_stripe(&st).is_err() || !st.valid(owner) || named != (st.bundle, st.k, st.m) {
+            report.waiting += 1; report.scrub_pending = true; continue;
         }
         let name = stripe_name(&st.bundle, st.k, st.m);
         report.stripes += 1;
@@ -684,28 +826,57 @@ pub fn run_box(
         // my own copies: read in full when their turn comes, else their header
         // and length, and in full when those look wrong; one bad in full is
         // thrown away (and rebuilt), a good one the record forgot is put back
+        // The owner's record lets a copy of mine go when it keeps the piece at
+        // a higher place, and its device had seen the rebuild that made my
+        // copy (a record signed before it decided about another copy; the
+        // Worker excuses a dropped rebuild on no other record)
+        let keep = fresh_keep(fleet, &st, me, owner);
+        let lets_go = |st: &Stripe, i: u32| -> Option<u64> {
+            let kp = keep.as_ref()?;
+            let y = give_way_to(&kp.kept, i as u64, my_place)?;
+            let lease = Lease { owner: owner.owner, bundle: st.bundle, k: st.k, m: st.m, piece: i as u64 };
+            let rebuilt_here = mine
+                .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
+                .ok()
+                .and_then(|b| Receipt::decode(&b).ok())
+                .filter(|r| r.lease == lease && r.place == my_place && arbiter.trusts(r))
+                .map_or(0, |r| r.gen);
+            (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
+        };
         let mut own_good: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
             if !mine.exists(&pname).unwrap_or(false) {
                 continue;
             }
+            let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
             let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
                 good_piece(mine.as_ref(), &st, i).is_some()
             } else {
                 true
             };
             if !good {
-                report.bad_pieces += 1;
+                // a damaged copy kept as evidence (below) is counted once, while listed
+                if listed { report.bad_pieces += 1; }
                 let _ = mine.delete(&pname);
-                continue;
+                // Retention may atomically restore a pinned alias from its
+                // verified archive instead of removing it. A bad copy it keeps
+                // (its archive damaged too) is evidence, not a holder: it
+                // leaves the record, so another box rebuilds the piece
+                if good_piece(mine.as_ref(), &st, i).is_none() {
+                    let before = st.holders.len();
+                    st.holders.retain(|h| !(h.piece == i as u64 && h.place == my_place));
+                    changed |= st.holders.len() != before;
+                    continue;
+                }
             }
             own_good.insert(i);
-            if !st
-                .holders
-                .iter()
-                .any(|h| h.piece == i as u64 && h.place == my_place)
-            {
+            // a copy the owner let go stays out of the record while retention
+            // keeps its bytes: put back, it would be let go again every round
+            if !listed && lets_go(&st, i).is_some_and(|y| fleet.store(y).is_some_and(|s| good_piece(s.as_ref(), &st, i).is_some())) {
+                continue;
+            }
+            if !listed {
                 st.holders.push(Holder {
                     piece: i as u64,
                     place: my_place,
@@ -731,23 +902,28 @@ pub fn run_box(
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
+                    // a box that answered without the piece has lost it; one
+                    // that did not answer (a timeout on a slow link) is only
+                    // silent, as a box away is: rebuilding then made a copy
+                    // the upload in flight was still writing
                     let present = if h.place == my_place {
                         Some(own_good.contains(&(h.piece as u32)))
                     } else {
-                        header_seen(s.as_ref(), &st, h.piece as u32)
+                        header_state(s.as_ref(), &st, h.piece as u32)
                     };
-                    match present {
-                        Some(present) => Seen {
-                            holder: *h,
-                            alive: present,
-                            silent_for: if present { 0 } else { LOST },
-                        },
-                        // not asked now (the relay's budget): as if silent
-                        None => Seen {
-                            holder: *h,
-                            alive: false,
-                            silent_for: silence(h.place),
-                        },
+                    // a box that answers for everything but this piece is
+                    // silent for this piece: its own clock, which the box
+                    // being up does not stop
+                    let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
+                    let silent_for = match present {
+                        Some(true) => { quiet.answered(&key); 0 }
+                        Some(false) => { quiet.answered(&key); LOST }
+                        None => silence(h.place).max(quiet.unanswered(key, now)),
+                    };
+                    Seen {
+                        holder: *h,
+                        alive: present == Some(true),
+                        silent_for,
                     }
                 }
                 None => Seen {
@@ -775,13 +951,11 @@ pub fn run_box(
         }
         let tasks = tasks_for(&p, my_place);
         if !tasks.is_empty() {
-            if let Some(all) = gather(fleet, &st, &seen) {
+            // Admission precedes all full-piece reads and decode work. Keep
+            // one reconstruction for the admitted tasks in this stripe.
+            let mut reconstructed = None;
+            {
                 for t in tasks {
-                    let data = &all[t.piece as usize];
-                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
-                    if st.fingerprints.get(t.piece as usize) != Some(&fp) {
-                        continue;
-                    }
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
@@ -802,6 +976,13 @@ pub fn run_box(
                         report.lease_refused += 1;
                         continue;
                     }
+                    if reconstructed.is_none() {
+                        reconstructed = gather(fleet, &st, &seen);
+                    }
+                    let Some(all) = reconstructed.as_ref() else { continue };
+                    let data = &all[t.piece as usize];
+                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
+                    if st.fingerprints.get(t.piece as usize) != Some(&fp) { continue; }
                     let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
                     if target.put(&pname, &file).is_err() {
                         continue;
@@ -831,12 +1012,8 @@ pub fn run_box(
         // keeps the piece at a higher place, whose copy checks out in full now,
         // and the rest is proven to stand without it. The Worker and the
         // holder lists cannot make a box delete a good copy.
-        let keep = fresh_keep(fleet, &st, me, owner);
         for i in 0..st.n() {
-            let Some(y) = keep
-                .as_ref()
-                .and_then(|kp| give_way_to(&kp.kept, i as u64, my_place))
-            else {
+            let Some(y) = lets_go(&st, i) else {
                 continue;
             };
             let pname = piece_name(&st.bundle, st.k, st.m, i);
@@ -860,7 +1037,13 @@ pub fn run_box(
                 changed = true;
             }
             if safe_to_drop(fleet, &st, my_place, i as u64) {
-                let _ = mine.delete(&pname);
+                let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
+                if mine.delete(&pname).is_err() { continue; }
+                // A recovery commitment still pins the copy: the store keeps its
+                // bytes (retention), but the record leaves it out, so the next
+                // commit no longer pins it and expiry reclaims it
+                let kept = mine.exists(&pname).unwrap_or(true);
+                if kept && !listed { continue; }
                 // the newest generation known stays in the list: claims name it
                 let lease = Lease {
                     owner: owner.owner,
@@ -877,7 +1060,7 @@ pub fn run_box(
                         h.gen = h.gen.max(gen);
                     }
                 }
-                report.removed += 1;
+                if kept { report.retained += 1; } else { report.removed += 1; }
                 changed = true;
             }
         }
@@ -957,7 +1140,82 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_places, Lease, Throttle};
+    use super::{distinct_places, header_state, Lease, Throttle};
+
+    // only a store's own word that a piece is absent, or bytes that fail their
+    // fingerprint, count as lost; anything else, a forged answer among them,
+    // is silence
+    #[test]
+    fn only_the_boxs_own_word_or_bad_bytes_make_a_piece_lost() {
+        use crate::boxes::{absent, PieceStore};
+        use std::io::{Error, ErrorKind};
+        struct Answers(fn() -> Error);
+        impl PieceStore for Answers {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(false) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        let st = crate::stripe::Stripe {
+            bundle: [1; 32], k: 2, m: 1, piece_len: 100, len: 200,
+            fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
+        };
+        // the box's word, and a local disk's
+        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0), Some(false));
+        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0), Some(false));
+        // a NotFound the path made up (an address, a forged reply), a forged
+        // or unreadable answer, refusals, failures, timeouts: silence
+        let silent: [fn() -> Error; 8] = [
+            || Error::new(ErrorKind::NotFound, "no such address"),
+            || Error::new(ErrorKind::InvalidData, "an answer not the box's own"),
+            || Error::new(ErrorKind::PermissionDenied, "refused"),
+            || Error::new(ErrorKind::InvalidInput, "bad"),
+            || Error::other("failed"),
+            || Error::from(ErrorKind::TimedOut),
+            || Error::from(ErrorKind::WouldBlock),
+            || Error::from(ErrorKind::ConnectionRefused),
+        ];
+        for e in silent {
+            assert_eq!(header_state(&Answers(e), &st, 0), None, "{}", e());
+        }
+        // bytes the box really holds that fail their fingerprint: lost
+        struct Corrupt;
+        impl PieceStore for Corrupt {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(true) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        assert_eq!(header_state(&Corrupt, &st, 0), Some(false));
+    }
+
+    // a holder that stays silent is rebuilt once its silence passes the
+    // relaxed deadline, never sooner
+    #[test]
+    fn a_holder_silent_past_the_deadline_is_rebuilt() {
+        use commonty_storage_core::durable::Holder;
+        use commonty_storage_core::repair::{plan, Report, RELAXED_AFTER};
+        let places: Vec<commonty_storage_core::place::Place> = (1..=4u64)
+            .map(|id| commonty_storage_core::place::Place { id, home: id, region: id, box_id: id, free: 1 << 30, up: true })
+            .collect();
+        let seen = |silent: u64| -> Vec<Report> {
+            vec![
+                Report { holder: Holder { piece: 0, place: 1, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 1, place: 2, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 2, place: 3, gen: 0 }, alive: false, silent_for: silent },
+            ]
+        };
+        let soon = plan(2, 1, &seen(60), &places, 1000, &[]).unwrap();
+        assert!(soon.tasks.is_empty(), "rebuilt while only briefly silent");
+        let late = plan(2, 1, &seen(RELAXED_AFTER + 1), &places, 1000, &[]).unwrap();
+        assert!(!late.tasks.is_empty(), "never rebuilt however long it stays silent");
+    }
 
     fn rebuild(n: u8) -> Lease {
         Lease {

@@ -300,8 +300,25 @@ impl Device {
             }
             c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())?;
-            // kept here first, then the box's copy goes
+            // A local catalogue save is not a protected handoff. The app's
+            // uploader may still be working; keep every raw queue copy until
+            // data, catalogue and encrypted keys have durable admission.
+            c.flush().map_err(|e| e.to_string())?;
+            let protection=c.commit_recovery().map_err(|e|format!("mail recovery handoff pending: {e}"))?;
+            if protection.established && !protection.current_protected {
+                return Err("mail recovery handoff is pending protected placement".into());
+            }
+            let hold=self.mail_hold(c.device_key())?;
+            let mut acknowledged=std::collections::BTreeSet::new();
             for (store, name) in &taken {
+                if let Some(id)=name.rsplit('/').next().and_then(|n|n.split_once('.').map(|p|p.0)) {
+                    if acknowledged.insert(id.to_string()) {
+                        // Failure keeps the source copy; no destructive fallback.
+                        if let Err(e)=hold.call("ack",json!({"account":hex::encode(account),"id":id}),1<<12) {
+                            eprintln!("mail queue acknowledgement pending: {e}");
+                        }
+                    }
+                }
                 let _ = store.delete(name);
             }
             Ok(taken.len())
@@ -313,12 +330,18 @@ impl Device {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let v = match op {
             Mail::List { filter } => {
-                if let Err(e) = self.take_in_mail() {
-                    eprintln!("mail, not taken in: {e}");
-                }
+                let handoff=self.take_in_mail();
+                if let Err(e)=&handoff {eprintln!("mail protection pending: {e}");}
+                let protection=self.with_client(|c|Ok(c.protection_status()))?;
+                let protection_warning=if handoff.is_err() || (protection.established && !protection.current_protected) {
+                    Some("Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.".into())
+                } else if !protection.established {
+                    Some("Best effort: mail does not yet have protection against losing an entire home.".into())
+                } else {None};
                 let list = self.list_mail(filter)?;
                 let addresses = self.addresses(&account, &key);
                 json!(MailList {
+                    protection_warning,
                     unread: list.1,
                     entries: list.0,
                     addresses,

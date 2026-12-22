@@ -95,16 +95,33 @@ let
       commonty.fleet.unlockUrl = lib.mkForce "http://192.168.1.250:9";
     };
   };
+  # GitHub's workflow runs, which the release commands ask before signing
+  github = {
+    systemd.services.github = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${./github.py}";
+    };
+    environment.variables.COMMONTY_GITHUB_API = "http://127.0.0.1:8099";
+  };
 in
 {
   nodes = installed.nodes // {
+    laptop = {
+      imports = [
+        installed.nodes.laptop
+        github
+      ];
+    };
     # with a hardware watchdog, which resets the machine
     box = {
       imports = [ installed.nodes.box ];
       virtualisation.qemu.options = [ "-device i6300esb" ];
     };
     worker = {
-      imports = [ installed.nodes.worker ];
+      imports = [
+        installed.nodes.worker
+        github
+      ];
       # also where releases are published, and a builder
       environment.systemPackages = [
         self.packages.${pkgs.stdenv.hostPlatform.system}.commonty

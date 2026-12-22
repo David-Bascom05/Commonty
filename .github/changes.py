@@ -74,6 +74,8 @@ APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn
 # the window's crate is built for Android too (app.yml, android), and its
 # own folder: the web pages are embedded in it
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
+# the crates storage.yml tests
+STORAGE = closure(["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"])
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
              "core/updates/core", "core/ci/core"]
@@ -86,6 +88,7 @@ JOBS = {
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
                            ".github/workflows/app.yml"],
+    "storage": SHARED + RUST + STORAGE + [".github/storage", ".github/workflows/storage.yml"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],

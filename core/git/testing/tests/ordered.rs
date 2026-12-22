@@ -276,6 +276,10 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
     w.away("box2");
     w.ask("laptop", Request::GitPrivate { repo: "garden".into(), lose_missing: false }).unwrap();
+    // the users service ordered the private record: box1 purged the public
+    // copy at once, retained versions too; box2, away, still holds it
+    assert!(!holds(&w, "box1", &beans[1000..1064]));
+    assert!(holds(&w, "box2", &beans[1000..1064]));
     // box2 back with its public copy, box1 away: the desktop sees only the
     // public copy, yet the users service says private, so nothing goes out
     w.back("box2");
@@ -289,6 +293,12 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     w.back("box1");
     assert_eq!(w.repair("desktop", "garden"), 0);
     assert!(!holds(&w, "box2", &secret[1000..1064]));
+    // the laptop's next request purges box2 too: the purge stayed written
+    // down until every box took it
+    assert!(holds(&w, "box2", &beans[1000..1064]));
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    assert!(!holds(&w, "box1", &beans[1000..1064]) && !holds(&w, "box2", &beans[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).map_or(true, |d| d.flatten().all(|e| e.path().is_dir())));
 
     // the users service away: nothing is written in the clear, and going
     // public waits for it

@@ -829,6 +829,14 @@ Decided with David 2026-12-06.
   1.5 GB. A member who gives 4 TB can keep about 2.7 TB of files. The account
   page says both.
 - Compression counts: what is stored is what is used.
+- All stored data attributable to the user counts, including retained
+  history, deleted recovery data, catalogs, manifests, encrypted key
+  material and other associated metadata, as well as data and parity
+  pieces. Logical deletion does not release usage until retention permits
+  physical reclamation and cleanup completes. Count shared stored bytes
+  once, not once per referencing version. The retention and capacity
+  requirements are in storage.md, Retained data accounting and capacity;
+  their full enforcement remains to be implemented.
 - Boxes do not know whose pieces they hold, so limits are enforced with
   anonymous upload tokens matching each account's limit (as Privacy Pass).
 - Going above the limit is for later.

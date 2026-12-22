@@ -325,6 +325,24 @@ async fn a_pinned_relay_is_taken_by_its_pin_alone() {
     assert!(!d.online(Duration::from_secs(5)).await);
 }
 
+// A readiness smoke test, not a pin of iroh's report race (report_again in
+// src/iroh.rs): a node given a fresh pinned relay has it as home in seconds
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_smoke_a_fresh_pinned_relay_is_home_in_seconds() {
+    use commonty_transport::iroh::pin_of;
+    use commonty_transport::RelaySpec;
+    let (_server, url, cert) = relay().await;
+    let addr: std::net::SocketAddr = url.trim_start_matches("https://").trim_end_matches('/').parse().unwrap();
+    let spec = RelaySpec::new(addr, 7842, pin_of(&cert));
+    let mut c = Config::new(secret(100), Roster::new());
+    c.alpns = vec![ALPN.to_vec()];
+    c.relay_only = true;
+    let t = IrohTransport::bind(c).await.unwrap();
+    t.set_pinned(std::slice::from_ref(&spec)).await.unwrap();
+    assert!(t.online(Duration::from_secs(10)).await, "no home relay in 10 s");
+    t.close().await;
+}
+
 #[test]
 fn a_relay_spec_reads_only_as_written() {
     use commonty_transport::RelaySpec;
@@ -362,4 +380,18 @@ fn colliding_pins_are_refused_and_never_stand_for_roots() {
     let urls = vec!["https://8.8.8.8:8443".to_string(), "https://relay.example".to_string(), "https://[2600::1]:443".to_string()];
     let (kept, _) = sound(&urls, &[a, b]);
     assert_eq!(kept, vec!["https://relay.example".to_string(), "https://[2600::1]:443".to_string()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_control_config_is_bounded_before_handlers() {
+    let roster = Arc::new(Roster::default());
+    let transport = node(42, roster).await;
+    // the endpoint's own server config, as connections are accepted with it
+    // (pre-accept limits: tests/preaccept_memory.rs)
+    let cfg = transport.endpoint().create_server_config_builder(vec![ALPN.to_vec()]).build();
+    let effective = format!("{cfg:?}");
+    for setting in ["stream_receive_window: 131072", "receive_window: 524288", "send_window: 524288"] {
+        assert!(effective.split([',', '{', '}']).any(|field| field.trim() == setting), "missing {setting}: {effective}");
+    }
+    transport.close().await;
 }

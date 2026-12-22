@@ -1,0 +1,121 @@
+# Storage checks on every pull request and push to main. One of the workflows
+# the release tools require to have passed (docs/design/repository-ci.md).
+name: storage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # which jobs the change needs (.github/changes.py); "storage-required"
+  # reports for the whole run, so a skipped job still ends in a result
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      storage: ${{ steps.changes.outputs.storage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test coverage validation
+        run: python3 -m unittest discover -s .github/storage -p 'test_*.py'
+      - name: Validate declarations and report incomplete guarantees
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/storage/coverage.py | tee storage-coverage.txt
+          cat storage-coverage.txt >> "$GITHUB_STEP_SUMMARY"
+      # Feedback can be reviewed while final implementation checks are pending.
+      # A manually requested readiness check must expose that incompleteness
+      # as failure, not turn a green feedback run into a protection claim.
+      - name: Require complete coverage for requested readiness validation
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 .github/storage/coverage.py --require-complete
+
+  # skipped only on a pull request that does not touch storage: a push to
+  # main (what the release tools count) and a dispatch always test the tree
+  tests:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.storage == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-feedback
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # a test binary still running after 15 minutes is hung (the
+      # slowest takes about 5): every thread's stack is printed, then it fails
+      - name: Storage core, store and network tests
+        run: |
+          cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
+          suite=$!
+          while kill -0 "$suite" 2>/dev/null; do
+            for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
+              [ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -gt 900 ] 2>/dev/null || continue
+              echo "::error::a test binary ran 15 minutes: $(ps -o args= -p "$pid")"
+              command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null
+              sudo gdb -batch -ex 'thread apply all bt 40' -p "$pid" || true
+              kill "$pid"
+            done
+            sleep 20
+          done
+          wait "$suite"
+      # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
+      - name: Storage scale tests
+        run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
+
+  storage-required:
+    if: always()
+    needs: [changes, coverage, tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual successful feedback checks
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          TESTS: ${{ needs.tests.result }}
+          PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
+          test "$CHANGES" = success
+          test "$COVERAGE" = success
+          # a skip passes only a pull request's gate; anywhere else the tests ran
+          if [ "$PR" = true ]; then
+            case $TESTS in success|skipped) ;; *) exit 1 ;; esac
+          else
+            test "$TESTS" = success
+          fi

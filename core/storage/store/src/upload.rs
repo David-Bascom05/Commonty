@@ -17,6 +17,8 @@ pub(super) struct PlaceView {
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     drained: BTreeMap<u64, u64>,
     own: Option<u64>,
+    protected: bool,
+    protected_places: Vec<Place>,
 }
 
 impl PlaceView {
@@ -218,6 +220,8 @@ impl Client {
             }))
             .collect();
         PlaceView {
+            protected: self.protection_established(),
+            protected_places: self.protection_places().unwrap_or_default(),
             all,
             located: self.located(),
             stores: self.stores.clone(),
@@ -324,7 +328,17 @@ impl Client {
             }
         }
         self.save()?;
-        Ok(p.warnings)
+        let mut warnings = p.warnings;
+        // A partially uploaded catalog cannot be acknowledged. Batch its
+        // immutable admission at the last queued bundle instead of repeatedly
+        // traversing retained history for an inevitably pending save.
+        if self.waiting_uploads()>0 {return Ok(warnings);}
+        match self.commit_recovery() {
+            Ok(p) if p.current_protected => {},
+            Ok(_) => warnings.push("BEST EFFORT: complete home-loss protection is not established".into()),
+            Err(e) => warnings.push(format!("RECOVERY COMMIT PENDING: {e}")),
+        }
+        Ok(warnings)
     }
 
     fn still_sealed(&self, rec: &BundleRec) -> bool {
@@ -344,7 +358,16 @@ impl Upload {
     /// The boxes' room asked, the ratio settled, the pieces cut and signed,
     /// their places chosen: slow, and with no client.
     pub fn prepare(self) -> Result<Prepared, Error> {
-        let (places, totals) = self.view.places_and_totals();
+        let (mut places, totals) = self.view.places_and_totals();
+        if self.view.protected {
+            for p in &mut places {
+                match self.view.protected_places.iter().find(|old|old.id==p.id && old.up) {
+                    Some(old) => {p.region=old.region;p.home=old.home;},
+                    None => p.up=false,
+                }
+                p.up &= self.view.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false));
+            }
+        }
         let places = without_drained(&self.view.drained, places);
         let rec = self.rec;
         let eff = effective_for(&places, self.target, rec.len).ok_or_else(|| nowhere(&places, self.target.0 + self.target.1))?;
@@ -387,6 +410,9 @@ impl Upload {
             }
         }
         st.holders = chosen.iter().enumerate().map(|(i, &place)| Holder { piece: i as u64, place, gen: 0 }).collect();
+        if self.view.protected && !commonty_storage_core::durable::survives_home_loss(&st.holders,&places,k,m) {
+            return Err(Error::Refused("protected upload is pending capacity in independent homes".into()));
+        }
         warnings.extend(spread_warnings(&places, &chosen, m));
         Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
     }
@@ -403,7 +429,9 @@ impl Prepared {
             .enumerate()
             .try_for_each(|(i, (f, place))| -> Result<(), Error> {
                 let store = self.stores.get(place).ok_or(Error::Corrupt("place without a store"))?;
-                store.put(&piece_name(&self.rec.id, k, m, i as u32), &f.file)?;
+                let name=piece_name(&self.rec.id,k,m,i as u32);
+                crate::recovery::reserve_write(store.as_ref(),&name,&f.file)?;
+                store.put(&name, &f.file)?;
                 Ok(())
             })?;
         put_stripe_records(&self.stores, &self.st)?;

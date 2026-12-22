@@ -73,6 +73,18 @@ pub fn make(bundle: &Hash, index: u32, k: u32, m: u32, data: &[u8]) -> (Vec<u8>,
     (file, fp)
 }
 
+/// Frame an owned shard without keeping a second full payload allocation.
+/// The header is small (one digest per 64 KiB block); the shard allocation is
+/// extended and its payload moved in place.
+pub fn make_owned(bundle:&Hash,index:u32,k:u32,m:u32,mut data:Vec<u8>)->(Vec<u8>,Hash){
+    let h=Header{bundle:*bundle,index,k,m,len:data.len() as u64,
+        blocks:data.chunks(BLOCK).map(|b|*blake3::hash(b).as_bytes()).collect()};
+    let header=h.encode();let fingerprint=*blake3::hash(&header).as_bytes();
+    let len=data.len();data.reserve_exact(header.len());data.resize(len+header.len(),0);
+    data.copy_within(..len,header.len());data[..header.len()].copy_from_slice(&header);
+    (data,fingerprint)
+}
+
 // the data length a header's fixed part announces, to know how many block
 // hashes follow
 pub fn announced_len(fixed: &[u8]) -> Result<u64, Error> {

@@ -88,6 +88,45 @@ check installs nothing. Logs in `/home/david-bascom/data/release-train/`;
 one desktop notification for an install or a failure. `commonty-nightly
 --dry-run` stops before installing.
 
+## GitHub is the gate
+
+Nothing is signed for a commit GitHub has not passed. Before signing,
+`commonty release`, `commonty approve` and `app/sign-update.sh` ask GitHub
+about the exact commit being released:
+
+- main is protected, and its protection requires at least one status check
+  (`branches/main`'s `protection`, which any token reads; GitHub Actions'
+  token cannot read `branches/main/protection`). No protection, enforcement
+  off, or none required, refuses.
+- No tag is named main, and the commit is on the branch main: the branches
+  API names main's commit, and GitHub's compare of the two says main is the
+  commit or comes after it.
+- The newest run of each workflow of the floor (`app`, `os`, `proofs`,
+  `storage`; `REQUIRED` in `core/cli/src/releases/checks.rs`) for the push of
+  that commit to main, in this repository, finished with success; and each
+  check the protection requires ran in those runs and passed every time.
+
+Pending, failed, cancelled, skipped or missing refuse. Runs on other branches,
+forks, pull requests and manual dispatches do not count: they ran workflow
+files the commit's author could pick. Only a commit that was the head of a
+push to main has those runs. `commonty checks <commit>`
+asks the same question on its own.
+
+The release stays bound to that commit and its artifacts: `release.json`
+carries the commit and every box's exact closure, and an app package's
+signature names its version and commit. `commonty approve` signs only when
+two builders' manifests name the same commit, agree on every closure, and
+that commit is the one the gate passed. Only `commonty release` takes one
+builder's word (there is no flag for it), because it builds every closure
+itself from the commit it just checked. It uses `GH_TOKEN`, else
+`gh auth token`, and sends it only to api.github.com. `COMMONTY_GITHUB_API`
+(the VM tests' stand-in) may only name `http://127.0.0.1:<port>`, and no token
+is read for it. Agents may release with the spare key
+(`--key` the spare's file); the gate is the same for them.
+
+A rollback (below) re-signs systems an earlier release already carried, so
+it does not ask again.
+
 ## OS releases
 
 `commonty release --key <key>` builds every box, has the admin sign
@@ -339,17 +378,36 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
    base64:
 
+2. Once the commit is on main and `commonty checks <commit>` passes, push
+   the tag `app-v0.N` at it. The app workflow's run for that tag push builds
+   the installers and updater packages (each carries the commands Developer
+   settings puts on PATH, `commonty-cli`, `git-remote-commonty` and
+   `git-lfs-commonty`, beside the app) as the artifacts `app-<platform>`.
+3. Offline, sign each updater package:
+
    ```
-   base64 -d update.key > update.minisign
-   minisign -S -s update.minisign -m <package> \
-     -t "timestamp:$(date +%s)	file:<package>	version:0.N.0"
-   base64 -w0 <package>.minisig > <package>.sig
+   app/sign-update.sh 0.N <commit> <platform> <file in the artifact>
    ```
 
-   The APK is signed twice, offline: with the APK key, which Android holds
-   every update to (an APK signed with another key does not install over
-   the app), then with the update key like the packages above.
-   `app/android/sign-release.sh result/commonty.apk 0.N` does both and
+   It signs only GitHub's own bundle: `commonty checks <commit>` must pass;
+   the tag `app-v0.N` must name the commit; the app workflow's newest run for
+   that tag push, in this repository, must have finished with success; and
+   the artifact `app-<platform>` it downloads from that run must match the
+   SHA-256 digest GitHub recorded at upload. Then it takes the one file named
+   out of it and signs that. Nothing on the laptop is signed. The trusted
+   comment names the version, which the app requires
+   (`requireSignedVersion`), and the commit. Tauri's key file is a minisign
+   secret key in base64.
+
+   The APK is not built by the app workflow, so
+   `app/android/sign-release.sh 0.N <commit>` builds it itself with Nix from
+   exactly that commit (`git+file://<checkout>?rev=<commit>#android-apk`),
+   after the same `commonty checks`, then signs it twice, offline: with the
+   APK key, which Android holds every update to (an APK signed with another
+   key does not install over the app), then with the update key. Two builds
+   of the same commit differ only in the Rust library's two isolation
+   identifiers, which Tauri's code generation draws at random in every build
+   (61 bytes), so the APK is not compared with another build. It
    prints the APK's entry for `update.json`. The APK key is
    `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
    admin's laptop 2026-12-05 for the new system; the old system's key is

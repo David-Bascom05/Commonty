@@ -192,7 +192,7 @@ fn a_file_goes_straight_to_the_boxes_with_no_cached_copy() {
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/film", big.len() as u64).unwrap();
     let mut went = 0;
-    for part in big.chunks(8 << 20) {
+    for part in big.chunks(4 << 20) {
         if let Some(job) = c.direct_add(&mut d, part).unwrap() {
             send(&mut c, job);
             went += 1;
@@ -211,7 +211,7 @@ fn a_file_goes_straight_to_the_boxes_with_no_cached_copy() {
     // two small files after it share one bundle
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/again", big.len() as u64).unwrap();
-    for part in big.chunks(8 << 20) {
+    for part in big.chunks(4 << 20) {
         assert!(c.direct_add(&mut d, part).unwrap().is_none(), "every chunk was stored already");
     }
     let small: Vec<Vec<u8>> = (0..2).map(|i| data(300_000, 20 + i)).collect();
@@ -251,7 +251,13 @@ fn a_direct_save_the_boxes_cannot_take_leaves_nothing() {
     let big = data(20_000_000, 4);
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/x", big.len() as u64).unwrap();
-    let job = c.direct_add(&mut d, &big).unwrap().expect("a full bundle");
+    assert!(c.direct_add(&mut d,&big).is_err(), "oversized compatibility call rejected before mutation");
+    let mut at=0;
+    let job=loop {
+        let (used,job)=c.direct_add_part(&mut d,&big[at..]).unwrap();at+=used;
+        if let Some(job)=job {break job;}
+        assert!(at<big.len());
+    };
     assert!(job.prepare().is_err(), "no room");
     c.direct_abort(d);
     assert!(c.get("photos/o/x").is_err());

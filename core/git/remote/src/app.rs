@@ -962,6 +962,7 @@ impl Local {
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
             Action::Refresh { repo: Some(repo) } => {
+                repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
                 let card = self.mirror(c, &repo)?.0;
                 // a box that was away when it was pushed catches up now
                 if card.public {
@@ -970,6 +971,12 @@ impl Local {
                         Ok(0) => {}
                         Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
                         Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
+                    }
+                } else if let Some((_, m)) = repo::locate(c, &repo).0.filter(|(_, m)| !m.public) {
+                    // a box that was away when it went private purges its public copy now
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get(&c.owner()));
+                    if let Err(e) = repo::clean_public(c, &repo, &m, &fresh) {
+                        eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
                     }
                 }
                 to_json(card)

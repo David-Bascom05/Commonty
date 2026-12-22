@@ -7,6 +7,17 @@ with subtest("a signed release is tried and kept, without a restart"):
     assert state()["counter"] == n and state()["trial"] is None, state()
     assert boot_id() == before
 
+with subtest("a commit GitHub has not passed is not signed"):
+    before = laptop.succeed("cat /tmp/release/release.json")
+    for outcome in ["failure", "pending", "missing", "branch", "foreign", "off-main", "unprotected", "tag-main"]:
+        laptop.succeed(f"echo {outcome} > /tmp/github-checks")
+        refusal = publish("broken", refused=True)
+        assert "Nothing is signed" in refusal, refusal
+        assert laptop.succeed("cat /tmp/release/release.json") == before
+    laptop.succeed("echo success > /tmp/github-checks")
+    asked = laptop.succeed("cat /tmp/github-asked").split()
+    assert hashlib.sha1(b"broken").hexdigest() in asked, asked
+
 with subtest("a release no release key signed is refused"):
     laptop.succeed("ssh-keygen -q -t ed25519 -N '' -f /tmp/stranger")
     publish("broken", key="/tmp/stranger")
@@ -106,6 +117,9 @@ with subtest("a release made by `commonty release`, as flat files, is fetched an
         f"--out /tmp/flat --store-path box={RELEASES['flat']} >&2",
         timeout=300,
     )
+    # GitHub was asked about the very commit released
+    rev = worker.succeed("git -C /tmp/fleet rev-parse HEAD").strip()
+    assert rev in worker.succeed("cat /tmp/github-asked").split()
     files = worker.succeed("ls /tmp/flat").split()
     # only what is not public already, and nothing in a folder
     packed = [f for f in files if f.endswith(".narinfo")]

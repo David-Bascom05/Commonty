@@ -49,6 +49,11 @@ fn boxes(n: usize) -> Vec<Arc<MemStore>> {
     (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect()
 }
 
+// Imported writers require isolated retention authorities for new admission.
+fn retaining_boxes(n: usize) -> Vec<Arc<MemStore>> {
+    (0..n).map(|_| Arc::new(MemStore::retaining(1 << 40))).collect()
+}
+
 fn rec(i: usize) -> BoxRec {
     BoxRec {
         place: i as u64 + 1,
@@ -471,7 +476,7 @@ fn join(dir: &TempDir, a: &mut Client, bs: &[Arc<MemStore>], name: &str) -> Clie
 #[test]
 fn a_revoked_device_opens_nothing_written_after() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     let files: Vec<Vec<u8>> = (0..4).map(|i| data(300_000, 40 + i)).collect();
     for (i, f) in files.iter().enumerate() {
@@ -546,7 +551,7 @@ fn a_revoked_device_opens_nothing_written_after() {
 #[test]
 fn bundles_written_before_a_revoke_arrived_stay_readable() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(100_000, 60)).unwrap();
     a.sync().unwrap();
@@ -716,7 +721,7 @@ fn taking_back_never_endorses_a_box_served_extension() {
 fn devices_still_on_the_account_resync_after_a_take_back() {
     use commonty_storage::account::ACCOUNT;
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(150_000, 90)).unwrap();
     a.sync().unwrap();
@@ -818,6 +823,18 @@ struct Counted {
 }
 
 impl PieceStore for Counted {
+    fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+    fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
+    fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+    fn latch_protection(&self,n:&str)->std::io::Result<()>{self.inner.latch_protection(n)}
+    fn protection_receipt(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.protection_receipt(n)}
+    fn commit_recovery(&self,n:&str,b:&[u8],d:&[(String,[u8;32])])->std::io::Result<()>{self.inner.commit_recovery(n,b,d)}
+    fn commit_recovery_listed(&self,n:&str,b:&[u8],l:&commonty_storage::recovery_list::ListRef)->std::io::Result<()>{self.inner.commit_recovery_listed(n,b,l)}
+    fn recovery_receipt(&self,n:&str,e:u64)->std::io::Result<Vec<u8>>{self.inner.recovery_receipt(n,e)}
+    fn admit_recovery_certificate(&self,n:&str,b:&[u8])->std::io::Result<()>{self.inner.admit_recovery_certificate(n,b)}
+    fn reserve_capacity(&self,n:&str,b:u64)->std::io::Result<u64>{self.inner.reserve_capacity(n,b)}
+    fn capacity_grant(&self,n:&str)->std::io::Result<u64>{self.inner.capacity_grant(n)}
+    fn charged_usage(&self,n:&str)->std::io::Result<u64>{self.inner.charged_usage(n)}
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         if name.starts_with("index/") {
             self.index_puts.fetch_add(1, Ordering::SeqCst);
@@ -853,7 +870,7 @@ impl PieceStore for Counted {
 #[test]
 fn a_sync_with_nothing_new_moves_no_catalog() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(2);
+    let bs = retaining_boxes(2);
     let mut a = laptop(&dir, &bs);
     a.put("doc", &data(50_000, 3)).unwrap();
     a.sync().unwrap();
@@ -948,7 +965,7 @@ fn a_box_s_made_up_index_names_are_passed_over() {
 #[test]
 fn nothing_is_taken_in_before_this_device_is_known() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(2);
+    let bs = retaining_boxes(2);
     let mut a = laptop(&dir, &bs);
     a.put("doc", &data(20_000, 7)).unwrap();
     a.sync().unwrap();
@@ -1061,4 +1078,230 @@ fn a_condemnation_taken_in_counts_only_once_saved_and_told() {
     phone.sync_finish(t).unwrap();
     a.sync().unwrap();
     assert_eq!(a.gc().unwrap().deleted, 1, "saved, then told");
+}
+
+// The security review's case: a device taken out by a take-back had pinned
+// the boxes' homes. A third device the take-back kept syncs after it: it
+// does not sign those pins again (that would launder a hostile signer's
+// pins); it sets them aside for the owner to pin again.
+#[test]
+fn a_kept_device_never_signs_a_taken_out_devices_pins_again() {
+    use commonty_storage::account::ACCOUNT;
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(20_000, 81)).unwrap();
+    a.sync().unwrap();
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    a.sync().unwrap();
+    phone.sync().unwrap();
+    for c in [&mut a, &mut phone, &mut tablet] {
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    // the phone pins the homes; the tablet takes them
+    phone.pin_recovery_home("b0", "r0", "h0").unwrap();
+    tablet.sync().unwrap();
+    assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 1);
+    // the phone forks the account on a box; the laptop takes it back
+    let mut fork = phone.account().clone();
+    let keep = vec![fork.member(&phone.device_key().public()).unwrap().clone()];
+    let (g, keys) = phone.ring().current();
+    let made_up = commonty_storage::keys::GenKeys::from_secret(keys.naming, &[9; 32]);
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(phone.device_key().as_ref(), g + 1, recovery, keep, &made_up, Some(keys), &[]).unwrap();
+    bs[2].put(ACCOUNT, &fork.encode()).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    // the tablet, kept, syncs after it: the phone's pins are set aside, and
+    // no box holds them signed by the tablet
+    let _ = tablet.sync();
+    let tdir = dir.path().join("tablet");
+    assert!(!tdir.join("recovery-homes").exists());
+    assert!(tdir.join("recovery-homes.unconfirmed").exists());
+    let tablet_key = hex::encode(tablet.device_key().public());
+    for b in &bs {
+        if let Ok(bytes) = b.get("recovery/homes") {
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_ne!(v["signer"], serde_json::json!(tablet_key));
+        }
+    }
+}
+
+// Home pins and hostile devices (#271 security review, second round)
+
+// the phone signs a branch on box 2 keeping everyone and adding `extra`
+fn fork_adding(phone: &Client, bs: &[Arc<MemStore>], extra: Option<&Client>) {
+    use commonty_storage::account::{Member, ACCOUNT};
+    use commonty_storage::keys::DeviceKey;
+    let mut fork = phone.account().clone();
+    let mut devices = fork.devices().to_vec();
+    if let Some(x) = extra {
+        let k = x.device_key();
+        devices.push(Member { id: 0xd2, name: "d2".into(), sign: k.public(), seal: DeviceKey::seal_public(k.as_ref()) });
+    }
+    let (g, keys) = phone.ring().current();
+    let made_up = commonty_storage::keys::GenKeys::from_secret(keys.naming, &[9; 32]);
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(phone.device_key().as_ref(), g + 1, recovery, devices, &made_up, Some(keys), &[]).unwrap();
+    bs[2].put(ACCOUNT, &fork.encode()).unwrap();
+}
+
+// no box and not the device itself holds pins `c` signed naming `home`
+fn never_resigned(c: &Client, bs: &[Arc<MemStore>], home: &str) {
+    let me = serde_json::json!(hex::encode(c.device_key().public()));
+    let named = |v: &serde_json::Value| v["homes"].as_object().is_some_and(|m| m.values().any(|h| h[1] == home));
+    for b in bs {
+        if let Ok(bytes) = b.get("recovery/homes") {
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(!(v["signer"] == me && named(&v)), "a box holds {home} signed again by the kept device");
+        }
+    }
+    if let Ok(bytes) = std::fs::read(c.dir().join("recovery-homes")) {
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(!(v["signer"] == me && named(&v)), "the kept device signed {home} again");
+    }
+}
+
+// the phone forks the account adding a second device of its own, which
+// pins the homes; the tablet follows the branch and takes those pins. The
+// laptop takes the account back (with a checkpoint: every box takes one).
+// Returns (laptop, tablet, watch): the tablet has not synced since.
+fn forker_with_a_second_device(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, Client) {
+    let mut a = laptop(dir, bs);
+    a.put("a", &data(20_000, 82)).unwrap();
+    a.sync().unwrap();
+    let mut phone = join(dir, &mut a, bs, "phone");
+    let mut tablet = join(dir, &mut a, bs, "tablet");
+    let mut watch = join(dir, &mut a, bs, "watch");
+    a.sync().unwrap();
+    phone.sync().unwrap();
+    tablet.sync().unwrap();
+    for c in [&mut a, &mut phone, &mut tablet, &mut watch] {
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    phone.pin_recovery_home("b0", "r0", "h0").unwrap();
+    tablet.sync().unwrap();
+    // the phone's second device, its own catalog on the same boxes
+    let mut d2 = Client::create(&dir.path().join("d2"), "d2", Keys::generate().unwrap()).unwrap();
+    attach(&mut d2, bs);
+    fork_adding(&phone, bs, Some(&d2));
+    tablet.sync().unwrap();
+    assert!(tablet.account().member(&d2.device_key().public()).is_some(), "the tablet follows the branch");
+    for _ in 0..3 {
+        d2.pin_recovery_home("b0", "r0", "evil").unwrap();
+    }
+    tablet.sync().unwrap();
+    let held = std::fs::read_to_string(tablet.dir().join("recovery-homes")).unwrap();
+    assert!(held.contains("evil"), "the tablet took the second device's pins");
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    assert!(a.account().start > 0, "a checkpointed take-back");
+    assert!(a.account().member(&tablet.device_key().public()).is_some());
+    (a, tablet, watch)
+}
+
+#[test]
+fn a_revoke_first_after_a_take_back_never_signs_the_forkers_second_devices_pins() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (_a, mut tablet, _watch) = forker_with_a_second_device(&dir, &bs);
+    let _ = tablet.revoke("watch");
+    never_resigned(&tablet, &bs, "evil");
+}
+
+#[test]
+fn a_hand_over_first_after_a_take_back_never_signs_the_forkers_second_devices_pins() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (a, mut tablet, _watch) = forker_with_a_second_device(&dir, &bs);
+    let _ = tablet.hand_over(&root(&a), &Keys::generate().unwrap(), false);
+    never_resigned(&tablet, &bs, "evil");
+    // the take-back's own resync is still owed, and done at the next sync
+    let marker = std::fs::read_to_string(tablet.dir().join("resync")).unwrap_or_default();
+    assert!(marker.starts_with("take-back"), "the hand-over kept the take-back's marker: {marker:?}");
+    assert!(tablet.sync().unwrap().resynced);
+    never_resigned(&tablet, &bs, "evil");
+}
+
+// a box too old for checkpoints: forwards everything else, says no
+struct NoCheckpoints(Arc<MemStore>);
+
+impl PieceStore for NoCheckpoints {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(false) }
+}
+
+// A take-back with no checkpoint (a box refuses them) extends the chain a
+// kept device that missed the branch holds: the device learns who the root
+// took out from the root's own link, and never signs their pins again,
+// whatever it does first.
+#[test]
+fn devices_the_root_took_out_are_hostile_when_the_chain_extends() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    // box 0 refuses checkpoints, for the laptop
+    a.attach(rec(0).place, "r0", "h0", "b0", Arc::new(NoCheckpoints(bs[0].clone())));
+    a.put("a", &data(20_000, 83)).unwrap();
+    a.sync().unwrap();
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    let _watch = join(&dir, &mut a, &bs, "watch");
+    a.sync().unwrap();
+    phone.sync().unwrap();
+    tablet.sync().unwrap();
+    for c in [&mut a, &mut phone, &mut tablet] {
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    phone.pin_recovery_home("b0", "r0", "evil").unwrap();
+    tablet.sync().unwrap();
+    // the tablet misses the branch; the laptop takes the account back
+    fork_adding(&phone, &bs, None);
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    assert_eq!(a.account().start, 0, "no checkpoint");
+    let before = tablet.account().clone();
+    tablet.sync().unwrap();
+    assert!(tablet.account().extends(&before), "the take-back extends the tablet's chain");
+    assert!(tablet.account().member(&phone.device_key().public()).is_none());
+    let _ = tablet.revoke("watch");
+    never_resigned(&tablet, &bs, "evil");
+}
+
+// Two take-backs before a kept device's sync: the devices both took out
+// are kept, not only the second's.
+#[test]
+fn a_second_take_back_adds_to_the_devices_taken_out() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(20_000, 84)).unwrap();
+    a.sync().unwrap();
+    let phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    let mut watch = join(&dir, &mut a, &bs, "watch");
+    a.sync().unwrap();
+    tablet.sync().unwrap();
+    watch.sync().unwrap();
+    fork_adding(&phone, &bs, None);
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    tablet.refresh_account().unwrap();
+    // the watch, kept, forks next; taken back too
+    watch.sync().unwrap();
+    fork_adding(&watch, &bs, None);
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    tablet.refresh_account().unwrap();
+    let marker = std::fs::read_to_string(tablet.dir().join("resync")).unwrap();
+    for gone in [&phone, &watch] {
+        assert!(marker.contains(&hex::encode(gone.device_key().public())), "{marker}");
+    }
 }

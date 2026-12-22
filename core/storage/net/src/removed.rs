@@ -12,6 +12,7 @@ use commonty_accounts_core::policy::{self, Purpose};
 use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
 use commonty_accounts_worker::service::{check_more, State, PAGE};
 use commonty_accounts_worker::wire::Record;
+#[cfg(test)]
 use commonty_storage::boxes::owner_prefix;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -130,10 +131,9 @@ impl Removed {
             .collect()
     }
 
-    // Erases a removed owner's space in the store at `data`, once its grace
-    // has passed: every piece, record and account of that owner, and what
-    // other boxes sent for it that waits for a record. Nothing of another
-    // owner is touched. Returns the bytes freed.
+    // Legacy erasure entry point. A passed grace only makes the request due;
+    // it cannot authorize physical deletion without retention expiry evidence.
+    // Currently due requests fail closed and no bytes are freed.
     pub fn erase(&self, data: &Path, owner: &Key, now: u64) -> io::Result<u64> {
         let s = self.seen.read().unwrap_or_else(|e| e.into_inner()).get(owner).copied();
         match s {
@@ -151,46 +151,14 @@ impl Removed {
         self.erase_space(data, &decision.storage)
     }
 
-    fn erase_space(&self, data: &Path, owner: &Key) -> io::Result<u64> {
-        let space = data.join(owner_prefix(owner));
-        let mut freed = size_of(&space);
-        match fs::remove_dir_all(&space) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        // pieces sent ahead of their record, filed as incoming/o_<owner>_...
-        let staged = owner_prefix(owner).replace('/', "_");
-        for e in fs::read_dir(data.join("incoming")).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with(&staged) {
-                freed += e.metadata().map(|m| m.len()).unwrap_or(0);
-                let _ = fs::remove_file(e.path());
-            }
-        }
-        let mut seen = self.seen.write().unwrap_or_else(|e| e.into_inner());
-        let mut next = seen.clone();
-        if let Some(s) = next.get_mut(owner) {
-            s.erased = true;
-        }
-        self.save(&next)?;
-        *seen = next;
-        Ok(freed)
+    fn erase_space(&self, _data: &Path, _owner: &Key) -> io::Result<u64> {
+        // An account removal or elapsed local grace is not evidence that every
+        // recovery dependency has completed the mandatory retention period.
+        // Until the independently verified expiry protocol is implemented,
+        // retain the files and report blocked reclamation, never bytes freed.
+        Err(io::Error::new(io::ErrorKind::PermissionDenied,
+            "retention blocks account erasure: no verified retirement/expiry evidence"))
     }
-}
-
-fn size_of(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return meta.len();
-    }
-    fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| size_of(&e.path()))
-        .sum()
 }
 
 // The users Worker's log, as a box reads it: fetched from where the last
@@ -640,6 +608,16 @@ impl RootGate {
         g.roots.is_some() && now < g.at.saturating_add(self.every.max(1))
     }
 
+    // Check before spawning a refresh thread, including the same failure
+    // backoff as check(). A stale failed cache must not create a thread for
+    // every request merely to discover that its retry is not due.
+    pub fn refresh_due(&self, now: u64) -> bool {
+        if self.reading.load(std::sync::atomic::Ordering::Acquire) { return false; }
+        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        !g.failed.is_some_and(|at| now < at.saturating_add(self.every.min(RETRY)))
+            && !(g.roots.is_some() && now < g.at.saturating_add(self.every.max(1)))
+    }
+
     // Whether `storage` names a current member, by what is known now: the
     // last table read (a removed account's root is all zeros there), or with
     // none read since a start, the roots held as kept on disk. None: not known
@@ -860,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn erasing_takes_the_removed_owners_space_only_and_only_after_the_grace() {
+    fn account_removal_and_local_grace_cannot_bypass_retention() {
         let dir = tempfile::tempdir().unwrap();
         let (gone, kept) = ([7u8; 32], [8u8; 32]);
         for o in [gone, kept] {
@@ -878,16 +856,16 @@ mod tests {
         r.note(&[gone], 1000).unwrap();
         assert_eq!(r.erase(dir.path(), &gone, 1050).unwrap(), 0);
         assert!(dir.path().join(owner_prefix(&gone)).exists());
-        assert_eq!(r.erase(dir.path(), &gone, 1100).unwrap(), 1010);
-        assert!(!dir.path().join(owner_prefix(&gone)).exists());
-        assert!(!staged(&gone).exists());
+        assert_eq!(r.erase(dir.path(), &gone, 1100).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(dir.path().join(owner_prefix(&gone)).exists());
+        assert!(staged(&gone).exists());
         // the other owner's space and waiting pieces are as they were
         assert!(dir.path().join(owner_prefix(&kept)).join("pieces/ab/x.2-1.0").exists());
         assert!(staged(&kept).exists());
-        // done once, and remembered
-        assert!(r.due(5000).is_empty());
-        assert_eq!(r.erase(dir.path(), &gone, 5000).unwrap(), 0);
-        assert!(Removed::load(dir.path(), 100).unwrap().all()[&gone].erased);
+        // A clock jump and restart cannot authorize erasure either.
+        assert_eq!(r.due(5000), vec![gone]);
+        assert!(r.erase(dir.path(), &gone, u64::MAX).is_err());
+        assert!(!Removed::load(dir.path(), 100).unwrap().all()[&gone].erased);
     }
 
     // a real users log (the Worker's logic in process), signed heads and all
@@ -977,6 +955,17 @@ mod tests {
         fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
             self.0.lock().unwrap().clone().ok_or_else(|| "unreadable".to_string())
         }
+    }
+
+    #[test]
+    fn failed_or_running_root_refresh_does_not_spawn_redundant_work() {
+        let g = RootGate::new(Box::new(Table(std::sync::Arc::new(std::sync::Mutex::new(None)))), 10);
+        assert!(g.refresh_due(100));
+        assert_eq!(g.check(&[1;32], &[1;32], 100), RootSays::Unread);
+        assert!(!g.refresh_due(101));
+        assert!(g.refresh_due(110));
+        g.reading.store(true, std::sync::atomic::Ordering::Release);
+        assert!(!g.refresh_due(110));
     }
 
     // A root the log moved on from stays refused for requests, the log
