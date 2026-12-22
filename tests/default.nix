@@ -846,6 +846,8 @@ in
   # computers beside the real storage service, its router and attach socket
   compute-storage = vm "compute" "compute-storage" { timeout = 1800; };
   compute-storage-qemu = vm "compute" "compute-storage-qemu" { timeout = 1800; script = "compute-storage"; };
+  # a game server on Cloud Hypervisor, its runner reached over its vsock game channel
+  compute-games = vm "compute" "compute-games" { timeout = 1800; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image
