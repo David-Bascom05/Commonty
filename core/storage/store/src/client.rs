@@ -2477,6 +2477,11 @@ impl Client {
         if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
             return self.save();
         }
+        // A record that does not get written whole leaves the log unusable:
+        // half of it may sit where the next would go, and its entries, taken
+        // above, would be in no record at all. So until this one is on the
+        // disk, the next commit writes the whole catalog instead.
+        let at = std::mem::replace(&mut self.log_len, 0);
         let rec = match &self.local {
             Some(k) => frame_record(&seal(
                 k,
@@ -2494,7 +2499,7 @@ impl Client {
         f.write_all(&rec[half..])?;
         step(self.faults.as_deref())?;
         f.sync_all()?;
-        self.log_len += rec.len() as u64;
+        self.log_len = at + rec.len() as u64;
         Ok(())
     }
 
@@ -3212,11 +3217,7 @@ impl Client {
                 if let Some((_, f)) = file.take() {
                     touched.push(f);
                 }
-                let f = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.cache_path(&bundle))?;
-                file = Some((bundle, f));
+                file = Some((bundle, self.append_to(&bundle)?));
             }
             if let Some((_, f)) = file.as_mut() {
                 f.write_all(&sealed)?;
@@ -3984,7 +3985,11 @@ impl Client {
             (b - a) as usize,
         )?;
         let from = (offset - a) as usize;
-        Ok(data[piece as usize][from..from + len as usize].to_vec())
+        // a location past the end of its stripe is a damaged catalog, not a crash
+        data.get(piece as usize)
+            .and_then(|d| d.get(from..from + len as usize))
+            .map(<[u8]>::to_vec)
+            .ok_or(Error::Corrupt("chunk past its stripe"))
     }
 
     fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
@@ -5212,6 +5217,18 @@ impl Client {
     // it anyway (storage.md, Key hierarchy, Moving to it): opened and sealed
     // under a random key of its own. Nothing is re-encrypted for a revoke.
     // `fresh`: sealed anew under a new key even so (the optional re-encryption).
+    // A bundle's file, ready to take more: whatever is past its recorded
+    // length is what a write that failed part way left, and goes, or the next
+    // chunk would land after it and be recorded where it is
+    fn append_to(&self, bundle: &Hash) -> Result<File, Error> {
+        let f = OpenOptions::new().create(true).append(true).open(self.cache_path(bundle))?;
+        let len = self.cat.bundles.get(bundle).ok_or(Error::Corrupt("open bundle"))?.len;
+        if f.metadata()?.len() > len {
+            f.set_len(len)?;
+        }
+        Ok(f)
+    }
+
     fn move_chunk(&mut self, id: &Hash, fresh: bool) -> Result<(), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
         let bundle = self.open_bundle()?;
@@ -5226,10 +5243,7 @@ impl Client {
                 (crypto::seal_chunk(&key, id, &plain)?, key)
             }
         };
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.cache_path(&bundle))?;
+        let mut f = self.append_to(&bundle)?;
         f.write_all(&sealed)?;
         f.sync_all()?;
         let cat = &mut *self.cat;
