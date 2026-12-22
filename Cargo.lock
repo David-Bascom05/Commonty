@@ -1373,6 +1373,7 @@ dependencies = [
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-monty",
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
@@ -2114,6 +2115,16 @@ name = "commonty-mail-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
