@@ -218,9 +218,19 @@ to members, the fleet's boxes and guests.
   paused, retired or removed), the other boxes hear of it when they next ask,
   within 12 hours, and a placement they hold runs out after 36 at the most.
 - A box that cannot reach the storage Worker goes by the last list for 24
-  hours from when the Worker made it (`FRESH_FOR`), so that boxes work through an outage of Cloudflare: a
-  removed box that keeps the Worker from a box's reach stays on its list that
-  long.
+  hours from when the Worker made it (`FRESH_FOR`); then no box is a sibling
+  any more, for new requests, the transport and every open connection alike.
+  Until then an outage of Cloudflare changes nothing between boxes: they talk
+  over the house network and the transport, though no lease is given and so
+  nothing is rebuilt. After 24 hours each box serves its members' devices, as
+  before, and works alone: boxes do not repair, pass on the feed or the reach
+  book; each runs the fleet's own services (public Git, the mail fetchers, which may
+  overlap) for itself; a member's service with copies elsewhere names no
+  primary, so two copies never both take the lead. Nothing is dropped or
+  rebuilt for it: a sibling not reached is silent, and a rebuild needs a lease.
+  The first good read, tried at least hourly, brings the others back within
+  seconds, with nothing restarted. The price of the 24 hours: a removed box
+  that keeps the Worker from a box's reach stays on its list that long.
 - Zero new per-message Cloudflare traffic: one signed boxes list a box an
   hour (as before), a binding when the relay moves or once a day (for its
   voucher, nothing kept); the checks, the reach book and the relaying are

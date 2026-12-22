@@ -231,6 +231,67 @@ async fn a_dropped_key_loses_every_open_connection_in_process() {
     dropped_while_connected(node(21, &mine), mine.clone(), node(22, &theirs), node(23, &theirs)).await;
 }
 
+// Trust that says a box the first `boxes` times it is asked, and from then on
+// what a box taken off the list may still be: a key a private network carries
+struct Falls {
+    boxes: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_transport::Trust for Falls {
+    fn check<'a>(&'a self, _: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<Peer>> {
+        let n = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let peer = if n < self.boxes { a_box("home") } else { Peer { kind: Kind::Box, name: "network only".into(), owner: String::new() } };
+        Box::pin(async move { Some(peer) })
+    }
+}
+
+// A key that falls back while a connection with it is being made, at any
+// point: what is handed over is never more than the records say at the end
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_falls_back_meanwhile_does_not_keep_what_it_was() {
+    async fn made(dial: impl std::future::Future<Output = Result<Conn, Error>>, accept: impl std::future::Future<Output = Option<Conn>>, falls: &Falls) -> bool {
+        let (c, got) = tokio::join!(dial, async { tokio::time::timeout(Duration::from_secs(2), accept).await.ok().flatten() });
+        let still = falls.asked.load(std::sync::atomic::Ordering::SeqCst) <= falls.boxes;
+        if let Some(got) = &got {
+            assert!(got.peer().name != "home" || still, "a box in name after the records said otherwise");
+        }
+        drop(c);
+        got.is_some_and(|g| g.peer().name == "home")
+    }
+    let mut kept = [0; 2];
+    for boxes in 0..6 {
+        let falls = |boxes| Arc::new(Falls { boxes, asked: Default::default() });
+        let everyone = |n: u8| {
+            let r = Roster::new();
+            r.set(public(n), a_box("me"));
+            r
+        };
+        // over iroh
+        let t = falls(boxes);
+        let mut c = Config::new(secret(31), t.clone());
+        c.alpns = vec![ALPN.to_vec()];
+        c.bind = local();
+        let me = IrohTransport::bind(c).await.unwrap();
+        let them = node(32, everyone(31)).await;
+        let to = me.addr();
+        kept[0] += made(them.dial(&to, ALPN), me.accept(), &t).await as usize;
+        // in process, taken and dialled
+        let hub = Hub::new();
+        let t = falls(boxes);
+        let me = hub.node(public(31), t.clone(), vec![ALPN.to_vec()]);
+        let them = hub.node(public(32), everyone(31), vec![ALPN.to_vec()]);
+        let to = NodeAddr::new(public(31));
+        kept[1] += made(them.dial(&to, ALPN), me.accept(), &t).await as usize;
+        let t = falls(boxes);
+        let me = hub.node(public(33), t.clone(), vec![ALPN.to_vec()]);
+        let r = me.dial(&NodeAddr::new(public(32)), ALPN).await;
+        let still = t.asked.load(std::sync::atomic::Ordering::SeqCst) <= boxes;
+        assert!(r.is_err() || still || r.unwrap().peer().name != "home");
+    }
+    assert!(kept.iter().all(|n| *n > 0), "nothing was ever let in as a box: {kept:?}");
+}
+
 // a relay as a box runs it: HTTPS with its own certificate, which the
 // nodes are told to trust
 async fn relay() -> (iroh_relay::server::Server, String, Vec<u8>) {

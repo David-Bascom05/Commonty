@@ -464,21 +464,6 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                 });
             }
-            // a box the signed list drops is cut off at once: no new connection,
-            // and every open one closed, whichever side opened it and whatever
-            // it speaks. What a private network's placements admit is the
-            // router's own (docs/design/compute.md, Networking)
-            {
-                let (boxes, transport) = (boxes.clone(), transport.clone());
-                listed.on_gone(Arc::new(move |keys| {
-                    let keys: Vec<_> = keys.iter().map(|k| commonty_transport::NodeKey(*k)).collect();
-                    for k in &keys {
-                        boxes.remove(k);
-                    }
-                    let n: usize = transport.get().map_or(0, |t| keys.iter().map(|k| commonty_transport::Transport::drop_key(t.as_ref(), k)).sum());
-                    eprintln!("transport: {} box(es) no longer listed, cut off ({n} open connections)", keys.len());
-                }));
-            }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
                 let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
                 let (observer, signing) = (observer.clone(), key.clone());
@@ -490,7 +475,21 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // themselves, in the reach book (reach.rs)
                 // (sooner while this box is missing from it: listed.rs, Reads)
                 let mut reads = commonty_storage_net::listed::Reads::new(every.as_secs());
+                let mut enforced = commonty_storage_net::listed::Enforced::new(named);
                 std::thread::spawn(move || loop {
+                    // the transport by the list as it counts now, read or not
+                    let mut enforce = || {
+                        let t = transport.get().map(|t| t.as_ref() as &dyn commonty_transport::Transport);
+                        if let Some((gone, closed)) = enforced.pass(&listed, &boxes, t) {
+                            if gone > 0 {
+                                eprintln!("transport: {gone} box(es) no longer listed, cut off ({closed} open connections)");
+                            }
+                            if let Some(g) = relay_gate.get() {
+                                g.recheck();
+                            }
+                        }
+                    };
+                    enforce();
                     if let Some((word, at)) = listed.word() {
                         reads.heard(at, &word, listed.mark().as_deref());
                     }
@@ -502,7 +501,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
                         commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
                     });
-                    match heard.and_then(|(text, _)| listed.take(&text, &wk)) {
+                    let taken = heard.and_then(|(text, _)| listed.take(&text, &wk));
+                    enforce();
+                    match taken {
                         Ok(()) => {
                             // what this box saw of the others, signed, then the
                             // book from two others (statements and records)
@@ -513,9 +514,6 @@ fn run(cli: Cli) -> Result<(), Error> {
                             }
                             // the list with where each box answers, from the book
                             let list = listed.boxes();
-                            let mut all = named.clone();
-                            all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
-                            boxes.replace(commonty_storage_net::link::roster_of(&all));
                             if let Some(g) = relay_gate.get() {
                                 g.recheck();
                             }

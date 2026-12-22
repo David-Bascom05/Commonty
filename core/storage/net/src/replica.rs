@@ -115,8 +115,13 @@ impl Replicas {
             .collect()
     }
 
-    // the first live copy in placement order
+    // the first live copy in placement order. None while the boxes list has
+    // run out and others hold a copy too: they are then not heard, by the
+    // list and not by being gone, and each would take itself for the first
     pub fn primary(&self, service: &str, copies: &[Key], t: u64) -> Option<Key> {
+        if copies.len() > 1 && self.copies.listed.lapsed() {
+            return None;
+        }
         self.live(service, copies, t).first().copied()
     }
 
@@ -357,6 +362,13 @@ mod tests {
         assert_eq!(stand.state("git"), Some((1, b"wal 1".to_vec())));
         // the primary goes quiet: the standby is primary
         stand.heard().clear();
+        assert_eq!(stand.primary("git", &copies, t), Some(other));
+        // its list run out, a copy is not the primary by being alone; the
+        // list read again, it is as before
+        let at = stand.copies.listed.boxes();
+        stand.copies.listed.replace_at(at.clone(), t - crate::listed::FRESH_FOR - 1);
+        assert_eq!(stand.primary("git", &copies, t), None);
+        stand.copies.listed.replace(at);
         assert_eq!(stand.primary("git", &copies, t), Some(other));
         // a box that holds no copy is not heard
         assert!(!stand.take(&k(9).verifying_key().to_bytes(), &Path::Other, &json!({ "service": "git" })));

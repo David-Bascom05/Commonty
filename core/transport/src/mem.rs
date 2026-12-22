@@ -96,10 +96,11 @@ impl Transport for MemTransport {
             let Some(us) = inbox.trust.check(&self.key).await else {
                 return Err(Error::Refused("the peer's records do not name us".into()));
             };
-            let (ours, theirs) = pair(self.key, them, to.key, us, alpn);
+            let (ours, theirs) = pair(self.key, them.clone(), to.key, us.clone(), alpn);
             self.open.add(&ours);
             inbox.open.add(&theirs);
-            if self.trust.check(&to.key).await.is_none() || inbox.trust.check(&self.key).await.is_none() {
+            // the same peers as before, not merely some (iroh.rs, wrap)
+            if self.trust.check(&to.key).await.as_ref() != Some(&them) || inbox.trust.check(&self.key).await.as_ref() != Some(&us) {
                 ours.close("not in the signed records");
                 return Err(Error::Refused("dropped from the signed records".into()));
             }

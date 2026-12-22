@@ -495,11 +495,13 @@ async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tok
         alpn: conn.alpn().to_vec(),
         conn,
         key,
-        peer,
+        peer: peer.clone(),
     });
     open.add(&conn);
-    // dropped while it was being made: drop_key has not seen it
-    if trust.check(&key).await.is_none() {
+    // dropped while it was being made: drop_key has not seen it. The same
+    // peer as before, not merely some: a box taken off the list may still be
+    // let in for a private network alone, and must not keep a box's name
+    if trust.check(&key).await.as_ref() != Some(&peer) {
         conn.close("not in the signed records");
         return None;
     }

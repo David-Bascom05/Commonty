@@ -54,15 +54,10 @@ pub struct Listed {
     names_ok: RwLock<Option<NameCheck>>,
     // the newest date of the Worker's any list taken had (0: none ever)
     dated: RwLock<u64>,
-    // told when the list no longer names a box it named (Gone)
-    gone: RwLock<Vec<Gone>>,
     // the Worker's word for its list now, as a repair report was answered,
     // until the reading loop takes it (Reads)
     word: std::sync::Mutex<Option<(String, u64)>>,
 }
-
-// Called with the keys the list no longer names, once it does not
-pub type Gone = std::sync::Arc<dyn Fn(&[Key]) + Send + Sync>;
 
 // When the signed boxes list is read again (docs/design/transport.md, The
 // boxes list). Every `every` seconds, always, whatever else happened; and
@@ -150,25 +145,62 @@ impl Reads {
     }
 }
 
+// What the transport goes by, kept to what the list says now: run on every
+// pass of the reading loop, whether a read was made and came to anything or
+// not, so a box the list drops is cut off as soon as the list is taken, and
+// every box is once the list counts no more (FRESH_FOR without the storage
+// Worker). With the first good read they are back, and nothing is restarted.
+#[derive(Default)]
+pub struct Enforced {
+    named: Vec<(String, Key)>,
+    now: Option<Vec<(String, Key)>>,
+}
+
+impl Enforced {
+    // `named`: the peers this box's settings name, whatever the list says
+    pub fn new(named: Vec<(String, Key)>) -> Enforced {
+        Enforced { named, now: None }
+    }
+
+    // how many boxes were let go and how many of their connections closed,
+    // when who counts has changed
+    pub fn pass(&mut self, listed: &Listed, roster: &commonty_transport::Roster, transport: Option<&dyn commonty_transport::Transport>) -> Option<(usize, usize)> {
+        let mut all = self.named.clone();
+        all.extend(listed.boxes().into_iter().map(|b| (b.name, b.key)));
+        if self.now.as_ref() == Some(&all) {
+            return None;
+        }
+        let gone: Vec<Key> = self.now.iter().flatten().map(|b| b.1).filter(|k| !all.iter().any(|b| b.1 == *k)).collect();
+        // refused first, then closed: none gets in between (Transport::drop_key)
+        roster.replace(crate::link::roster_of(&all));
+        let closed = gone.iter().map(|k| transport.map_or(0, |t| t.drop_key(&commonty_transport::NodeKey(*k)))).sum();
+        self.now = Some(all);
+        Some((gone.len(), closed))
+    }
+}
+
 pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>;
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::default(), gone: RwLock::default(), word: Default::default() }
+        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::default(), word: Default::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
     // the Worker's key; kept there from now on. The book beside it too.
     pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed {
-        let heard = read_kept(&path, worker_key).unwrap_or_default();
         // the list's own date counts too, should the other file be lost
         let list = std::fs::read_to_string(&path).ok().and_then(|t| parse_list(t.split_once('\n')?.1, worker_key).ok()?.1);
         let alone = std::fs::read_to_string(path.with_file_name(DATED)).ok().and_then(|t| t.trim().parse().ok());
         let dated = list.unwrap_or(0).max(alone.unwrap_or(0));
+        // a list that is not the newest taken (one not written, an older file
+        // put back, one without a date after dated ones) is none: this box
+        // starts without, and reads one at once
+        let heard = if list.unwrap_or(0) == dated { read_kept(&path, worker_key).unwrap_or_default() } else { Default::default() };
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::new(dated), gone: RwLock::default(), word: Default::default() }
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default(), dated: RwLock::new(dated), word: Default::default() }
     }
 
     // which names for homes the book keeps (NameCheck)
@@ -313,10 +345,13 @@ impl Listed {
 
     // a list as the storage Worker answered it, checked and taken whole:
     // never one older than any taken before, nor one without a date once a
-    // dated one was taken, whoever handed it over
+    // dated one was taken, whoever handed it over. One that checks out counts
+    // from now on even when it cannot be kept on disk, which is an error all
+    // the same: a full disk must not leave a removed box trusted
     pub fn take(&self, text: &str, worker_key: &Key) -> Result<(), String> {
         let (boxes, at) = parse_list(text, worker_key)?;
         let t = now();
+        let mut kept = Ok(());
         {
             let mut dated = self.dated.write().unwrap_or_else(|e| e.into_inner());
             match at {
@@ -326,26 +361,23 @@ impl Listed {
                 Some(at) if at > t.saturating_add(SKEW) => return Err("boxes: dated ahead of this box's clock".into()),
                 Some(at) => {
                     if at > *dated {
-                        self.keep_date(at)?;
+                        kept = self.keep_date(at);
                     }
                     *dated = at;
                 }
             }
         }
-        let before: Vec<Key> = self.heard.read().unwrap_or_else(|e| e.into_inner()).0.iter().map(|b| b.key).collect();
-        // by who is named, not by whether the list counts now: a clock that
-        // is off for a while costs this box nothing it knows of the others
-        let peers = self.peers.read().unwrap_or_else(|e| e.into_inner()).clone();
-        let gone: Vec<Key> = before.into_iter().filter(|k| !boxes.iter().any(|b| b.key == *k) && !peers.contains(k)).collect();
-        self.heard_at(text, boxes, at.unwrap_or(t));
-        if !gone.is_empty() {
-            // out of the book on disk as well: its addresses, room and word
+        let fewer = {
+            let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
+            h.0.iter().any(|b| !boxes.iter().any(|n| n.key == b.key))
+        };
+        kept = kept.and(self.heard_at(text, boxes, at.unwrap_or(t)));
+        if fewer {
+            // a box no longer named leaves the book on disk as well: its
+            // addresses, room and word
             self.keep_book();
-            for f in self.gone.read().unwrap_or_else(|e| e.into_inner()).iter() {
-                f(&gone);
-            }
         }
-        Ok(())
+        kept
     }
 
     // on disk before the list is: a date lost would let an older list in
@@ -358,8 +390,11 @@ impl Listed {
             .map_err(|e| format!("boxes: the list's date is not kept: {e}"))
     }
 
-    pub fn on_gone(&self, f: Gone) {
-        self.gone.write().unwrap_or_else(|e| e.into_inner()).push(f);
+    // a list was heard once and counts no more (FRESH_FOR, a clock that is
+    // off): this box does not know who its siblings are
+    pub fn lapsed(&self) -> bool {
+        let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
+        h.1 > 0 && !fresh(h.1, now())
     }
 
     pub fn told(&self, word: String) {
@@ -378,16 +413,17 @@ impl Listed {
 
     // a list heard now, as the Worker sent it: kept on disk too
     pub fn heard(&self, text: &str, boxes: Vec<FleetBox>) {
-        self.heard_at(text, boxes, now());
+        if let Err(e) = self.heard_at(text, boxes, now()) {
+            eprintln!("{e}");
+        }
     }
 
-    fn heard_at(&self, text: &str, boxes: Vec<FleetBox>, at: u64) {
+    fn heard_at(&self, text: &str, boxes: Vec<FleetBox>, at: u64) -> Result<(), String> {
+        let mut kept = Ok(());
         if let Some(path) = &self.kept {
             let tmp = path.with_extension("tmp");
             let done = std::fs::write(&tmp, format!("{at}\n{text}")).and_then(|_| std::fs::rename(&tmp, path));
-            if let Err(e) = done {
-                eprintln!("boxes list: not kept: {e}");
-            }
+            kept = done.map_err(|e| format!("boxes: the list is not kept: {e}"));
         }
         let legacy = boxes.iter().any(|b| !b.addrs.is_empty());
         self.replace_at(boxes, at);
@@ -396,6 +432,7 @@ impl Listed {
         if legacy {
             self.take_book(Book::from_legacy_list(text, now()));
         }
+        kept
     }
 
     // the boxes while the list is fresh, with where each answers from the
@@ -632,12 +669,8 @@ mod read_tests {
         let l = Listed::kept_at(path.clone(), &wk);
         l.take(&with, &wk).unwrap();
         assert!(l.has(&TWO.1));
-        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let g = told.clone();
-        l.on_gone(std::sync::Arc::new(move |k| g.lock().unwrap().extend_from_slice(k)));
         l.take(&without, &wk).unwrap();
         assert!(l.has(&ONE.1) && !l.has(&TWO.1));
-        assert_eq!(*told.lock().unwrap(), vec![TWO.1]);
         assert!(l.take(&with, &wk).is_err() && !l.has(&TWO.1), "an older list brought a removed box back");
         assert_eq!(l.mark().unwrap(), list_mark(&l.boxes()));
         let again = Listed::kept_at(path.clone(), &wk);
@@ -646,6 +679,91 @@ mod read_tests {
         let lost = Listed::kept_at(path, &wk);
         assert!(lost.boxes().is_empty() && lost.take(&with, &wk).is_err(), "with the list lost");
         lost.take(&without, &wk).unwrap();
+    }
+
+    // what is on disk beside a newer date is no list: one that could not be
+    // written, an older file put back, one without a date
+    #[test]
+    fn a_kept_list_that_is_not_the_newest_taken_is_none() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (w, wk) = worker();
+        let t = now();
+        let with = dated(&w, t - 100, &[ONE, TWO]);
+        let l = Listed::kept_at(path.clone(), &wk);
+        l.take(&with, &wk).unwrap();
+        let older = std::fs::read(&path).unwrap();
+        l.take(&dated(&w, t - 50, &[ONE]), &wk).unwrap();
+        for (why, file) in [("an older file", older), ("no date", format!("{t}\n{}", undated(&with)).into_bytes())] {
+            std::fs::write(&path, file).unwrap();
+            let again = Listed::kept_at(path.clone(), &wk);
+            assert!(again.boxes().is_empty() && !again.has(&TWO.1), "{why} was taken");
+            // and it is not stuck: the next read gives it one
+            again.take(&dated(&w, t - 40, &[ONE]), &wk).unwrap();
+            assert!(again.has(&ONE.1));
+        }
+    }
+
+    // a list that cannot be written is said, and counts all the same: the box
+    // it drops is out now, and after a restart
+    #[test]
+    fn a_list_that_cannot_be_kept_still_drops_a_box() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (w, wk) = worker();
+        let l = Listed::kept_at(path.clone(), &wk);
+        l.take(&dated(&w, now() - 100, &[ONE, TWO]), &wk).unwrap();
+        // its temporary file is a folder: the write fails, whoever runs this
+        std::fs::create_dir(path.with_extension("tmp")).unwrap();
+        let said = l.take(&dated(&w, now() - 50, &[ONE]), &wk).unwrap_err();
+        assert!(said.contains("not kept"), "{said}");
+        assert!(l.has(&ONE.1) && !l.has(&TWO.1), "a removed box stayed trusted");
+        let again = Listed::kept_at(path, &wk);
+        assert!(!again.has(&TWO.1) && again.boxes().is_empty(), "the older list on disk was taken");
+    }
+
+    // The transport goes by the list on every pass: a dropped box is cut off,
+    // every box is when the list has run out (no storage Worker for a day),
+    // peers of the settings stay, and the first good read brings them back
+    #[tokio::test]
+    async fn the_transport_lets_go_when_the_list_does_and_comes_back_with_it() {
+        use commonty_transport::{mem::Hub, NodeAddr, NodeKey, Roster, Transport};
+        const ALPN: &[u8] = b"commonty/test/1";
+        let me = NodeKey([7; 32]);
+        let (hub, roster, theirs) = (Hub::new(), Roster::new(), Roster::new());
+        theirs.replace(crate::link::roster_of(&[("me".into(), me.0)]));
+        let node = |k: Key, r: &std::sync::Arc<Roster>| hub.node(NodeKey(k), r.clone(), vec![ALPN.to_vec()]);
+        let (t, one, two, set) = (node(me.0, &roster), node(ONE.1, &theirs), node(TWO.1, &theirs), node([5; 32], &theirs));
+        let to = NodeAddr::new(me);
+        let of = |boxes: &[(&str, Key)]| -> Vec<FleetBox> {
+            boxes.iter().map(|(n, k)| FleetBox { name: n.to_string(), key: *k, at: 1, tpm_sig: None, addrs: vec![], relay: None }).collect()
+        };
+        let l = Listed::default();
+        let mut e = Enforced::new(vec![("settings".into(), [5; 32])]);
+        l.replace(of(&[ONE, TWO]));
+        assert_eq!(e.pass(&l, &roster, Some(t.as_ref())), Some((0, 0)));
+        assert_eq!(e.pass(&l, &roster, Some(t.as_ref())), None, "nothing changed");
+        let (c1, c2, c5) = (one.dial(&to, ALPN).await.unwrap(), two.dial(&to, ALPN).await.unwrap(), set.dial(&to, ALPN).await.unwrap());
+        let here: Vec<_> = [t.accept().await.unwrap(), t.accept().await.unwrap(), t.accept().await.unwrap()].into();
+        let soon = std::time::Duration::from_secs(5);
+        l.replace(of(&[ONE]));
+        assert_eq!(e.pass(&l, &roster, Some(t.as_ref())), Some((1, 1)));
+        tokio::time::timeout(soon, c2.closed()).await.expect("a dropped box stayed connected");
+        assert!(two.dial(&to, ALPN).await.is_err());
+        // no read for a day: the list held counts no more
+        l.replace_at(of(&[ONE]), now() - FRESH_FOR - 1);
+        assert!(l.lapsed());
+        assert_eq!(e.pass(&l, &roster, Some(t.as_ref())), Some((1, 1)));
+        tokio::time::timeout(soon, c1.closed()).await.expect("a list that ran out kept a box connected");
+        assert!(one.dial(&to, ALPN).await.is_err() && t.dial(&NodeAddr::new(NodeKey(ONE.1)), ALPN).await.is_err());
+        // the settings' own peer was never the list's to drop
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), c5.closed()).await.is_err());
+        // a good read again
+        l.replace(of(&[ONE]));
+        assert!(!l.lapsed());
+        assert_eq!(e.pass(&l, &roster, Some(t.as_ref())), Some((0, 0)));
+        one.dial(&to, ALPN).await.unwrap();
+        drop(here);
     }
 
     // a list without a date: 0.46's, taken by a box that never saw a dated

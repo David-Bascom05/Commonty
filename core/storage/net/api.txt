@@ -436,8 +436,12 @@ crate::link: pub struct BoxTrust :: pub boxes: Arc<Roster>
 crate::link: pub struct BoxTrust :: pub servers: Vec<Arc<PieceServer>>
 crate::link: pub struct Link
 crate::link: pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>
+crate::listed: #[derive(Default)] pub struct Enforced
 crate::listed: #[derive(Default)] pub struct Listed
 crate::listed: impl Early
+crate::listed: impl Enforced
+crate::listed: impl Enforced :: pub fn new(named: Vec<(String, Key)>) -> Enforced
+crate::listed: impl Enforced :: pub fn pass(&mut self, listed: &Listed, roster: &commonty_transport::Roster, transport: Option<&dyn commonty_transport::Transport>) -> Option<(usize, usize)>
 crate::listed: impl Listed
 crate::listed: impl Listed :: pub fn book(&self) -> Book
 crate::listed: impl Listed :: pub fn boxes(&self) -> Vec<FleetBox>
@@ -445,9 +449,9 @@ crate::listed: impl Listed :: pub fn has(&self, key: &Key) -> bool
 crate::listed: impl Listed :: pub fn heard(&self, text: &str, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>)
 crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed
+crate::listed: impl Listed :: pub fn lapsed(&self) -> bool
 crate::listed: impl Listed :: pub fn mark(&self) -> Option<String>
 crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed
-crate::listed: impl Listed :: pub fn on_gone(&self, f: Gone)
 crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
 crate::listed: impl Listed :: pub fn set_names_ok(&self, check: NameCheck)
@@ -473,7 +477,6 @@ crate::listed: pub const UNHEARD: u64
 crate::listed: pub fn kept_status(path: &PathBuf, worker_key: &Key, me: &str, t: u64) -> (bool, usize)
 crate::listed: pub fn read_kept(path: &PathBuf, worker_key: &Key) -> Option<(Vec<FleetBox>, u64)>
 crate::listed: pub struct Reads
-crate::listed: pub type Gone = std::sync::Arc<dyn Fn(&[Key]) + Send + Sync>
 crate::listed: pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>
 crate::mine: impl Slots for WorkerSlots
 crate::mine: impl WorkerSlots
