@@ -222,11 +222,9 @@ impl<'r> World<'r> {
         let files = dev.space.iter().map(|(p, (c, t))| File { path: p.clone().into_bytes(), version: Some(version_id(c.bytes_hash(), *t)), size: c.len, time: *t, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
-        if let Some(r) = dev.own.replica() {
-            for v in dev.stage.versions() {
-                if let Some(w) = r.became(v).filter(|w| *w != v) {
-                    dev.stage.tell(v, w);
-                }
+        for v in dev.stage.versions() {
+            if let Some(w) = dev.own.follow(v).filter(|w| *w != v) {
+                dev.stage.tell(v, w);
             }
         }
         dev.stage.listed(&dev.tree, self.now);

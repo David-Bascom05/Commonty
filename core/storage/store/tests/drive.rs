@@ -688,3 +688,55 @@ fn threat_a_save_of_bytes_already_there_is_its_own() {
     assert!(w.c.delete_if("a.txt", Some(v)).unwrap());
     assert_eq!(stored(&w.c), [("a.txt".to_string(), b"same".to_vec())]);
 }
+
+#[test]
+fn what_became_of_a_version_follows_saves_and_renames() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    assert_eq!(w.c.became(v1), Some(v1), "still there");
+    w.c.clock = Some(1_000_010);
+    let v2 = w.c.put("a.txt", b"two").unwrap();
+    assert_eq!(w.c.became(v1), Some(v2), "saved over");
+    w.c.clock = Some(1_000_020);
+    let v3 = w.c.rename("a.txt", "b.txt").unwrap();
+    assert_eq!(w.c.became(v1), Some(v3), "saved over, then renamed");
+    // the same bytes under another name are another file
+    let other = w.c.put("c.txt", b"two").unwrap();
+    assert_eq!(w.c.became(v3), Some(v3));
+    assert_eq!(w.c.became(other), Some(other));
+}
+
+#[test]
+fn what_became_of_a_version_follows_a_rename_over_a_file() {
+    let mut w = world();
+    let over = w.c.put("doc", b"one").unwrap();
+    let tmp = w.c.put("doc.tmp", b"two").unwrap();
+    let now = w.c.rename_on("doc.tmp", "doc", Some(over)).unwrap();
+    assert_eq!(w.c.became(tmp), Some(now), "the file went there");
+    assert_eq!(w.c.became(over), Some(now), "and is the next version of that one");
+}
+
+#[test]
+fn threat_a_deleted_file_is_not_taken_for_another() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    assert!(w.c.delete_if("a.txt", Some(v1)).unwrap());
+    w.c.put("b.txt", b"two").unwrap();
+    assert_eq!(w.c.became(v1), None);
+    assert_eq!(w.c.became(commonty_storage_core::index::VersionId { device: 9, seq: 9 }), None);
+}
+
+#[test]
+fn threat_two_devices_saving_over_one_version_leave_it_unfollowed() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    w.c.clock = Some(1_000_010);
+    w.c.put_on("a.txt", b"mine", Some(v1)).unwrap();
+    w.c.sync().unwrap();
+    phone.put_on("a.txt", b"theirs", Some(v1)).unwrap();
+    phone.sync().unwrap();
+    assert_eq!(phone.became(v1), None, "which one the file went on as cannot be told");
+}

@@ -80,4 +80,7 @@ impl Files for Real {
     fn replica(&mut self) -> Option<&mut Replica> {
         None
     }
+    fn follow(&self, version: VersionId) -> Option<VersionId> {
+        self.client.became(version)
+    }
 }

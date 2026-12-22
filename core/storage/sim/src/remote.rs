@@ -255,6 +255,7 @@ pub trait Files {
     fn set_time(&mut self, now: u64);
     /// The index, where devices can sync through the boxes
     fn replica(&mut self) -> Option<&mut Replica>;
+    fn follow(&self, version: VersionId) -> Option<VersionId>;
 }
 
 impl Files for Replica {
@@ -278,6 +279,9 @@ impl Files for Replica {
     }
     fn replica(&mut self) -> Option<&mut Replica> {
         Some(self)
+    }
+    fn follow(&self, version: VersionId) -> Option<VersionId> {
+        self.became(version)
     }
 }
 

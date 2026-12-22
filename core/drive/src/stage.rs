@@ -554,6 +554,9 @@ pub struct Stage {
     doomed: BTreeMap<VersionId, Pending>,
     // what storage says became of a version that is not listed any more
     became: HashMap<(u64, u64), VersionId>,
+    // each version a commit made here replaced, and with what: a file opened
+    // before its save landed still names the one before
+    mine: HashMap<(u64, u64), VersionId>,
     // a batch was taken and not finished
     out: bool,
     pub guard: Guard,
@@ -1137,6 +1140,12 @@ impl Stage {
     /// layer carries it in the open handle): if the file moved on since,
     /// the save becomes a conflict beside it, never an overwrite
     pub fn wrote_on(&mut self, tree: &Tree, s: Spot, stage: StageId, base: Option<VersionId>, program: &str, now: u64) -> Result<Outcome, Refused> {
+        // their own saves since they opened it are what they wrote on
+        let mut base = base;
+        for _ in 0..self.mine.len() {
+            let Some(next) = base.and_then(|b| self.mine.get(&key(b))) else { break };
+            base = Some(*next);
+        }
         let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
         let Some(Local::File { file: Some(n), base: had, moved, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { return Ok(out) };
         let at = self.overlay.files.get(&n).map(|f| f.at.clone());
@@ -1775,6 +1784,9 @@ impl Stage {
     fn landed(&mut self, t: &Todo, op: &Op, made: &Made, now: u64) {
         match (op, made.version) {
             (Op::Put { at, base, .. }, Some(v)) => {
+                if let Some(b) = base {
+                    self.mine.insert(key(*b), v);
+                }
                 if t.call.on_itself {
                     self.follow(at, *base, at, v);
                 }
@@ -1873,6 +1885,9 @@ impl Stage {
     // the stored file `from` is at `to` now, at version `now`: what was made
     // on version `was` of it goes on from that one
     fn follow(&mut self, from: &Spot, was: Option<VersionId>, to: &Spot, now: VersionId) {
+        if let Some(b) = was {
+            self.mine.insert(key(b), now);
+        }
         let Some(n) = self.overlay.file_at(from) else { return };
         let mut about = self.overlay.carriers(from);
         about.push(from.clone());
