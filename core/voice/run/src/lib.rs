@@ -127,6 +127,22 @@ fn spec(sha: &str, context: u32) -> LoadSpec {
     LoadSpec { sha256: sha.into(), context, slots: 1, gpu_layers: None, cpu_moe: 0, threads: 0 }
 }
 
+/// Where the speech is: the VAD's answer, or (no VAD downloaded yet) the whole
+/// recording, which the windows then cut.
+fn speech_of(engines: &Engines, pcm: &[f32]) -> Result<Vec<Speech>, String> {
+    Ok(match &engines.vad {
+        Some(v) => v
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .speech(pcm, VadParams::default())
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|s| Speech { start: s.start, end: s.end })
+            .collect(),
+        None => vec![Speech { start: 0.0, end: pcm.len() as f32 / dictate::RATE as f32 }],
+    })
+}
+
 /// What a finished recording needs to know.
 pub struct Context<'a> {
     pub account: &'a Account,
@@ -210,6 +226,15 @@ impl Recorder {
         result
     }
 
+    /// A decoded file's transcript (a recording in Files, or a film's sound):
+    /// the VAD finds the speech, each window is recognised. Never touches the
+    /// microphone, and needs only the speech model.
+    pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary) -> Result<commonty_voice::recording::Transcribed, String> {
+        let engines = self.engines(dir, Kind::Meeting)?;
+        let speech = speech_of(&engines, pcm)?;
+        commonty_voice::recording::transcribe(&engines.ears, pcm, &speech, device, vocab).map_err(|e| e.to_string())
+    }
+
     /// Throws the recording away.
     pub fn cancel(&self) {
         if let Some(a) = self.active.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -244,18 +269,7 @@ impl Recorder {
             .map(Finished::Dictation)
             .map_err(|e| e.to_string()),
             Kind::Meeting => {
-                let speech: Vec<Speech> = match &engines.vad {
-                    Some(v) => v
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .speech(pcm, VadParams::default())
-                        .map_err(|e| e.to_string())?
-                        .into_iter()
-                        .map(|s| Speech { start: s.start, end: s.end })
-                        .collect(),
-                    // no VAD yet: the whole recording, cut into windows
-                    None => vec![Speech { start: 0.0, end: pcm.len() as f32 / dictate::RATE as f32 }],
-                };
+                let speech = speech_of(&engines, pcm)?;
                 dictate::meeting(&engines.ears, pcm, &speech, ctx.notes, ctx.title, ctx.id, ctx.now, ctx.device, ctx.vocab)
                     .map(Finished::Meeting)
                     .map_err(|e| e.to_string())

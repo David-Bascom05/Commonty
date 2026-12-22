@@ -9,6 +9,7 @@ rust-version = "1.92"
 [dependencies]
 commonty-app-device = { path = "../device" }
 commonty-ai-runtime = { path = "../../core/ai/runtime" }
+commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-voice = { path = "../../core/voice" }
 commonty-voice-run = { path = "../../core/voice/run" }
 hex = "0.4"

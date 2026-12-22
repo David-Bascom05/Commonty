@@ -1,11 +1,18 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
+crate: pub mod audio
 crate: pub mod order
 crate: pub mod plan
 crate: pub mod sandbox
 crate: pub mod segments
 crate: pub mod serve
 crate: pub mod still
+crate::audio: impl Drop for Reaped
+crate::audio: pub const MOST_SECONDS: usize
+crate::audio: pub const RATE: usize
+crate::audio: pub fn demuxer(extension: &str) -> Option<&'static str>
+crate::audio: pub fn pcm_of(extension: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
+crate::audio: pub fn pcm_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, wait: Duration) -> Option<Vec<f32>>
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
 crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind

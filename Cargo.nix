@@ -6098,6 +6098,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-movies-convert";
+            packageId = "commonty-movies-convert";
+          }
+          {
             name = "commonty-voice";
             packageId = "commonty-voice";
           }

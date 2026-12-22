@@ -262,6 +262,7 @@ crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub id: String
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub path: String
 crate::recording: pub fn entry(path: &str, id: &str, t: &Transcribed, now: u64) -> Entry
+crate::recording: pub fn path_ok(path: &str) -> bool
 crate::recording: pub fn plan<'a>(auto: &Auto, files: &'a[Media], existing: &HashSet<String>, claim_of: &dyn Fn(&str) -> Option<Claim>, me: &str, now: u64, phone: bool) -> Vec<&'a Media>
 crate::recording: pub fn subtitles(video: &str, embedded_text_tracks: usize, sidecars: usize, asked_anyway: bool, t: &Transcribed) -> Option<Subtitles>
 crate::recording: pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary) -> Result<Transcribed, Refused>

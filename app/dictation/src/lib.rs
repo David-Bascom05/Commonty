@@ -81,7 +81,11 @@ trait Helpers {
     fn model_state(&self) -> Result<Value, String>;
     fn model_download(&self, role: Role) -> Result<Value, String>;
     fn stop_recording(&self, api: &Api, id: &str) -> Result<Value, String>;
+    fn transcribe_file(&self, api: &Api, id: &str, action: &Value) -> Result<Value, String>;
 }
+
+/// The most a file may be to be read whole for transcription.
+const MOST_FILE: usize = 1 << 30;
 
 impl Helpers for Device {
     fn models_dir(&self) -> PathBuf {
@@ -143,6 +147,62 @@ impl Helpers for Device {
             }
         }
     }
+    /// Transcribes a recording in the member's files (or a film's sound for
+    /// subtitles): claimed first so two computers do not both do it, decoded
+    /// in Movies' containment, recognised, written beside the file.
+    fn transcribe_file(&self, api: &Api, id: &str, action: &Value) -> Result<Value, String> {
+        let path = action["path"].as_str().filter(|p| commonty_voice::recording::path_ok(p)).ok_or("which recording")?;
+        let subtitles = action["do"] == "subtitles";
+        let file_id = commonty_ai_runtime::sha256_hex(path.as_bytes()).chars().take(32).collect::<String>();
+        let claim_path = commonty_voice::claims::claim_path(&file_id);
+        let own = Own(self);
+        let existing = own.get(&claim_path).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
+        if commonty_voice::claims::decide(existing.as_ref(), id, now()) == commonty_voice::claims::Decision::Leave {
+            return Err("Another of your devices is already on it".into());
+        }
+        own.put(&claim_path, &serde_json::to_vec(&commonty_voice::claims::Claim { file: file_id.clone(), device: id.to_string(), at: now() }).map_err(|e| e.to_string())?)?;
+        let result = (|| {
+            let bytes = self.with_client(|c| c.get(path).map_err(|e| e.to_string()))?;
+            if bytes.len() > MOST_FILE {
+                return Err("That file is too large to transcribe here".to_string());
+            }
+            let total = bytes.len() as u64;
+            let held = Arc::new(bytes);
+            let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| {
+                let start = usize::try_from(at).map_err(|_| "past what is held".to_string())?;
+                let end = start.saturating_add(len as usize).min(held.len());
+                if start >= end {
+                    return Err("past what is held".into());
+                }
+                Ok(held[start..end].to_vec())
+            });
+            let ext = path.rsplit_once('.').map_or("", |x| x.1);
+            let pcm = commonty_movies_convert::audio::pcm_of(ext, total, read, std::time::Duration::from_secs(3600))
+                .ok_or("This computer cannot decode that file safely")?;
+            let (_, device, vocab) = api.current();
+            let t = recorder().transcribe(&self.models_dir(), &pcm, &device, &vocab)?;
+            if subtitles {
+                let s = commonty_voice::recording::subtitles(
+                    path,
+                    action["embedded"].as_u64().unwrap_or(0) as usize,
+                    action["sidecars"].as_u64().unwrap_or(0) as usize,
+                    action["anyway"].as_bool().unwrap_or(false),
+                    &t,
+                )
+                .ok_or("That video already has subtitles")?;
+                own.put(&s.name, s.vtt.as_bytes())?;
+                return Ok(json!({ "name": s.name, "language": t.language }));
+            }
+            let name = commonty_voice::transcript::transcript_name(path);
+            own.put(&name, t.vtt.as_bytes())?;
+            let e = commonty_voice::recording::entry(path, &file_id, &t, now());
+            api.run(&json!({ "do": "put", "entry": e }))?;
+            Ok(json!({ "name": name, "language": t.language }))
+        })();
+        // the claim is let go whichever way it ended
+        let _ = own.remove(&claim_path);
+        result
+    }
 }
 
 /// The person's own notes during a meeting: (seconds in, text)
@@ -167,6 +227,7 @@ impl DictationExt for Device {
                 Ok(json!({ "recording": true }))
             }
             Some("stop") => self.stop_recording(&api, &id),
+            Some("transcribe") | Some("subtitles") => self.transcribe_file(&api, &id, action),
             Some("cancel") => {
                 recorder().cancel();
                 Ok(json!({ "ok": true }))

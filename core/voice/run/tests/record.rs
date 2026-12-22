@@ -129,3 +129,14 @@ fn cancel_closes_the_microphone_and_keeps_nothing() {
     let e = fresh.stop(&std::env::temp_dir().join("voice-run-empty-models"), &ctx(&a, &d, &v)).err().unwrap();
     assert!(e.contains("not downloaded"), "{e}");
 }
+
+#[test]
+fn a_decoded_file_becomes_a_transcript_without_the_microphone() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let r = recorder(&closed);
+    let t = r.transcribe(std::path::Path::new("/nonexistent"), &jfk(), &Device { languages: vec!["en".into()], ..Device::default() }, &Vocabulary::default()).unwrap();
+    assert!(words(&t.text).contains("ask not what your country can do for you"), "{}", t.text);
+    assert!(t.vtt.starts_with("WEBVTT"));
+    assert_eq!(t.language.as_deref(), Some("en"));
+    assert!(r.recording().is_none(), "nothing was opened");
+}

@@ -42,6 +42,19 @@ pub fn plan<'a>(auto: &Auto, files: &'a [Media], existing: &HashSet<String>, cla
     todo
 }
 
+/// A file path the window may ask to transcribe: relative to the member's
+/// space, plain parts only, a recording, and never the app's own folders.
+pub fn path_ok(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() < 1024
+        && !path.chars().any(char::is_control)
+        && !path.contains('\\')
+        && !path.split('/').any(|p| p.is_empty() || p == "." || p == "..")
+        && !path.starts_with(".commonty/")
+        && !path.starts_with("dictation/")
+        && claims::is_media(path)
+}
+
 pub struct Transcribed {
     /// the WebVTT file's text
     pub vtt: String,
@@ -170,6 +183,16 @@ mod tests {
         let e = entry("Calls/a.m4a", "e1", &t, 99);
         assert_eq!((e.kind, e.title.as_str(), e.folder.as_str()), (Kind::Transcript, "a.m4a", "Recordings"));
         assert!(e.text.contains("second window"));
+    }
+
+    #[test]
+    fn only_plain_recordings_in_the_members_own_space_may_be_asked_for() {
+        for ok in ["Calls/a.m4a", "x.wav", "a/b/c.MKV"] {
+            assert!(path_ok(ok), "{ok}");
+        }
+        for bad in ["", "/etc/x.mp3", "../x.mp3", "a/../x.mp3", "a//b.mp3", ".commonty/dictation/account.mp3", "dictation/library/x.mp3", "a\\b.mp3", "notes.txt", "a/b.mp3\n", "./x.mp3"] {
+            assert!(!path_ok(bad), "{bad:?}");
+        }
     }
 
     #[test]

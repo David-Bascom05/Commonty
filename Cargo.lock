@@ -1629,6 +1629,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "commonty-app-device",
+ "commonty-movies-convert",
  "commonty-voice",
  "commonty-voice-run",
  "hex",
