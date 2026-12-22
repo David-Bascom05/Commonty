@@ -119,6 +119,9 @@ int main(int argc, char ** argv) {
     e.n_vocab = llama_vocab_n_tokens(e.vocab);
     e.batch = llama_batch_init(BATCH, 0, 1);
 
+    e.eval(cut(e.vocab, "<｜hy_begin▁of▁sentence｜>", true), 0); // so the first request is not slower
+    std::cout << json{{"ready", true}}.dump() << std::endl;
+
     std::string line, before;
     while (std::getline(std::cin, line)) {
         try {
