@@ -232,6 +232,23 @@ are estimates from those parts, not measurements.
 
 Frozen rows came first: the largest gain that needs no training.
 
+### 4-bit weights for the recogniser
+
+Measured after the estimate above, and it was wrong for this CPU: 4-bit is
+slower here. The decoder's weights were made from the 8-bit file with
+llama.cpp's `llama-quantize --allow-requantize`; the encoder kept its own.
+Errors on 100 FLEURS sentences each way, whole segments; times are a step's
+median over three clips on the same CPU.
+
+| Decoder | A re-run | Incremental | `--ahead 1` | Errors EN / ZH |
+| --- | --- | --- | --- | --- |
+| Q8_0, as now | 820 ms | 456 ms | 269 ms | 7.35% / 9.48% |
+| Q4_K_M | 919 ms | 583 ms | 363 ms | 6.97% / 8.77% |
+| Q4_0 | 839 ms | 524 ms | 315 ms | 8.64% / 10.30% |
+
+So Q8_0 stays. Q4_K_M made no more errors, and reads half the memory, so it is
+worth timing on the phone, where ggml's ARM kernels and ours differ from these.
+
 ### Frozen rows
 
 `asr --ahead N` keeps a second's encoder rows once N more seconds follow it.
