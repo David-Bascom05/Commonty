@@ -478,6 +478,8 @@ def main():
     failed = {}
     if stray:
         failed["account"] = [f"Workers not in fleet/workers.json: {', '.join(stray)}"]
+    for w in failed.get("account", []):
+        print(f"account: FAILED\n  {w}")
     for name in names:
         try:
             wrong = one(cf, name, declared["workers"][name], fleet, args.repo, mode, args.rev, not args.no_build)
