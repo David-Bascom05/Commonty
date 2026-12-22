@@ -14,6 +14,7 @@ crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
 crate: pub mod rules
+crate: pub mod search
 crate: pub use commonty_ai_runtime as runtime
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class :: Base = 0
@@ -514,3 +515,15 @@ crate::rules: pub const SERVICES: &[&str]
 crate::rules: pub fn check(mode: Mode, member: &Rules, program: Option<&Rules>, r: &Request, in_folder: bool) -> Decision
 crate::rules: pub fn part_glob(p: &str, s: &str) -> bool
 crate::rules: pub fn path_glob(pattern: &str, path: &str) -> bool
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub domain: String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub snippet: String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub title: String
+crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub url: String
+crate::search: #[derive(Debug, PartialEq, Eq)] pub enum Checked
+crate::search: #[derive(Debug, PartialEq, Eq)] pub enum Checked :: Found { word: usize }
+crate::search: #[derive(Debug, PartialEq, Eq)] pub enum Checked :: NotFound
+crate::search: pub const MOST_HITS: usize
+crate::search: pub fn check_source(page: &str, quote: &str) -> Checked
+crate::search: pub fn domain_of(url: &str) -> Option<String>
+crate::search: pub fn parse_results(bytes: &[u8]) -> Vec<Hit>

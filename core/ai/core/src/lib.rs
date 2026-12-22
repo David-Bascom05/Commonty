@@ -30,5 +30,6 @@ pub mod provenance;
 pub mod provider;
 pub mod route;
 pub mod rules;
+pub mod search;
 
 pub use commonty_ai_runtime as runtime;
