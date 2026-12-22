@@ -1492,3 +1492,31 @@ weak phones run a small decision model on the device and may fall back to a
 box on allowed routes, so the phone class is a model the benchmark must pick,
 not a "no model" case; voice uses the same decisions, so the set gets spoken
 phrasings (no punctuation, filler words) when W1's voice path lands.
+
+Mostly not built. This page is the design.
+
+### W4, Docs knowledge, pull request 1 (branch `monty-w4`)
+
+Built: `core/monty/docs` (`commonty-monty-docs`), no model and no network in it.
+
+- Help pages are Markdown files whose first lines are a header with `help: true` (and optionally `title`,
+  `id`, `routine`, the routine "Show me" starts). Pages without it, the design pages included, never enter the
+  bundle. A bad id fails the build instead of dropping the page.
+- `commonty-monty-docs-bundle <docs folder> <app version> <out>` makes the bundle: pages ordered by id,
+  chunks by heading (long sections split at paragraph, line, then character boundaries), one SHA-256 over the
+  whole, so the same input is the same bytes and an edited bundle is refused on reading.
+- `DocsIndex`: BM25 keywords and embeddings (the `Embedder` trait; the runtime's `Embed` job is the real one),
+  fused by rank. A passage must clear a floor on its own search (a share of the question's words, or a
+  cosine), so a question the docs do not cover returns nothing and Monty says he does not know. If the
+  embedder is down, keywords alone answer. The vectors save and load as bytes tied to the bundle hash and the
+  embedder id, and are rebuilt when either changes; the caller seals the bytes at rest.
+- `docs.search` returns passages labelled with page, heading path and version, each with its citation
+  (page, section, label, version, routine) and `data_block()`, the escaped form for a prompt.
+- Evaluation: `core/monty/docs/tests/eval/` holds fixture help pages and `cases.json` (retrieval, facts the
+  retrieved text must contain, questions that must find nothing, citation shape). CI scores them with a
+  deterministic stand-in embedder under a gate of 1.0; the `semantic` cases (paraphrases with no shared word)
+  need the catalogue's embedding model and are for the laptop run.
+
+Not yet: the Help manifest and Help places, "Show me", the answering path through W1's hand-off (PR 2);
+the coverage check and the real help pages (PR 3); the real embedder and the tuned `min_cosine` and
+`min_coverage` on it.

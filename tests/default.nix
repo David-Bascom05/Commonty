@@ -718,6 +718,9 @@ in
         HOME=$TMPDIR node --test monty.test.mjs
         touch $out
       '';
+
+  # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
+  monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
