@@ -1,8 +1,10 @@
 //! Running in the background and starting with the computer, each a
 //! setting (docs/design/app.md, Using it). Desktop only: phones run apps
 //! their own way
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 #[cfg(desktop)]
-use crate::device::Device;
+use commonty_app_device::device::Device;
 #[cfg(desktop)]
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
