@@ -461,8 +461,8 @@ function importer(section) {
   const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of Markdown files",
     onchange: async () => {
       try {
-        const md = [...folder.files].filter((f) => /\.(md|markdown)$/i.test(f.name)).slice(0, 2000);
-        if (!md.length) throw new Error("No Markdown files in that folder");
+        const md = [...folder.files].filter((f) => /\.(md|markdown|html?)$/i.test(f.name)).slice(0, 2000);
+        if (!md.length) throw new Error("No Markdown or HTML files in that folder");
         const files = await Promise.all(md.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
         const r = await ask({ do: "import_folder", section, files });
         go("pages", { page: r.id });
