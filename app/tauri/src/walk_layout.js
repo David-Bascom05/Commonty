@@ -267,10 +267,11 @@ window.__layoutCheck = () => {
   const frame = () => new Promise((done) => requestAnimationFrame(done));
   const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
   // once a new size is laid out: two frames drawn, no short timer due and
-  // nothing still moving; 150 ms at the most
-  window.__laidOut = () => new Promise((done) => {
+  // nothing still moving; 150 ms at the most. Without a new size (the phone's
+  // walk) the 150 ms in full: what arrives in it is looked at too
+  window.__laidOut = (resized) => new Promise((done) => {
     set(done, 150);
-    (async () => {
+    if (resized) (async () => {
       do { await frame(); await frame(); } while (due.size || moving());
       done();
     })();
@@ -290,10 +291,12 @@ const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
 // notes what had still moved
 window.__layoutAt = async (step, size, width, look, check) => {
   let said = "wait";
+  const resized = window.__size !== size;
   if (window.innerWidth === width) {
+    window.__size = size;
     said = "done";
     if (look) {
-      await window.__laidOut();
+      await window.__laidOut(resized);
       if (check) {
         const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
         await new Promise((done) => setTimeout(done, 200));
