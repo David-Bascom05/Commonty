@@ -1,8 +1,8 @@
 ---
 title: Workflows
 section: Git
-order: 3
-description: Run the workflow files in your repository on your own computers.
+order: 10
+description: How Commonty runs your repository's workflows, what a failed job does to the others, and CI secrets.
 ---
 
 Commonty runs the workflow files in your repository, in GitHub's format.
