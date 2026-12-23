@@ -576,7 +576,8 @@ mod fleet {
             let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
             let mut n = Node {
                 id: b.id, epoch: 1, key: k.clone(), name: format!("home{}", b.id), endpoint: None, origins: Default::default(),
-                home: format!("home{}", b.id), architecture: "x86_64".into(),
+                // the controller keeps no home for a box (#496, addresses.md)
+                legacy_home: Default::default(), architecture: "x86_64".into(),
                 capabilities: vec!["compute".into(), "compute-cpu:4000".into(), "compute-memory:8192".into()],
                 capacity: none(), headroom: none(), installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1,
                 lifecycle: Lifecycle::Active, sequence: 0, seen: now(), admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
