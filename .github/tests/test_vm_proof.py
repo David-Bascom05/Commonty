@@ -29,7 +29,7 @@ def gate_script():
 class Gate(unittest.TestCase):
     def gate(self, **env):
         base = {"CHANGES": "success", "NEEDED": "true", "PROVEN": "false", "BASE_PROVEN": "false",
-                "MAIN": "false", "MODE": "skip", "LIST": "success", "PLAN": "success", "EARLY": "success",
+                "MAIN": "false", "BASE": "c0ffee", "LIST": "success", "PLAN": "success", "EARLY": "success",
                 "VM": "success", "TOTAL": '["a","b","c"]', "EARLY_RAN": '["a"]',
                 "REST": '[{"check":"b","drv":"d"}]', "SKIPPED": '{"c":"url"}'}
         with tempfile.TemporaryDirectory() as d:
@@ -40,8 +40,8 @@ class Gate(unittest.TestCase):
             proved = "prove=true" in open(out).read()
         return r.returncode == 0, proved
 
-    ALL = {"EARLY_RAN": '["a","b","c"]', "REST": "[]", "SKIPPED": "{}", "VM": "skipped", "MODE": "full"}
-    NONE = {"PLAN": "skipped", "EARLY": "skipped", "VM": "skipped", "MODE": "full"}
+    ALL = {"EARLY_RAN": '["a","b","c"]', "REST": "[]", "SKIPPED": "{}", "VM": "skipped", "BASE": ""}
+    NONE = {"PLAN": "skipped", "EARLY": "skipped", "VM": "skipped", "BASE": ""}
 
     def test_main_on_a_proven_tree_passes_without_running_and_proves_nothing_new(self):
         self.assertEqual(self.gate(MAIN="true", PROVEN="true", **self.NONE), (True, False))
@@ -54,7 +54,7 @@ class Gate(unittest.TestCase):
     def test_only_main_may_pass_on_a_proof(self):
         self.assertEqual(self.gate(MAIN="false", PROVEN="true", **self.NONE)[0], False)
 
-    def test_the_queue_proves_what_it_ran_and_what_passed_last_night(self):
+    def test_the_queue_proves_what_it_ran_and_what_did_not_change(self):
         self.assertEqual(self.gate(), (True, True))
         for name in ("VM", "EARLY"):
             for result in ("failure", "cancelled", "skipped"):
@@ -70,8 +70,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate(TOTAL="")[0], False)
 
     def test_only_a_queue_run_leaves_a_test_out(self):
-        for mode in ("full", "nightly", ""):
-            self.assertEqual(self.gate(MODE=mode)[0], False, mode)
+        # no commit to compare with, so nothing can have been left out
+        self.assertEqual(self.gate(BASE="")[0], False)
 
     def test_a_change_no_vm_test_reads_proves_its_tree_only_on_a_proven_base(self):
         skipped = dict(NEEDED="false", LIST="skipped", PLAN="skipped", EARLY="skipped", VM="skipped")
