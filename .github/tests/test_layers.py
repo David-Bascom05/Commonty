@@ -206,7 +206,7 @@ WRITES = {
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
     "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
     "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
-    "core/storage/media/src/cache.rs": (4, 0, "no: pictures, made again"),
+    "core/storage/media/src/cache.rs": (4, 0, "yes: what Photos' backup and a cut-off import go on from, on this device alone; the pictures: no, made again"),
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),

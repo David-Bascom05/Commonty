@@ -482,7 +482,10 @@ impl MailExt for Device {
                 let mut e = index.entries.into_iter().find(|e| &e.id == id).ok_or("no such message")?;
                 let raw = raw_of(self, &e)?;
                 if !e.read && !behind {
-                    lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()))?;
+                    let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
+                    if let Err(e) = read {
+                        eprintln!("mail: a message opened, not marked read: {e}");
+                    }
                 }
                 e.read = true;
                 let entry = view(&e);

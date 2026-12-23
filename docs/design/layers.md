@@ -231,7 +231,9 @@ the screen is left.
 
 An app saves through `device.saves("<app>")`, and keeps no journal, queue or
 draft file of its own. Which call, what each promises, conflicts and limits:
-[layers-saving.md](layers-saving.md).
+[layers-saving.md](layers-saving.md). CI counts where an app still writes by
+itself (`WRITES` in `.github/tests/test_layers.py`), a list that only gets
+shorter.
 
 ## Connecting apps
 

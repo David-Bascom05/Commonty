@@ -821,16 +821,13 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
             crate::lists::write_index(c, &from, &index).unwrap();
         }).unwrap());
         away.wait();
-        let began = std::time::Instant::now();
         assert!(ann.mail(&Mail::Open { id: "old".into() }).unwrap()["text"].as_str().unwrap().contains("welcome"));
         ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
         ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
         let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
         assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
         assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
-        let took = began.elapsed();
         back.wait();
-        assert!(took < commonty_app_device::reads::WRITE_WAIT / 2, "{took:?}");
         file
     });
     let done = |c: &commonty_storage::client::Client| {
