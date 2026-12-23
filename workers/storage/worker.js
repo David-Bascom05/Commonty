@@ -1088,7 +1088,6 @@ export class Mailbox {
       // service's own spot checks are paced by their alarm): the box's relay
       // budget first, before the frame is read or sent on
       const counted = request.headers.get(RELAYED_HEADER);
-      if (counted === 'old' && !this.ctx.getWebSockets().length) return this.send(new Uint8Array());
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
         const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
@@ -1101,6 +1100,7 @@ export class Mailbox {
       }
       return this.send(new Uint8Array(await request.arrayBuffer()));
     }
+    if (path === '/connected') return text(this.ctx.getWebSockets().length ? 200 : 502);
     // a feed signal sealed to the device on this socket: sent, no answer
     if (path === '/notify') {
       const [socket] = this.ctx.getWebSockets();
@@ -2732,8 +2732,11 @@ export const RELAY_OLD_WARN = 7 * 86400;
 // piece it held, every round: those are not counted above, or they would
 // spend what it needs to reach the boxes that are up. The mailbox says it has
 // no box, and the Worker answers so itself for RELAY_OFF seconds, short, as
-// a box that just came back looks off meanwhile. A mailbox asked in vain more
-// than RELAY_OFF_ASKS times a day is asked once in RELAY_OFF_LONG
+// a box that just came back looks off meanwhile. One frame at a time asks
+// whether a box not known to be there is, counted as any; those that come
+// meanwhile wait for its answer, never taking a box that is up for off. A
+// mailbox asked in vain more than RELAY_OFF_ASKS times a day (by this
+// isolate) is asked once in RELAY_OFF_LONG
 export const RELAY_OFF = 5;
 export const RELAY_OFF_LONG = 60;
 export const RELAY_OFF_ASKS = 2000;
@@ -2822,7 +2825,7 @@ const relayCounts = new WeakMap();
 export function relayCountsFor(env) {
   let c = relayCounts.get(env);
   if (!c) {
-    c = { senders: new Map(), holds: new Map(), off: new Map() };
+    c = { senders: new Map(), holds: new Map(), off: new Map(), asking: new Map() };
     relayCounts.set(env, c);
   }
   return c;
@@ -2902,22 +2905,47 @@ export function relayCount(env, from, quiet, t = now()) {
   return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
 }
 
-// a frame to a box that is off, given back to the caps of its sender
-function relayUncountOld(env, from) {
-  const c = relayCountsFor(env).senders.get(`old:${from}`);
-  if (c) {
-    c.nm = Math.max(0, c.nm - 1);
-    c.nd = Math.max(0, c.nd - 1);
-  }
-}
-
 // a box whose mailbox had no socket: answered for from here a while. Boxes
 // of the fleet only (sending), so one entry a box
 export function relayOff(off, box, t = now()) {
   const d = Math.floor(t / 86400);
   const was = off.get(box);
   const asked = was?.d === d ? was.asked + 1 : 1;
-  off.set(box, { d, asked, until: t + (asked > RELAY_OFF_ASKS ? RELAY_OFF_LONG : RELAY_OFF) });
+  off.set(box, { d, asked, on: false, until: t + (asked > RELAY_OFF_ASKS ? RELAY_OFF_LONG : RELAY_OFF) });
+}
+// a box whose mailbox has one: not asked about again until a frame fails
+function relayOn(off, box, t) {
+  const was = off.get(box);
+  off.set(box, { d: was?.d ?? Math.floor(t / 86400), asked: was?.asked ?? 0, on: true, until: 0 });
+}
+
+// A frame of a box of 0.46, checked already: a Response when it goes no
+// further (its box off, its sender's caps spent), else null, and counted
+const RELAY_ASK = 5000;
+export async function relayOldGate(env, box, from, t = now()) {
+  const { off, asking } = relayCountsFor(env);
+  const away = () => ((off.get(box)?.until ?? 0) > t ? text(502, 'that box is not connected') : null);
+  if (away()) return away();
+  if (off.get(box)?.on) return relayCountOld(env, from, t);
+  const under = asking.get(box);
+  if (under) {
+    // whoever asks may be gone before its answer: then this one goes itself
+    await Promise.race([under, new Promise((done) => setTimeout(done, RELAY_ASK))]);
+    return away() ?? relayCountOld(env, from, t);
+  }
+  // counted and asking in one step, so of many at once one is
+  const over = relayCountOld(env, from, t);
+  if (over) return over;
+  const ask = (async () => {
+    const there = await object(env.MAILBOX, box).fetch('https://mailbox/connected', { method: 'POST' }).catch(() => null);
+    if (there?.status === 502) relayOff(off, box, t);
+    else if (there?.status === 200) relayOn(off, box, t);
+  })();
+  asking.set(box, ask);
+  setTimeout(() => asking.get(box) === ask && asking.delete(box), RELAY_ASK);
+  await ask;
+  if (asking.get(box) === ask) asking.delete(box);
+  return away();
 }
 
 // when boxes of 0.46 stop having caps of their own, in seconds: past already
@@ -3280,24 +3308,23 @@ export default {
         if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
         const old = mayBeOld && t < oldUntil(env) && Object.hasOwn(await fleetBoxes(env, peeked.from), peeked.from);
         if (gated && !old) return gated;
-        const off = relayCountsFor(env).off;
-        if (old && (off.get(box)?.until ?? 0) > t) return text(502, 'that box is not connected');
-        const over = old ? relayCountOld(env, peeked.from, t) : relayCount(env, peeked.from, quiet, t);
+        const over = old ? null : relayCount(env, peeked.from, quiet, t);
         if (over) return over;
         const reserved = await reservedSender(env, peeked.from);
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
+        if (old) {
+          const held = await relayOldGate(env, box, peeked.from, t);
+          if (held) return held;
+        }
         const headers = {
           [RELAYED_HEADER]: old ? 'old' : quiet ? 'quiet' : '1',
           [RELAY_FROM_HEADER]: peeked.from,
           [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
         };
         const answer = await object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
-        if (old && answer.status === 502) {
-          relayUncountOld(env, peeked.from);
-          relayOff(off, box, t);
-        }
+        if (old && answer.status === 502) relayOff(relayCountsFor(env).off, box, t);
         if (answer.status === 429 && answer.headers.get(SPENT_HEADER) === 'box') relayHold(relayCountsFor(env).holds, box, t + (Number(answer.headers.get('retry-after')) || 60), t);
         return withBudget(answer, quiet);
       }

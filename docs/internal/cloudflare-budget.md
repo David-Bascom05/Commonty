@@ -212,15 +212,14 @@ of urgency, as every later sender does, has a cap of its own. This gives up
 part of what the caps were made for. The caps bound the Durable Object
 requests: 10,000 a day for such a box, a tenth of the free plan's day, and
 three of them nearly a third. They do not bound its Worker requests, since a
-refused frame is one too and 0.46 sends on: a round asks about every stripe,
-so with a box off, or one reached only through the relay, a box of 0.46 with
-a hundred stripes can spend the plan's day of Worker requests in half a day
-(docs/internal/releases.md), as the live fleet of 0.46 can today. Only updating it ends that.
+refused frame is one too and 0.46 sends on, as the live fleet does today. Only
+updating it ends that.
 
 Most such frames go to a box that is off (96 in 100 in `storage-mixed`). They
-are not counted against the 10,000: the Worker answers for a box that is off
-from its own memory, for 5 seconds after asking its mailbox, and for a minute
-once it asked 2,000 times in a day (`RELAY_OFF`). For so long a box that came
+are not counted against the 10,000, but for the one that asks: the Worker
+answers for a box that is off from its own memory, for 5 seconds after asking
+its mailbox, one frame at a time, and for a minute once it asked 2,000 times
+in a day (`RELAY_OFF`; each running copy of the Worker has its own memory). For so long a box that came
 back still looks off to boxes of 0.46.
 
 A box that once knew the budget and keeps silent now gets the

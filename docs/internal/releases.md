@@ -144,26 +144,14 @@ in waves a day apart (docs/design/os.md, Updates in waves). `commonty release
 Agents from before the order ignore both.
 
 While boxes of 0.46 run beside later ones, keep every box up and update them
-soon after each other. A box of 0.46 asks about each stripe every round (5
-minutes) and takes a refusal for a lost piece. In `storage-mixed`, with a box
-off most of the time, it sent about 7 relay frames a stripe a round. At that
-rate its 10,000 frames a day (docs/internal/cloudflare-budget.md, `RELAY_OLD`)
-are gone after:
-
-```
-stripes it keeps      rounds   time
-25                        57   4 hours 45
-250                        6   half an hour
-1,000                      1   7 minutes
-```
-
-So there is no number of days a fleet of three may stay mixed when an old box
-reaches another only through the relay: it is hours or less. A box that is off
-does not spend these frames, but does spend the plan's 100,000 Worker requests a
-day, about 2,000 for each stripe; with one down, bring it back or
-update the others at once (`--urgent`). Boxes the release builds are all in
-its first wave; other members' boxes a day or more behind matter only while
-they run 0.46.
+right after each other. A box of 0.46 takes a refusal for a lost piece, and
+asks about every stripe it shares with a box each round (5 minutes); what it
+can reach only through the relay spends its 10,000 frames a day
+(docs/internal/cloudflare-budget.md, `RELAY_OLD`), faster the more it keeps.
+Before the first box is updated all of the fleet's own boxes are up, or none
+is; if one does not come back in its time the next is not updated, and it is
+said at once. Boxes the release builds are all in its first wave; other
+members' boxes follow a day or more later, and matter while they run 0.46.
 
 The upload keeps under GitHub's secondary rate limit: three files at a time,
 a second apart, and on a 403 or 429 for a rate limit every upload waits as
