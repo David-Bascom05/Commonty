@@ -155,6 +155,8 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    /// how long signing in waits for an answer, in milliseconds
+    pub(crate) sign_in_wait: std::sync::atomic::AtomicU64,
     /// the last unlock found the device's key gone
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
@@ -326,6 +328,7 @@ impl Device {
             changed: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
@@ -395,6 +398,7 @@ impl Device {
             set_up: self.set_up(),
             unlocked,
             needs_pin: self.store.needs_pin(),
+            needs_lock: !unlocked && self.store.ready() == Err(commonty_app_keystore::Error::NoLock),
             key_gone: self.key_gone.load(std::sync::atomic::Ordering::SeqCst),
             ended_for: if unlocked { Vec::new() } else { crate::hooks::ended_for(&self.dir) },
             key_store: self.store.kind().to_string(),

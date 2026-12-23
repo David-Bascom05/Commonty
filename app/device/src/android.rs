@@ -29,7 +29,11 @@ fn with_phone<T>(f: impl for<'a> FnOnce(&mut JNIEnv<'a>, &JClass<'a>, &JObject<'
         let _ = env.exception_describe();
         let _ = env.exception_clear();
     }
-    out.map_err(|e| format!("the phone: {e}"))
+    // what a person reads; what happened is in the log
+    out.map_err(|e| {
+        eprintln!("the phone: {e}");
+        "The phone could not do that. Restart it, then try again.".into()
+    })
 }
 
 fn string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<String> {
@@ -81,6 +85,11 @@ pub fn vpn_stop() {
 /// The text of a QR code read with the camera
 pub fn scan(prompt: &str) -> Result<String, String> {
     call("scan", prompt)?["text"].as_str().map(str::to_string).ok_or_else(|| "nothing was scanned".into())
+}
+
+/// Android's screen for setting a screen lock
+pub fn lock_settings() -> Result<(), String> {
+    call("lockSettings", "").map(|_| ())
 }
 
 /// What the phone calls itself ("Pixel 9")
