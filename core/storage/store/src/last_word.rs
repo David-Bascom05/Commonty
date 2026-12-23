@@ -46,10 +46,16 @@ impl Client {
         Ok(())
     }
 
-    // the places that hold this device's account as it is now
-    pub(super) fn places_with_account(&self) -> Vec<u64> {
-        let now = self.account.encode();
-        self.stores.iter().filter(|(_, s)| s.get(ACCOUNT).is_ok_and(|b| b == now)).map(|(p, _)| *p).collect()
+    // The places that refuse `device` by now: the account they hold is on
+    // one line with this device's, a link behind or ahead of it alike (another
+    // device may have changed it since), and does not list `device`
+    pub(super) fn places_without(&self, device: u64) -> Vec<u64> {
+        let without = |s: &Arc<dyn PieceStore>| {
+            let Ok(a) = s.get(ACCOUNT).map_err(Error::from).and_then(|b| Account::decode(&b)) else { return false };
+            a.devices().iter().all(|m| m.id != device)
+                && (self.account.extends(&a) || (a.extends(&self.account) && a.valid()))
+        };
+        self.stores.iter().filter(|(_, s)| without(s)).map(|(p, _)| *p).collect()
     }
 
     // Whether a removed device's catalog at `place` is there to be taken in
@@ -57,7 +63,7 @@ impl Client {
     pub(super) fn left_behind(&mut self, device: u64, place: u64) -> bool {
         let now = self.now();
         let first = *self.left_seen.entry((device, place)).or_insert(now);
-        !self.reading_only && now.saturating_sub(first) >= LEFT_AFTER && self.places_with_account().contains(&place)
+        !self.reading_only && now.saturating_sub(first) >= LEFT_AFTER && self.places_without(device).contains(&place)
     }
 
     pub(super) fn last_catalog(&self, device: u64, place: u64) -> Option<Catalog> {
@@ -89,6 +95,17 @@ impl Client {
         let replaced: BTreeSet<VersionId> = c.index.versions.iter().filter_map(|v| v.parent).collect();
         let name = c.devices.get(&c.device).or_else(|| self.cat.devices.get(&c.device)).cloned().unwrap_or_default();
         let folder = folder_of(&name, self.now());
+        // What came into such a folder before, on another day too, moved out
+        // or deleted since: it does not come twice
+        let earlier = folder.rsplit_once(' ').and_then(|f| f.0.rsplit_once(' ')).map_or("", |f| f.0);
+        let mut came: BTreeSet<(Vec<u8>, Hash)> = BTreeSet::new();
+        for v in self.cat.index.versions.iter().filter(|v| !v.deleted && v.path.starts_with(earlier.as_bytes())) {
+            let Some(at) = v.path.iter().position(|b| *b == b'/') else { continue };
+            let path = &v.path[at + 1..];
+            came.insert((path.to_vec(), v.content));
+            came.insert((without_number(path).to_vec(), v.content));
+        }
+        let mut all = true;
         let (mut added, mut room) = (0, self.limit.map(|l| l.saturating_sub(self.kept_bytes())));
         for v in &c.index.versions {
             if v.id.device != c.device || v.deleted || known.contains(&v.id) || replaced.contains(&v.id) || contains_id(&c.index.forgotten, &v.id) {
@@ -106,16 +123,21 @@ impl Client {
                 bundles.insert(b.id, b);
                 true
             });
-            // the same file is here already, at its place or in the folder
+            // the same file is here already, at its place or from before
             let to = format!("{folder}/{path}");
-            let same = |p: &str| self.heads_of(p).iter().any(|h| h.content == v.content && h.size == v.size);
-            if !had || same(path) || same(&to) {
+            let here = self.heads_of(path).iter().any(|h| h.content == v.content && h.size == v.size);
+            if !had || here || came.contains(&(v.path.clone(), v.content)) {
                 continue;
             }
             bundles.retain(|id, _| !self.cat.bundles.contains_key(id));
             let takes = bundles.values().fold(0u64, |t, b| t.saturating_add(b.len));
-            if added >= MOST_LEFT || room.is_some_and(|r| takes > r) {
+            if added >= MOST_LEFT {
                 return false;
+            }
+            // one that does not fit keeps no smaller one out
+            if room.is_some_and(|r| takes > r) {
+                all = false;
+                continue;
             }
             (added, room) = (added + 1, room.map(|r| r - takes));
             for (id, b) in bundles {
@@ -131,7 +153,7 @@ impl Client {
             let version = Version { id: self.cat.next_id(), path: to.into_bytes(), parent: None, ..v.clone() };
             self.insert_version(version);
         }
-        true
+        all
     }
 
     // looked at again only after another hour
@@ -155,13 +177,30 @@ fn folder_of(device: &str, now: u64) -> String {
     format!("From {device}, removed {} {}", MONTHS[(mp as usize + 2) % 12], doy - (153 * mp + 2) / 5 + 1)
 }
 
+// `list (2)` as `list`
+fn without_number(path: &[u8]) -> &[u8] {
+    let number = |p: &[u8]| {
+        let at = p.windows(2).rposition(|w| w == b" (")?;
+        let n = p[at + 2..].strip_suffix(b")")?;
+        (!n.is_empty() && n.iter().all(u8::is_ascii_digit)).then_some(at)
+    };
+    number(path).map_or(path, |at| &path[..at])
+}
+
 fn index_name(device: u64) -> String {
     format!("index/{device:016x}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::folder_of;
+    use super::{folder_of, without_number};
+
+    #[test]
+    fn a_number_at_the_end_is_not_the_name() {
+        for (path, name) in [("a/list (2)", "a/list"), ("a (x)", "a (x)"), ("a ()", "a ()"), ("a (2) b", "a (2) b"), ("a", "a")] {
+            assert_eq!(without_number(path.as_bytes()), name.as_bytes());
+        }
+    }
 
     #[test]
     fn the_folder_is_named_after_the_device_and_the_day() {

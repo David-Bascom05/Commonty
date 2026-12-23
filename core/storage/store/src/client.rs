@@ -1844,7 +1844,7 @@ impl Client {
         self.save_keys()?;
         // and what it told meanwhile, where it is refused from now on. A box
         // that does not have the removal keeps its catalog for a later sync
-        let places = self.places_with_account();
+        let places = self.places_without(d);
         self.take_last_catalog(d, &places, &mut read)?;
         self.cat.retired.insert(d);
         for place in places {
