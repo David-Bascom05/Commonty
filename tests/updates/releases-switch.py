@@ -9,7 +9,7 @@ with subtest("a signed release is tried and kept, without a restart"):
 
 with subtest("a commit GitHub has not passed is not signed"):
     before = laptop.succeed("cat /tmp/release/release.json")
-    for outcome in ["failure", "pending", "missing", "skipped", "branch", "foreign", "off-main", "unprotected", "tag-main"]:
+    for outcome in ["failure", "pending", "missing", "skipped", "branch", "foreign", "off-main", "unprotected", "tag-main", "admin"]:
         laptop.succeed(f"echo {outcome} > /tmp/github-checks")
         refusal = publish("broken", refused=True)
         assert "Nothing is signed" in refusal, refusal
@@ -49,6 +49,22 @@ with subtest("a broken service is noted, and the release kept"):
     assert running() == RELEASES["bad-service"]
     is_default("bad-service")
     said("note: failed under this release: some-service.service")
+    box.succeed("systemctl reset-failed")
+    publish("good")
+    assert update() == 0 and running() == RELEASES["good"]
+
+with subtest("a boot entry that cannot be written: not said to be kept until it is"):
+    n = publish("bad-service")
+    box.succeed("mount -o remount,ro /boot")
+    assert update() != 0
+    assert state()["counter"] != n, state()
+    assert update() != 0
+    assert state()["counter"] != n and state()["trial"]["counter"] == n, state()
+    box.succeed("mount -o remount,rw /boot", "systemctl reset-failed")
+    assert update() == 0
+    assert state()["counter"] == n and state()["trial"] is None, state()
+    assert running() == RELEASES["bad-service"]
+    is_default("bad-service")
     box.succeed("systemctl reset-failed")
     publish("good")
     assert update() == 0 and running() == RELEASES["good"]

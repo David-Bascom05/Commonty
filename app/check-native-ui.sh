@@ -127,6 +127,9 @@ run_case() {
 }
 
 run_case smoke 180 1280x800
+# what a locked app answers, every call: seconds, so before the walk
+run_case door-test 120 1280x800
+grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
 bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
@@ -139,5 +142,8 @@ export WALK_MOVIE=$samples/walk-film.mkv
 run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
-run_case agent-test 950 1280x800
-grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+# UI_AGENT=0: a walk split over machines runs it on one of them
+if [[ ${UI_AGENT:-1} != 0 ]]; then
+  run_case agent-test 950 1280x800
+  grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+fi

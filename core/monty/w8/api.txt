@@ -1,0 +1,62 @@
+# commonty-monty-w8: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing
+crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub args: &'static str
+crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub expect: Expect
+crate: #[derive(Clone, Copy, Debug)] pub struct Phrasing :: pub text: &'static str
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect :: Do(&'static str)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect :: Go(&'static str)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect :: Hand
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Expect :: Run(&'static str)
+crate: pub fn manifests() -> Vec<Manifest>
+crate: pub fn phrasings(app: &str) -> &'static[Phrasing]
+crate: pub fn requests() -> commonty_monty_api::RequestSet
+crate: pub fn sample_items(m: &Manifest) -> Vec<commonty_monty_api::IndexItem>
+crate: pub mod ai
+crate: pub mod dictation
+crate: pub mod evalset
+crate: pub mod music
+crate: pub mod passwords
+crate: pub mod screens
+crate::ai: pub fn manifest() -> Manifest
+crate::build: pub fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: Effect, request: &str) -> Action
+crate::build: pub fn control(id: &str, place: &str, label: &str) -> Control
+crate::build: pub fn go(place: &str) -> Step
+crate::build: pub fn index(kinds: &[&str], default_on: bool) -> IndexSpec
+crate::build: pub fn item(name: &str, kind: &str) -> Param
+crate::build: pub fn place(id: &str, title: &str, description: &str, say: &[&str], route: &str) -> Place
+crate::build: pub fn point(control: &str, text: &str) -> Step
+crate::build: pub fn routine(id: &str, title: &str, description: &str, steps: Vec<Step>) -> Routine
+crate::build: pub fn say(text: &str) -> Step
+crate::build: pub fn state(fields: &[(&str, Origin, Share)]) -> StateSchema
+crate::dictation: pub fn manifest() -> Manifest
+crate::evalset: pub const FIXTURE: &str
+crate::evalset: pub fn generate() -> (String, String)
+crate::music: pub fn manifest() -> Manifest
+crate::passwords: pub fn manifest() -> Manifest
+crate::screens: pub fn ai_state(s: &AiScreen) -> AppState
+crate::screens: pub fn album_item(id: &str, title: &str, artist: &str, year: Option<u32>) -> IndexItem
+crate::screens: pub fn artist_item(id: &str, name: &str, albums: usize) -> IndexItem
+crate::screens: pub fn chat_item(id: &str, title: &str) -> IndexItem
+crate::screens: pub fn dictation_item(id: &str, title: &str, meeting: bool) -> IndexItem
+crate::screens: pub fn dictation_state(s: &DictationScreen) -> AppState
+crate::screens: pub fn music_state(s: &MusicScreen) -> AppState
+crate::screens: pub fn playlist_item(id: &str, name: &str, songs: usize) -> IndexItem
+crate::screens: pub struct AiScreen<'a>
+crate::screens: pub struct AiScreen<'a> :: pub chat_title: Option<&'a str>
+crate::screens: pub struct AiScreen<'a> :: pub model: &'a str
+crate::screens: pub struct AiScreen<'a> :: pub place: &'a str
+crate::screens: pub struct AiScreen<'a> :: pub route: &'a str
+crate::screens: pub struct DictationScreen<'a>
+crate::screens: pub struct DictationScreen<'a> :: pub language: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub listening: bool
+crate::screens: pub struct DictationScreen<'a> :: pub mode: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub model: &'a str
+crate::screens: pub struct DictationScreen<'a> :: pub place: &'a str
+crate::screens: pub struct MusicScreen<'a>
+crate::screens: pub struct MusicScreen<'a> :: pub library: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub now_playing: Option<&'a str>
+crate::screens: pub struct MusicScreen<'a> :: pub output: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub place: &'a str
+crate::screens: pub struct MusicScreen<'a> :: pub queue_length: usize
+crate::screens: pub struct MusicScreen<'a> :: pub visible: Vec<(String, String, String)>

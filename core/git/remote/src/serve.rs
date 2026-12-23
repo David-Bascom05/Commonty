@@ -81,6 +81,10 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Ok(())
     });
     match req {
+        Request::GitTalk { action } => {
+            let action: crate::app::Action = serde_json::from_value(action).map_err(|e| format!("not an action: {e}"))?;
+            run(with, |c| local.run(c, action.clone())).map(Reply::Json)
+        }
         Request::GitRepos => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
@@ -132,7 +136,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Request::GitPublic { repo } => visibility(with, local, &repo, true, false),
         Request::GitPrivate { repo, lose_missing } => visibility(with, local, &repo, false, lose_missing),
         Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             commonty_agent::server::require_authorized()?;
             let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
             Settings::remember(&local.dir, &repo, m.seq)?;
@@ -178,8 +182,10 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 eprintln!("git: not synced first: {e}");
             }
             let runs = crate::ci::runs(c, &repo)?;
+            // first the runs still going: one is failed as soon as a job is
+            let going = crate::runs::cards(&local.dir, &repo).into_iter();
             Ok(Reply::Json(Value::Array(
-                runs.values().filter(|r| !r.deleted).map(run_card).collect(),
+                going.chain(runs.values().filter(|r| !r.deleted).map(run_card)).collect(),
             )))
         }),
         Request::GitRunOutput { repo, run: id, name } => {
@@ -195,7 +201,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitRunDelete { repo, run: id } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::ci::delete(c, &repo, &id, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -207,7 +213,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
         }),
         Request::GitReleasePublish { repo, tag, name, notes, draft, prerelease, assets } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             let r = crate::releases::publish(
                 c,
                 &repo,
@@ -240,7 +246,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitReleaseDelete { repo, tag } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::releases::delete(c, &repo, &tag, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -257,7 +263,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 return Err("the file is not the size it said".into());
             }
             run(with, |c| {
-                let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
                 let opts = crate::packages::Options { name: name.clone(), tag: tag.clone(), file: Some(file.clone()) };
                 let p = crate::packages::publish(c, &repo, &kind, path, &opts, crate::repo::now(), &fresh)?;
                 Ok(Reply::Json(serde_json::to_value(&p).map_err(|e| e.to_string())?))
@@ -276,7 +282,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitPackageDelete { repo, kind, name, version } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -285,9 +291,27 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
         }),
         Request::GitCacheDelete { repo, key } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
             Ok(Reply::Json(json!({ "deleted": n })))
+        }),
+        Request::GitSecrets { repo } => run(with, |c| {
+            let all = crate::secrets::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitSecretSet { repo, name, value, branches, workflows } => run(with, |c| {
+            crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, crate::repo::now())?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitSecretDelete { repo, name } => run(with, |c| {
+            crate::secrets::delete(c, &repo, &name)?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitOnFailure { repo, choice } => run(with, |c| {
+            if let Some(choice) = &choice {
+                crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+            }
+            Ok(Reply::Json(json!({ "onFailure": crate::secrets::on_failure(c, &repo) })))
         }),
         Request::GitActions { repo } => run(with, |c| {
             Ok(Reply::Json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })))
@@ -327,7 +351,7 @@ fn run_card(r: &crate::record::RunRecord) -> Value {
 
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
     run(with, |c| {
-        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         commonty_agent::server::require_authorized()?;
         let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
         Settings::remember(&local.dir, repo, m.seq)?;
@@ -347,7 +371,7 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
         eprintln!("git {repo}: left out, did not check out: {r}");
     }
     let seen_file = local.kept(repo).join("seen");
-    let mut marks = repo::read_marks(&seen_file);
+    let mut marks = repo::read_marks(&seen_file)?;
     let behind = l.behind(&marks);
     if !behind.is_empty() {
         return Err(format!(
@@ -363,53 +387,26 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 
 // The jobs a push's refs raise, into the device's CI queue
 fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    use commonty_ci_workflow::event::{Repo, ZERO};
+    use commonty_ci_workflow::event::ZERO;
     if done.is_empty() {
         return Ok(());
     }
-    let bare = local.bare(repo);
-    let meta = run(with, |c| Ok(crate::repo::locate(c, repo).0.map(|(_, m)| m)))?.ok_or("no such repository")?;
-    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
-    let git = Git::at(&bare);
-    let mut updated = Vec::new();
-    for dst in done {
-        let after = git
-            .cmd()
-            .args(["rev-parse", "--verify", "-q", &format!("{dst}^{{commit}}")])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_else(|| ZERO.to_string());
-        let before = listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string());
-        updated.push((dst.clone(), before, after));
-    }
-    let settings = commonty_ci_workflow::Settings::default();
-    let queue = crate::dispatch::Queue::at(&local.dir);
-    for event in crate::dispatch::push_events(&r, &updated, &bare, &local.username) {
-        let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
-        // every action the workflows use pinned, imported on first use; a
-        // workflow whose actions cannot be is listed with why, as invalid
-        let (lock, failed) = run(with, |c| {
-            let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
-            Ok((crate::actions::signed_for_job(c, &lock), failed))
-        })?;
-        let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
-        let d = crate::dispatch::Dispatch {
-            repo: &r,
-            settings: &settings,
-            account_mode: commonty_ci_core::trigger::SecretMode::Broker,
-            who: commonty_ci_workflow::Who { writer: true, approved: false },
-            allowance_left: crate::dispatch::allowance_left(&local.dir, crate::repo::now()),
-            now: crate::repo::now(),
-            actions: Some(&lock),
-        };
-        let (_, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
-        for (path, why) in failed.into_iter().chain(invalid) {
-            eprintln!("git: {repo}: {path}: {why}");
-        }
-    }
-    Ok(())
+    let git = Git::at(&local.bare(repo));
+    let updated: Vec<(String, String, String)> = done
+        .iter()
+        .map(|dst| {
+            let after = git
+                .cmd()
+                .args(["rev-parse", "--verify", "-q", &format!("{dst}^{{commit}}")])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|| ZERO.to_string());
+            (dst.clone(), listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string()), after)
+        })
+        .collect();
+    run(with, |c| crate::queue::raise(c, local, repo, &updated, &[]))
 }
 
 // A push: the command's pack taken into the app's copy, the forced updates
@@ -448,7 +445,7 @@ fn push(
         }
     }
     let answers = run(with, |c| {
-        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         // Sync can block on the network. Recheck before beginning publication,
         // including ordinary refs in a push that also needed confirmation.
         commonty_agent::server::require_authorized()?;
@@ -456,7 +453,7 @@ fn push(
         let (answers, l): (repo::Answers, Loaded) =
             repo::push(c, &git, repo, &local.username, &updates, listed, &fresh, &kept, &allow);
         let seen_file = kept.join("seen");
-        let mut marks = repo::read_marks(&seen_file);
+        let mut marks = repo::read_marks(&seen_file)?;
         marks.extend(l.marks());
         repo::write_marks(&seen_file, &marks)?;
         if let Some((_, m)) = &l.meta {

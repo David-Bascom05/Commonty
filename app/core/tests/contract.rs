@@ -122,3 +122,8 @@ fn a_mail_attachments_name_saves_in_place_only() {
     assert!(!safe_file_name("report.exe.").ends_with('.'));
     assert!(!safe_file_name(".hidden").starts_with('.'));
 }
+
+#[test]
+fn what_is_not_a_spam_filter_is_never_read_as_an_untrained_one() {
+    assert_eq!(commonty_app_core::spam::Filter::read(b"half a fi"), None);
+}

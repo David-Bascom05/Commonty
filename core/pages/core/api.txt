@@ -138,6 +138,8 @@ crate::layout: pub fn snapshot_name(k: &NamingKey, doc: &DocId, version_hash: &[
 crate::layout: pub fn update_name(k: &NamingKey, doc: &DocId, device: &DeviceKey, seq: u64) -> String
 crate::layout: pub fn version_name(k: &NamingKey, doc: &DocId, at_ms: u64) -> String
 crate::layout: pub type NamingKey = [u8; 32]
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SnapshotRefused
+crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SnapshotRefused :: TooFar { device: DeviceKey, claimed: u64, limit: Option<u64> }
 crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take
 crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take :: Again
 crate::seen: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Take :: New
@@ -156,7 +158,8 @@ crate::seen: impl Seen :: pub fn covers(&self, claim: &BTreeMap<DeviceKey, u64>)
 crate::seen: impl Seen :: pub fn gaps(&self) -> Vec<(DeviceKey, u64, u64)>
 crate::seen: impl Seen :: pub fn has(&self, d: &DeviceKey, seq: u64) -> bool
 crate::seen: impl Seen :: pub fn take(&mut self, d: &DeviceKey, seq: u64) -> Take
-crate::seen: impl Seen :: pub fn take_snapshot(&mut self, claim: &BTreeMap<DeviceKey, u64>)
+crate::seen: impl Seen :: pub fn take_snapshot(&mut self, claim: &BTreeMap<DeviceKey, u64>) -> Result<(), SnapshotRefused>
+crate::seen: impl Seen :: pub fn to_fetch(&self) -> Vec<(DeviceKey, u64, u64)>
 crate::seen: pub const MAX_AHEAD: u64
 crate::seen: pub fn judge(seen: &Seen, claim: &SnapshotClaim, mine: Option<[u8; 32]>) -> Verdict
 crate::seen: pub fn version_hash(covers: &BTreeMap<DeviceKey, u64>) -> [u8; 32]

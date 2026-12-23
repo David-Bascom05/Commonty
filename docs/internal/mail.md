@@ -79,9 +79,11 @@ limit. Measured 2026-12-03: a Durable Object sealed 24 MB in 8 of 8 runs.
 
 - `fleet/fleet.json`: `mailUrl` (the Worker's URL) and `mailWorkerKey`
   (`WORKER_KEY`): devices believe sender checks only under that key.
-- A box that stores takes mail once the fleet has `mailUrl` and its sops file
-  has `mail-accounts`: one line per member, `<account hex> <storage space hex>
-  [mail budget in bytes]`. The `mail-config` check covers the wiring.
+- A box that stores takes mail once the fleet has `mailUrl`: for the members
+  of the users log whose space it holds. A `mail-accounts` secret is only
+  needed for mail budgets (or a fleet with no users service): one line per
+  member, `<account hex> <storage space hex> [mail budget in bytes]`. The
+  `mail-config` check covers the wiring.
 - The box's fetching key is its storage key (`commonty-mail-box key` prints
   it); a member's device names it in their hold's fetchers.
 
@@ -178,7 +180,12 @@ A member's devices (any device the table lists for `account`):
 - `aliases`, `alias-make {name}`, `alias-switch {name, on}`, each with
   `account`. Refusals answer 409 with the rule's name (`TooManyToday`,
   `TooMany`, `Taken`, `NotAnAlias`, `NotYours`, `NoSuchAlias`).
-- `fetchers {account, keys}`: the boxes allowed to fetch and acknowledge.
+- `fetchers {account, boxes}`: `boxes` entries `{key, at, removed}`, the
+  newest `at` per key kept; answers `{fetchers, left}`, the keys allowed to
+  fetch and acknowledge (at most 16). `boxes: []` reads. `{account, keys}`
+  replaces the list by hand, less removed keys.
+  Order of release: the mail Worker first, then boxes and apps; 0.46 boxes and
+  apps work beside either.
 - `lookup {address}` (any member's device): `{account, mail}` to seal to.
 - `deliver`: mail to a member, sealed by the sender's app
   (`commonty_mail::member::seal_for_member`). Body: the sealed bytes

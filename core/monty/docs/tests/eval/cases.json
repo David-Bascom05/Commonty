@@ -1,0 +1,174 @@
+{
+  "gate": {
+    "min_recall": 1.0,
+    "min_unknown": 1.0,
+    "min_facts": 1.0
+  },
+  "cases": [
+    {
+      "id": "add-device-1",
+      "question": "how do I add a device?",
+      "retrieve": [
+        "devices#add-a-device"
+      ],
+      "facts": [
+        "confirm the code"
+      ]
+    },
+    {
+      "id": "add-device-2",
+      "question": "how do I add a device on a new phone",
+      "retrieve": [
+        "devices#add-a-device"
+      ]
+    },
+    {
+      "id": "remove-device",
+      "question": "how do I remove a device",
+      "retrieve": [
+        "devices#remove-a-device"
+      ]
+    },
+    {
+      "id": "lost-device",
+      "question": "what do I do if a device is lost",
+      "retrieve": [
+        "devices#lost-device"
+      ],
+      "facts": [
+        "change your password"
+      ]
+    },
+    {
+      "id": "family-sees",
+      "question": "what does a family organisation see?",
+      "retrieve": [
+        "family#what-a-family-organisation-sees"
+      ],
+      "facts": [
+        "do not see each other's own spaces"
+      ]
+    },
+    {
+      "id": "invite",
+      "question": "how do I invite someone to the family?",
+      "retrieve": [
+        "family#invite-someone"
+      ]
+    },
+    {
+      "id": "trash-days",
+      "question": "how long do deleted files stay in the trash",
+      "retrieve": [
+        "files#trash"
+      ],
+      "facts": [
+        "30 days"
+      ]
+    },
+    {
+      "id": "restore",
+      "question": "restore a file I deleted",
+      "retrieve": [
+        "files#trash"
+      ]
+    },
+    {
+      "id": "share-folder",
+      "question": "share a folder with my sister",
+      "retrieve": [
+        "files#share-a-folder"
+      ]
+    },
+    {
+      "id": "full",
+      "question": "my storage is full",
+      "retrieve": [
+        "files#storage-is-full"
+      ]
+    },
+    {
+      "id": "backup",
+      "question": "when are my photos backed up",
+      "retrieve": [
+        "photos#back-up-your-photos"
+      ],
+      "facts": [
+        "charging"
+      ]
+    },
+    {
+      "id": "albums",
+      "question": "can I share an album with the family",
+      "retrieve": [
+        "photos#albums"
+      ]
+    },
+    {
+      "id": "recovery",
+      "question": "where should I keep my recovery key",
+      "retrieve": [
+        "recovery#keep-your-recovery-key"
+      ],
+      "facts": [
+        "lose every device"
+      ]
+    },
+    {
+      "id": "none-1",
+      "question": "what is the capital of France",
+      "none": true
+    },
+    {
+      "id": "none-2",
+      "question": "how do I configure a kubernetes cluster",
+      "none": true
+    },
+    {
+      "id": "none-3",
+      "question": "zebracorn",
+      "none": true
+    },
+    {
+      "id": "none-4",
+      "question": "narwhalbridge settings",
+      "none": true
+    },
+    {
+      "id": "sem-add-phone",
+      "question": "add a new phone to my account",
+      "retrieve": [
+        "devices#add-a-device"
+      ],
+      "semantic": true
+    },
+    {
+      "id": "sem-remove",
+      "question": "how do I remove a device I don't use any more",
+      "retrieve": [
+        "devices#remove-a-device"
+      ],
+      "semantic": true
+    },
+    {
+      "id": "sem-lost",
+      "question": "I lost my phone, what do I do?",
+      "retrieve": [
+        "devices#lost-device"
+      ],
+      "facts": [
+        "change your password"
+      ],
+      "semantic": true
+    },
+    {
+      "id": "sem-bin",
+      "question": "I threw a document away by mistake, can I get it back",
+      "retrieve": [
+        "files#trash"
+      ],
+      "semantic": true
+    }
+  ],
+  "_note": "Cases with semantic:true need the catalogue's embedding model (the laptop run); CI scores the others with the stand-in embedder."
+}

@@ -24,8 +24,8 @@ regexTarget = "line"
 regexes = ['''^\s*"mailPushVapid": "[A-Za-z0-9_-]{87}",?$''']
 
 [[allowlists]]
-description = "a copy of the users Worker's public log: public keys, hashes and signatures"
-paths = ['''^core/accounts/worker/tests/live-log\.json$''']
+description = "the users log, a copy of it or one made by the tests from fixed seeds: public keys, hashes and signatures"
+paths = ['''^core/accounts/worker/tests/live-log\.json$''', '''^core/accounts/client/tests/logs/[0-9-]+\.json$''']
 
 [[allowlists]]
 description = "the Epic Online Services client ids that Pelican's public eggs (MIT) pass to a game's server, copied into the games catalogue"

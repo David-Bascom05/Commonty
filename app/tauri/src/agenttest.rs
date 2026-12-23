@@ -89,6 +89,7 @@ struct T {
     app: tauri::AppHandle,
     work: PathBuf,
     path: std::ffi::OsString,
+    ordered: std::sync::Arc<commonty_app_git::gitworld::MemoryOrder>,
 }
 
 impl T {
@@ -148,7 +149,9 @@ impl T {
         self.agent().asked().len()
     }
 
-    // the question is up, in the window, and the person answers it there
+    // the question is up, in the window, and the person answers it there. A
+    // dialog already answered may still be on the page, saying the same words
+    // as the next one: it is marked, and never clicked again
     fn answer(&self, words: &str, allow: bool) {
         let t = Instant::now();
         while self.question().as_deref() != Some(words) {
@@ -161,8 +164,8 @@ impl T {
         self.eval(&format!(
             "(async () => {{ for (let i = 0; i < 600; i++) {{\
                const d = document.getElementById('agent-ask');\
-               if (d && d.querySelector('.words')?.textContent === {words:?}) {{\
-                 const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === {label:?} && !x.disabled); if (b) {{ b.click(); return; }} }}\
+               if (d && !d.dataset.answered && d.querySelector('.words')?.textContent === {words:?}) {{\
+                 const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === {label:?} && !x.disabled); if (b) {{ d.dataset.answered = '1'; b.click(); return; }} }}\
                await new Promise((r) => setTimeout(r, 100)); }} }})();",
             label = if allow { "Allow" } else { "Deny" }
         ));
@@ -241,6 +244,9 @@ impl T {
         self.typed(".locked c-pin#pin input", PIN);
         self.click(".locked c-button button", "");
         self.wait("unlocked with the PIN in the window", 60, || self.device().session().is_some());
+        // each lock takes it away
+        let owner = self.device().with_client(|c| Ok(c.owner())).unwrap_or_else(|e| fail(e));
+        commonty_git::order::set(&owner, Some(self.ordered.clone()));
     }
 
     // straight to the agent, as any program could: a hello, then one raw
@@ -288,7 +294,7 @@ pub fn run(app: tauri::AppHandle) {
         let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let path = std::env::join_paths(paths).unwrap_or_else(|e| fail(e.to_string()));
-        let t = T { app, work, path };
+        let t = T { app, work, path, ordered: Default::default() };
         t.wait("the page loaded", 60, || LOADED.load(Ordering::SeqCst));
         std::thread::sleep(Duration::from_secs(1));
         steps(&t);
@@ -416,7 +422,7 @@ fn steps(t: &T) {
     }
     let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
     // the new question's own dialog: the last one may still be leaving the page
-    t.eval("(async () => { const old = document.getElementById('agent-ask'); for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && d !== old && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
+    t.eval("(async () => { for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && !d.dataset.answered && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
     t.answer(&format!("{} wants to use Photos", t.term()), true);
     let out = t.finish("a photo imported, listed and fetched back by a program allowed to add", p, true);
     if !out.contains("1 added") || !out.contains("same") {

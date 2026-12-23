@@ -34,6 +34,9 @@ config = dict(
     controller_key="11" * 32, endpoint="https://127.0.0.1:1", box_name="box",
     release_keys=[], contracts=[contract], capabilities=[], architecture="x86_64",
     service_origin="",
+    # which replicated services the boxes placed here: storage writes it
+    # (commonty_storage_net::copies), the agent starts and stops them
+    copies_file="/var/lib/control/fleet-copies.json",
     capacity=dict(cpu_millis=4000, memory_bytes=4 << 30, scratch_bytes=8 << 30, named=[]),
     headroom=dict(cpu_millis=500, memory_bytes=1 << 30, scratch_bytes=1 << 30, named=[]),
 )
@@ -52,6 +55,10 @@ plan = dict(release_descriptor="bb" * 32, report_sequence=0, epoch=1,
 journal = json.loads(box.succeed("cat /var/lib/control/journal.json"))
 journal.update(desired=plan)
 box.succeed("printf %s " + shlex.quote(json.dumps(journal)) + " > /var/lib/control/journal.json")
+# the boxes placed public Git here (storage's decision, docs/design/
+# addresses.md): the agent runs it, with Cloudflare away; the plan above
+# names it too, but a plan never starts a replicated service by itself
+box.succeed('printf \'{"run": ["git"], "at": %s}\' "$(date +%s)" > /var/lib/control/fleet-copies.json')
 box.systemctl("start commonty-control")
 box.wait_for_open_port(7490)
 client.wait_until_succeeds("curl -sf http://box:7490/api/v1/repos/ann/demo", timeout=90)
@@ -62,8 +69,10 @@ box.wait_until_succeeds("journalctl -u commonty-control --no-pager | grep 'contr
 box.systemctl("restart commonty-control")
 box.succeed("systemctl is-active commonty-git")
 client.succeed("git clone -q http://box:7490/ann/demo.git /tmp/outage")
-# Recover an interrupted local application without contacting the controller.
+# Recover an interrupted local application without contacting the controller
+# (the boxes' decision, kept fresh as storage keeps it).
 box.systemctl("stop commonty-git")
+box.succeed('printf \'{"run": ["git"], "at": %s}\' "$(date +%s)" > /var/lib/control/fleet-copies.json')
 box.systemctl("restart commonty-control")
 box.wait_for_open_port(7490)
 client.succeed("git clone -q http://box:7490/ann/demo.git /tmp/recovered")
@@ -73,3 +82,41 @@ box.succeed("mv /var/lib/control/journal.json /var/lib/control/saved.json")
 box.systemctl("start commonty-control")
 box.wait_until_succeeds("journalctl -u commonty-control --no-pager | grep 'authenticated recovery required'", timeout=30)
 box.succeed("test ! -e /var/lib/control/journal.json && systemctl is-active commonty-git")
+
+# The boxes place it elsewhere: the agent stops it here, with no controller
+box.succeed('printf \'{"run": [], "at": %s}\' "$(date +%s)" > /var/lib/control/fleet-copies.json')
+box.succeed("mv /var/lib/control/saved.json /var/lib/control/journal.json")
+box.systemctl("restart commonty-control")
+box.wait_until_fails("systemctl is-active commonty-git", timeout=60)
+
+# The box boots back into the released 0.46 on its own, after the controller
+# let go of its placement (docs/design/addresses.md, Mixed releases). That
+# agent hears no plan then; it reads the journal this one wrote, and the last
+# placement kept there starts Git again.
+box.systemctl("stop commonty-control")
+journal = json.loads(box.succeed("cat /var/lib/control/journal.json"))
+assert "copies_file" not in journal["installed"], "0.46 refuses a journal with a setting it does not know"
+journal["desired"].update(assignments=[dict(assignment, desired=False)], stops=[])
+journal["applied"] = {}
+box.succeed("printf %s " + shlex.quote(json.dumps(journal)) + " > /var/lib/control/journal.json")
+older = {k: v for k, v in config.items() if k != "copies_file"}
+box.succeed("printf %s " + shlex.quote(json.dumps(older)) + " > /var/lib/control/older.json")
+box.fail("systemctl is-active commonty-git")
+box.succeed(
+    "systemd-run --unit older-control --setenv=PATH=$PATH "
+    "/etc/older-agent run /var/lib/control/older.json /var/lib/control/journal.json /var/lib/control/key"
+)
+box.wait_until_succeeds("systemctl is-active commonty-git", timeout=60)
+box.wait_for_open_port(7490)
+client.succeed("git clone -q http://box:7490/ann/demo.git /tmp/back")
+box.succeed("systemctl is-active older-control")
+
+# And forward again: this agent takes that journal, runs nothing by the plan
+# in it, and goes by the boxes' decision alone.
+box.systemctl("stop older-control")
+box.succeed('printf \'{"run": ["git"], "at": %s}\' "$(date +%s)" > /var/lib/control/fleet-copies.json')
+box.systemctl("start commonty-control")
+box.wait_until_succeeds("journalctl -u commonty-control --no-pager -o cat | tail -5 | grep 'copies: PublicGit started'", timeout=60)
+box.succeed("systemctl is-active commonty-git")
+box.succeed('printf \'{"run": [], "at": %s}\' "$(date +%s)" > /var/lib/control/fleet-copies.json')
+box.wait_until_fails("systemctl is-active commonty-git", timeout=60)

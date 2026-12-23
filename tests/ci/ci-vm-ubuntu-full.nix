@@ -6,7 +6,9 @@
 { pkgs, ... }@args:
 import ./ci-vm.nix {
   inherit inputs self;
-  prebuilt = (pkgs.callPackage ../../core/ci/images/ubuntu-full { }).image;
+  # GitHub's stages as published where they are this recipe's
+  # (core/ci/images/ubuntu-full, testImage)
+  prebuilt = (pkgs.callPackage ../../core/ci/images/ubuntu-full { }).testImage;
   memoryMiB = 3072;
   # Ubuntu with docker and the rest boots slowly in a nested VM
   candidateTimeout = 1500;

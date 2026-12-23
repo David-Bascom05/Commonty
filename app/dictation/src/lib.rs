@@ -244,6 +244,10 @@ pub fn start_hotkey(_app: tauri::AppHandle) {}
 struct Dictation;
 
 impl hooks::Service for Dictation {
+    // what a recording holds is dropped at once below (the layers work moves it into the device's memory)
+    fn forget(&self, _: &Device, _ended: u64) {
+        recorder().cancel();
+    }
     fn after_unlock(&self, device: &Device) {
         auto_pass(device);
     }

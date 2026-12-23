@@ -8,7 +8,7 @@ read -r -a pools <<<"$POOLS"
 dir=/boot/commonty/unlock
 mkdir -p "$dir" /run/commonty
 # a box installed before must not keep that install's files
-rm -f "$dir"/{half,sig}.{pub,priv} "$dir"/recovery.age "$dir"/enrolled
+rm -f "$dir"/{half,sig}.{pub,priv} "$dir"/recovery*.age "$dir"/left-* "$dir"/enrolled
 
 key=$(random_hex)
 install_key_store "$key"

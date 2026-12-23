@@ -8,6 +8,11 @@ fleet:
     ./proof.nix
     ./firmware.nix
   ];
+  # the boot menus' pictures, made by app/logo/generate.py; NixOS's theme
+  # would draw its own logo over the UEFI one
+  isoImage.splashImage = ./splash-bios.png;
+  isoImage.efiSplashImage = ./splash-efi.png;
+  isoImage.grubTheme = null;
   services.openssh.enable = true;
   users.users.root.openssh.authorizedKeys.keys = fleet.adminKeys;
   boot.supportedFilesystems = [ "zfs" ];

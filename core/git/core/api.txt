@@ -4,6 +4,7 @@ crate: pub mod glob
 crate: pub mod lfs
 crate: pub mod name
 crate: pub mod protect
+crate: pub mod queue
 crate: pub mod rules
 crate: pub mod stack
 crate: pub mod tips
@@ -37,6 +38,7 @@ crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: MilestoneDef = 33
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Pinned = 10
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Posting = 34
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Queue = 17
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Reaction = 14
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Resolved = 13
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Reviewer = 9
@@ -175,6 +177,8 @@ crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub m
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub number: u64
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub opened: Ref
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub pinned: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub queued: Option<(Vec<u8>, u64)>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub queued_heads: Vec<Vec<u8>>
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub reviewers: Vec<Key>
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub reviews: Vec<Review>
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub revisions: Vec<Revision>
@@ -296,7 +300,7 @@ crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: FilePath
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: FileSize { most: u64 }
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Folder { path: Vec<u8>, approvals: u8, code_owners: bool, writers: Vec<Key> }
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: LinearHistory
-crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: MergeQueue
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: MergeQueue { depth: u8 }
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Message(Pattern)
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: NonFastForward
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: PathLength { most: u32 }
@@ -332,6 +336,7 @@ crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub ch
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub deployed: Vec<Vec<u8>>
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub last_pusher: Key
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub method: Method
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub queued: bool
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub stacked: bool
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub unresolved: u32
 crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub up_to_date: bool
@@ -388,6 +393,31 @@ crate::protect: pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<B
 crate::protect: pub fn may_bypass(rs: &Ruleset, rule: u8, actor: &Key, rung: Rung, via_pull: bool) -> bool
 crate::protect: pub fn refusal(refname: &[u8], broken: &[Broken]) -> String
 crate::protect: pub fn rule_name(kind: u8) -> &'static str
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Build { number: u64, on: Vec<u8>, head: Vec<u8> }
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Drop { number: u64 }
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Eject { number: u64, why: String }
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Merge { number: u64, commit: Vec<u8> }
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tested
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tested :: Failed(String)
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tested :: Never(String)
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tested :: Passed
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Tested :: Pending
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub commit: Vec<u8>
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub head: Vec<u8>
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub made: u64
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub number: u64
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub on: Vec<u8>
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Candidate :: pub tested: Tested
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub draft: bool
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub head: Vec<u8>
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub now: Vec<u8>
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub number: u64
+crate::queue: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub since: u64
+crate::queue: pub const MOST_DEPTH: u8
+crate::queue: pub fn plan(base: &[u8], entries: &[Entry], candidates: &[Candidate], depth: u8) -> Vec<Step>
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need :: Manage
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need :: Write

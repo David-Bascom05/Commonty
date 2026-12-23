@@ -28,6 +28,24 @@ let
     site = cfg.site;
   };
   file = pkgs.writeText "commonty-git-box.json" (builtins.toJSON settings);
+  # as root, before the service: its files are moved, never copied, so none is
+  # left where it no longer takes away what goes private. A box that goes back a
+  # release makes them again from the store, as a new box does; what it made is
+  # taken away here when it comes forward. No link is followed
+  move = pkgs.writeShellScript "commonty-git-move" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.systemd ]}
+    to=${lib.escapeShellArg cfg.stateDir}
+    ${lib.optionalString (cfg.movedFrom != null) ''
+      from=${lib.escapeShellArg cfg.movedFrom}
+      if [ ! -e "$to" ] && [ -d "$from" ] && [ ! -L "$from" ]; then
+        chown -hR commonty-git:commonty-git "$from"
+        mv -T "$from" "$to"
+      fi
+      systemd-tmpfiles --remove ${pkgs.writeText "commonty-git-moved.conf" "R ${cfg.movedFrom}\n"}
+    ''}
+    install -d -o commonty-git -g commonty-git -m 0700 "$to"
+  '';
 in
 {
   options.commonty.git = {
@@ -66,8 +84,13 @@ in
     };
     stateDir = lib.mkOption {
       type = lib.types.str;
-      default = "/data/git";
+      default = "/data/git-served";
       description = "Records kept, the repositories git serves, the search index: on the encrypted data dataset.";
+    };
+    movedFrom = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "/data/git";
+      description = "Where they were before the service had a user of its own: moved from there, and nothing left.";
     };
     every = lib.mkOption {
       type = lib.types.ints.positive;
@@ -98,10 +121,21 @@ in
       }
     ];
     environment.etc."commonty-git/box.json".source = file;
-    systemd.tmpfiles.settings.commonty-git.${cfg.stateDir}.d = {
-      user = "commonty-storage";
-      group = "commonty-storage";
-      mode = "0700";
+    users.users.commonty-git = {
+      isSystemUser = true;
+      group = "commonty-git";
+    };
+    users.groups.commonty-git = { };
+    # before the service, whose view of the disk needs the folder there
+    systemd.services.commonty-git-files = {
+      description = "The git service's files, under its own user";
+      after = [ "systemd-tmpfiles-setup.service" ];
+      unitConfig.RequiresMountsFor = [ (dirOf cfg.stateDir) ] ++ lib.optional (cfg.movedFrom != null) cfg.movedFrom;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = move;
+      };
     };
     # restarted with backoff, and shed before storage for memory
     commonty.shed = {
@@ -114,11 +148,11 @@ in
       description = "Public git repositories, served read-only";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
-      requires = [ "commonty-retention.service" ];
+      requires = [ "commonty-retention.service" "commonty-git-files.service" ];
       after = [
         "network-online.target"
         "commonty-storage.service"
-        "systemd-tmpfiles-setup.service"
+        "commonty-git-files.service"
       ];
       unitConfig.RequiresMountsFor = [
         storage.dataDir
@@ -127,12 +161,23 @@ in
       environment.COMMONTY_GIT_BOX_CONFIG = "${file}";
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} serve";
-        # the storage server's user, reading its store and never writing it
-        User = "commonty-storage";
-        Group = "commonty-storage";
+        User = "commonty-git";
+        Group = "commonty-git";
+        # for the retention socket, which it reads the store through
+        SupplementaryGroups = [ "commonty-storage" ];
         ProtectSystem = "strict";
         ProtectHome = true;
-        InaccessiblePaths = [ storage.dataDir ];
+        # only what it serves: the store is read through the retention socket
+        InaccessiblePaths = [
+          storage.dataDir
+          "-${dirOf storage.keyFile}"
+          "-/run/commonty-feed"
+          "-/run/secrets"
+          "-/run/secrets.d"
+        ]
+        ++ lib.optional (storage.networkAttach != null) "-${dirOf storage.networkAttach}";
+        # hidden in /proc too
+        PrivateUsers = true;
         ReadWritePaths = [ cfg.stateDir ];
         PrivateTmp = true;
         PrivateDevices = true;
