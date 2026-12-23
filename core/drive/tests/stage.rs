@@ -559,7 +559,7 @@ fn a_space_away_never_holds_up_own_files() {
     assert!(r.later.is_some());
     assert!(s.pending(&Spot::space(ACME, "plan.txt")), "the space's change waits");
     store.away.clear();
-    s.commit(&t, &mut store, T0 + SETTLE + 1);
+    s.commit(&t, &mut store, T0 + SETTLE + commonty_drive::stage::WAIT_FIRST);
     assert_eq!(store.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"two"[..]));
 }
 
@@ -737,4 +737,58 @@ fn threat_a_save_on_a_moved_file_never_replaces_one_that_arrived() {
     }
     assert_eq!(live(&store), ["mine", "theirs"]);
     assert!(s.is_empty());
+}
+
+// commits every other second for an hour against a service that refuses
+// every call with `why`: how many calls were made, and the stage after
+fn refused_for_an_hour(files: u64, why: &str) -> (u64, Stage, Tree) {
+    use commonty_drive::store::StoreError;
+    let mut store = MemStore::default();
+    let tree = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    for n in 0..files {
+        let ev = wrote(&mut store, own(&format!("f{n}")), n, "x");
+        s.record(&tree, ev, "p", 0).unwrap();
+    }
+    let mut calls = 0;
+    for now in (SETTLE..3600).step_by(2) {
+        let mut b = s.take(&tree, now);
+        while b.next(&|_| true).is_some() {
+            calls += 1;
+            b.answer(Err(StoreError::Later(why.into())));
+        }
+        s.finish(b, now);
+    }
+    (calls, s, tree)
+}
+
+#[test]
+fn a_refused_file_is_tried_ever_less_often() {
+    let (calls, s, _) = refused_for_an_hour(1, "recovery commitment is pending verified data placement");
+    // 77 tries in ten seconds were seen in the real app
+    assert!((8..=20).contains(&calls), "{calls}");
+    let [(_, w)] = &s.waiting()[..] else { panic!("{:?}", s.waiting()) };
+    assert_eq!((w.tries as u64, w.since), (calls, SETTLE));
+}
+
+#[test]
+fn threat_a_refusing_service_is_not_hammered_by_many_files() {
+    let (calls, _, _) = refused_for_an_hour(500, "busy");
+    // the whole drive's limit: a burst, then one each FAIL_EVERY
+    assert!(calls <= commonty_drive::stage::FAILS_AT_ONCE + 3600 / commonty_drive::stage::FAIL_EVERY, "{calls}");
+}
+
+#[test]
+fn the_services_wait_is_never_cut_short() {
+    let (calls, _, _) = refused_for_an_hour(1, "the users service refused (429): slow down; retry after 900 s");
+    assert!(calls <= 4, "{calls}");
+}
+
+#[test]
+fn a_change_of_network_tries_at_once() {
+    let (_, mut s, tree) = refused_for_an_hour(1, "offline");
+    let due = |s: &mut Stage| !s.plan(&tree, 3600).is_empty();
+    let waited = due(&mut s);
+    s.network_changed();
+    assert!(due(&mut s), "waited before: {waited}");
 }

@@ -201,6 +201,74 @@ struct Todo {
 /// `Stage::settle` applies the answers so far. It can stop between any two
 /// of these for good (a quit, a crash) or go on later; `run` drives it
 /// through a store, `Stage::finish` settles the rest and reports
+/// The first wait after a call fails, in seconds; it doubles from there
+pub const WAIT_FIRST: u64 = 4;
+/// The longest wait between two tries at one file
+pub const WAIT_MOST: u64 = 600;
+/// Calls that may fail at once, over the whole drive
+pub const FAILS_AT_ONCE: u64 = 20;
+/// Then one more may for each of these seconds
+pub const FAIL_EVERY: u64 = 30;
+
+/// A change whose last call failed
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub tries: u32,
+    /// not tried again before this
+    pub until: u64,
+    /// when the first of these tries failed
+    pub since: u64,
+    pub why: String,
+}
+
+// Retries: a growing wait for each file, with a part that differs from
+// device to device, and one limit on failed calls for the whole drive
+#[derive(Debug, Default)]
+struct Pace {
+    waiting: HashMap<Spot, Waiting>,
+    // failed calls paid for up to this time
+    paid: u64,
+    // handed in, as the time is
+    salt: u64,
+}
+
+impl Pace {
+    fn spent(&self, now: u64) -> bool {
+        self.paid > now + FAIL_EVERY * (FAILS_AT_ONCE - 1)
+    }
+    fn waits(&self, s: &Spot, now: u64) -> bool {
+        self.waiting.get(s).is_some_and(|w| w.until > now)
+    }
+    fn failed(&mut self, spots: &[Spot], why: &str, now: u64) {
+        self.paid = self.paid.max(now) + FAIL_EVERY;
+        for s in spots {
+            let salt = self.salt;
+            let w = self.waiting.entry(s.clone()).or_insert(Waiting { tries: 0, until: 0, since: now, why: String::new() });
+            w.tries += 1;
+            w.why = why.to_string();
+            let h = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (salt, &s.path, w.tries).hash(&mut h);
+                h.finish()
+            };
+            let most = WAIT_FIRST.saturating_mul(1 << (w.tries - 1).min(16)).min(WAIT_MOST);
+            let mut wait = most / 2 + h % (most / 2 + 1);
+            // the service's own word is never cut short
+            if let Some(said) = retry_after(why) {
+                wait = wait.max(said + h % (said / 4 + 1));
+            }
+            w.until = now.saturating_add(wait);
+        }
+    }
+}
+
+// "...; retry after 30 s", as the users service's refusals are worded
+fn retry_after(why: &str) -> Option<u64> {
+    let rest = &why[why.find("retry after ")? + "retry after ".len()..];
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
 #[derive(Debug, Default)]
 pub struct Batch {
     todo: Vec<Todo>,
@@ -561,6 +629,8 @@ impl Overlay {
 #[derive(Default)]
 pub struct Stage {
     overlay: Overlay,
+    // what a failed call left waiting, and the calls that failed lately
+    pace: Pace,
     photos: Vec<photos::Change>,
     restores: Vec<(Spot, VersionId)>,
     unsure: Vec<Unsure>,
@@ -697,6 +767,22 @@ impl Stage {
     }
     pub fn pending(&self, s: &Spot) -> bool {
         self.overlay.contains_key(s)
+    }
+    /// A random number of this device's, so that devices that failed
+    /// together do not all try again together
+    pub fn set_salt(&mut self, salt: u64) {
+        self.pace.salt = salt;
+    }
+    /// The network changed: what waits is tried again now. The limit on
+    /// failed calls stays
+    pub fn network_changed(&mut self) {
+        self.pace.waiting.clear();
+    }
+    /// The changes whose last call failed
+    pub fn waiting(&self) -> Vec<(Spot, Waiting)> {
+        let mut out: Vec<(Spot, Waiting)> = self.pace.waiting.iter().filter(|(s, _)| self.overlay.contains_key(*s)).map(|(s, w)| (s.clone(), w.clone())).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
     }
     /// Deletions staged and not yet committed
     pub fn deletions(&self) -> usize {
@@ -1607,6 +1693,12 @@ impl Stage {
             out.push(Want { op: Op::Delete { at: n, folder: false, base: Some(v) }, spots: vec![], by: e.by.clone(), ready: gone_ready(e), origin: None, first: None, on_itself: false });
         }
         self.whole_folders(tree, folder_claims, apart, &mut out, &ready);
+        // one whose last try failed is not ready before its wait is over
+        for w in &mut out {
+            if w.spots.iter().chain([w.op.at()]).any(|s| self.pace.waits(s, now)) {
+                w.ready = false;
+            }
+        }
         out.sort_by(|a, b| {
             let deep = |w: &Want| if matches!(w.op, Op::Delete { folder: true, .. }) { usize::MAX - depth(&w.op) } else { depth(&w.op) };
             a.op.rank().cmp(&b.op.rank()).then_with(|| deep(a).cmp(&deep(b)))
@@ -1729,8 +1821,9 @@ impl Stage {
     /// settles only what it read.
     pub fn take(&mut self, tree: &Tree, now: u64) -> Batch {
         self.settle_on(tree);
+        self.pace.waiting.retain(|s, _| self.overlay.contains_key(s));
         let mut batch = Batch::default();
-        if !self.unsure.is_empty() {
+        if !self.unsure.is_empty() || self.pace.spent(now) {
             return batch;
         }
         // each planned call's place in the batch, none for one left out:
@@ -1806,6 +1899,17 @@ impl Stage {
             }
             let op = batch.op_now(&batch.todo[i]);
             batch.todo[i].settled = true;
+            let mut about = batch.todo[i].call.spots.clone();
+            about.push(op.at().clone());
+            about.sort();
+            about.dedup();
+            match &batch.todo[i].done {
+                Some(Err(StoreError::Later(e) | StoreError::Unsure(e, _))) => self.pace.failed(&about, e, now),
+                Some(Ok(_)) => about.iter().for_each(|s| {
+                    self.pace.waiting.remove(s);
+                }),
+                _ => {}
+            }
             if let Some(Err(StoreError::Unsure(_, made))) = &batch.todo[i].done {
                 let made = made.clone();
                 let t = &mut batch.todo[i];

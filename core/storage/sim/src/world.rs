@@ -985,6 +985,9 @@ impl<'r> World<'r> {
         for d in 0..self.devices.len() {
             self.devices[d].trouble = Trouble::None;
             self.close(d);
+            // the waits that failed calls earned run out
+            self.now += commonty_drive::stage::WAIT_MOST;
+            self.devices[d].stage.network_changed();
             for _ in 0..6 {
                 if self.devices[d].stage.is_empty() {
                     break;

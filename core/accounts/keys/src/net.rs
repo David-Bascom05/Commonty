@@ -58,7 +58,7 @@ impl Mls<'_> {
     fn ok(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
         match self.call(method, path, body)? {
             (200, v) => Ok(v),
-            (s, v) => Err(format!("the users service refused ({s}): {}", v["error"].as_str().unwrap_or(""))),
+            (s, v) => Err(refused(s, &v)),
         }
     }
 
@@ -103,7 +103,7 @@ impl Mls<'_> {
         match self.call("POST", "/v1/mls/post", &body)? {
             (200, v) => Ok(Posted::At(v["seq"].as_u64().ok_or("the users service gave no place")?)),
             (409, v) if v["count"].is_u64() => Ok(Posted::Behind(v["count"].as_u64().unwrap_or(0))),
-            (s, v) => Err(format!("the users service refused ({s}): {}", v["error"].as_str().unwrap_or(""))),
+            (s, v) => Err(refused(s, &v)),
         }
     }
 
@@ -140,4 +140,10 @@ pub struct Page {
     pub base: u64,
     pub behind: Vec<Key>,
     pub bundles: Vec<Vec<u8>>,
+}
+
+// a refusal in words, with how long it says to wait
+fn refused(status: u16, v: &Value) -> String {
+    let wait = v["retry_after"].as_u64().map_or_else(String::new, |s| format!("; retry after {s} s"));
+    format!("the users service refused ({status}): {}{wait}", v["error"].as_str().unwrap_or(""))
 }
