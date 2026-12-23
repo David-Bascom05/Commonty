@@ -212,6 +212,13 @@ in
     touch $out
   '';
 
+  # the box report's storage alert, from the lines the piece server writes: it
+  # looked for others for three weeks and never fired
+  storage-alert = pkgs.runCommand "storage-alert" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk ]; } ''
+    bash ${./alerts/storage-alert.sh} ${../os/base/alerts/report.sh} ${../core/storage/net/src/bin/commonty-storage-box.rs}
+    touch $out
+  '';
+
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./docs-links.py} ${self} > $out
