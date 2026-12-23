@@ -49,6 +49,9 @@ pub enum Error {
     /// the key kept here cannot be opened on this device any more (its TPM
     /// was cleared): the device is set up again by signing in another way
     Gone,
+    /// the phone has no screen lock, without which its secure hardware makes
+    /// no key that needs the person: set one first
+    NoLock,
     Failed(String),
 }
 
@@ -59,6 +62,7 @@ impl fmt::Display for Error {
             Error::NeedsPin => write!(f, "the device PIN is needed"),
             Error::Confirm => write!(f, "confirm it is you on this device, then unlock again"),
             Error::Gone => write!(f, "this device's key is gone: sign in another way to set it up again"),
+            Error::NoLock => write!(f, "Set a screen lock on this phone first"),
             Error::Failed(why) => write!(f, "{why}"),
         }
     }
@@ -81,6 +85,11 @@ pub trait KeyStore: Send + Sync {
     fn kind(&self) -> &'static str;
     /// whether `put` and `get` want the device PIN
     fn needs_pin(&self) -> bool;
+    /// whether a key could be made and kept now, asked before anything is
+    /// (`NoLock`: a phone without a screen lock). Never a weaker key instead
+    fn ready(&self) -> Result<()> {
+        Ok(())
+    }
     /// keep `secret` under `name`, replacing what was there
     fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>;
     /// the secret kept under `name`, if there is one

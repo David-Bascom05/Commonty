@@ -99,6 +99,7 @@ crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
+crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>

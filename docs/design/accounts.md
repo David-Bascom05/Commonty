@@ -261,6 +261,11 @@ Decided with David 2026-12-06; not implemented yet.
   be reached, and the same button tries again. A request given up on may still
   arrive, as with any timeout: a sign-up goes on from where it stood.
 
+- **A phone without a screen lock** can make no key that needs the person,
+  so before any way in it says to set one, with a button to Android's screen
+  for it, and goes on by itself once there is one. It never makes a weaker
+  key instead.
+
 ## Adding a device
 
 Decided with David 2026-12-22, after adding his phone with app 0.12 went

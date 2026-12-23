@@ -39,6 +39,21 @@ expect() {
 button() { touch_at Button "\"$1\""; }
 field() { touch_at EditText '' "$1"; }
 
+# the app's window and whatever is in front of it
+focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d" | tr -d '\r'; }
+
+# without a screen lock the device can make no key: it says so first, its
+# button opens Android's screen for one, and back with one it goes on by itself
+says "Set a screen lock on this phone first" || { dump >&2; exit 1; }
+button 'Set a screen lock'
+settings() { local f; f=$(focus); grep -qF "com.android.settings" <<<"$f"; }
+most=60 until_ok "Android's screen lock settings" settings || { dump >&2; log >&2; exit 1; }
+say "sign-in: without a screen lock, the button opened $(focus | awk '{print $NF}')"
+set_pin
+gone_on() { says "Join with an invite" || { settings && $adb shell input keyevent KEYCODE_BACK; false; }; }
+most=60 until_ok "back with a screen lock, the first screen by itself" gone_on || { dump >&2; log >&2; exit 1; }
+say "sign-in: with a screen lock, the app went on by itself"
+
 # a signed-in device's code, typed: a part of one is refused by the app
 button 'Type the code instead'
 field 1
@@ -69,12 +84,12 @@ expect "cannot be reached" "showing a code reached for the service" 25
 # an error
 button 'Back to scanning'
 button 'Scan a code from your computer'
-focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d" | tr -d '\r'; }
 camera() { local f; f=$(focus); grep -qE "GrantPermissions|CaptureActivity" <<<"$f"; }
 most=60 until_ok "the camera's screen" camera || { dump >&2; log >&2; exit 1; }
 say "sign-in: the scan button opened $(focus | awk '{print $NF}')"
 closed() { says "Join with an invite" || { $adb shell input keyevent KEYCODE_BACK; false; }; }
 most=60 until_ok "back on the first screen" closed
 
-# nothing of this left for the walk: the app as installed
+# nothing of this left for the walk: the app as installed, the phone unlocked
+$adb shell locksettings clear --old 1111 >&2
 $adb shell pm clear $pkg >&2

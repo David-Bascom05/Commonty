@@ -88,6 +88,35 @@ async function scanIn(problem, pin, again) {
   }
 }
 
+// a phone without a screen lock: its secure hardware makes no key, so this
+// comes before any way in, and goes on by itself once there is one
+let watching = 0;
+export const screenLock = {
+  frame: "gate",
+  render() {
+    const problem = el("c-notice", { tone: "warn", hidden: true });
+    const open = el("c-button", { label: "Set a screen lock", full: true, onclick: async () => {
+      problem.hidden = true;
+      try { await invoke("sign_in", { way: { way: "screenLock" } }); }
+      catch (e) { problem.text = String(e); problem.hidden = false; }
+    } });
+    clearInterval(watching);
+    watching = setInterval(async () => {
+      try {
+        const s = await refresh();
+        if (s.needsLock) return;
+        clearInterval(watching);
+        go(s.setUp ? "locked" : s.joining ? "approve" : s.holding ? "pickName" : startScreen(), s.holding ? { name: s.holding.name } : {});
+      } catch { /* asked again in a second */ }
+    }, 1000);
+    return gate(card(
+      el("h1", { text: "Set a screen lock on this phone first" }),
+      el("p", { className: "lead", text: "Commonty keeps this phone's key behind its screen lock. Set a PIN, pattern or password, then come back here." }),
+      open, problem));
+  },
+  leave() { clearInterval(watching); },
+};
+
 // a phone's first screen: scanning the computer's code is the way in
 export const welcome = {
   frame: "gate",

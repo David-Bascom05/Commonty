@@ -78,6 +78,8 @@ struct World {
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
+    /// a phone without a screen lock
+    needs_lock: bool,
     joining: bool,
     /// this device's camera reads codes (a phone)
     camera: bool,
@@ -110,6 +112,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     set_up: false,
     unlocked: false,
     needs_pin: true,
+    needs_lock: false,
     joining: false,
     camera: cfg!(target_os = "android"),
     took: false,
@@ -182,6 +185,7 @@ fn status_now() -> Value {
         "setUp": w.set_up,
         "unlocked": w.unlocked,
         "needsPin": w.needs_pin,
+        "needsLock": w.needs_lock,
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
@@ -945,6 +949,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
+        w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         w.camera = value["camera"].as_bool().unwrap_or(w.camera);
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
@@ -1833,7 +1838,9 @@ fn phone() -> Vec<Step> {
 #[cfg(any(target_os = "android", test))]
 fn android() -> Vec<Step> {
     let mut steps = vec![
-        s("PhoneWelcome", "", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
+        // a phone without a screen lock says so before any way in, and goes on by itself once it has one
+        s("PhoneScreenLock", "__w.world({ needsLock: true }).then(() => window.dispatchEvent(new Event('commonty-account')))", "=document.querySelector('.gate h1')?.textContent === 'Set a screen lock on this phone first'"),
+        s("PhoneWelcome", "__w.world({ needsLock: false })", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
         s("Login", "__w.click('.gate .card-in c-button button', 'I have a username and password')", "c-field#name"),
         s("SecurityKey", "__w.click('.gate .out .link', 'Use a security key')", "c-field#key-pin"),
         s("Recovery", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.click('.gate .out .link', 'Passkey, security key or recovery key'); setTimeout(() => __w.click('.gate .out .link', 'Use your recovery key'), 300); }, 300)", "c-field#recovery"),

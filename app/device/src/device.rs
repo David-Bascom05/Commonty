@@ -398,6 +398,7 @@ impl Device {
             set_up: self.set_up(),
             unlocked,
             needs_pin: self.store.needs_pin(),
+            needs_lock: !unlocked && self.store.ready() == Err(commonty_app_keystore::Error::NoLock),
             key_gone: self.key_gone.load(std::sync::atomic::Ordering::SeqCst),
             ended_for: if unlocked { Vec::new() } else { crate::hooks::ended_for(&self.dir) },
             key_store: self.store.kind().to_string(),

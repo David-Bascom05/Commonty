@@ -912,7 +912,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop | SignIn::ScreenLock => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -931,7 +931,7 @@ impl Device {
             | SignIn::Password { pin, .. } => (pin.clone(), false),
             SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
-            SignIn::Stop => (None, true),
+            SignIn::Stop | SignIn::ScreenLock => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -952,6 +952,8 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            // answered before any of this
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1241,6 +1243,16 @@ impl Device {
     }
 
     fn sign_in_now(&self, way: &SignIn) -> Result<Step, String> {
+        match way {
+            SignIn::ScreenLock => {
+                #[cfg(target_os = "android")]
+                crate::android::lock_settings()?;
+                return Ok(Step::default());
+            }
+            SignIn::Stop => {}
+            // before anything is asked or spent: a code, an invite, a name
+            _ => self.store.ready().map_err(|e| e.to_string())?,
+        }
         // a sign-up that stopped after its keys were made goes on with Create
         if self.set_up() && !matches!(way, SignIn::Create { .. } | SignIn::Guest { .. }) {
             return self.sign_in_again(way);
@@ -1254,6 +1266,7 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
