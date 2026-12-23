@@ -1,0 +1,82 @@
+//! A save on a known version: on top of it, or beside what replaced it.
+use super::*;
+
+/// What a new version replaces: the path's head now, or the version an edit
+/// was based on (None: the editor saw no file there)
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Base {
+    Head,
+    On(Option<VersionId>),
+}
+
+/// A name with parts between single slashes, none empty, `.` or `..`, and no
+/// backslash or NUL: one that cannot climb out of a folder on any system
+pub fn safe_name(path: &[u8]) -> bool {
+    !path.is_empty()
+        && path
+            .split(|b| *b == b'/')
+            .all(|p| !p.is_empty() && p != b"." && p != b".." && !p.contains(&b'\\') && !p.contains(&0))
+}
+
+pub(super) fn usable_name(name: &str) -> Result<String, Error> {
+    if safe_name(name.as_bytes()) {
+        Ok(name.to_string())
+    } else {
+        Err(Error::Refused(format!("not a usable name: {name:?}")))
+    }
+}
+
+impl Client {
+    pub(super) fn parent_for(&self, path: &str, base: Base) -> Option<VersionId> {
+        match base {
+            Base::Head => self.head_of(path).map(|v| v.id),
+            // only a version of this very path: a base from elsewhere would
+            // end another file's head
+            Base::On(Some(b)) => self.cat.index.versions[self.path_range(path)]
+                .iter()
+                .any(|v| v.id == b)
+                .then_some(b),
+            Base::On(None) => None,
+        }
+    }
+
+    // a version of `path` on the same base with the same bytes, already saved:
+    // one that still stands, itself or in what was made from it, its content
+    // kept. One deleted since is no answer to a new save, and a save given
+    // again after a deletion it did not hear of brings the file back: seen
+    // again rather than lost
+    pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
+        if matches!(base, Base::Head) {
+            return None;
+        }
+        let all = &self.cat.index.versions[self.path_range(path)];
+        let gone = &self.cat.index.forgotten;
+        let mut like = all
+            .iter()
+            .filter(|v| !v.deleted && v.content == content && v.parent == parent && !contains_id(gone, &v.id))
+            .peekable();
+        like.peek()?;
+        let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
+        let mut standing = BTreeSet::new();
+        for head in self.heads_of(path) {
+            let mut at = Some(head.id);
+            while let Some(id) = at.filter(|id| standing.insert(*id)) {
+                at = made_from.get(&id).copied().flatten();
+            }
+        }
+        like.find(|v| standing.contains(&v.id)).map(|v| v.id)
+    }
+
+    /// A save on top of the version the edit was based on. If the path moved
+    /// on since (another device's version arrived), the new bytes are a
+    /// second head beside it, shown under its conflict name: nothing is
+    /// overwritten unseen.
+    pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
+        self.put_at(usable_name(path)?, data, Base::On(base))
+    }
+
+    /// The same, read in segments
+    pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
+        self.put_reader_at(usable_name(path)?, reader, Base::On(base))
+    }
+}

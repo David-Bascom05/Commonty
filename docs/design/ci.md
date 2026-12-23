@@ -1663,8 +1663,9 @@ advisory or inconclusive.
 Each VM test has a job of its own from the start of the run; nothing is
 planned first (David, 2026-12-22: it should take seconds). Its names are read
 from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
-`checks` holds them to nix's own), longest first by `.github/vm-times.json`,
-minutes, updated by hand now and then. In a queue run each job evaluates its
+`checks` holds them to nix's own), longest first by the time each took in
+vm.yml's last five runs (GitHub's job records), else `.github/vm-times.json`'s
+minutes, updated by hand now and then. Sixteen run at once. In a queue run each job evaluates its
 test at main's head and at the change, side by side, and ends green without a
 build when the derivation is the same; otherwise it runs it. Nothing is stored
 or signed. A change to `.github`, a test the change adds, and an evaluation of
