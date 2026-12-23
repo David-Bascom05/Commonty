@@ -1693,3 +1693,84 @@ fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
         assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
     }
 }
+
+// A file saved while one box of three did not answer is cut for two; the next
+// sync of its device cuts it anew for three and drops the old pieces. A device
+// that knows only those opens it all the same, and its own sync meets no
+// error, whichever of two such bundles is named first.
+#[test]
+fn a_file_cut_anew_by_another_device_opens_before_and_after_a_sync() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let mut orders = std::collections::BTreeSet::new();
+    for round in 0..24 {
+        let t = tempfile::TempDir::new().unwrap();
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+        let attach = |c: &mut Client| {
+            for (i, b) in boxes.iter().enumerate() {
+                c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+            }
+        };
+        let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+        attach(&mut a);
+        a.sync().unwrap();
+        let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+        attach(&mut b);
+        b.sync().unwrap();
+        boxes[2].offline.store(true, Ordering::SeqCst);
+        let (one, two) = (format!("first {round}"), format!("second {round}"));
+        a.put("one", one.as_bytes()).unwrap();
+        a.flush().unwrap();
+        let first: Vec<_> = a.cat.bundles.keys().copied().collect();
+        a.put("two", two.as_bytes()).unwrap();
+        a.sync().unwrap();
+        let second = a.cat.bundles.keys().find(|k| !first.contains(k)).copied().unwrap();
+        orders.insert(first[0] < second);
+        b.sync().unwrap();
+        boxes[2].offline.store(false, Ordering::SeqCst);
+        let report = a.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("one").unwrap(), one.as_bytes(), "before its sync");
+        let report = b.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("two").unwrap(), two.as_bytes(), "after its sync");
+        if orders.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(orders.len(), 2, "both orders of the bundles' names");
+}
+
+// The same for a flush without a sync (the app's sender): it takes the other
+// device's record over and fails on nothing.
+#[test]
+fn a_flush_takes_over_what_another_device_cut_anew() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    b.flush().unwrap();
+    assert_eq!(b.get("one").unwrap(), b"cut for two boxes");
+}
+
+fn sized() -> commonty_storage::boxes::MemStore {
+    let store = commonty_storage::boxes::MemStore::default();
+    store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    store
+}

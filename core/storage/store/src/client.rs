@@ -138,6 +138,8 @@ pub struct Taken {
     pub report: SyncReport,
     listed: HashMap<u64, Vec<String>>,
     done: bool,
+    // the flush's second part, still to do
+    rest: Option<(FlushReport, std::time::Instant)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -4210,7 +4212,42 @@ impl Client {
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        match self.cut_anew(known) {
+            Some(other) => self.fetch_bundle(&other),
+            None => Err(last),
+        }
+    }
+
+    // Another device may have cut a bundle anew (more boxes answer now than
+    // when it was saved) and dropped the pieces known here: its record in
+    // another ratio, asked of the boxes once the known one cannot be read.
+    // Only the ratios the bundle can have are asked for, each of each box
+    fn cut_anew(&self, known: &Stripe) -> Option<Stripe> {
+        let default = ratio_for(&self.cat.rules(), b"");
+        let target = self.wanted_ratios().get(&known.bundle).copied().unwrap_or(default);
+        let mut ratios: Vec<(u64, u64)> = Vec::new();
+        for (k, m) in [target, default] {
+            for disks in (1..=k + m).rev() {
+                if let Some(r) = effective_ratio(k, m, disks) {
+                    if r != (known.k as u64, known.m as u64) && !ratios.contains(&r) {
+                        ratios.push(r);
+                    }
+                }
+            }
+        }
+        let signers = self.signers();
+        for (k, m) in ratios {
+            let name = stripe_name(&known.bundle, k as u32, m as u32);
+            for place in self.places_nearest_first() {
+                let Some(st) = self.stores[&place].get(&name).ok().and_then(|b| Stripe::decode(&b).ok()) else {
+                    continue;
+                };
+                if (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len) && st.valid(&signers) {
+                    return Some(self.freshest_stripe(&st));
+                }
+            }
+        }
+        None
     }
 
     /// The places reachable now, nearest first by the ranker (the reach
@@ -4700,12 +4737,22 @@ impl Client {
 
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
         let mut report = FlushReport::default();
+        let began = std::time::Instant::now();
+        if self.flush_send(&mut report, began)? {
+            self.flush_rest(&mut report, began)?;
+        }
+        Ok(report)
+    }
+
+    // A flush's first part: what was written here goes to the boxes. False
+    // when there is no going on (no box yet, or the budget is spent)
+    fn flush_send(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         self.refresh_account()?;
         if self.account.member(&self.device.public()).is_none() {
             report
                 .warnings
                 .push("this device has not reached a box yet: nothing uploaded".into());
-            return Ok(report);
+            return Ok(false);
         }
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
@@ -4725,13 +4772,10 @@ impl Client {
         // the app's uploader takes sealed bundles (upload.rs): this flush
         // only seals and migrates
         let sealed = if self.upload_elsewhere { Vec::new() } else { sealed };
-        let began = std::time::Instant::now();
-        // at least one bundle a flush, so a small budget still goes forward
-        let spent = |b: &Option<std::time::Duration>, r: &FlushReport| r.uploaded + r.migrated > 0 && b.is_some_and(|b| began.elapsed() >= b);
         for id in sealed {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(false);
             }
             let target = wanted.get(&id).copied().unwrap_or(default);
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
@@ -4746,6 +4790,16 @@ impl Client {
             report.uploaded += 1;
             self.save()?;
         }
+        Ok(true)
+    }
+
+    // The rest of a flush: stored bundles cut anew for the boxes there are
+    // now, strays taken away, the recovery commit. A sync does it only once
+    // it has taken in what other devices did: one of them may have cut a
+    // bundle anew already and dropped the pieces known here
+    fn flush_rest(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<(), Error> {
+        let wanted = self.wanted_ratios();
+        let places = self.without_drained(self.places());
         let stored: Vec<Hash> = self
             .cat
             .bundles
@@ -4754,9 +4808,9 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in stored {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(());
             }
             let Some(rec) = self.cat.bundles.get(&id) else {
                 continue;
@@ -4805,14 +4859,14 @@ impl Client {
         let recent = |at: Option<&&str>| at.and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t <= now && now - t < 3600);
         if report.uploaded + report.migrated + report.strays == 0 && same {
             match note.get(1).copied() {
-                Some("ok") if note.len() == 2 => return Ok(report),
+                Some("ok") if note.len() == 2 => return Ok(()),
                 Some("best-effort") if recent(note.get(2)) => {
                     report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 Some("failed") if recent(note.get(2)) => {
                     report.warnings.push("RECOVERY COMMIT PENDING: the last try failed; tried again within the hour".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -4840,7 +4894,7 @@ impl Client {
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
         }
-        Ok(report)
+        Ok(())
     }
 
     fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
@@ -5255,6 +5309,16 @@ impl Client {
                 if (cur.k as u64, cur.m as u64) == (k, m) {
                     return Ok(());
                 }
+                // the pieces known here may be gone, cut anew by another
+                // device: its record is taken over, nothing written
+                if self.bundle_bytes(&rec).is_err() {
+                    if let Some(other) = self.cut_anew(&cur) {
+                        if let Some(r) = self.cat.bundles.get_mut(id) {
+                            r.stripe = Some(other);
+                        }
+                        return self.save();
+                    }
+                }
                 let mut mig =
                     ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
                 let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
@@ -5338,10 +5402,16 @@ impl Client {
             self.save()?;
             fs::remove_file(self.dir.join("resync"))?;
         }
-        match self.flush() {
-            Ok(f) => report.more = f.more,
-            Err(e) => report.flush = Some(e.to_string()),
-        }
+        let mut sent = FlushReport::default();
+        let began = std::time::Instant::now();
+        let rest = match self.flush_send(&mut sent, began) {
+            Ok(go_on) => go_on,
+            Err(e) => {
+                report.flush = Some(e.to_string());
+                false
+            }
+        };
+        report.more = sent.more;
         let mine = format!("index/{:016x}", self.cat.device);
         // What each place holds of the devices' catalogs and their marks
         // (`index/<device>.<change key>`): one list a place. A place that no
@@ -5360,7 +5430,7 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, done: true });
+            return Ok(Taken { report, listed, done: true, rest: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
@@ -5436,13 +5506,13 @@ impl Client {
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved_intake = true;
         }
-        Ok(Taken { report, listed, done: false })
+        Ok(Taken { report, listed, done: false, rest: rest.then_some((sent, began)) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, done } = taken;
+        let Taken { mut report, listed, done, rest } = taken;
         if done {
             return Ok(report);
         }
@@ -5452,6 +5522,13 @@ impl Client {
         // before it is told
         if self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.save()?;
+        }
+        // cut anew only now that what others did is here and on the disk
+        if let Some((mut sent, began)) = rest {
+            match self.flush_rest(&mut sent, began) {
+                Ok(()) => report.more |= sent.more,
+                Err(e) => report.flush = Some(e.to_string()),
+            }
         }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
@@ -6953,4 +7030,10 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
         out.insert(key, h.to_string());
     }
     Some(out)
+}
+
+// a flush that did something and has used up its time: at least one bundle a
+// flush, so a small budget still goes forward
+fn spent(budget: &Option<std::time::Duration>, r: &FlushReport, began: std::time::Instant) -> bool {
+    r.uploaded + r.migrated > 0 && budget.is_some_and(|b| began.elapsed() >= b)
 }
