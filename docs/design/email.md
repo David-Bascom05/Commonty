@@ -56,6 +56,27 @@ later. What is and is not yet is listed at the end.
   mail waits in the hold.
 - Mail is kept in Commonty only. Forwarding to an outside inbox may come later.
 
+## Which boxes collect
+
+Nothing is set by hand. A box with the mail service takes mail for the members
+of the users log (not removed) whose space it holds. The hold answers it only
+once the member's device has named it: after each sync that changes them, at
+once on a removal, and once a day besides, the device says every box of the
+account with when it was added or removed. The hold keeps the newest word per
+box, so two devices with different views come to one list and neither brings a
+removed box back. A list set before stays; only a removal takes a key out. At
+most 16 boxes may collect: those already named stay, further ones are left out
+(the device notes it in its log).
+
+A removed box is refused at its next request and its socket is closed as soon
+as a device says so: at once if the removing device is online, else at its
+next sync.
+
+Threats, each with a test (`workers/mail/worker.test.mjs`,
+`app/mail/src/e2e_mail.rs`): a stale device brings a removed box back; the
+first list from a device cuts off a box that collects now; a removed box keeps
+collecting; a new member's mail waits for an admin.
+
 ## Reading
 
 - One inbox, in the app (app.md), with filters. Mail from members is marked as

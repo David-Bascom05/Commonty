@@ -902,6 +902,7 @@ crate::mine: pub fn my_boxes(c: &mut Client, slots: &dyn Slots) -> Result<(Vec<M
 crate::mine: pub fn newest(all: Vec<Opened>) -> (Vec<Opened>, Vec<Opened>)
 crate::mine: pub fn open_all(ring: &Ring, account: &Account, listed: &[(Key, Vec<u8>)], known: &BTreeSet<Key>) -> Vec<Opened>
 crate::mine: pub fn open_every(ring: &Ring, account: &Account, listed: &[(Key, Vec<u8>)], known: &BTreeSet<Key>) -> Vec<Opened>
+crate::mine: pub fn places_changed(c: &Client) -> std::collections::BTreeMap<u64, (u64, bool)>
 crate::mine: pub fn record(owner: &Key, by: &dyn KeySigner, box_name: &str, name: &str, added: u64, at: u64) -> Result<Mine, Error>
 crate::mine: pub fn record_key(g: &GenKeys) -> Key
 crate::mine: pub fn remove_box(c: &mut Client, slots: &dyn Slots, id: &str) -> Result<(), String>
