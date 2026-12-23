@@ -799,6 +799,10 @@ crate::resource: #[derive(Clone)] pub struct Budget
 crate::resource: #[derive(Clone)] pub struct Budget :: pub busy_wait: Duration
 crate::resource: #[derive(Clone)] pub struct Budget :: pub connections: Arc<Semaphore>
 crate::resource: #[derive(Clone)] pub struct Budget :: pub frames: Arc<Semaphore>
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T>
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Is(T)
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: NotAsked
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Silent
 crate::resource: #[derive(Default)] pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>)
 crate::resource: impl Budget
 crate::resource: impl Budget :: pub fn frame(&self) -> Option<OwnedSemaphorePermit>
@@ -806,7 +810,10 @@ crate::resource: impl Budget :: pub fn frame_until(&self, deadline: std::time::I
 crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) -> Self
 crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
 crate::resource: impl PeerCache
-crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl PeerCache :: pub const HOLD: Duration
+crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl<T> Said<T>
+crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
 crate::resource: pub const BUSY_WAIT: Duration
 crate::resource: pub const CONNECTIONS: usize
 crate::resource: pub const FRAME_TIME: Duration
@@ -816,7 +823,8 @@ crate::resource: pub fn network() -> &'static Budget
 crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
-crate::resource: pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>)
+crate::resource: pub type DiskSaid = (u64, u64, u64, bool)
+crate::resource: pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>)
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Answer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Boxes
@@ -899,6 +907,7 @@ crate::service: impl Repairer :: pub fn relocate(&self)
 crate::service: impl Repairer :: pub fn round(&self) -> Report
 crate::service: impl Repairer :: pub fn serving(&self) -> Vec<Key>
 crate::service: impl Repairer :: pub fn sharing_daemon(mut self, peers: &Arc<crate::resource::PeerCache>, throttle: &Arc<Throttle>) -> Repairer
+crate::service: impl Repairer :: pub fn silence(&self, place: u64, t: u64) -> u64
 crate::service: impl Repairer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer
 crate::service: impl Repairer :: pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer
 crate::service: pub async fn direct(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey) -> std::io::Result<()>
@@ -927,6 +936,7 @@ crate::service: pub struct Repairer :: pub peers: Arc<crate::resource::PeerCache
 crate::service: pub struct Repairer :: pub places: Vec<commonty_storage_core::place::Place>
 crate::service: pub struct Repairer :: pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>
 crate::service: pub struct Repairer :: pub removed: Arc<Removed>
+crate::service: pub struct Repairer :: pub round_most: Duration
 crate::service: pub struct Repairer :: pub stores: Vec<Arc<dyn PieceStore>>
 crate::service: pub struct Repairer :: pub throttle: Arc<Throttle>
 crate::service: pub struct Repairer :: pub users: Option<Arc<UsersLog>>
