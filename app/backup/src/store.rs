@@ -35,8 +35,33 @@ pub trait Sink: BackupStore {
     fn abort(&mut self, session: &str) -> Result<()>;
 }
 
+/// Tries `step` until it is not refused for being locked, saying so in
+/// `locked` while it waits; gives up only when `stop` is set
+pub fn while_locked<T>(stop: &AtomicBool, locked: &AtomicBool, poll: std::time::Duration, mut step: impl FnMut() -> std::result::Result<T, String>) -> std::result::Result<T, String> {
+    loop {
+        match step() {
+            Err(e) if e == "locked" => {
+                locked.store(true, Ordering::SeqCst);
+                if stop.load(Ordering::SeqCst) {
+                    locked.store(false, Ordering::SeqCst);
+                    return Err("stopped while locked".into());
+                }
+                std::thread::sleep(poll);
+            }
+            other => {
+                locked.store(false, Ordering::SeqCst);
+                return other;
+            }
+        }
+    }
+}
+
 pub struct ClientStore {
     lend: Lend,
+    // set while the app is locked and this backup waits for the unlock
+    pub locked: Arc<AtomicBool>,
+    // how often a locked app is looked at again
+    pub poll: std::time::Duration,
     how: Compression,
     // chunk lengths this store has seen: put, pinned, or read from a list
     lens: Mutex<HashMap<ChunkId, u32>>,
@@ -64,6 +89,8 @@ impl ClientStore {
     pub fn new(lend: Lend) -> Self {
         ClientStore {
             lend,
+            locked: Arc::new(AtomicBool::new(false)),
+            poll: std::time::Duration::from_millis(500),
             how: Compression::Default,
             lens: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
@@ -85,10 +112,14 @@ impl ClientStore {
     fn with_raw<T>(&self, f: impl FnOnce(&mut Client) -> std::result::Result<T, commonty_storage::Error>) -> Result<std::result::Result<T, commonty_storage::Error>> {
         let mut f = Some(f);
         let mut out = None;
-        (self.lend)(&mut |c: &mut Client| {
-            if let Some(f) = f.take() {
-                out = Some(f(c));
-            }
+        // locked: the backup waits, holding no keys (only its session and the
+        // chunk ids it has seen), and goes on by itself after the next unlock
+        while_locked(&self.stop, &self.locked, self.poll, || {
+            (self.lend)(&mut |c: &mut Client| {
+                if let Some(f) = f.take() {
+                    out = Some(f(c));
+                }
+            })
         })
         .map_err(Error::Store)?;
         out.ok_or_else(|| Error::Store("locked".into()))
@@ -329,6 +360,43 @@ impl Sink for MemSink {
     }
     fn abort(&mut self, session: &str) -> Result<()> {
         self.mem.unpin(session)
+    }
+}
+
+#[cfg(test)]
+mod locked_tests {
+    use super::while_locked;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::time::Duration;
+
+    #[test]
+    fn a_backup_goes_on_by_itself_after_the_unlock() {
+        let (stop, locked) = (AtomicBool::new(false), AtomicBool::new(false));
+        let mut refused = 0;
+        let seen = std::cell::Cell::new(false);
+        let r = while_locked(&stop, &locked, Duration::from_millis(1), || {
+            if refused < 3 {
+                refused += 1;
+                seen.set(seen.get() || locked.load(SeqCst) || refused == 1);
+                Err("locked".to_string())
+            } else {
+                Ok(7)
+            }
+        });
+        assert_eq!(r, Ok(7));
+        assert_eq!(refused, 3);
+        assert!(!locked.load(SeqCst), "the waiting is over once it goes on");
+    }
+
+    #[test]
+    fn other_errors_and_a_stop_end_it() {
+        let (stop, locked) = (AtomicBool::new(false), AtomicBool::new(false));
+        let r: Result<(), String> = while_locked(&stop, &locked, Duration::from_millis(1), || Err("box refused".into()));
+        assert_eq!(r, Err("box refused".to_string()));
+        stop.store(true, SeqCst);
+        let r: Result<(), String> = while_locked(&stop, &locked, Duration::from_millis(1), || Err("locked".into()));
+        assert!(r.is_err());
+        assert!(!locked.load(SeqCst));
     }
 }
 

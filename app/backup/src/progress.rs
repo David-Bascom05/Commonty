@@ -21,6 +21,8 @@ pub struct Progress {
     pub files: AtomicU64,
     pub files_total: AtomicU64,
     pub paused: AtomicBool,
+    // the app is locked and the backup waits for the unlock (store.rs, while_locked)
+    pub locked: std::sync::Arc<AtomicBool>,
     // paused by the battery, not the member
     pub power_paused: AtomicBool,
     pub stop: AtomicBool,
@@ -93,6 +95,7 @@ impl Progress {
             "uploadSpeed": c.speeds.1.round() as u64,
             "paused": self.paused.load(Relaxed),
             "powerPaused": self.power_paused.load(Relaxed),
+            "lockedWait": self.locked.load(Relaxed),
             "left": left,
         })
     }

@@ -1097,7 +1097,7 @@ test('the relay serves every member the roots table holds', async () => {
   assert.equal(await take(env, fixture.account.other), 403, 'not yet a member');
   // signed up: the next read takes them, within ROOTS_RETRY of the last
   roots[other] = other;
-  assert.equal(await take(env, fixture.account.other), 403, 'the table just read stands');
+  assert.equal(await take(env, fixture.account.other), 503, 'the table just read stands: not yet, ask again');
   later(3);
   assert.equal(await take(env, fixture.account.other), 200);
   assert.equal((await signers(env)).has(otherDevice.pub), true);
@@ -2601,4 +2601,32 @@ test('a temporary device is in for a day and no longer', async () => {
   assert.equal(temporaryOk(last, { ...last, temporary: [{ sign: t.usb, until: t.until + 1 }] }, laptop), false);
   assert.equal(temporaryOk(last, { ...last, devices: [t.usb], temporary: last.temporary }, t.usb), false);
   assert.equal(temporaryOk(last, { ...last, devices: last.devices.filter((d) => d !== t.usb), temporary: [] }, t.usb), true);
+});
+
+// Someone who just signed up is not in the table this service holds, and it
+// is not read again for a moment: "not yet", with when to ask again, and no
+// read for asking; then taken. An account of nobody is refused once read.
+test('a new account asked about too soon is told to ask again, then taken', async () => {
+  const { env } = await service();
+  const roots = {};
+  await anchored(env, roots);
+  let reads = 0;
+  const users = env.USERS;
+  env.USERS = { fetch: (req) => { if (new URL(req.url).pathname === '/v1/roots') reads += 1; return users.fetch(req); } };
+  env.OWNER = '';
+  const take = async () => worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: fixture.account.two }) }), env);
+  // the table read without them
+  assert.equal((await take()).status, 403);
+  roots[owner.pub] = owner.pub;
+  const before = reads;
+  for (let i = 0; i < 5; i += 1) {
+    const soon = await take();
+    assert.equal(soon.status, 503);
+    assert.equal(soon.headers.get('retry-after'), '2');
+  }
+  assert.equal(reads, before, 'asking causes no read');
+  clock += 2000;
+  assert.equal((await take()).status, 200);
+  assert.equal(reads, before + 1);
 });

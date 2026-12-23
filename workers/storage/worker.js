@@ -1569,7 +1569,15 @@ export class Storage {
     }
     const hash = hex(blake3(bytes));
     const owner = hex(acc.owner);
-    if (!(await this.owners(owner)).includes(owner)) return text(403, 'not an owner this service serves');
+    // someone who just signed up may not be in the table yet, and it is not
+    // read again within ROOTS_RETRY seconds (nor after a failed read): then
+    // "not yet, ask again", never a refusal. No read is caused by asking
+    const tooSoon = (this.rootsTable !== undefined && now() < this.rootsAt + ROOTS_RETRY)
+      || (this.rootsFailed !== undefined && now() < this.rootsFailed + ROOTS_RETRY);
+    if (!(await this.owners(owner)).includes(owner)) {
+      if (tooSoon && !this.gone?.has(owner)) return new Response(`not yet: ask again in ${ROOTS_RETRY} seconds`, { status: 503, headers: { 'retry-after': String(ROOTS_RETRY) } });
+      return text(403, 'not an owner this service serves');
+    }
     // the links held here, byte for byte, were checked when taken: only what
     // follows them is checked again (a revoke costs one link, not the chain)
     const stored = await this.getAccount(owner);

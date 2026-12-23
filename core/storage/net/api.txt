@@ -537,6 +537,7 @@ crate::removed: impl UsersLog :: pub fn allows(&self, storage: &Key, purpose: Pu
 crate::removed: impl UsersLog :: pub fn checked_state(&self) -> Result<State, String>
 crate::removed: impl UsersLog :: pub fn clock(mut self, clock: fn() -> u64) -> UsersLog
 crate::removed: impl UsersLog :: pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String>
+crate::removed: impl UsersLog :: pub fn early_floor(mut self, floor: Duration) -> UsersLog
 crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog
 crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog
 crate::removed: impl UsersLog :: pub fn purges(&self) -> Result<Vec<PurgeDecision>, String>
@@ -556,6 +557,7 @@ crate::removed: pub struct UsersLog
 crate::removed: pub trait RootSource: Send + Sync
 crate::removed: pub trait RootSource: Send + Sync :: fn allows(&self, _storage: &Key, _purpose: Purpose, _now: u64) -> Result<bool, String>
 crate::removed: pub trait RootSource: Send + Sync :: fn roots(&self) -> Result<BTreeMap<Key, Key>, String>
+crate::removed: pub trait RootSource: Send + Sync :: fn sooner(&self)
 crate::removed: pub type Failed = (String, Option<u64>)
 crate::resource: #[derive(Clone)] pub struct Budget
 crate::resource: #[derive(Clone)] pub struct Budget :: pub busy_wait: Duration
