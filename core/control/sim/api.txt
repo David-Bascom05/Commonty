@@ -10,6 +10,8 @@ crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: 
 crate::computers: #[derive(Clone, Debug)] pub enum Step
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Agent { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: AgentRestart { b: u64 }
+crate::computers: #[derive(Clone, Debug)] pub enum Step :: Away { b: u64 }
+crate::computers: #[derive(Clone, Debug)] pub enum Step :: Days { seconds: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Finish { b: u64, which: u64, fails: bool }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: LoseAnswer { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: LoseAsk { b: u64, reached: bool }

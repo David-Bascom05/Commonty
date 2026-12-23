@@ -317,13 +317,16 @@ impl Host {
         let pins = &self.config.pins;
         self.state.epoch == pins.controller_epoch
             && envelope.sequence <= self.state.sequence
-            && order::verify(pins, envelope, 0, now).is_ok()
+            // (checked as of its own time when that has passed: one taken
+            // and offered again late, or after the clock jumped, is still
+            // one taken, and "expired" would be read as never done)
+            && order::verify(pins, envelope, 0, now.min(envelope.expires)).is_ok()
     }
 
     /// An envelope as the service takes it (main.rs, `answer`)
     pub fn offer_at(&mut self, envelope: &Envelope, now: u64) -> Offer {
         let pins = &self.config.pins;
-        let working = order::verify(pins, envelope, 0, now).is_ok_and(|o| self.is_busy(o.id()));
+        let working = order::verify(pins, envelope, 0, now.min(envelope.expires)).is_ok_and(|o| self.is_busy(o.id()));
         if working {
             return Offer::Busy;
         }

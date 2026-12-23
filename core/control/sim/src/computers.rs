@@ -54,6 +54,10 @@ pub enum Step {
     /// an order handed on before is handed to a box again
     Replay { b: u64, which: u64 },
     Wait { seconds: u64 },
+    /// a box loses its connection to the controller, or has it back
+    Away { b: u64 },
+    /// days, as far as what waits for a box goes
+    Days { seconds: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +91,9 @@ struct Agent {
     untold: Vec<Done>,
     /// orders answered and not yet handed on (the agent asks again after
     /// each, so only the first is used)
-    holding: Option<(Envelope, u64)>,
+    /// (with when the service first had it, once it has: it checks the order
+    /// as of then, however long it then waits)
+    holding: Option<(Envelope, Option<u64>)>,
     more: bool,
     /// handed on, its answer not yet come
     waiting: bool,
@@ -102,6 +108,8 @@ struct Box_ {
     restore: VecDeque<String>,
     lose_ask: Option<bool>,
     lose_answer: bool,
+    /// cut off from the controller: its agent asks nothing
+    away: bool,
 }
 
 struct World {
@@ -112,7 +120,7 @@ struct World {
     root: PathBuf,
     /// every (box, order) the service began
     begun: BTreeSet<(u64, u64)>,
-    /// every order the controller signed
+    /// every order an agent handed to its service
     signed: Vec<(usize, Envelope)>,
     /// computers whose last word was a failure nobody has put right
     failed: BTreeSet<String>,
@@ -185,6 +193,7 @@ impl World {
                 restore: VecDeque::new(),
                 lose_ask: None,
                 lose_answer: false,
+                away: false,
             });
         }
         Ok(World { ctl: Computers::default(), boxes, key, now: 1_000_000, root, begun: BTreeSet::new(), signed: Vec::new(), failed: BTreeSet::new() })
@@ -267,6 +276,10 @@ impl World {
             return Ok(());
         }
         if let Some((order, came)) = self.boxes[b].agent.holding.take() {
+            if came.is_none() {
+                self.signed.push((b, order.clone()));
+            }
+            let came = came.unwrap_or(self.now);
             return self.offer(b, order, came, true, run);
         }
         let lose = self.boxes[b].lose_ask.take();
@@ -298,8 +311,7 @@ impl World {
         a.more = orders.len() > 1;
         match orders.into_iter().next() {
             Some(o) => {
-                self.signed.push((b, o.clone()));
-                a.holding = Some((o, self.now));
+                a.holding = Some((o, None));
             }
             None => a.more = false,
         }
@@ -324,7 +336,7 @@ impl World {
                 run.count("order waits for its computer");
                 if mine {
                     // as of when it came: offered again with the same time
-                    self.boxes[b].agent.holding = Some((envelope, came));
+                    self.boxes[b].agent.holding = Some((envelope, Some(came)));
                 }
                 return Ok(());
             }
@@ -466,7 +478,19 @@ impl World {
         let n = |b: &u64| (*b % BOXES as u64) as usize;
         match step {
             Step::Member { what, computer } => self.member(*what, *computer, run),
-            Step::Agent { b } => self.agent(n(b), run)?,
+            Step::Agent { b } => {
+                if !self.boxes[n(b)].away {
+                    self.agent(n(b), run)?
+                }
+            }
+            Step::Away { b } => self.boxes[n(b)].away ^= true,
+            Step::Days { seconds } => {
+                if self.boxes.iter().any(|x| x.away) {
+                    run.count("box away over a day");
+                }
+                self.now += seconds;
+                self.ctl.forget(self.now);
+            }
             Step::Finish { b, which, fails } => self.finish(n(b), *which, *fails, run)?,
             Step::LoseAsk { b, reached } => self.boxes[n(b)].lose_ask = Some(*reached),
             Step::LoseAnswer { b } => self.boxes[n(b)].lose_answer = true,
@@ -491,7 +515,10 @@ impl World {
                     self.offer(n(b), e, self.now, false, run)?;
                 }
             }
-            Step::Wait { seconds } => self.now += seconds,
+            Step::Wait { seconds } => {
+                self.now += seconds;
+                self.ctl.forget(self.now);
+            }
         }
         Ok(())
     }
@@ -502,6 +529,7 @@ impl World {
         for b in 0..BOXES {
             self.boxes[b].lose_ask = None;
             self.boxes[b].lose_answer = false;
+            self.boxes[b].away = false;
         }
         for _ in 0..400 {
             let mut busy = false;
@@ -646,8 +674,9 @@ impl Model for Orders {
     fn script(&self, seed: u64) -> Vec<Step> {
         let mut r = Rng(seed);
         // each run has its own mix of faults, so some are common in it
-        let faults = r.swarm(0b111111);
-        let mut out = Vec::with_capacity(self.steps);
+        let faults = r.swarm(0b1111111);
+        // every run has a computer to fight over from the start
+        let mut out = vec![Step::Member { what: 0, computer: 0 }];
         for _ in 0..self.steps {
             let b = r.below(BOXES as u64);
             let fault = r.below(100);
@@ -658,6 +687,8 @@ impl Model for Orders {
                 10..=12 if faults & 8 != 0 => Step::ServiceRestart { b },
                 13..=15 if faults & 16 != 0 => Step::Reboot { b },
                 16..=19 if faults & 32 != 0 => Step::Replay { b, which: r.next_u64() },
+                20..=22 if faults & 64 != 0 => Step::Away { b },
+                23 if faults & 64 != 0 => Step::Days { seconds: 86_401 + r.below(86_400) },
                 _ => match r.below(100) {
                     0..=24 => Step::Member { what: r.below(10), computer: r.below(COMPUTERS) },
                     25..=59 => Step::Agent { b },

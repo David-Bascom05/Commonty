@@ -357,7 +357,7 @@ impl Computers {
             invites_seen: 0,
             resizing: None,
             resize_failed: false,
-            unsettled: false,
+            unsettled: 0,
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;
@@ -857,9 +857,10 @@ mod tests {
         // a running resize restarts it at its new size at once
         c.chip_in(&cc, &thing, half, yes, &p, 109).unwrap();
         c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 109).unwrap();
-        let before = orders(&c, 5, 0).len();
+        // (past the last so far: its stop takes the place of the ones before)
+        let last = orders(&c, 5, 0).last().unwrap().0;
         c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 109).unwrap();
-        let got: Vec<serde_json::Value> = orders(&c, 5, 0).into_iter().skip(before).map(|(_, v)| v["do"].clone()).collect();
+        let got: Vec<serde_json::Value> = orders(&c, 5, last).into_iter().map(|(_, v)| v["do"].clone()).collect();
         assert_eq!(got, ["resize", "stop", "start"]);
         // a giver who is a member no more: their chip-in goes, and the server, short, stops
         // its box took the resize; then carol is banned with the box's

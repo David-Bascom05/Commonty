@@ -7,8 +7,9 @@ Covers `core/control`, `core/compute`, `core/ci` and `workers/budget`.
 1. No test runs the controller, a box's agent and its service together with
    lost answers, restarts and replays. An order can be told done when it was
    not, and nothing notices.
-2. A stop for a box away for more than a day is dropped. The box starts the
-   computer again when it comes back. No test held "a stop is not forgotten".
+2. A stop for a box away for more than a day was dropped, and the box started
+   the computer again when it came back. No test held "a stop is not
+   forgotten". Fixed here.
 3. No test loads new saved state with old code, and only single fields are
    checked the other way. The saved state refuses unknown fields, so rolling
    the controller Worker back can leave it unable to read its own records.
@@ -16,7 +17,7 @@ Covers `core/control`, `core/compute`, `core/ci` and `workers/budget`.
 **Built first:** simulators of the real controller, agent and box service on
 `core/sim` (`core/control/sim`). The first, computers' orders, found five
 faults and hole 2. The second, CI jobs, found that a box taken out panicked
-the controller when it told its last stop. All six are fixed in this change.
+the controller when it told its last stop. All are fixed in this change.
 
 ## 1. Promises
 
@@ -31,7 +32,7 @@ Wrong access first, then work done twice or lost.
 | 5 | One event accepts at most one verified result. An old attempt cannot commit. An attempt whose effect is unknown is not run again. | control-plane-protocol.md |
 | 6 | The controller never shows a computer stopped while its box runs it, or done when it was not, without saying something failed. | compute.md |
 | 7 | A box is suspect after 300 s without a report and lost after 360 s. Reports are every 120 s. | control-plane-protocol.md |
-| 8 | An order waits 86,400 s for its box. A game revocation's stop waits for good. | compute.md |
+| 8 | An order that starts or makes something waits 86,400 s for its box. One that stops, deletes, purges or restores waits for good. | compute.md |
 | 9 | 100 members and 40 boxes use at most half of every free Cloudflare limit. | workers/budget |
 
 ## 2. Today
@@ -44,7 +45,7 @@ Wrong access first, then work done twice or lost.
 | 5 | `attempts.rs` (`process_loss_never_reexecutes...`), `scheduling.rs` (`stale`, `lost_attempt`, `unknown_effect`), Lean `stale_cannot_commit`; now `jobs.rs` | the real CI executor in that simulation |
 | 6 | box and controller tests, each alone; now `orders.rs` | game servers' orders |
 | 7 | `scheduling.rs` lifecycle tests with chosen times | late or reordered reports at random |
-| 8 | `games.rs` (revocation) | the plain stop: fails today (ignored test) |
+| 8 | `games.rs` (revocation), `compute.rs` (`only_orders_that_take_nothing_away_run_out`), `orders.rs` with boxes away for days | |
 | 9 | `budget.test.mjs` | the figures are estimates, not measured from the code |
 
 Faults found before, and why no test caught them:
@@ -78,6 +79,12 @@ so the stop is never recorded. It needs a release on record, which every
 deployment has and the test that covered departing boxes
 (`departed_box_gets_stops...`) did not. Held now by
 `a_departed_boxs_stop_acknowledgement_is_taken`.
+
+Making a stop wait for good brought three more, found by the simulator once
+its boxes could be away for days: an earlier order's late success cleared
+what a later one's running out had said; a start that ran out after its
+create said nothing; and an order the service had taken, offered again after
+it expired, was answered "expired", which reads as never done.
 
 ## 3. How others test this
 

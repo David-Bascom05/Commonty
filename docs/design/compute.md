@@ -704,7 +704,11 @@ Built:
   most four, signed afresh for that box and epoch to last two minutes. It
   hands them one at a time, on a thread of its own, to the compute
   service's socket (group `commonty-compute-orders`, the agent's only).
-  Orders wait a day at most; nothing is written per ask (cost.rs
+  An order that starts or makes something (create, start, rebuild, resize)
+  waits a day at most, and the computer then says its box did not answer. A
+  stop, delete, purge or restore waits for its box as long as it takes
+  (David, 2026-12-23: a stop always happens); the screen says stopping, box
+  offline, until the box confirms. Nothing is written per ask (cost.rs
   `ROWS_PER_COMPUTE_ASK = 0`, and 6 rows per `computer-create`, measured in
   `controller_rows_written_a_day`).
 - What came of each order (built 2026-12-12): the agent hands an order on
@@ -1039,7 +1043,7 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   restart an older order of a computer changed since (a start, then a stop)
   can be told as "the box does not hold it as ordered" and show as failed
   until the next order succeeds. Only orders handed on but not yet told are
-  sent again, and they wait a day at most.
+  sent again.
 - The compute-storage test needs `usersUrl` set (the storage service will
   not start without a users service or owners) and drives guests through
   their agent with a full PATH; its test keys are allowlisted in

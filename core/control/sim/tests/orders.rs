@@ -36,16 +36,15 @@ fn no_order_is_lost_doubled_or_falsely_told_as_done() {
     let covered = covered.into_inner().unwrap();
     println!("{covered:?}");
     // the faults and the work really happen
-    for what in ["order begun", "told as done", "told as failed", "order taken already", "order waits for its computer", "restore", "order replayed", "agreed", "box rebooted"] {
+    for what in ["order begun", "told as done", "told as failed", "order taken already", "order waits for its computer", "restore", "order replayed", "agreed", "box rebooted", "box away over a day"] {
         assert!(covered.get(what).copied().unwrap_or(0) > 20, "{what}: {:?}", covered.get(what));
     }
 }
 
-/// Not fixed: an order waits a day for its box (compute.rs, `WAIT`) and is
-/// then dropped without a word. A box away longer than that comes back,
-/// starts what it was running, and the member is shown it stopped.
+/// Until 2026-12-23 a stop waited a day for its box (compute.rs, `WAIT`) and
+/// was then dropped without a word: the box came back, started what it was
+/// running, and its member was shown it stopped.
 #[test]
-#[ignore = "a known fault: a stop for a box away over a day is dropped (docs/design/testing/control.md)"]
 fn a_stop_for_a_box_away_over_a_day_is_not_forgotten() {
     let agent = Step::Agent { b: 0 };
     let done = Step::Finish { b: 0, which: 0, fails: false };
@@ -54,6 +53,18 @@ fn a_stop_for_a_box_away_over_a_day_is_not_forgotten() {
     steps.extend([agent.clone(), agent.clone(), done.clone(), agent.clone(), agent.clone(), done.clone(), agent.clone()]);
     steps.push(Step::Member { what: 2, computer: 0 });
     steps.extend([Step::Wait { seconds: 86_401 }, Step::Reboot { b: 0 }]);
+    let outcome = run_script(&Orders { steps: steps.len() }, 0, &steps, true);
+    assert!(outcome.failure.is_none(), "{}", story(0, &steps, &outcome));
+}
+
+/// An agent that restarts and hands an order over again two minutes late (or
+/// a box whose clock jumped) was told "expired" of an order the service had
+/// taken: the controller read that as never made.
+#[test]
+fn an_order_taken_and_offered_again_late_is_not_told_as_never_done() {
+    let agent = Step::Agent { b: 0 };
+    let create = Step::Member { what: 0, computer: 1 };
+    let steps = vec![create, agent.clone(), agent.clone(), Step::AgentRestart { b: 0 }, agent.clone(), Step::Wait { seconds: 126 }, agent.clone(), Step::Member { what: 8, computer: 1 }, agent, Step::Member { what: 5, computer: 1 }];
     let outcome = run_script(&Orders { steps: steps.len() }, 0, &steps, true);
     assert!(outcome.failure.is_none(), "{}", story(0, &steps, &outcome));
 }
