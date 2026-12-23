@@ -2287,26 +2287,19 @@ impl Client {
             .map(|id| self.cat.bundles.get(id).map_or(cur, |b| b.gen))
             .collect();
         let live = self.live_chunks();
-        let mut done = Vec::new();
-        let mut moved = Vec::new();
+        let mut moving = Vec::new();
         while let Some(i) = next_rewrite(&gens, cur) {
             gens[i] = cur;
             let Some(b) = self.cat.bundles.get(&ids[i]).cloned() else {
                 continue;
             };
             let (_, here) = self.fate_of(&b, &live);
-            self.pin(&here);
-            for id in &here {
-                self.move_chunk(id, true)?;
-                moved.push(*id);
-            }
-            done.push(b.id);
+            moving.push((b.id, here));
         }
-        if done.is_empty() {
+        if moving.is_empty() {
             return Ok(0);
         }
-        self.flush()?;
-        self.unpin(&moved);
+        let done = self.move_and_send(&moving, true)?;
         let live = self.live_chunks();
         let me = self.cat.device;
         for id in &done {
@@ -3569,12 +3562,13 @@ impl Client {
             while files.last().map(|f| f.0) != Some(bundle) {
                 let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
                 bundles.push(rec.clone());
-                let f = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.dir.join("cache").join(hex(&bundle)))?;
+                let f = match OpenOptions::new().create(rec.len == 0).append(true).open(self.dir.join("cache").join(hex(&bundle))) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && rec.len > 0 => None,
+                    f => Some(f?),
+                };
                 // a file that does not end where its record says takes nothing
-                if f.metadata()?.len() == rec.len {
+                let ends = f.as_ref().map(|f| f.metadata()).transpose()?.map(|m| m.len());
+                if let Some(f) = f.filter(|_| ends == Some(rec.len)) {
                     files.push((bundle, f));
                 } else {
                     if rec.len > 0 {
@@ -4151,17 +4145,11 @@ impl Client {
             .map(|r| r.id)
             .collect();
         if !legacy.is_empty() {
-            self.pin(&legacy);
-            for id in &legacy {
-                self.move_chunk(id, true)?;
-            }
-            for b in self.cat.bundles.values_mut() {
-                if b.state == BundleState::Open && b.len > 0 {
-                    b.state = BundleState::Sealed;
-                }
-            }
-            self.flush()?;
-            self.unpin(&legacy);
+            self.pinned_meanwhile(|c| {
+                c.pin(&legacy);
+                c.move_chunks(&legacy, true)?;
+                c.flush().map(|_| ())
+            })?;
             self.save()?;
         }
         refs.iter()
@@ -5850,31 +5838,68 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // A chunk moved into the open bundle. One with a key of its own is copied
-    // as it is: its key goes with it, whatever the bundles' generations. One
-    // from before chunk keys moves to the new form here, as cleanup repacks
-    // it anyway (storage.md, Key hierarchy, Moving to it): opened and sealed
-    // under a random key of its own. Nothing is re-encrypted for a revoke.
-    // `fresh`: sealed anew under a new key even so (the optional re-encryption).
-    fn move_chunk(&mut self, id: &Hash, fresh: bool) -> Result<(), Error> {
-        let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-        let (sealed, key) = match loc.key {
-            Some(k) if !fresh => {
-                let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-                let mut plain = vec![0; loc.plain as usize];
-                crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut plain)?;
-                (sealed, k)
+    // Chunks moved into the open bundle, as many at a time as fill one. One
+    // with a key of its own is copied as it is: its key goes with it,
+    // whatever the bundles' generations. One from before chunk keys moves to
+    // the new form here, as cleanup repacks it anyway (storage.md, Key
+    // hierarchy, Moving to it): opened and sealed under a random key of its
+    // own. Nothing is re-encrypted for a revoke. `fresh`: sealed anew under a
+    // new key even so (the optional re-encryption).
+    fn move_chunks(&mut self, ids: &[Hash], fresh: bool) -> Result<(), Error> {
+        let (mut taken, mut bytes) = (Vec::new(), 0);
+        for id in ids {
+            let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
+            let (sealed, key) = match loc.key {
+                Some(k) if !fresh => {
+                    let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+                    let mut plain = vec![0; loc.plain as usize];
+                    crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut plain)?;
+                    (sealed, k)
+                }
+                _ => {
+                    let plain = self.read_chunk(&ChunkRef { id: *id, len: loc.plain as u64 })?;
+                    let key: Key = random_bytes()?;
+                    (crypto::seal_chunk(&key, id, &plain)?, key)
+                }
+            };
+            bytes += sealed.len() as u64;
+            taken.push(pipeline::Prepared { id: *id, len: loc.plain as usize, sealed: Some(sealed), key: Some(key) });
+            if bytes >= BUNDLE_TARGET {
+                self.write_chunks(std::mem::take(&mut taken))?;
+                bytes = 0;
             }
-            _ => {
-                let plain = self.read_chunk(&ChunkRef {
-                    id: *id,
-                    len: loc.plain as u64,
-                })?;
-                let key: Key = random_bytes()?;
-                (crypto::seal_chunk(&key, id, &plain)?, key)
+        }
+        self.write_chunks(taken)
+    }
+
+    // Live chunks out of their bundles and on the boxes, a bundle at a time;
+    // which bundles. One with a chunk that does not open stays as it is.
+    fn move_and_send(&mut self, bundles: &[(Hash, Vec<Hash>)], fresh: bool) -> Result<Vec<Hash>, Error> {
+        self.pinned_meanwhile(|c| {
+            let mut done = Vec::new();
+            for (b, here) in bundles {
+                c.pin(here);
+                match c.move_chunks(here, fresh) {
+                    Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
+                        eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
+                    }
+                    r => {
+                        r?;
+                        done.push(*b);
+                    }
+                }
             }
-        };
-        self.write_chunks(vec![pipeline::Prepared { id: *id, len: loc.plain as usize, sealed: Some(sealed), key: Some(key) }])
+            c.flush()?;
+            Ok(done)
+        })
+    }
+
+    // Whatever `f` pins, the pins are afterwards what they were
+    fn pinned_meanwhile<T>(&mut self, f: impl FnOnce(&mut Client) -> Result<T, Error>) -> Result<T, Error> {
+        let pins = self.cat.pins.clone();
+        let done = f(self);
+        self.cat.pins = pins;
+        done
     }
 
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
@@ -5888,39 +5913,19 @@ impl Client {
         self.sync()?;
         let mut report = GcReport::default();
         let live = self.live_chunks();
-        let repack: Vec<(BundleRec, Vec<Hash>)> = self
+        let repack: Vec<(Hash, Vec<Hash>)> = self
             .cat
             .bundles
             .values()
             .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
             .filter_map(|b| match self.fate_of(b, &live) {
-                (BundleFate::Repack, here) => Some((b.clone(), here)),
+                (BundleFate::Repack, here) => Some((b.id, here)),
                 _ => None,
             })
             .collect();
         if !repack.is_empty() {
-            let mut moved = Vec::new();
-            'bundles: for (b, here) in &repack {
-                self.pin(here);
-                for id in here {
-                    if self.cat.chunks.get(id).is_none_or(|l| l.bundle != b.id) {
-                        continue;
-                    }
-                    match self.move_chunk(id, false) {
-                        // one that does not open stays where it is, and its bundle
-                        Err(e @ (Error::Crypto | Error::Tampered(_))) => {
-                            eprintln!("storage: bundle {} is not repacked: {e}", hex(&b.id[..6]));
-                            continue 'bundles;
-                        }
-                        done => done?,
-                    }
-                    moved.push(*id);
-                }
-                report.repacked += 1;
-            }
             // on the boxes before the old bundles can go; a failure stops here
-            self.flush()?;
-            self.unpin(&moved);
+            report.repacked = self.move_and_send(&repack, false)?.len();
         }
         let live = self.live_chunks();
         // every device that could still reuse a chunk, retired ones aside
