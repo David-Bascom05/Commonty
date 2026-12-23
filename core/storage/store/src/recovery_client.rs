@@ -71,6 +71,11 @@ const MOST_PIN_JUMP: u64 = 1 << 16;
 // the highest pin number this device ever took or made
 const PIN_FLOOR: &str = "recovery-homes-floor";
 
+// whether these are home pins at all, whoever signed them
+fn is_pins(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Homes>(bytes).is_ok()
+}
+
 fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
     let mut h = h.clone(); h.signature.clear();
     let mut out = b"commonty recovery home pins v1\0".to_vec();
@@ -198,7 +203,7 @@ impl Client {
     }
 
     fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
-        let previous:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok()
+        let previous:Option<Assignment>=kept::read(&self.dir.join("recovery-assignment"))?
             .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
         if let Some(old)=&previous {old.verify(self.owner())?;}
         // Observed homes merge and split (homes.rs): a binding issued before
@@ -375,10 +380,14 @@ impl Client {
         // the newest pins another device of the owner made first, so none of
         // theirs is lost
         self.adopt_home_pins();
-        // pins whose signer was revoked are replaced, not built on
-        let mut pins = match fs::read(self.dir.join("recovery-homes")) {
-            Ok(bytes) => self.checked_pins(&bytes).unwrap_or_default(),
-            Err(_) => self.home_pins().unwrap_or_default(),
+        // pins whose signer was revoked are replaced, not built on; pins
+        // that do not read are neither
+        let mut pins = match kept::read(&self.dir.join("recovery-homes"))? {
+            Some(bytes) if !is_pins(&bytes) => {
+                return Err(Error::Refused("the list of your boxes' homes on this device is damaged, and no box gave it back yet: try again when your boxes are reached".into()));
+            }
+            Some(bytes) => self.checked_pins(&bytes).unwrap_or_default(),
+            None => self.home_pins().unwrap_or_default(),
         };
         pins.homes.insert(place, (region.into(), home.into()));
         self.keeps_protected_homes(&pins)?;
@@ -438,7 +447,7 @@ impl Client {
         let mut hostile = self.hostile_devices();
         hostile.extend(extra.iter().copied());
         self.adopt_home_pins();
-        let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) else { return Ok(()) };
+        let Some(bytes) = kept::read(&self.dir.join("recovery-homes"))? else { return Ok(()) };
         if self.checked_pins(&bytes).is_some() {
             return Ok(());
         }
@@ -459,37 +468,32 @@ impl Client {
     // Once protection is established, no pins may move or drop a pinned
     // home: every place pinned now keeps its value. What is pinned now is
     // this device's pins as verified when taken, or the signed recovery
-    // assignment; either there but unreadable refuses, neither there (a
-    // device just recovered, nothing pinned yet) keeps nothing
+    // assignment. Pins that are damaged are judged by the assignment alone;
+    // either not read refuses, neither there (a device just recovered,
+    // nothing pinned yet) keeps nothing
     fn keeps_protected_homes(&self, new: &Homes) -> Result<(), Error> {
         if !self.protection_established() {
             return Ok(());
         }
         let refused = || Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into());
-        match fs::read(self.dir.join("recovery-homes")) {
-            Ok(bytes) => {
-                let old: Homes = serde_json::from_slice(&bytes).map_err(|_| refused())?;
-                if old.homes.iter().any(|(p, v)| new.homes.get(p) != Some(v)) {
-                    return Err(refused());
-                }
+        let pins = kept::read(&self.dir.join("recovery-homes")).map_err(|_| refused())?;
+        if let Some(old) = pins.as_ref().and_then(|b| serde_json::from_slice::<Homes>(b).ok()) {
+            if old.homes.iter().any(|(p, v)| new.homes.get(p) != Some(v)) {
+                return Err(refused());
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // nothing pinned here yet (a device just recovered): nothing to keep
-                let bytes = match fs::read(self.dir.join("recovery-assignment")) {
-                    Ok(b) => b,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(_) => return Err(refused()),
-                };
-                let assignment: Assignment = serde_json::from_slice(&bytes).map_err(|_| refused())?;
-                assignment.verify(self.owner()).map_err(|_| refused())?;
-                for b in &assignment.bindings {
-                    match new.homes.get(&b.place) {
-                        Some((region, home)) if hash64(region) == b.region && hash64(home) == b.home => {}
-                        _ => return Err(refused()),
-                    }
-                }
+            return Ok(());
+        }
+        let Some(bytes) = kept::read(&self.dir.join("recovery-assignment")).map_err(|_| refused())? else {
+            // nothing pinned here yet (a device just recovered): nothing to keep
+            return if pins.is_none() { Ok(()) } else { Err(refused()) };
+        };
+        let assignment: Assignment = serde_json::from_slice(&bytes).map_err(|_| refused())?;
+        assignment.verify(self.owner()).map_err(|_| refused())?;
+        for b in &assignment.bindings {
+            match new.homes.get(&b.place) {
+                Some((region, home)) if hash64(region) == b.region && hash64(home) == b.home => {}
+                _ => return Err(refused()),
             }
-            Err(_) => return Err(refused()),
         }
         Ok(())
     }
@@ -520,9 +524,18 @@ impl Client {
         // pins below the floor are a replay; the floor never takes part in
         // choosing which boxes are behind (only pins this device holds and
         // the account accepts are ever put)
-        let held = self.pinned_seq();
+        let local = match kept::read(&self.dir.join("recovery-homes")) {
+            Ok(l) => l,
+            // what this device holds is not known now: nothing takes its place
+            Err(e) => {
+                eprintln!("storage: this device's home pins not read, so left as they are: {e}");
+                return;
+            }
+        };
+        let held = local.as_ref().and_then(|b| self.checked_pins(b)).map_or(0, |h| h.seq);
         let floor = held.max(self.pin_floor());
-        let local = fs::read(self.dir.join("recovery-homes")).ok();
+        // damaged here: the boxes' copy of the very same pins mends it
+        let damaged = local.as_ref().is_some_and(|b| !is_pins(b));
         // held pins the account no longer accepts (their signer was revoked
         // elsewhere): accepted pins keeping every home they name are a way
         // back, whatever their number
@@ -536,7 +549,7 @@ impl Client {
                     if h.seq < held {
                         behind.push(*place);
                     }
-                    if (h.seq > floor || keeps_all(&h)) && newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
+                    if (h.seq > floor || (damaged && h.seq == floor) || keeps_all(&h)) && newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
                         newest = Some((h, b));
                     }
                 }
@@ -545,7 +558,8 @@ impl Client {
             }
         }
         if let Some((h, bytes)) = newest {
-            if let Err(e) = self.keeps_protected_homes(&h) {
+            let aside = local.as_ref().filter(|_| damaged).map(|b| kept::set_aside(&self.dir.join("recovery-homes"), b)).transpose();
+            if let Err(e) = self.keeps_protected_homes(&h).and_then(|_| Ok(aside?)) {
                 eprintln!("storage: newer home pins not taken: {e}");
                 return;
             }

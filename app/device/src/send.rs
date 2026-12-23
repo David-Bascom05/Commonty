@@ -49,6 +49,11 @@ impl Sender {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// What the storage just opened said of its newest saves
+    pub(crate) fn opened(&self, damaged_at: Option<u64>, now: u64) {
+        self.set(|s| s.damaged = damaged_at.is_some_and(|at| now.saturating_sub(at) < 7 * 86_400));
+    }
+
     fn set(&self, f: impl FnOnce(&mut Uploads)) {
         f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }

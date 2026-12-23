@@ -144,6 +144,9 @@ pub struct Uploads {
     pub error: Option<String>,
     /// nothing of this account is on a box yet, and has not been for a while
     pub unstored: bool,
+    /// the newest saves on this device were found damaged in the last week:
+    /// one may be missing
+    pub damaged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

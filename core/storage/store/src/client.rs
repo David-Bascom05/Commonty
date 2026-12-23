@@ -31,6 +31,7 @@ use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
     KeySigner, Keys, Ring, Signers,
@@ -1139,37 +1140,45 @@ impl Client {
         if let Some(observed) = fs::read(dir.join("homes")).ok().and_then(|b| decode_homes(&b)) {
             c.observed = observed;
         }
-        // the saves since the catalog was last written whole
-        let log = fs::read(dir.join("log")).unwrap_or_default();
+        // the saves since the catalog was last written whole. One that
+        // cannot be read now stops the opening, and is left as it is
+        let log = kept::read(&dir.join("log"))?.unwrap_or_default();
         let local = c.local.filter(|_| sealed);
         let snapshot = c.cat.snapshot;
         let open = move |p: &[u8]| -> Option<Vec<u8>> {
             crypto::open(&local?, &log_aad(snapshot), p).ok()
         };
-        let (records, valid) = read_log_with(
+        let read = read_log_with(
             &log,
             snapshot,
             local
                 .is_some()
                 .then_some(&open as &crate::catalog::OpenRecord),
-        );
-        for r in records {
+        )?;
+        for r in read.records {
             for e in r {
                 c.cat.apply(e);
             }
         }
-        if valid == 0 || !log.starts_with(&log_header(c.cat.snapshot)) {
+        if read.damaged {
+            // what does not read is kept beside it, and every save that
+            // does goes into a catalog written whole
+            let aside = kept::set_aside(&dir.join("log"), &log)?;
+            eprintln!("storage: the log of saves is damaged, kept as {}", aside.display());
+            c.place_again()?;
+        }
+        if read.damaged || read.whole == 0 || !log.starts_with(&log_header(c.cat.snapshot)) {
             // no log, or one in the format before generations: written anew
             c.save()?;
         } else {
-            if log.len() > valid {
+            if log.len() > read.whole {
                 // a record a crash cut short: never applied, so dropped
                 OpenOptions::new()
                     .write(true)
                     .open(dir.join("log"))?
-                    .set_len(valid as u64)?;
+                    .set_len(read.whole as u64)?;
             }
-            c.log_len = valid as u64;
+            c.log_len = read.whole as u64;
             c.saved = Some(quiet_hash(&c.cat));
         }
         for b in c.cat.boxes.clone() {
@@ -2534,6 +2543,24 @@ impl Client {
         Ok(())
     }
 
+    /// When the log of saves here was last found damaged (seconds): some of
+    /// the newest saves may be missing
+    pub fn damaged_at(&self) -> Option<u64> {
+        let names = match fs::read_dir(&self.dir) {
+            Ok(n) => n.flatten(),
+            Err(e) => {
+                eprintln!("storage: {}: {e}", self.dir.display());
+                return None;
+            }
+        };
+        names
+            .filter(|e| e.file_name().to_string_lossy().starts_with("log.unreadable-"))
+            .filter_map(|e| e.metadata().ok()?.modified().ok())
+            .max()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+    }
+
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
     fn commit_log(&mut self) -> Result<(), Error> {
@@ -3327,6 +3354,40 @@ impl Client {
             },
         );
         Ok(id)
+    }
+
+    // After a record of the log was lost: the chunks later records name in a
+    // bundle that record began, or went on with, have no place in the
+    // catalog. Their bytes are in the bundle's file, and are put into a new
+    // bundle. Those bundles take nothing more: their files hold bytes past
+    // what is known of them
+    fn place_again(&mut self) -> Result<(), Error> {
+        let known: HashSet<(Hash, Hash)> = self.cat.bundles.values().flat_map(|b| b.chunks.iter().map(|r| (b.id, r.id))).collect();
+        let lost: Vec<(Hash, ChunkLoc)> = self.cat.chunks.iter().filter(|(id, l)| !known.contains(&(l.bundle, **id))).map(|(id, l)| (*id, *l)).collect();
+        let mut again = Vec::new();
+        for (id, loc) in lost {
+            self.cat.chunks.remove(&id);
+            // one that does not open is another device's to give
+            match self.sealed_here(&id, &loc) {
+                Some(sealed) => again.push(pipeline::Prepared { id, len: loc.plain as usize, sealed: Some(sealed), key: loc.key }),
+                None => eprintln!("storage: chunk {} went with the damaged record", hex(&id[..6])),
+            }
+        }
+        for b in self.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open && b.len > 0) {
+            b.state = BundleState::Sealed;
+        }
+        self.append_chunks(again).map(|_| ())
+    }
+
+    // a chunk's sealed bytes from this device's bundle file, if they are that chunk
+    fn sealed_here(&self, id: &Hash, loc: &ChunkLoc) -> Option<Vec<u8>> {
+        let mut f = File::open(self.cache_path(&loc.bundle)).ok()?;
+        f.seek(SeekFrom::Start(loc.offset)).ok()?;
+        let mut sealed = vec![0u8; loc.sealed as usize];
+        f.read_exact(&mut sealed).ok()?;
+        let (mut opened, mut out) = (sealed.clone(), vec![0u8; loc.plain as usize]);
+        crypto::open_chunk(&loc.key?, self.ring.naming(), id, &mut opened, &mut out).ok()?;
+        Some(sealed)
     }
 
     // what this owner keeps: every bundle's sealed bytes, sent or not
