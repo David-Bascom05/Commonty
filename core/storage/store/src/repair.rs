@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST, URGENT_AFTER};
+use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -444,7 +444,8 @@ enum Word {
     // no answer to this, or a forged or unreadable one, or the relay's budget:
     // lost only once the silence is long enough
     Silent,
-    // the box answered for no piece in this round (round.rs): silent for all
+    // not asked, the box did not answer before in this round (round.rs):
+    // silent
     Away,
     // not asked, the round is over: no word
     Over,
@@ -658,7 +659,6 @@ pub struct Quiet {
 // a holder not asked about for this long has gone (rebuilt elsewhere, or its
 // stripe deleted): its clock is dropped
 const QUIET_FORGOTTEN: u64 = 4 * WEEK;
-const HOUR: u64 = 3600;
 const QUIET_MAX_FILE: u64 = 16 << 20;
 
 impl Default for Quiet {
@@ -699,23 +699,6 @@ impl Quiet {
         e.1 = now.max(e.1);
         self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         now.saturating_sub(e.0).saturating_mul(self.scale)
-    }
-
-    // the same for a box that served nothing in this round, of all it holds
-    // for this owner. It is asked every round, so a clock that stood for an
-    // hour is of another silence, and starts again
-    fn away(&self, key: String, now: u64) -> u64 {
-        {
-            let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
-            if m.get(&key).is_some_and(|(_, last)| now.saturating_sub(*last).saturating_mul(self.scale) > HOUR) {
-                m.remove(&key);
-            }
-        }
-        self.unanswered(key, now)
-    }
-
-    fn box_key(owner: &[u8], place: u64) -> String {
-        format!("{}/{place}", hex(owner))
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
@@ -1064,7 +1047,6 @@ fn run_box_names(
             continue;
         }
         let mut seen: Vec<Seen> = Vec::new();
-        let mut skipped = false;
         let mut over = false;
         let spots = h.spots;
         for h in &st.holders {
@@ -1083,19 +1065,14 @@ fn run_box_names(
                     // silent for this piece: its own clock, which the box
                     // being up does not stop
                     let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
-                    let whole = Quiet::box_key(&owner.owner, h.place);
-                    if matches!(present, Word::Holds | Word::Lost) && h.place != my_place {
-                        quiet.answered(&whole);
-                    }
                     let silent_for = match present {
                         Word::Holds => { quiet.answered(&key); 0 }
                         Word::Lost => { quiet.answered(&key); LOST }
                         Word::Silent => silence(h.place).max(quiet.unanswered(key, now)),
                         Word::Away => {
+                            // nor is it a place for a piece
                             places.iter_mut().filter(|p| p.id == h.place).for_each(|p| p.up = false);
-                            let s = silence(h.place).max(quiet.away(whole, now));
-                            skipped |= s < URGENT_AFTER;
-                            s
+                            silence(h.place).max(quiet.unanswered(key, now))
                         }
                         Word::Over => { over = true; 0 }
                     };
@@ -1113,12 +1090,10 @@ fn run_box_names(
             };
             seen.push(report_for);
         }
-        // nothing is known of this stripe now; one that alone takes a round's
-        // time is passed, so it does not hold up the rest for good
+        // nothing is known of this stripe: the next round begins with it
         if over {
             report.stripes -= 1;
-            report.waiting += (at == 0) as usize;
-            return (report, at.max(1));
+            return (report, at);
         }
         let alive = (0..st.n() as u64)
             .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
@@ -1159,11 +1134,6 @@ fn run_box_names(
             let since = |piece: u64| seen.iter().filter(|r| r.holder.piece == piece).map(|r| r.silent_for).min().unwrap_or(LOST);
             let late = threshold(p.spare).saturating_mul(2);
             tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
-        }
-        // a holder that went just now may still answer the others, for whom
-        // the turns are other ones: left to the round that finds it gone
-        if skipped {
-            tasks.clear();
         }
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep

@@ -3,7 +3,8 @@
 //! gone waits out the connection's time limits, 23 s in a house; one of a box
 //! that takes the connection and never answers, up to 6 minutes. So a box
 //! that stops answering while the round runs, or that cost it a minute in
-//! vain, is not asked again in it: it is silent (`Away`), for all its pieces.
+//! vain, is not asked again in it: each piece of it counts as not answered
+//! for (`Away`).
 //! After `Round::MOST`, the time lost to such boxes aside, nobody is asked
 //! (`Over`), which says nothing of anyone: the next round goes on there.
 use crate::boxes::{says_absent, PieceStore};

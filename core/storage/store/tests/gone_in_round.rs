@@ -43,6 +43,8 @@ struct Way {
     takes: Duration,
     hang: Duration,
     says_free: bool,
+    // a line too slow for a whole piece
+    small_only: bool,
     answers: AtomicUsize,
     in_vain: AtomicUsize,
     heard: Mutex<BTreeSet<String>>,
@@ -51,17 +53,18 @@ struct Way {
 impl Way {
     fn to(w: &World, b: usize, answers: usize, hang: Duration) -> Way {
         Way {
-            to: w.boxes[b].clone(), clock: w.clock.clone(), takes: Duration::ZERO, hang, says_free: false,
+            to: w.boxes[b].clone(), clock: w.clock.clone(), takes: Duration::ZERO, hang, says_free: false, small_only: false,
             answers: answers.into(), in_vain: 0.into(), heard: Mutex::default(),
         }
     }
 
     fn asked(&self) -> io::Result<&MemStore> {
-        if self.answers.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_err() {
+        if self.answers.load(SeqCst) == 0 {
             self.in_vain.fetch_add(1, SeqCst);
             self.clock.pass(self.hang);
             return Err(io::Error::new(io::ErrorKind::TimedOut, "no connection"));
         }
+        self.answers.fetch_sub(1, SeqCst);
         self.clock.pass(self.takes);
         Ok(&self.to)
     }
@@ -69,7 +72,14 @@ impl Way {
 
 impl PieceStore for Way {
     fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.asked()?.put(n, b) }
-    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.asked()?.get(n) }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> {
+        if self.small_only && n.starts_with("pieces/") {
+            self.in_vain.fetch_add(1, SeqCst);
+            self.clock.pass(self.hang);
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "frame read deadline"));
+        }
+        self.asked()?.get(n)
+    }
     fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> {
         let to = self.asked()?;
         self.heard.lock().unwrap().insert(n.to_string());
@@ -104,9 +114,14 @@ fn world() -> World {
 }
 
 fn world_of(stripes: u32) -> World {
+    world_on(4, stripes, |_| [0, 1, 2])
+}
+
+// `n` boxes; which of them hold the pieces of stripe x
+fn world_on(n: usize, stripes: u32, on: fn(u32) -> [usize; 3]) -> World {
     let dir = TempDir::new().unwrap();
     let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
-    let boxes: Vec<_> = (0..4).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    let boxes: Vec<_> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
     for (i, s) in boxes.iter().enumerate() {
         c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), s.clone());
     }
@@ -122,12 +137,12 @@ fn world_of(stripes: u32) -> World {
             let (file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
             st.fingerprints.push(fp);
             st.roots.push(fp);
-            st.holders.push(Holder { piece: j as u64, place: j as u64 + 1, gen: 0 });
-            boxes[j].put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
+            st.holders.push(Holder { piece: j as u64, place: on(x)[j] as u64 + 1, gen: 0 });
+            boxes[on(x)[j]].put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
         }
         st.sign(c.device_key().as_ref());
-        for s in &boxes[..3] {
-            s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+        for b in on(x) {
+            boxes[b].put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
         }
     }
     World { clock: Clock::default(), _dir: dir, c, boxes, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default() }
@@ -200,25 +215,6 @@ fn a_box_that_restarts_during_a_round_loses_only_the_round() {
             assert_eq!(r.rebuilt, 0, "{r:?}");
         }
     }
-}
-
-// Box 1 is lost and its pieces are due, turns shared by boxes 2 and 3. Box 3
-// goes for box 2 alone during its round: box 2 does not take box 3's turns
-#[test]
-fn a_box_away_for_one_round_keeps_its_turns() {
-    let w = world();
-    let r = w.round(2, T, &[(3, &Arc::new(Way::to(&w, 2, 0, GONE)))], URGENT_AFTER);
-    assert_eq!(r.rebuilt, 0, "{r:?}");
-    let mut by = [0, 0];
-    for now in [T + 1, T + 2] {
-        for me in [2, 3] {
-            let r = w.round(me, now, &[], URGENT_AFTER);
-            assert_eq!(r.lease_refused, 0, "{r:?}");
-            by[me as usize - 2] += r.rebuilt;
-        }
-    }
-    assert_eq!(by[0] + by[1], STRIPES as usize, "{by:?}: once each");
-    assert_eq!(w.copies(3), STRIPES as usize);
 }
 
 // The others take every connection and answer nothing, or answer everything
