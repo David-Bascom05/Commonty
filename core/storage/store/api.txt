@@ -637,6 +637,7 @@ crate::client: impl FleetConfig :: pub fn app(worker_key: Option<[u8; 32]>) -> F
 crate::client: impl JoinRequest
 crate::client: impl KeySigner for RevokedKey
 crate::client: impl Ranker for Flat
+crate::client: pub const ALL_SENT: &str
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
 crate::client: pub const HISTORY_ALERT_PERCENT: u64
