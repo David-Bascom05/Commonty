@@ -104,7 +104,7 @@ fn only_found_repositories_are_served_and_never_pushed_to() {
     assert_eq!(r.status().as_u16(), 404);
     // JSON for any page: no cookies, any origin
     assert_eq!(r.headers().get("access-control-allow-origin").unwrap(), "*");
-    assert!(r.headers().get("set-cookie").is_none());
+    assert!(r.headers().keys().all(|k| !k.as_str().contains("cookie")));
     let r = a.get(format!("{url}/ann/demo.git/info/refs?service=git-upload-pack")).call().unwrap();
     assert_eq!(r.status().as_u16(), 404);
 
