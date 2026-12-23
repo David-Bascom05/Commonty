@@ -803,6 +803,53 @@ fn the_fleet_owner_claims_pinned_unowned_boxes_and_nobody_else_can() {
     assert!(ask(&mut engine, &signer, &key(2), "pin-unowned", serde_json::to_string(&hex::encode(w.david)).unwrap(), None, &w.fleet).is_err());
 }
 
+// every way the challenge step and the engine turn a request down is a
+// worded refusal (never a fault, which the Worker answers as a 500), at any
+// number: a refused request spends its challenge, so none pile up
+#[test]
+fn a_refusal_stays_a_refusal_however_often_it_is_asked() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let accounts = Some((&st, count));
+    let config = commonty_control_worker::engine::Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
+    let stranger = serde_json::to_string(&hexkey(90)).unwrap();
+    let status = |e: String| commonty_control_worker::admin::refusal(&e).unwrap_or_else(|| panic!("a fault: {e}")).0;
+    let signed = |by: u8, nonce: String, operation: &str, payload: String| {
+        let by = key(by);
+        let mut req = commonty_control_worker::authority::ClientRequest {
+            subject: hex::encode(Speaker::public(&by)), nonce, expires: now() + 30, operation: operation.into(), payload, signature: String::new(),
+        };
+        req.signature = hex::encode(Speaker::sign(&by, &req.bytes(&config.fleet).unwrap()));
+        req
+    };
+    // one network, more devices than it may keep challenges waiting
+    for device in 0..40 {
+        let said = ask(&mut engine, &signer, &key(90 + device), "pin-unowned", stranger.clone(), accounts, &w.fleet).unwrap_err();
+        assert!(said.starts_with("refused 403 not-member"), "{device}: {said}");
+        assert!(engine.challenges.pending.is_empty(), "{device}");
+    }
+    // the same signed request again: its challenge is spent
+    let challenge = |engine: &mut Engine, by: u8, nonce: u8| -> Result<String, String> {
+        let req = signed(by, hex::encode([nonce; 32]), "challenge", "null".into());
+        let reply = engine.client(&config, &req, accounts, "home", now(), &signer)?;
+        Ok(serde_json::from_str::<commonty_control_worker::authority::Challenge>(&reply.payload).unwrap().nonce)
+    };
+    let nonce = challenge(&mut engine, 90, 1).unwrap();
+    let req = signed(90, nonce, "pin-unowned", stranger.clone());
+    assert_eq!(status(engine.client(&config, &req, accounts, "home", now(), &signer).unwrap_err()), 403);
+    assert_eq!(status(engine.client(&config, &req, accounts, "home", now(), &signer).unwrap_err()), 409);
+    // a network with all its challenges waiting is told to slow down
+    for n in 0..commonty_control_worker::authority::CHALLENGES_PER_SOURCE as u8 {
+        challenge(&mut engine, 90, 10 + n).unwrap();
+    }
+    for n in 0..20 {
+        assert_eq!(status(challenge(&mut engine, 90, 100 + n).unwrap_err()), 429);
+    }
+}
+
 // Claim by stick: the app signs a ticket, the box installed from the stick
 // offers it, the app that signed it completes the claim. Once, before it
 // expires, and only by that device for that account (ticket.rs).

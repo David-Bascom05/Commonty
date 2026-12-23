@@ -1,4 +1,5 @@
 //! Fresh, purpose-bound admission. No host report is an ownership proof.
+use crate::admin::refuse;
 use crate::{
     protocol::AttemptResult,
     scheduler::{JobScope, State},
@@ -101,7 +102,7 @@ impl Challenges {
             || self.pending.values().filter(|c| c.source == source || c.source.is_empty()).count() >= CHALLENGES_PER_SOURCE
             || self.pending.len() >= CHALLENGES_MAX
         {
-            return Err("challenge capacity; retry later".into());
+            return Err(refuse(429, "slow-down", "too many requests from this network at once; try again in 30 s"));
         }
         self.counter = self
             .counter
@@ -125,9 +126,9 @@ impl Challenges {
         let challenge = self
             .pending
             .get(nonce)
-            .ok_or("unknown or consumed challenge")?;
+            .ok_or_else(|| refuse(409, "challenge-spent", "unknown or consumed challenge; ask again"))?;
         if challenge.subject != subject || challenge.expires <= now {
-            return Err("challenge scope or expiry".into());
+            return Err(refuse(409, "challenge-spent", "the challenge is another's or has run out; ask again"));
         }
         self.pending.remove(nonce);
         Ok(())
