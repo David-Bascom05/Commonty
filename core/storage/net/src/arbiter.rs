@@ -1,7 +1,7 @@
 use crate::wire::Key;
 use crate::wire::{hex, now};
 use commonty_storage::keys::KeySigner;
-use commonty_storage::locate::{home_message, Named, Seen};
+use commonty_storage::locate::{Named, Seen};
 use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
 use serde_json::{json, Value};
 use commonty_transport::RelaySpec;
@@ -21,9 +21,18 @@ pub struct Worker {
     // the Worker's own key, which signs repair receipts
     pub receipts: Option<Key>,
     agent: ureq::Agent,
+    // leases a Worker of 0.46 granted by the stripe's name, to be committed
+    // by it (Arbiter, below)
+    by_stripe: std::sync::Mutex<std::collections::BTreeSet<Lease>>,
 }
 
+// what the Worker is told of a piece: its id, never the stripe
 pub fn lease_name(l: &Lease) -> String {
+    hex(&l.id)
+}
+
+// the same piece as Workers and boxes of 0.46 name it
+pub fn stripe_lease_name(l: &Lease) -> String {
     format!("{}.{}-{}.{}", hex(&l.bundle), l.k, l.m, l.piece)
 }
 
@@ -39,6 +48,7 @@ impl Worker {
             key,
             receipts: None,
             agent,
+            by_stripe: Default::default(),
         }
     }
 
@@ -180,20 +190,6 @@ impl Worker {
         Ok(parse_where(&v))
     }
 
-    // The owner's own name for a box's home, signed by this device; empty
-    // to hand the box back to the home the Worker sees
-    pub fn name_home(&self, box_key: &Key, home: &str) -> Result<Value, String> {
-        // in milliseconds: a name corrected at once is still newer
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let sig = self.key.sign(home_message(box_key, home, at).as_bytes());
-        self.call(
-            "home",
-            json!({ "box": hex(box_key), "home": home, "label_at": at, "sig": hex(&sig) }),
-        )
-    }
-
     // this box's network key, vouched for by its TPM key (tpm.rs), and the
     // relay it offers, for the Worker's voucher that it names this box's own
     // address. The Worker keeps neither: what comes back is this box's own
@@ -243,6 +239,7 @@ impl Worker {
                     vouch_sig: [0; 64],
                 }),
             },
+            room: None,
         })
     }
 
@@ -264,25 +261,45 @@ impl Worker {
 impl Arbiter for Worker {
     fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
         // `by` is which of the box's disks claims: the one keeping the record
-        self.call(
-            "claim",
-            json!({ "lease": lease_name(lease), "target": target.to_string(), "seen_gen": seen_gen,
-                    "owner": hex(&lease.owner), "by": by.to_string() }),
-        )
-        .map(|v| v["granted"] == json!(true))
-        .unwrap_or(false)
+        let ask = |name: String| {
+            self.call(
+                "claim",
+                json!({ "lease": name, "target": target.to_string(), "seen_gen": seen_gen,
+                        "owner": hex(&lease.owner), "by": by.to_string() }),
+            )
+        };
+        let mut stripes = false;
+        let mut answer = ask(lease_name(lease));
+        // a Worker of 0.46 knows a piece by its stripe alone, and refuses an
+        // id as no lease at all: asked again as it asks to be. Only for that
+        // answer: any other, or none, waits for the next round
+        if answer.as_ref().is_err_and(|e| e.starts_with("claim: HTTP 400") && e.contains("not a lease")) {
+            stripes = true;
+            answer = ask(stripe_lease_name(lease));
+        }
+        let granted = answer.is_ok_and(|v| v["granted"] == json!(true));
+        let mut held = self.by_stripe.lock().unwrap_or_else(|e| e.into_inner());
+        if granted && stripes {
+            held.insert(*lease);
+        } else {
+            held.remove(lease);
+        }
+        granted
     }
 
     fn commit(&self, lease: &Lease, _by: u64, _now: u64) -> Option<Receipt> {
-        let v = self
-            .call(
-                "commit",
-                json!({ "lease": lease_name(lease), "owner": hex(&lease.owner) }),
-            )
-            .ok()?;
+        // committed under the name it was claimed by
+        let stripes = self.by_stripe.lock().unwrap_or_else(|e| e.into_inner()).remove(lease);
+        let fields = if stripes {
+            json!({ "lease": stripe_lease_name(lease), "owner": hex(&lease.owner) })
+        } else {
+            json!({ "lease": lease_name(lease), "owner": hex(&lease.owner),
+                    "root": hex(&lease.root), "piece_len": lease.piece_len.to_string() })
+        };
+        let v = self.call("commit", fields).ok()?;
         let bytes = unhex(v["receipt"].as_str()?)?;
         let r = Receipt::decode(&bytes).ok()?;
-        (r.lease == *lease && self.trusts(&r)).then_some(r)
+        (r.stripe.is_some() == stripes && r.matches(lease) && self.trusts(&r)).then_some(r)
     }
 
     fn trusts(&self, r: &Receipt) -> bool {
@@ -695,6 +712,113 @@ mod boxes_tests {
             "udp://192.168.1.21:7480", "http://192.168.1.21:7481", "udp://127.0.0.1:7481", "udp://[::1]:7481", "tcp://192.168.1.21:7481",
         ] {
             assert!(!addr_ok(bad), "{bad}");
+        }
+    }
+}
+
+// a box of this release under Workers of both kinds (docs/design/
+// addresses.md, Mixed releases): the released one itself is run by the VM
+// test storage-mixed
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+    use commonty_storage::repair::StripePiece;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::io::{Read, Write};
+    use std::sync::Mutex;
+
+    // a storage Worker's claim and commit, answered by `answer(op, lease)`;
+    // the leases it was asked for
+    fn worker(answer: impl Fn(&str, &str) -> (u16, Value) + Send + 'static) -> (Worker, Arc<Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = asked.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                let body = loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break None;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    if let Some((_, body)) = text.split_once("\r\n\r\n") {
+                        if let Ok(v) = serde_json::from_str::<Value>(body) {
+                            break Some(v);
+                        }
+                    }
+                };
+                let Some(v) = body else { continue };
+                let m: Value = serde_json::from_str(v["message"].as_str().unwrap()).unwrap();
+                let lease = m["lease"].as_str().unwrap().to_string();
+                kept.lock().unwrap().push(format!("{} {lease}", m["op"].as_str().unwrap()));
+                let (status, body) = answer(m["op"].as_str().unwrap(), &lease);
+                let body = body.to_string();
+                let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let mut w = Worker::new(&url, Arc::new(SigningKey::from_bytes(&[1; 32])));
+        w.receipts = Some(SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes());
+        (w, asked)
+    }
+
+    fn lease() -> Lease {
+        Lease { owner: [3; 32], bundle: [4; 32], k: 2, m: 1, piece: 1, id: [5; 32], root: [6; 32], piece_len: 10 }
+    }
+
+    fn signed(l: &Lease, stripes: bool) -> String {
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let mut r = Receipt { owner: l.owner, id: l.id, place: 7, gen: 1, by: key.verifying_key().to_bytes(), sig: [0; 64], stripe: None };
+        let m = if stripes {
+            let p = StripePiece { bundle: l.bundle, k: l.k, m: l.m, piece: l.piece };
+            r.stripe = Some(p);
+            Receipt::stripe_message(&l.owner, &p, 7, 1)
+        } else {
+            Receipt::message(&l.owner, &l.id, 7, 1)
+        };
+        r.sig = Signer::sign(&key, &m).to_bytes();
+        hex(&r.encode())
+    }
+
+    #[test]
+    fn a_worker_of_0_46_is_asked_by_the_stripe_and_its_receipt_taken() {
+        let l = lease();
+        let by_stripe = stripe_lease_name(&l);
+        let name = by_stripe.clone();
+        let (w, asked) = worker(move |op, asked| match (op, asked == name) {
+            (_, false) => (400, json!("not a lease")),
+            ("claim", _) => (200, json!({ "granted": true })),
+            _ => (200, json!({ "committed": true, "receipt": signed(&lease(), true) })),
+        });
+        assert!(w.claim(&l, 1, 7, 0, 0));
+        let r = w.commit(&l, 1, 0).expect("the released Worker's receipt");
+        assert!(r.matches(&l) && r.stripe.is_some() && w.trusts(&r));
+        // on disk and back, as the box keeps it; another piece's it is not
+        let back = Receipt::decode(&r.encode()).unwrap();
+        assert_eq!(back, r);
+        assert!(!back.matches(&Lease { piece: 0, ..l }) && !back.matches(&Lease { owner: [8; 32], ..l }));
+        assert_eq!(*asked.lock().unwrap(), vec![format!("claim {}", lease_name(&l)), format!("claim {by_stripe}"), format!("commit {by_stripe}")]);
+    }
+
+    // the stripe is told to a Worker that knows nothing else, never to one
+    // that is failing, refusing or away
+    #[test]
+    fn a_worker_of_this_release_never_hears_the_stripe() {
+        let l = lease();
+        let (w, asked) = worker(|op, _| match op {
+            "claim" => (200, json!({ "granted": true })),
+            _ => (200, json!({ "committed": true, "receipt": signed(&lease(), false) })),
+        });
+        assert!(w.claim(&l, 1, 7, 0, 0));
+        assert!(w.commit(&l, 1, 0).is_some_and(|r| r.stripe.is_none()));
+        assert!(asked.lock().unwrap().iter().all(|a| a.ends_with(&lease_name(&l))));
+        for (status, body) in [(200, json!({ "granted": false })), (429, json!("busy")), (500, json!("not a lease")), (403, json!("no")), (400, json!("bad message"))] {
+            let (w, asked) = worker(move |_, _| (status, body.clone()));
+            assert!(!w.claim(&l, 1, 7, 0, 0));
+            assert_eq!(*asked.lock().unwrap(), vec![format!("claim {}", lease_name(&l))], "HTTP {status}");
         }
     }
 }

@@ -149,7 +149,7 @@ impl Controller {
             let id = i as u64 + 1;
             engine.state.nodes.insert(id, Node {
                 id, epoch: 1, key: hex::encode(public(&control_key(seed))), name: format!("box{seed}"), endpoint: None, origins: Default::default(),
-                home: format!("home{seed}"), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+                legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
                 installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Lifecycle::Active, sequence: 0, seen: t,
                 admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
             });

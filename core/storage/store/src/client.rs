@@ -2732,7 +2732,7 @@ impl Client {
                 .map(|b| (b.place, (b.region.clone(), b.home.clone())))
                 .collect();
         };
-        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers());
+        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers(), &self.observed);
         self.cat
             .boxes
             .iter()
@@ -3203,7 +3203,7 @@ impl Client {
                 .filter(|p| !self.has_chunk(&p.id))
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
-            if self.kept_bytes().saturating_add(adding) > limit {
+            if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
                 return Err(Error::Refused("this account's storage allowance is full".into()));
             }
         }
@@ -4678,9 +4678,7 @@ impl Client {
                     .filter_map(|p| self.stores.get(p))
                     .filter_map(|s| s.get(&rname).ok())
                     .filter_map(|b| repair::Receipt::decode(&b).ok())
-                    .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
-                    .filter(|r| r.lease.owner == self.account.owner)
-                    .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                    .filter(|r| repair::Lease::of(self.account.owner, &st, i).is_some_and(|l| r.matches(&l)))
                     .filter(|r| match &self.worker_key {
                         Some(k) => r.signed_by(k),
                         None => self.arbiter.trusts(r),
@@ -5453,7 +5451,7 @@ impl Client {
                         i,
                         &owner,
                         &silence,
-                        &repair::Helpers {
+                        &repair::Helpers { spots: repair::SPOT_EVERY,
                             arbiter: self.arbiter.as_ref(),
                             throttle: self.throttle.as_ref(),
                             now,

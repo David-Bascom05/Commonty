@@ -16,6 +16,9 @@ pub enum Lifecycle {
     Departing,
     Revoked,
 }
+fn no_home<S: serde::Serializer>(_: &serde::de::IgnoredAny, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str("")
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
@@ -31,8 +34,16 @@ pub struct Node {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub origins: BTreeMap<u64, String>,
-    /// Coarse observed home, never an owner/group identity or trust label.
-    pub home: String,
+    /// A home this box was once said to be in: read from older state and
+    /// dropped. The controller keeps no home for a box and places nothing
+    /// spread over homes (docs/design/addresses.md, Copies across homes).
+    /// Written as an empty name, the same for every box, only so that the
+    /// controller before this one still opens the state: it must be possible
+    /// to go back to it when this one is broken. TO REMOVE one release on
+    /// (addresses.md, Mixed releases, "What goes in a later pull request"),
+    /// when no controller that needs it can be wanted back
+    #[serde(default, rename = "home", serialize_with = "no_home")]
+    pub legacy_home: serde::de::IgnoredAny,
     pub architecture: String,
     pub capabilities: Vec<String>,
     pub capacity: ResourceRequest,
@@ -53,6 +64,19 @@ pub struct Node {
     /// what the box last reported seeing on itself (protocol::Observed)
     #[serde(default, skip_serializing_if = "crate::protocol::Observed::is_empty")]
     pub observed: crate::protocol::Observed,
+}
+/// The capability a box's signed release carries when its agent starts what
+/// the boxes placed on it (os/services/control, commonty_control_agent::v2::
+/// copies_wanted). A controller of an older release takes it as any other
+/// capability, and it asks nothing of it.
+pub const PLACES_COPIES: &str = "copies:boxes";
+impl Node {
+    /// This box's release, as the box itself reported it signed, starts and
+    /// stops the replicated services on its own. Never guessed: not from a
+    /// counter, a date, nor from what other boxes run.
+    pub fn places_copies(&self) -> bool {
+        self.capabilities.iter().any(|c| c == PLACES_COPIES)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Service {
@@ -1093,6 +1117,27 @@ impl State {
             if service.contract.mode == Mode::Job {
                 continue;
             }
+            // the boxes place what runs more than once themselves, across
+            // homes (commonty_storage_net::copies), each once its own signed
+            // release says it does (places_copies): only then is what was
+            // placed there let go. A box of an older release keeps its
+            // placement and is given new ones, as ever, and one that goes
+            // back to such a release is given them again
+            if service.contract.mode == Mode::Replicated {
+                let theirs: Vec<u64> = self
+                    .assignments
+                    .values()
+                    .filter(|a| a.service == id && a.desired)
+                    .filter(|a| self.nodes.get(&a.box_id).is_some_and(Node::places_copies))
+                    .map(|a| a.id)
+                    .collect();
+                for a in theirs {
+                    self.retire(a, "placed by the boxes")?;
+                }
+                if self.nodes.values().all(Node::places_copies) {
+                    continue;
+                }
+            }
             let active: Vec<_> = self
                 .assignments
                 .values()
@@ -1120,13 +1165,12 @@ impl State {
                 if current.len() as u64 >= wanted {
                     break;
                 }
-                let homes: BTreeSet<_> = current
-                    .iter()
-                    .filter_map(|a| self.nodes.get(&a.box_id).map(|n| n.home.clone()))
-                    .collect();
                 let mut best: Option<&Node> = None;
                 let mut reason = "no eligible capacity".to_string();
                 for node in self.nodes.values() {
+                    if service.contract.mode == Mode::Replicated && node.places_copies() {
+                        continue;
+                    }
                     if self
                         .assignments
                         .values()
@@ -1145,16 +1189,7 @@ impl State {
                         reason = why;
                         continue;
                     }
-                    if best.is_none_or(|old| {
-                        core::prefer(
-                            false,
-                            !homes.contains(&node.home),
-                            node.id,
-                            false,
-                            !homes.contains(&old.home),
-                            old.id,
-                        )
-                    }) {
+                    if best.is_none_or(|old| core::prefer(false, false, node.id, false, false, old.id)) {
                         best = Some(node);
                     }
                 }
@@ -1164,32 +1199,13 @@ impl State {
                         self.allocate(&service, &node, request, None)?;
                     }
                     None => {
-                        self.queued.insert(id, reason);
+                        // boxes that place their own copies run it too, which
+                        // is theirs to count and say
+                        if service.contract.mode != Mode::Replicated || !self.nodes.values().any(Node::places_copies) {
+                            self.queued.insert(id, reason);
+                        }
                         break;
                     }
-                }
-            }
-            // a service that runs more than once says so when it runs on
-            // fewer boxes, or fewer homes, than it should (control-plane.md:
-            // two boxes in one home are not two homes' independence)
-            if service.contract.mode == Mode::Replicated && wanted >= 2 {
-                let on: Vec<&Assignment> = self
-                    .assignments
-                    .values()
-                    .filter(|a| a.service == id && a.desired)
-                    .collect();
-                let homes: BTreeSet<_> = on
-                    .iter()
-                    .filter_map(|a| self.nodes.get(&a.box_id).map(|n| n.home.clone()))
-                    .collect();
-                if (on.len() as u64) < wanted {
-                    let why = self.queued.get(&id).cloned().unwrap_or_default();
-                    self.queued.insert(
-                        id,
-                        format!("reduced redundancy: {} of {wanted} instances ({why})", on.len()),
-                    );
-                } else if homes.len() < 2 {
-                    self.queued.insert(id, "reduced redundancy: every instance in one home".into());
                 }
             }
         }

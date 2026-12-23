@@ -59,6 +59,12 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, stored: &
             stored.remove(k);
         }
         stored.extend(expired.put);
+        // an allowance check needs the storage Worker's current boxes list
+        if let Some(url) = s.allowance_boxes_due(&path, at) {
+            if let Some(text) = crate::allowance::fetch_boxes(&url) {
+                s.set_allowance_boxes(&text, at);
+            }
+        }
         let mut reply = s.handle_from(source.as_deref(), &method, &path, query.as_deref(), &body, at, &mut rand_core::OsRng);
         // as the glue does: what was not loaded is handed back, then asked again
         for _ in 0..3 {

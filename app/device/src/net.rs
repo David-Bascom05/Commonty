@@ -655,6 +655,44 @@ impl Net {
         })
     }
 
+    /// A member's always-on service placed from this device (docs/design/
+    /// addresses.md, Copies across homes): from the boxes' reach book, the
+    /// choice signed with the device key, handed to each box named over the
+    /// transport or a shared network and never the Cloudflare relay; a box
+    /// that is not the member's is paid with allowance tokens (`tokens`).
+    /// Fewer than two homes for a service that wants two is said by the
+    /// caller from `homes_used` ("reduced redundancy: every copy in one home").
+    // no page places an always-on service yet (sites and databases are
+    // not built): this is the device's side of it, with Device::take_tokens
+    pub fn place_service(
+        &self,
+        c: &Client,
+        ask: &commonty_storage_net::copies::Ask,
+        gen: u64,
+        held: &[Key],
+        tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
+    ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
+        use commonty_storage_net::copies::{place_member, Reached};
+        let base = relay(c).ok_or("no storage service known to this device")?;
+        let book = {
+            let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
+        };
+        let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+        let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
+        let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
+        let link = self.link().map(|(link, boxes)| {
+            for k in &keys {
+                boxes.set(NodeKey(*k), Peer { kind: Kind::Box, name: hex::encode(&k[..8]), owner: String::new() });
+            }
+            link
+        });
+        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, &mine, held, link, tokens)?;
+        let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
+        let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
+        Ok((p, used))
+    }
+
     /// Whether the box at `place` answered this device when last tried
     pub fn answering(&self, place: u64) -> bool {
         self.reached().1.get(&place).is_some_and(|r| !r.is_away())
@@ -673,13 +711,29 @@ impl Net {
             return;
         }
         let Some(base) = relay(c) else { return };
-        match Worker::new(&base, c.device_key()).where_now() {
-            Ok((seen, named)) => {
-                if let Err(e) = c.take_where(seen, named) {
-                    eprintln!("where the boxes are: {e}");
-                }
+        // regions from the Worker; homes and the owners' names from the
+        // boxes' reach book (docs/design/addresses.md, Homes)
+        let book = {
+            let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
+        };
+        // the owner's own boxes, which are also the observers it trusts: a
+        // box outside them vouches for no one's home
+        let keys: Vec<Key> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(k, _)| k).collect();
+        let seen = match Worker::new(&base, c.device_key()).where_now() {
+            Ok((seen, _)) => seen,
+            Err(e) => {
+                eprintln!("where the boxes are, not heard: {e}");
+                Vec::new()
             }
-            Err(e) => eprintln!("where the boxes are, not heard: {e}"),
+        };
+        if let Err(e) = c.take_where(seen, book.named.clone()) {
+            eprintln!("where the boxes are: {e}");
+        }
+        if !book.homes.is_empty() {
+            if let Err(e) = c.set_observed_homes(book.homes_of(&keys, &keys, commonty_storage_net::wire::now())) {
+                eprintln!("the boxes' homes: {e}");
+            }
         }
     }
 }
@@ -1132,7 +1186,7 @@ mod tests {
             if !addrs.is_empty() {
                 let sig: [u8; 64] = hex::decode(e["addrs_sig"].as_str().unwrap()).unwrap().try_into().unwrap();
                 let mut book = Book::default();
-                book.take(Record { key, addrs, addrs_at: e["addrs_at"].as_u64().unwrap(), addrs_sig: Some(sig), relay: None });
+                book.take(Record { key, addrs, addrs_at: e["addrs_at"].as_u64().unwrap(), addrs_sig: Some(sig), relay: None, room: None });
                 BOOK.lock().unwrap().insert(url.clone(), book);
             }
             url

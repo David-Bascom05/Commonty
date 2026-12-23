@@ -4993,6 +4993,12 @@ rec {
             target = { target, features }: (!("wasm32" == target."arch" or null));
           }
           {
+            name = "voprf";
+            packageId = "voprf";
+            usesDefaultFeatures = false;
+            features = [ "ristretto255-ciphersuite" "alloc" ];
+          }
+          {
             name = "wasm-bindgen";
             packageId = "wasm-bindgen";
             target = { target, features }: ("wasm32" == target."arch" or null);
@@ -9141,6 +9147,11 @@ rec {
             features = [ "server" "tls-ring" "test-utils" ];
           }
           {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            features = [ "getrandom" ];
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -9325,6 +9336,10 @@ rec {
             packageId = "rustls";
             usesDefaultFeatures = false;
             features = [ "ring" "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
           {
             name = "tempfile";
@@ -42722,7 +42737,7 @@ rec {
           "serde" = [ "generic-array/serde" "dep:serde" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "danger" "ristretto255" "ristretto255-ciphersuite" ];
+        resolvedDefaultFeatures = [ "alloc" "danger" "ristretto255" "ristretto255-ciphersuite" ];
       };
       "vswhom" = rec {
         crateName = "vswhom";
