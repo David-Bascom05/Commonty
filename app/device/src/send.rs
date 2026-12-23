@@ -8,8 +8,9 @@
 use crate::device::Device;
 use commonty_app_core::commands::Uploads;
 use commonty_storage::writes::Writes;
+use commonty_storage::Client;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// a burst is taken as one: sent once the writes pause this long
@@ -267,8 +268,11 @@ impl Device {
 
     // One send: seal, upload, commit, then tell. In that order, so another
     // device is told of a change once it can read it
-    fn send_round(&self, writes: &Writes, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
+    pub(crate) fn send_round(&self, writes: &Arc<Writes>, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
         let count = writes.now().count;
+        // `count` is of the client this round began with: the next sitting's
+        // counts anew, and is told by a round of its own
+        let same = |c: &Client| Arc::ptr_eq(writes, &c.writes());
         self.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string()))?;
         let mut uploaded = false;
         let mut told_at = Instant::now();
@@ -291,19 +295,32 @@ impl Device {
             }
             uploaded = true;
             if told_at.elapsed() >= TELL_EVERY {
-                let _ = self.with_client_away(|c| c.send_catalog(count).map_err(|e| e.to_string()));
+                let _ = self.with_client_away(|c| if same(c) { c.send_catalog(count).map_err(|e| e.to_string()) } else { Ok(false) });
                 told_at = Instant::now();
             }
         }
         let told = self.with_client_away(|c| {
+            if !same(c) {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            {
+                let pause = self.before_told.lock().unwrap().clone();
+                if let Some(pause) = pause {
+                    pause.wait();
+                    pause.wait();
+                }
+            }
             // nothing new to upload (a delete, a rename): its recovery commit
             // is a flush's (finish_upload's otherwise)
-            if !uploaded {
-                c.flush().map_err(|e| e.to_string())?;
+            let flushed = if uploaded { Ok(()) } else { c.flush().map(|_| ()) };
+            match flushed.and_then(|()| c.send_catalog(count)) {
+                // locked and unlocked meanwhile: no failure of this sitting's
+                Err(_) if c.replaced() => Ok(None),
+                r => r.map(Some).map_err(|e| e.to_string()),
             }
-            c.send_catalog(count).map_err(|e| e.to_string())
         });
-        match told {
+        match told.map(Result::transpose).flatten() {
             None => Ok(false),
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's

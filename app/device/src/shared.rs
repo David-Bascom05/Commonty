@@ -18,6 +18,13 @@ fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commo
     durable_write(root,name,bytes,faults)
 }
 
+// the same for a call that has the client: nothing more once the app was
+// locked and unlocked since, whose calls read and write the same files
+fn write_in(turn:&commonty_storage::folder::Turn,root:&std::path::Path,name:&str,bytes:&[u8])->Result<(),String> {
+    let _turn=turn.take().map_err(|_|"locked")?;
+    atomic_write(root,name,bytes,None).map_err(|e|e.to_string())
+}
+
 fn read_limited(path:&std::path::Path,limit:usize)->std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes=Vec::new();std::fs::File::open(path)?.take(limit as u64+1).read_to_end(&mut bytes)?;
@@ -60,6 +67,7 @@ impl Device {
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
+            let turn = client.turn();
             let record = namespace.parsed().map_err(|e| e.message())?.0;
             let chain = users.access_read(&record, &account, way.as_ref())?;
             let mut pins: std::collections::BTreeMap<String, String> = match read_limited(&root.join("owners.json"),16*1024*1024) {
@@ -70,7 +78,7 @@ impl Device {
             let owner = hex::encode(chain.create.whose);
             if pins.get(&owner).is_some_and(|old| old != &namespace.record) { return Err("this shared owner was shown under a different record".into()); }
             pins.insert(owner, namespace.record.clone());
-            atomic_write(&root, "owners.json", &serde_json::to_vec(&pins).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
+            write_in(&turn, &root, "owners.json", &serde_json::to_vec(&pins).map_err(|e| e.to_string())?)?;
             let path = root.join("keyring.sealed");
             match read_limited(&root.join("heads.json"),16*1024*1024) {
                 Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
@@ -89,11 +97,12 @@ impl Device {
             let save = {
                 let root = root.clone();
                 let device = device.clone();
+                let turn = turn.clone();
                 Arc::new(move |bytes: Zeroizing<Vec<u8>>| -> Result<(), String> {
                     if read_limited(&root.join("keyring.sealed"),16*1024*1024+65536).ok().and_then(|sealed|device.unseal(&sealed).ok())
                         .is_some_and(|old|Zeroizing::new(old).as_slice()==bytes.as_slice()){return Ok(());}
                     let sealed = seal_to(&device.seal_public(), &bytes).map_err(|e| e.to_string())?;
-                    atomic_write(&root, "keyring.sealed", &sealed, None).map_err(|e| e.to_string())
+                    write_in(&turn, &root, "keyring.sealed", &sealed)
                 })
             };
             ring.set_persist(save.clone());
@@ -116,7 +125,7 @@ impl Device {
             };
             let opened = prepared.and_then(|p| Content::open_prepared(&users, account, way.as_ref(), &mut ring, p, &boxes));
             save(ring.save())?;
-            atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
+            write_in(&turn, &root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?)?;
             if writing && opened.is_ok() && users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
                 let backed_up = save_archive(client, account, &device.public(), &ring.export_keys());
                 if writing { backed_up?; }
@@ -128,7 +137,7 @@ impl Device {
                 let homes:std::collections::BTreeSet<_>=boxes.iter().filter(|b|b.store.retention_capability().unwrap_or(false)).filter_map(|b|b.home).collect();
                 let namespace_prefix=format!("s/{}/{}/{}/",namespace.record,namespace.service,namespace.thing);
                 if homes.len()>=3 || boxes.iter().any(|b|b.store.retention_protected(&namespace_prefix).unwrap_or(false)) {
-                    atomic_write(&root,&protected_path,b"protected policy\n",None).map_err(|e|e.to_string())?;
+                    write_in(&turn, &root, &protected_path,b"protected policy\n")?;
                 }
                 if !root.join(&protected_path).exists() {
                     if let Ok(bytes)=read_limited(&root.join(&creation_path),1024*1024) {
@@ -136,7 +145,7 @@ impl Device {
                         // with no home known yet there is no box to anchor it
                         // on: left for a later write
                         if creation.bind_anchors(&boxes).is_ok() {
-                            atomic_write(&root,&creation_path,&creation.seal_local(device.as_ref())?,None).map_err(|e|e.to_string())?;
+                            write_in(&turn, &root, &creation_path,&creation.seal_local(device.as_ref())?)?;
                             content.authorize_creation(&creation)?;
                         }
                     }
@@ -158,7 +167,7 @@ impl Device {
                 if writing {
                     let bytes=content.export_recovery_roots()?;
                     if bytes.len()>commonty_storage::recovery::MAX_ENVELOPE/8{return Err("shared root checkpoint exceeds auxiliary metadata budget".into());}
-                    atomic_write(&root,&roots_path,&bytes,None).map_err(|e|e.to_string())?;
+                    write_in(&turn, &root, &roots_path,&bytes)?;
                     let mut accepted=0;
                     for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
                         if store.get_range(&backup,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64).ok().as_deref()==Some(bytes.as_slice()) || store.put(&backup,&bytes).is_ok(){accepted+=1;}
@@ -169,7 +178,7 @@ impl Device {
                 }
                 result
             });
-            atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
+            write_in(&turn, &root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?)?;
             result
         })
     }
@@ -539,12 +548,12 @@ impl Device {
             };
             restore_archives(client, account, &mut ring)?;
             let persist = {
-                let root = root.clone(); let device = device.clone();
+                let root = root.clone(); let device = device.clone(); let turn = client.turn();
                 Arc::new(move |bytes: Zeroizing<Vec<u8>>| {
                     if read_limited(&root.join("keyring.sealed"),16*1024*1024+65536).ok().and_then(|sealed|device.unseal(&sealed).ok())
                         .is_some_and(|old|Zeroizing::new(old).as_slice()==bytes.as_slice()){return Ok(());}
                     let sealed = seal_to(&device.seal_public(), &bytes).map_err(|e| e.to_string())?;
-                    atomic_write(&root, "keyring.sealed", &sealed, None).map_err(|e| e.to_string())
+                    write_in(&turn, &root, "keyring.sealed", &sealed)
                 })
             };
             ring.set_persist(persist.clone());
