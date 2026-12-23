@@ -1658,3 +1658,60 @@ fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
     phone.clock = Some(start + 8 * 86400);
     check("a week later", catch_up(&mut house, &mut phone, 3));
 }
+
+// Saves first, the boxes' homes heard after: the commit made without them may
+// hold everything in one house, so the next flush commits again.
+#[test]
+fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    for i in 0..2u64 {
+        c.attach(100 + i, "claimed", "claimed", &format!("box{i}"), Arc::new(MemStore::retaining(1 << 30)));
+    }
+    c.put("note", b"kept in one house").unwrap();
+    c.flush().unwrap();
+    let note = t.path().join("laptop").join("recovery-flush-seq");
+    assert!(note.exists());
+    c.set_observed_homes([1u8, 2].map(|i| ([i; 32], "obs:aa".to_string())).into()).unwrap();
+    assert!(!note.exists());
+    c.flush().unwrap();
+    assert!(note.exists());
+}
+
+// Something new arrives at every sync for a week: the checks that read back
+// are put off, and each still runs.
+#[test]
+fn recovery_checks_run_though_every_sync_takes_something_in() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "region", &format!("home{i}"), &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut house, key) = Client::init(&t.path().join("house"), "house").unwrap();
+    attach(&mut house);
+    house.put("first", b"stored").unwrap();
+    house.sync().unwrap();
+    let dir = t.path().join("phone");
+    let mut phone = Client::recover(&dir, "phone", &key).unwrap();
+    attach(&mut phone);
+    let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let checks = ["recovery-ciphertext-verification", "recovery-verification", "recovery-synthetic-verification"];
+    for step in 0..=4 * 8 {
+        house.put(&format!("new/{step}"), format!("change {step}").as_bytes()).unwrap();
+        house.sync().unwrap();
+        phone.clock = Some(start + step * 6 * 3600);
+        phone.sync().unwrap();
+        if step == 0 {
+            assert!(checks.iter().all(|c| !dir.join(c).exists()), "nothing is read back in the first catch-up");
+        }
+    }
+    for check in checks {
+        assert!(dir.join(check).exists(), "{check} never ran");
+    }
+}

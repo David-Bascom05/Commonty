@@ -2824,15 +2824,15 @@ impl Client {
     // names override it. Kept beside the catalog.
     pub fn set_observed_homes(&mut self, homes: std::collections::BTreeMap<[u8; 32], String>) -> Result<(), Error> {
         if homes != self.observed {
-            let first = self.observed.is_empty();
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
             // what the last commit found no longer holds: the next flush
             // commits again, though nothing of this device's own changed.
-            // Not for homes heard for the first time, which is no change, nor
-            // on a device that saved nothing: that commit reads everything
-            // stored back, in the way of whoever waits for the sync
-            if first || self.cat.seq == 0 {
+            // Homes heard for the first time count: a commit made without
+            // them may not survive the loss of one house. Not on a device
+            // that saved nothing: it has nothing to protect, and that commit
+            // reads everything stored back while someone waits for the sync
+            if self.cat.seq == 0 {
                 return Ok(());
             }
             match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
@@ -5280,14 +5280,9 @@ impl Client {
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
-        // the checks that read stored data back wait for a sync with nothing
-        // to take in: they are all due after a week away, when someone waits
-        // for this one
-        if !took_in {
-            if let Err(e)=self.verify_recovery_if_due() {
-                let warning=format!("recovery verification failed: {e}");
-                report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
-            }
+        if let Err(e)=self.verify_recovery_if_due(took_in) {
+            let warning=format!("recovery verification failed: {e}");
+            report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
         }
         self.publish_health();
         Ok(report)
