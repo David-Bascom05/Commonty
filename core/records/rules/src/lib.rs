@@ -86,6 +86,8 @@ pub const MOST_STEP: u64 = 1 << 20;
 /// The greatest number a batch may carry: a step for each batch its writer had
 /// written and seen. `seen` holds, for each log it saw, how many batches and
 /// how many of that log count.
+// the prover models neither saturating_mul nor unwrap_or (proofs/code/SUBSET.md)
+#[allow(clippy::manual_unwrap_or)]
 pub fn most_num(n: u64, seen: &[Need]) -> u64 {
     let mut total = n.saturating_add(1);
     let mut i = 0;
