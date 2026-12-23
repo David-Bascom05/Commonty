@@ -50,6 +50,12 @@ done
 exit 1
 ";
 
+/// The data pools that were not there when the box enrolled
+const LEFT: &str = "for f in $(sudo ls /boot/commonty/unlock); do
+  case $f in left-*) echo ${f#left-} ;; esac
+done
+";
+
 pub fn run(args: &Enrol) -> Result<()> {
     run_then(args, || Ok(()))
 }
@@ -85,6 +91,14 @@ pub fn run_then(args: &Enrol, publish: impl FnOnce() -> Result<()>) -> Result<()
         .context("the box did not enrol in time; run this again")?;
     write_recovery(&args.repo, &args.name, &copy)?;
     println!("{} is enrolled", args.name);
+    let left = args.target.script(LEFT)?;
+    for pool in left.split_whitespace() {
+        println!(
+            "{pool} was not there: it is not under the box's key yet. The box moves it \
+             once it sees the disk; until then it opens with \
+             /boot/commonty/unlock/recovery-{pool}.age and the recovery key"
+        );
+    }
     Ok(())
 }
 

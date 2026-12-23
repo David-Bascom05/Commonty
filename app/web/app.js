@@ -23,6 +23,7 @@ import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as buckets from "./screens/files/buckets.js";
 import * as settings from "./screens/settings/settings.js";
+import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
@@ -30,9 +31,14 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as pagesScreens from "./screens/pages/pages.js";
+import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
-import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
+import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
+import * as monty from "./monty/monty.js";
+import { cornerState } from "./kit/monty.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -48,7 +54,7 @@ export let status = null;
 // placeholder, sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
-  login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
+  welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked,
   home: home.home, search: home.search,
@@ -58,6 +64,7 @@ const screens = {
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,
@@ -65,9 +72,22 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...pagesScreens.screens,
+  ...passwordsScreens.screens,
 };
 
 let current = null;
+
+// the corner button: in every app once unlocked, never on the lock or sign-in screens
+let corner = null;
+function syncMonty() {
+  if (status?.unlocked && !corner) {
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
+  } else if (!status?.unlocked && corner) {
+    corner.unmount();
+    corner = null;
+  }
+}
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
@@ -104,6 +124,9 @@ export function here() { return current?.name; }
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
 
+// Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
+installMontyW9(go, hasScreen);
+
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
@@ -114,7 +137,7 @@ function spaceBar(screen) {
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git", "movies"];
+const scoped = ["home", "search", "files", "file", "git", "movies", "pages"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);
@@ -136,7 +159,7 @@ function settle() {
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
-    else go("login");
+    else go(s.canScan ? "welcome" : "login");
   } else if (!s.unlocked) {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
@@ -181,11 +204,12 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
   if (status.unlocked) loadSpaces();
+  syncMonty();
   settle();
   renderBanner();
   offline = Boolean(status.offline);
@@ -421,4 +445,16 @@ setInterval(async () => {
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
 
-refresh().then(agentChanged).catch(fail);
+// the app opened by a signed-in device's code (a camera app read it): a new
+// device goes straight on with it
+async function openedByCode() {
+  let code = null;
+  try { code = await invoke("opened_code"); } catch { return; }
+  if (!code || !status) return;
+  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "long"); return; }
+  try { await signin.addThis(code, null, false); }
+  catch (e) { go("typeCode"); fail(e); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+
+refresh().then(agentChanged).then(openedByCode).catch(fail);

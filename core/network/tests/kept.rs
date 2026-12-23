@@ -24,8 +24,10 @@ use commonty_storage::account::{Account, Member};
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::mem::Hub as Switch;
 use commonty_transport::{Kind as PeerKind, NodeAddr, NodeKey, Peer, Roster, Transport};
+use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -481,6 +483,54 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     assert_eq!(w.keeper().guest_reaches(&nk(gus.device()).0, &craft), None, "no ledger held, no answer");
 }
 
+// One owner who made servers under ever new names has used up their own
+// room, a person's or an organisation's: another member's new server is
+// placed and gets its list all the same. When the owner is removed their
+// numbers go, and nothing they had signed counts again
+#[test]
+fn a_full_share_of_names_is_ones_own() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+    k.take(&w.all(), now());
+    let numbers = |owner: &Key| {
+        let kept = commonty_storage::kept::read_twice(&path.with_extension("marks"), |b| serde_json::from_slice::<(BTreeMap<String, u64>, BTreeMap<String, u64>)>(b).ok()).unwrap().unwrap();
+        let of = hex::encode(owner);
+        (kept.0.keys().filter(|n| n.starts_with(&of)).count(), kept.1.keys().filter(|n| n.contains(&of)).count())
+    };
+    // acme has one name already, "ci", and alice "db"
+    for (owner, has) in [(w.bob.id(), 0), (w.acme, 1)] {
+        let many: Vec<Vec<u8>> = (has..kept::MOST_NAMES_PER_OWNER).map(|i| game_place(&w, &owner, &format!("s{i}"), BOX1)).collect();
+        let refused = k.take(&many, now()).1;
+        assert!(refused.is_empty(), "{} of {} refused, first {:?}", refused.len(), many.len(), refused.first());
+        assert_eq!(k.take(&[game_place(&w, &owner, "one-more", BOX1)], now()).1, vec![Refused::Stale]);
+        // what is known goes on
+        let mut later = Placement { owner: hex::encode(owner), name: "s7".into(), kind: "game-server".into(), carrier: hex::encode(public(&key(BOX2))), thing: commonty_accounts_guests::game_thing(&owner, "s7"), until: now() + 3600, seq: now() + 1, gone: false };
+        assert!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &later)).encode()], now()).1.is_empty());
+        later.seq -= 5;
+        assert_eq!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &later)).encode()], now()).1, vec![Refused::Stale]);
+    }
+    let list = |owner: &Key, by: &SigningKey, v: u64| {
+        let thing = commonty_accounts_guests::game_thing(owner, if *owner == w.bob.id() { "s7" } else { "new" });
+        kept::sign_invites(by, &kept::Invites { thing, version: v, managers: vec![], invited: vec![] }).encode()
+    };
+    assert!(k.take(&[game_place(&w, &w.alice.id(), "new", BOX2)], now()).1.is_empty());
+    assert!(k.take(&[list(&w.alice.id(), w.alice.device(), 1)], now()).1.is_empty());
+    assert!(k.take(&[list(&w.bob.id(), w.bob.device(), 3)], now()).1.is_empty());
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((kept::MOST_NAMES_PER_OWNER, 1), (2, 1)));
+    // bob is removed
+    w.u.remove_member(&w.alice.id(), w.alice.device(), &w.bob.id()).unwrap();
+    w.u.state().unwrap();
+    k.take(&w.log(), now());
+    k.take(&[game_place(&w, &w.alice.id(), "newer", BOX2)], now());
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((0, 0), (3, 1)), "bob's are gone, nobody else's");
+    for v in [2, 3, 9] {
+        assert!(!k.take(&[list(&w.bob.id(), w.bob.device(), v)], now()).1.is_empty(), "list {v} of a removed member");
+    }
+    assert!(!on_any(&k, &nk(w.bob.device())));
+}
+
 // One member signing list after list fills only their own servers' room:
 // lists for servers never placed wait, past the cap an owner's are refused,
 // and another member's list for a placed server is still taken. A list goes
@@ -568,6 +618,113 @@ fn an_old_invite_list_is_stale_when_its_server_is_placed_again() {
     assert_eq!(again.take(&[old], now()).1, vec![Refused::Stale]);
 }
 
+// The kept records damaged at any place, or the marks: what was held is held,
+// and an older record is still known for one. Only with the newest file
+// damaged is the last change missing: what it replaced is refused, and it is
+// taken when it is sent again, as all is on every new link between boxes. A file that cannot be read now is left as it is
+#[test]
+fn damage_to_what_is_kept_forgets_nothing() {
+    use commonty_storage::kept as files;
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    let list = |v: u64| kept::sign_invites(w.alice.device(), &kept::Invites { thing: craft.clone(), version: v, managers: vec![], invited: vec![] }).encode();
+    {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), now());
+        k.take(&[game_place(&w, &w.alice.id(), "craft", BOX2), list(1)], now());
+        k.take(&[list(2)], now());
+        k.take(&[list(3)], now());
+    }
+    let marks = files::twins(&path.with_extension("marks"));
+    let last = dir.path().join("network-records.json.last");
+    let names = [&path, &last, &marks[0], &marks[1]];
+    let whole: Vec<Vec<u8>> = names.iter().map(|n| std::fs::read(n).unwrap()).collect();
+    let open = || Keeper::new(w.signers.clone(), Some(path.clone()));
+    let held = open().all().len();
+    for (n, name) in names.iter().enumerate() {
+        let step = (whole[n].len() / 12).max(1);
+        for bad in files::every_damage(&whole[n]).step_by(step) {
+            for (n, w) in names.iter().zip(&whole) {
+                std::fs::write(n, w).unwrap();
+            }
+            std::fs::write(name, bad).unwrap();
+            let k = open();
+            let there = k.all().len();
+            assert!(there == held || (n == 0 && there == held - 1), "damage to {}: {there} of {held}", name.display());
+            assert_eq!(k.take(&[list(2)], now()).1, vec![Refused::Stale], "damage to {}", name.display());
+            assert_eq!(k.take(&[list(3)], now()).1.is_empty(), there < held);
+            assert!(k.all().len() == held && k.all().contains(&list(3)));
+        }
+    }
+    // not to be read now: nothing is written there, and it is read once it can be
+    std::fs::rename(&path, dir.path().join("away")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let k = open();
+    k.take(&w.all(), now());
+    assert!(path.is_dir());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.path().join("away"), &path).unwrap();
+    k.take(&[game_place(&w, &w.bob.id(), "other", BOX2)], now());
+    assert!(k.all().len() > held);
+    assert_eq!(open().take(&[list(2)], now()).1, vec![Refused::Stale]);
+}
+
+// A node that starts before its disk can be read takes what comes; when the
+// disk is read after all, nothing older than either comes to stand
+#[test]
+fn records_read_late_are_judged_by_every_number_seen() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let t = now();
+    let place = |seq: u64, on: u8| {
+        let p = Placement {
+            owner: hex::encode(w.alice.id()),
+            name: "craft".into(),
+            kind: "game-server".into(),
+            carrier: hex::encode(public(&key(on))),
+            thing: commonty_accounts_guests::game_thing(&w.alice.id(), "craft"),
+            until: t + 3600,
+            seq,
+            gone: false,
+        };
+        Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+    };
+    let before = {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), t);
+        k.take(&[place(10, BOX1)], t);
+        k.all().len()
+    };
+    for (seq, stands) in [(9, 10), (11, 11)] {
+        let hide = |on: bool| {
+            for f in ["network-records.json", "network-records.json.last", "network-records.marks.twin", "network-records.marks.kept"] {
+                let (at, away) = (dir.path().join(f), dir.path().join(format!("away-{f}")));
+                if on {
+                    std::fs::rename(&at, &away).unwrap();
+                    std::fs::create_dir(&at).unwrap();
+                } else {
+                    std::fs::remove_dir(&at).unwrap();
+                    std::fs::rename(&away, &at).unwrap();
+                }
+            }
+        };
+        hide(true);
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        assert!(k.take(&[place(seq, BOX2)], t).1.is_empty(), "nothing newer is known yet");
+        hide(false);
+        // the next change reads the disk first
+        k.take(&w.all(), t);
+        assert_eq!(k.all().len(), before);
+        for older in 1..stands {
+            assert_eq!(k.take(&[place(older, BOX2)], t).1, vec![Refused::Stale], "{older} after {stands}");
+        }
+        assert!(k.all().contains(&place(stands, if stands == 10 { BOX1 } else { BOX2 })), "{stands} stands");
+    }
+}
+
 fn game_place(w: &World, owner: &Key, name: &str, on: u8) -> Vec<u8> {
     let t = now();
     let p = Placement {
@@ -626,12 +783,17 @@ fn an_invite_list_is_its_owners_word() {
     // acme's server: alice owns acme (Manage), bob is only a member there
     let acme_craft = commonty_accounts_guests::game_thing(&w.acme, "arena");
     let acme_list = |v: u64| kept::Invites { thing: acme_craft.clone(), version: v, managers: vec![], invited: vec![] };
-    // not placed yet: the list waits for its server
+    // not placed yet: the list waits for its server, and bob's is forged
     assert_eq!(k.take(&[kept::sign_invites(w.alice.device(), &acme_list(1)).encode()], now()).1, vec![Refused::Early]);
-    assert!(k.take(&[game_place(&w, &w.acme, "arena", BOX1)], now()).1.is_empty());
-    assert_eq!(k.take(&[kept::sign_invites(w.bob.device(), &acme_list(1)).encode()], now()).1, vec![Refused::Forged]);
-    assert!(k.take(&[kept::sign_invites(w.alice.device(), &acme_list(1)).encode()], now()).1.is_empty());
+    assert_eq!(k.take(&[kept::sign_invites(w.bob.device(), &acme_list(2)).encode()], now()).1, vec![Refused::Forged]);
+    // placed: the list held is taken with the placement
+    let (kept, refused) = k.take(&[game_place(&w, &w.acme, "arena", BOX1)], now());
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(kept.len(), 2, "the placement and the list that waited for it");
     assert_eq!(k.invite_lists(), 2);
+    // and bob, only a member of acme, still cannot sign its list
+    assert_eq!(k.take(&[kept::sign_invites(w.bob.device(), &acme_list(3)).encode()], now()).1, vec![Refused::Forged]);
+    assert_eq!(k.take(&[kept::sign_invites(w.alice.device(), &acme_list(1)).encode()], now()).1, vec![Refused::Stale]);
 }
 
 #[test]
@@ -970,4 +1132,184 @@ fn a_devices_place_at_a_server_comes_from_the_signed_records() {
     assert!(k.take(&[game_place(&w, &w.acme, "arena", BOX2)], now()).1.is_empty());
     assert_eq!(at(&k, "arena.acme", w.alice.device()), Place::Manager);
     assert_eq!(at(&k, "arena.acme", w.bob.device()), Place::Player);
+}
+
+// A record that came before the log it needs (an account chain before the
+// signed head that counts its account) is held and taken once the log
+// arrives: refused as early and dropped, it was never sent again (the box
+// that passed it on remembers it did), and a box missing alice's chain closed
+// her laptop's connections for good (network-vm, 2026-12-22)
+#[test]
+fn a_chain_that_came_before_its_log_is_taken_when_the_log_comes() {
+    let w = World::new();
+    let records = w.u.records();
+    let head = w.u.signed_head().unwrap();
+    let k = w.keeper();
+    // the pages, waiting for their head; the chains, early
+    k.take(&kept::log_pages(&records), now());
+    let (kept, refused) = k.take(&[kept::chain_record(&w.alice.chain), kept::chain_record(&w.bob.chain)], now());
+    assert!(kept.is_empty());
+    assert_eq!(refused, vec![Refused::Early, Refused::Early]);
+    assert!(!on_any(&k, &nk(w.alice.device())));
+    // the head: the log counts, and the chains held are taken with it
+    let (kept, refused) = k.take(&[Rec::Head { head }.encode()], now());
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(kept.len(), 3, "the head and both chains, to pass on");
+    let nets = k.networks(now());
+    let alice = nets.iter().find(|n| n.kind == Kind::Member && n.label == "alice").unwrap();
+    assert!(alice.carries(&nk(&w.alice.devices[0].1)) && alice.carries(&nk(&w.alice.devices[1].1)));
+}
+
+// What waits cannot be turned against what it is for: only a chain valid by
+// its own keys (or a list its signer speaks for) is held, each sender has its
+// own share and pushes out only its own, an account's chain is held in a few
+// copies at most, and with all held full nothing more is held, so one
+// sender's flood of chains for accounts nobody has never pushes out alice's
+// real chain sent by another
+#[test]
+fn a_flood_of_early_records_from_one_sender_never_pushes_out_anothers() {
+    let w = World::new();
+    let records = w.u.records();
+    let head = w.u.signed_head().unwrap();
+    let k = w.keeper();
+    k.take(&kept::log_pages(&records), now());
+    let (flooder, honest) = ([7u8; 32], [8u8; 32]);
+    // the honest box's chain for alice, early
+    assert_eq!(k.take_from(&[kept::chain_record(&w.alice.chain)], now(), honest).1, vec![Refused::Early]);
+    // a flood of valid chains for accounts no log holds, more than a share
+    let flood: Vec<Vec<u8>> = (100..(100 + kept::MOST_EARLY_PER_SENDER as u8 + 20))
+        .map(|n| kept::chain_record(&Person::new(n, &[("laptop", n)]).chain))
+        .collect();
+    let (_, refused, _) = k.take_from(&flood, now(), flooder);
+    assert!(refused.iter().all(|r| *r == Refused::Early), "{refused:?}");
+    assert_eq!(k.early_held_from(&flooder), kept::MOST_EARLY_PER_SENDER, "a sender keeps only its share");
+    assert_eq!(k.early_held_from(&honest), 1, "and pushes out none of another's");
+    // a chain forged on the way is no chain: never held
+    let mut b = base64::engine::general_purpose::STANDARD.decode(match Rec::decode(&kept::chain_record(&w.bob.chain)).unwrap() {
+        Rec::Chain { chain } => chain,
+        _ => unreachable!(),
+    }).unwrap();
+    let last = b.len() - 1;
+    b[last] ^= 1;
+    let forged = Rec::Chain { chain: base64::engine::general_purpose::STANDARD.encode(&b) }.encode();
+    let before = k.early_held();
+    k.take_from(&[forged], now(), flooder);
+    assert_eq!(k.early_held(), before);
+    // the head: alice's chain, held for the honest box, is taken
+    let (kept, refused) = k.take(&[Rec::Head { head }.encode()], now());
+    assert!(refused.is_empty(), "{refused:?}");
+    assert!(kept.contains(&kept::chain_record(&w.alice.chain)));
+    let nets = k.networks(now());
+    let alice = nets.iter().find(|n| n.kind == Kind::Member && n.label == "alice").unwrap();
+    assert!(alice.carries(&nk(w.alice.device())));
+}
+
+// All held is bounded, and full it holds nothing more rather than push out
+// what others sent; one account's chain is held in a few copies at most
+#[test]
+fn early_records_held_are_bounded_in_all_and_per_account() {
+    let w = World::new();
+    let k = w.keeper();
+    let per = kept::MOST_EARLY_PER_SENDER;
+    let accounts = kept::MOST_EARLY / kept::MOST_EARLY_COPIES;
+    let chains: Vec<Vec<u8>> = (0..accounts).map(|i| kept::chain_record(&Person::new(100 + i as u8, &[("laptop", 100 + i as u8)]).chain)).collect();
+    // one account from five senders: held four times; the fifth asks again
+    for s in 1..=4u8 {
+        assert!(!k.take_from(&chains[..1], now(), [s; 32]).2);
+    }
+    assert!(k.take_from(&chains[..1], now(), [5; 32]).2, "a copy not held asks for everything again");
+    assert_eq!(k.early_held(), kept::MOST_EARLY_COPIES);
+    // senders at their share, each account in its copies, until all is full
+    for s in 0..(kept::MOST_EARLY / per) {
+        let from = (s * per) % accounts;
+        k.take_from(&chains[from..from + per], now(), [10 + s as u8; 32]);
+    }
+    assert_eq!(k.early_held(), kept::MOST_EARLY);
+    // one more sender, for an account nobody sent: nothing held, none pushed out
+    let other = kept::chain_record(&Person::new(250, &[("laptop", 250)]).chain);
+    assert!(k.take_from(&[other], now(), [200; 32]).2);
+    assert_eq!(k.early_held(), kept::MOST_EARLY);
+    assert_eq!(k.early_held_from(&[200; 32]), 0);
+    let _ = w;
+}
+
+// A log page past what is held cannot be checked yet, so it is not held:
+// its sender is asked for everything again instead
+#[test]
+fn a_log_page_past_the_log_held_asks_for_everything_again() {
+    let w = World::new();
+    let k = w.keeper();
+    let pages = kept::log_pages(&w.u.records());
+    let late = Rec::Log { from: 10_000, records: match Rec::decode(&pages[0]).unwrap() {
+        Rec::Log { records, .. } => records,
+        _ => unreachable!(),
+    } }.encode();
+    let (_, refused, again) = k.take_from(&[late], now(), [3; 32]);
+    assert_eq!(refused, vec![Refused::Early]);
+    assert_eq!(k.early_held(), 0);
+    assert!(again, "asked for everything again, for this batch alone");
+    // a batch beside it that held what it brought asks nothing
+    assert!(!k.take_from(&[kept::chain_record(&w.alice.chain)], now(), [4; 32]).2);
+}
+
+// What is held runs out: a record that will never fit (its account never
+// counted) frees its sender's share after EARLY_FOR
+#[test]
+fn an_early_record_runs_out() {
+    let w = World::new();
+    let k = w.keeper();
+    let t = now();
+    let stray = kept::chain_record(&Person::new(240, &[("laptop", 240)]).chain);
+    k.take_from(&[stray], t, [9; 32]);
+    assert_eq!(k.early_held(), 1);
+    // anything taken later than EARLY_FOR lets it go
+    k.take_from(&[b"{}".to_vec()], t + kept::EARLY_FOR, [1; 32]);
+    assert_eq!(k.early_held(), 0);
+}
+
+// The hold costs nothing a follower can use: a batch that keeps nothing an
+// early record waits for looks at none of them, so a full hold and a flood
+// of junk batches cost what the junk costs; a head looks only at the
+// chains it counts. Times are printed for the record.
+#[test]
+fn a_full_hold_costs_a_junk_batch_nothing() {
+    let w = World::new();
+    let records = w.u.records();
+    let head = w.u.signed_head().unwrap();
+    let k = w.keeper();
+    k.take(&kept::log_pages(&records), now());
+    let per = kept::MOST_EARLY_PER_SENDER;
+    let accounts = kept::MOST_EARLY / kept::MOST_EARLY_COPIES;
+    let chains: Vec<Vec<u8>> = (0..accounts).map(|i| kept::chain_record(&Person::new(100 + i as u8, &[("laptop", 100 + i as u8)]).chain)).collect();
+    let t = std::time::Instant::now();
+    for s in 0..(kept::MOST_EARLY / per) {
+        let from = (s * per) % accounts;
+        k.take_from(&chains[from..from + per], now(), [10 + s as u8; 32]);
+    }
+    let fill = t.elapsed();
+    assert_eq!(k.early_held(), kept::MOST_EARLY);
+    // a thousand junk batches beside the full hold
+    let junk: Vec<Vec<u8>> = (0..16).map(|i| format!("{{\"kind\":\"junk\",\"n\":{i}}}").into_bytes()).collect();
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
+        k.take_from(&junk, now(), [3; 32]);
+    }
+    let flood = t.elapsed();
+    // the head: only alice's and bob's chains are looked at, none of the held
+    let t = std::time::Instant::now();
+    k.take(&[Rec::Head { head }.encode()], now());
+    let head_take = t.elapsed();
+    // what each batch cost before (58c726c6): every held record decoded and
+    // its chain checked again, under the write lock
+    let t = std::time::Instant::now();
+    for c in &chains {
+        let Some(Rec::Chain { chain }) = Rec::decode(c) else { unreachable!() };
+        let a = Account::decode(&base64::engine::general_purpose::STANDARD.decode(chain).unwrap()).unwrap();
+        assert!(a.valid());
+    }
+    let one_retry = t.elapsed() * (kept::MOST_EARLY / accounts) as u32;
+    let bytes: usize = chains.iter().map(|c| c.len()).sum::<usize>() * kept::MOST_EARLY_COPIES;
+    eprintln!("hold filled ({} records, {bytes} bytes) in {fill:?}; 1000 junk batches in {flood:?} (before: {one_retry:?} per batch, {:?} for 1000); a head beside the full hold in {head_take:?}", kept::MOST_EARLY, one_retry * 1000);
+    assert!(flood < std::time::Duration::from_secs(2), "{flood:?}");
+    assert_eq!(k.early_held(), kept::MOST_EARLY, "none of the held is counted by the log");
 }

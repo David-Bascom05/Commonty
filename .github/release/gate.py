@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The release gate (docs/design/repository-ci.md, Continuous delivery): a commit
-is released or deployed only when it is on main and GitHub ran every required
-check for its push to main, and every one passed. Pending, failed, cancelled,
-skipped where it must run, or missing all refuse.
+is released or deployed only when it is on main, the merge queue made it, and
+GitHub ran every required check in the queue's run of it, and every one passed
+(main runs no CI: the queue tested the tree main became). Pending, failed,
+cancelled, skipped where it must run, missing, or a commit the queue did not
+make (an admin merge) all refuse.
 
 The checks required are main's branch protection's, read from the branch
 itself (`branches/main`), which any token may read, so GITHUB_TOKEN can; the
@@ -32,13 +34,20 @@ if not (API == "https://api.github.com" or re.fullmatch(r"http://127\.0\.0\.1:\d
     sys.exit("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>")
 # workflows that must have passed on the push to main whatever the protection names
 FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
-         ".github/workflows/storage.yml"]
+         ".github/workflows/storage.yml", ".github/workflows/vm.yml"]
 # their gate jobs, which must have passed in those runs whatever the protection
 # names: main's protection now requires only the merge queue's check
 QUEUE_CHECKS = {"queue-tested"}
-FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"}
+FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required", "vm-required"}
 # each floor workflow's gate job, which reports its jobs' results
-GATE_OF = dict(zip(FLOOR, ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]))
+GATE_OF = dict(zip(FLOOR, ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required",
+                           "vm-required"]))
+# jobs with continue-on-error: their failure does not fail their run, and
+# GitHub's job data does not say so, so it is said here (by job id; a matrix
+# job's name is "<id> (<values>)"); the merge queue reads it from here too.
+# .github/tests/test_workflows.py holds this to every job-level
+# continue-on-error in .github/workflows, and checks.rs to the same
+ADVISORY = {"vm.yml": ["vm-windows"]}
 FULL = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -59,11 +68,16 @@ class Refused(Exception):
 # - failed: anything else; a job that got a machine and failed, was cancelled
 #   or timed out is a result, and no later attempt makes it green
 # A job with continue-on-error fails without failing its run, and GitHub's
-# job data does not say which those are: none is in a floor workflow (the
-# only one, vm.yml's vm-windows, is in queue.py's ADVISORY and vm is not in
-# FLOOR; .github/tests/test_workflows.py holds both), so here every failure
+# job data does not say which those are: ADVISORY names them, and they are
+# left out before an attempt is classified (advisory()); every other failure
 # counts.
 GREEN = ("success", "skipped", "neutral")
+
+
+def advisory(wf, job):
+    """A job whose failure does not fail its run (ADVISORY)"""
+    name = job.get("name") or ""
+    return any(name == a or name.startswith(f"{a} (") for a in ADVISORY.get(wf, []))
 
 
 def unstarted(job):
@@ -134,36 +148,162 @@ class GitHub:
             page += 1
 
 
-def newest_runs(runs, rev):
-    """Each floor workflow's newest run for the push of rev to main"""
+# Main runs no CI (docs/design/ci.md): a commit's tests are the merge
+# queue's run of it, and a queue run tests only what differs from the main it
+# was built on. So the gate proves a chain: from the commit to be released,
+# back along main's first parents, every merge must be one the queue made
+# (bound below) whose run passed, until a commit with a full run: every floor
+# workflow dispatched by hand on main at that very commit with no base, all
+# required checks passed, nothing left out. An admin merge on the way (or any
+# commit the queue did not make) breaks the chain, and only a full run of the
+# released commit itself closes it. A queue merge is bound to its queue
+# commit: the merge's two parents are main before and the pull request's
+# head, and the queue commit has the merge's tree, exactly those two parents,
+# and names them (Queue-Base, Queue-Head, full commit ids) and its branch
+# (Queue-PR). Each floor run of it must be GitHub Actions' own dispatch on
+# queue/<Queue-PR>, titled exactly "<workflow> queue/base <Queue-Base>". What
+# a same-repository branch can still do is in docs/design/ci.md, Tokens and
+# threat model.
+QUEUE_BOT = "github-actions[bot]"
+# first parents walked back to a fully tested commit, at most
+CHAIN = 100
+# jobs that must have run where a run is the whole proof (a full run); in a
+# queue run they may be skipped as not needed, the changes job having passed
+# "<id> (*)": a matrix job, at least one of whose jobs ran, and every one passed
+MUST_RUN = {".github/workflows/storage.yml": ["tests"], ".github/workflows/vm.yml": ["vm (*)"]}
+
+
+def is_job(name, job):
+    """Whether a check run's name is the MUST_RUN job's (a matrix's: any of its jobs)"""
+    if job.endswith(" (*)"):
+        return name.startswith(job[:-2]) and name.endswith(")")
+    return name == job
+
+
+def said(message):
+    out = {}
+    for line in (message or "").splitlines():
+        if line.startswith("Queue-") and ": " in line:
+            k, v = line.split(": ", 1)
+            out[k] = v.strip()
+    return out
+
+
+def name_of(path):
+    return path.rsplit("/", 1)[-1].removesuffix(".yml")
+
+
+def bound(merge, queue):
+    """Whether the queue commit is the one the queue merged as this commit"""
+    m = said(queue.get("message"))
+    parents = merge.get("parents") or []
+    return (len(parents) == 2 and all(FULL.match(p or "") for p in parents)
+            and queue.get("tree") == merge.get("tree") and queue.get("parents") == parents
+            and m.get("Queue-Base") == parents[0] and m.get("Queue-Head") == parents[1]
+            and (m.get("Queue-PR") or "").isdigit())
+
+
+def of_queue(run, queue):
+    """The queue's run of its commit: GitHub Actions' own dispatch on
+    queue/<Queue-PR> of exactly that commit, titled with its base, in this
+    repository; never a push, a pull request's, a fork's or anybody's
+    dispatch by hand"""
+    m = said(queue.get("message"))
+    base = m.get("Queue-Base") or ""
+    return (
+        FULL.match(base) is not None
+        and run.get("head_sha") == queue.get("sha")
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch") == f"queue/{m.get('Queue-PR')}"
+        and (run.get("triggering_actor") or {}).get("login") == QUEUE_BOT
+        and run.get("display_title") == f"{name_of(run.get('path') or '')} queue/base {base}"
+        and (run.get("head_repository") or {}).get("full_name") == REPO
+        and (run.get("repository") or {}).get("full_name", REPO) == REPO
+    )
+
+
+def of_full(run, commit):
+    """A full run of a commit: dispatched on main at exactly that commit with
+    no base (titled by its workflow alone), in this repository"""
+    return (
+        run.get("head_sha") == commit
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch") == "main"
+        and run.get("display_title") == name_of(run.get("path") or "")
+        and (run.get("head_repository") or {}).get("full_name") == REPO
+        and (run.get("repository") or {}).get("full_name", REPO) == REPO
+    )
+
+
+def newest_runs(runs, counts):
+    """Each floor workflow's newest run of those that count"""
     out = {}
     for path in FLOOR:
-        mine = [r for r in runs if r.get("path") == path and of_main(r, rev)]
+        mine = [r for r in runs if r.get("path") == path and counts(r)]
         if mine:
             out[path] = max(mine, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))
     return out
+
+
+def runs_facts(gh, repo, sha, counts):
+    """A commit's runs, every attempt's jobs of each newest one, and every
+    check run (filter=all: never only the latest of a name)"""
+    runs = gh.listed(f"{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch", "workflow_runs")
+    jobs = {}
+    for r in newest_runs(runs, counts).values():
+        for a in range(1, (r.get("run_attempt") or 1) + 1):
+            jobs[(r["id"], a)] = gh.listed(f"{repo}/actions/runs/{r['id']}/attempts/{a}/jobs", "jobs")
+    return {"runs": runs, "jobs": jobs,
+            "check_runs": gh.listed(f"{repo}/commits/{sha}/check-runs?filter=all", "check_runs")}
+
+
+def link_facts(gh, repo, rev):
+    """What GitHub says of one commit of the chain: its merge, the queue's
+    commits of its tree and their runs, and any full run of it"""
+    c = gh.get(f"{repo}/git/commits/{rev}")
+    merge = {"sha": rev, "tree": c["tree"]["sha"], "parents": [p["sha"] for p in c.get("parents") or []]}
+    # the queue's commits of this very tree, from each floor workflow's last
+    # hundred dispatches before the merge (its run comes just before it merges)
+    at = c["committer"]["date"]
+    shas = []
+    for path in FLOOR:
+        for r in gh.get(f"{repo}/actions/workflows/{name_of(path)}.yml/runs?event=workflow_dispatch&created=%3C%3D{at}&per_page=100")["workflow_runs"]:
+            if (r.get("head_commit") or {}).get("tree_id") == merge["tree"] and r.get("head_sha") not in shas:
+                shas.append(r["head_sha"])
+    candidates = []
+    for sha in shas:
+        q = gh.get(f"{repo}/git/commits/{sha}")
+        queue = {"sha": sha, "tree": q["tree"]["sha"], "parents": [p["sha"] for p in q.get("parents") or []],
+                 "message": q.get("message", "")}
+        if bound(merge, queue):
+            candidates.append({"queue": queue, **runs_facts(gh, repo, sha, lambda r, q=queue: of_queue(r, q))})
+    return {"merge": merge, "candidates": candidates,
+            "full": runs_facts(gh, repo, rev, lambda r: of_full(r, rev))}
 
 
 def facts(gh, rev):
     repo = f"repos/{REPO}"
     branch = gh.get(f"{repo}/branches/main")
     head = branch["commit"]["sha"]
-    runs = gh.listed(f"{repo}/actions/runs?head_sha={rev}&event=push&branch=main", "workflow_runs")
-    # every attempt's jobs of each newest run, as GitHub records them: an
-    # earlier attempt's failures count unless GitHub gave them no machine
-    jobs = {}
-    for r in newest_runs(runs, rev).values():
-        for a in range(1, (r.get("run_attempt") or 1) + 1):
-            jobs[(r["id"], a)] = gh.listed(f"{repo}/actions/runs/{r['id']}/attempts/{a}/jobs", "jobs")
-    return {
+    out = {
         "branch": branch,
         "tags": gh.get(f"{repo}/git/matching-refs/tags/main"),
         "compared": gh.get(f"{repo}/compare/{rev}...{head}?per_page=1"),
-        "runs": runs,
-        # every check run, every attempt's: never only the latest of a name
-        "check_runs": gh.listed(f"{repo}/commits/{rev}/check-runs?filter=all", "check_runs"),
-        "jobs": jobs,
     }
+    names = (required(branch) - QUEUE_CHECKS) | FLOOR_CHECKS
+    # the chain, read as far as it holds: each commit's facts, its parent's
+    # under "before" while its own merge is a queue merge that passed and it
+    # has no full run
+    node, sha = out, rev
+    for _ in range(CHAIN):
+        node.update(link_facts(gh, repo, sha))
+        if judge_runs(node["full"], names, lambda r, s=sha: of_full(r, s), sha, strict=True) is None:
+            break
+        if judge_link(node, names) is not None:
+            break
+        node["before"] = {}
+        node, sha = node["before"], node["merge"]["parents"][0]
+    return out
 
 
 def required(branch):
@@ -175,17 +315,12 @@ def required(branch):
     return names
 
 
-def of_main(run, rev):
-    """A run for the push of this commit to main in this repository: never a
-    pull request's, a fork's, another branch's or a dispatch, whose workflow
-    files someone could choose"""
-    return (
-        run.get("head_sha") == rev
-        and run.get("event") == "push"
-        and run.get("head_branch") == "main"
-        and (run.get("head_repository") or {}).get("full_name") == REPO
-        and (run.get("repository") or {}).get("full_name", REPO) == REPO
-    )
+def full_run_needed(rev):
+    return (f"Only a full run of {rev} itself closes the chain: with main at {rev}, start each floor workflow "
+            f"by hand with no base, then ask the gate again:\n"
+            f"  for w in {' '.join(name_of(p) for p in FLOOR)}; do gh workflow run $w.yml --ref main; done\n"
+            f"(the chain is walked at most {CHAIN} first parents back: about every {CHAIN} merges a full run is needed "
+            f"anyway)")
 
 
 def judge(f, rev):
@@ -195,11 +330,59 @@ def judge(f, rev):
     if f["compared"].get("status") not in ("identical", "ahead"):
         return f"{rev} is not on main ({f['compared'].get('status')})"
     # queue-tested is set on a pull request's head before the queue merges
-    # it, never on main's own commits; what main's pushes ran is the floor's
-    # gate jobs (docs/design/ci.md, How a merge is allowed)
+    # it; what the runs ran is the floor's gate jobs (docs/design/ci.md, How
+    # a merge is allowed)
     names = (required(f["branch"]) - QUEUE_CHECKS) | FLOOR_CHECKS
-    suites, wrong, set_aside = set(), [], set()
-    newest_of = newest_runs(f["runs"], rev)
+    node, parent = f, None
+    for _ in range(CHAIN):
+        sha = (node.get("merge") or {}).get("sha")
+        # each link is the first parent of the one before it
+        if parent is not None and sha != parent:
+            return f"{rev} is not proven: the chain read is not main's first parents"
+        full = node.get("full")
+        full_why = None
+        if full is not None:
+            full_why = judge_runs(full, names, lambda r, s=sha: of_full(r, s), sha, strict=True)
+            if full_why is None:
+                return None
+            if not newest_runs(full.get("runs") or [], lambda r, s=sha: of_full(r, s)):
+                full_why = None
+        why = judge_link(node, names)
+        if why is not None:
+            if full_why is not None:
+                why += f"; its full run: {full_why}"
+            return (f"{rev} is not proven: the chain back to a fully tested commit breaks at {sha}: {why}. "
+                    + full_run_needed(rev))
+        parent = node["merge"]["parents"][0]
+        node = node.get("before")
+        if not node:
+            return f"{rev} is not proven: no fully tested commit on its first parents. " + full_run_needed(rev)
+    return f"{rev} is not proven: no fully tested commit within {CHAIN} first parents. " + full_run_needed(rev)
+
+
+def judge_link(node, names):
+    """None when the node's commit is a queue merge whose run passed"""
+    merge = node.get("merge") or {}
+    if len(merge.get("parents") or []) != 2:
+        return "not a merge the queue made"
+    found = [c for c in node.get("candidates") or [] if bound(merge, c.get("queue") or {})]
+    if not found:
+        return "not a merge the queue made (no queue commit of its tree and both its parents)"
+    whys = []
+    for c in found:
+        why = judge_runs(c, names, lambda r, q=c["queue"]: of_queue(r, q), c["queue"]["sha"], strict=False)
+        if why is None:
+            return None
+        whys.append(why)
+    return "; ".join(whys)
+
+
+def judge_runs(c, names, counts, rev, strict):
+    """None when the runs that count passed whole; strict (a full run): the
+    jobs of MUST_RUN ran; else a skipped one counts only beside a changes
+    job that passed"""
+    suites, wrong, set_aside = {}, [], set()
+    newest_of = newest_runs(c.get("runs") or [], counts)
     for path in FLOOR:
         name = path.rsplit("/", 1)[-1]
         newest = newest_of.get(path)
@@ -210,37 +393,57 @@ def judge(f, rev):
             wrong.append(f"{name}: {newest.get('status')}")
         elif newest.get("conclusion") != "success":
             wrong.append(f"{name}: {newest.get('conclusion')}")
-        suites.add(newest.get("check_suite_id"))
+        suites[path] = newest.get("check_suite_id")
         # every attempt of the run: the newest clean, an earlier one only
         # clean or given no machine (classify); its jobs' own
         # failed checks are then set aside, and nothing else is
         last = newest.get("run_attempt") or 1
         for a in range(1, last + 1):
-            jobs = (f.get("jobs") or {}).get((newest.get("id"), a))
+            jobs = (c.get("jobs") or {}).get((newest.get("id"), a))
             if jobs is None:
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
                 continue
-            said, _ = classify(jobs, GATE_OF[path])
-            if said == "unread":
+            kind, _ = classify([j for j in jobs if not advisory(name, j)], GATE_OF[path])
+            if kind == "unread":
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
-            elif a == last and said != "clean":
+            elif a == last and kind != "clean":
                 wrong.append(f"{name}: attempt {a} is not green")
-            elif a < last and said == "failed":
+            elif a < last and kind == "failed":
                 wrong.append(f"{name}: attempt {a} failed, and not for want of a machine")
-            elif a < last and said == "no machine":
+            elif a < last and kind == "no machine":
                 set_aside.update(j.get("id") for j in jobs)
+    checks = [k for k in c.get("check_runs") or [] if k.get("head_sha") == rev and k.get("id") not in set_aside]
+    for path, must in MUST_RUN.items():
+        suite = suites.get(path)
+        if suite is None:
+            continue
+        mine = [k for k in checks if (k.get("check_suite") or {}).get("id") == suite]
+        changed = any(k.get("name") == "changes" and k.get("conclusion") == "success" for k in mine)
+        for job in must:
+            ran = [k for k in mine if is_job(k.get("name") or "", job)]
+            # a matrix GitHub skipped whole may leave no job at all: right
+            # only where a skip is (a queue run, its changes job passed)
+            if not ran and not (job.endswith(" (*)") and not strict and changed):
+                wrong.append(f"{name_of(path)}.yml {job}: no run")
+            for k in ran:
+                if k.get("conclusion") == "success":
+                    continue
+                # a queue run leaves out what its change does not need, its
+                # changes job having said so; a full run leaves out nothing
+                if k.get("conclusion") == "skipped" and not strict and changed:
+                    continue
+                wrong.append(f"{name_of(path)}.yml {job}: {k.get('conclusion') or k.get('status')}")
     for name in sorted(names):
-        ran = [c for c in f["check_runs"] if c.get("name") == name and c.get("head_sha") == rev
-               and (c.get("check_suite") or {}).get("id") in suites and c.get("id") not in set_aside]
+        ran = [k for k in checks if k.get("name") == name and (k.get("check_suite") or {}).get("id") in suites.values()]
         if not ran:
             wrong.append(f"{name}: no run")
-        for c in ran:
-            if c.get("status") != "completed":
-                wrong.append(f"{name}: {c.get('status')}")
-            elif c.get("conclusion") != "success":
-                wrong.append(f"{name}: {c.get('conclusion')}")
+        for k in ran:
+            if k.get("status") != "completed":
+                wrong.append(f"{name}: {k.get('status')}")
+            elif k.get("conclusion") != "success":
+                wrong.append(f"{name}: {k.get('conclusion')}")
     if wrong:
-        return f"GitHub has not passed {rev}: {', '.join(wrong)}"
+        return f"the runs of {rev}: {', '.join(wrong)}"
     return None
 
 

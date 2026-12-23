@@ -1,10 +1,12 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
 mod agent;
+mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod doortest;
 mod frametest;
 mod headless;
 mod livecheck;
@@ -20,6 +22,8 @@ mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_passwords;
+mod walk_pages;
 mod walk_crash;
 mod walk_movies;
 
@@ -70,6 +74,7 @@ fn handler() -> Handler {
         commands::sign_in,
         commands::manage,
         commands::mail,
+        commands::monty,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -82,17 +87,20 @@ fn handler() -> Handler {
         commands::control,
         commands::git,
         commands::scan_code,
+        commands::opened_code,
         commands::org,
         commands::games,
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::pages,
         commands::apps,
         commands::agent,
         commands::network,
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -135,23 +143,41 @@ fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 // one arm on most systems, two on phones other than Android
 #[allow(clippy::single_match)]
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    // a second start that only says the first does not answer has no device
+    if window.try_state::<Device>().is_none() {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
-            // off the main thread: a program's request under way may
-            // hold the state; programs are cut off at once all the same
-            device.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let app = window.app_handle().clone();
-            std::thread::spawn(move || {
-                let d = app.state::<Device>();
-                d.lock(Why::WindowClosed);
-                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            });
             // with background on, closing hides to the tray, locked
-            if cfg!(desktop) && device.settings().background {
+            let background = cfg!(desktop) && device.settings().background;
+            // on computers the window goes at once and is let go of when
+            // what waits to be sent has gone, or BEFORE_CLOSE has passed
+            #[cfg(desktop)]
+            {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            #[cfg(not(desktop))]
+            let _ = api;
+            let window = window.clone();
+            // off the main thread: a program's request under way may
+            // hold the state
+            std::thread::spawn(move || {
+                let d = app.state::<Device>();
+                d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
+                d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                d.lock(Why::WindowClosed);
+                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                #[cfg(desktop)]
+                if !background {
+                    let _ = window.destroy();
+                }
+                #[cfg(not(desktop))]
+                let _ = (window, background);
+            });
         }
         // other phones: off the screen is closed, as far as the lock goes
         // (Android keeps it for the idle window while the phone is unlocked)
@@ -167,7 +193,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             let said = match e {
                 tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => "true",
                 tauri::DragDropEvent::Leave => "false",
-                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(paths.clone()); "'dropped'" }
+                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(&window.state::<Device>(), paths.clone()); "'dropped'" }
                 _ => return,
             };
             if let Some(w) = window.app_handle().get_webview_window("main") {
@@ -223,6 +249,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    doortest::start();
     livecheck::start();
     frametest::start();
     walk::start();
@@ -322,23 +349,43 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
+            // one copy of the app at a time: a second start brings the first
+            // one's window up and ends, before it opens anything
+            #[cfg(desktop)]
+            {
+                use commonty_app_device::instance::{first, Start};
+                let handle = app.handle().clone();
+                let quiet = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                match first(&dir, quiet, move || background::came_up(&handle)) {
+                    Start::First => {}
+                    Start::Shown => std::process::exit(0),
+                    // nothing is opened: the dialog, then this process ends
+                    Start::Silent(running) => {
+                        background::unanswered(app.handle(), running);
+                        return Ok(());
+                    }
+                }
+            }
+            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
-            if !walk::on() && !agenttest::on() && !frametest::on() {
+            if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            // Passwords' server, where it was set up and turned on (passwords.md)
+            commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
+            app.manage(monty::Monty::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() && !livecheck::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -384,10 +431,11 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            doortest::run(app.handle().clone());
             livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
-            if !walk::on() {
+            if !walk::on() && !doortest::on() {
                 updater::start(app.handle().clone());
             }
             // a push through this app: the window's pages of it read again
@@ -453,6 +501,16 @@ pub fn run() {
                     if !told.get() {
                         tell::feed(&handle, &p);
                     }
+                    // what the signal's topics did not name (mail's files), and
+                    // Photos again now its library is read
+                    let named = p.services();
+                    let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner()))
+                        .into_iter()
+                        .filter(|s| *s == "photos" || !named.contains(s))
+                        .collect();
+                    if !changed.is_empty() {
+                        tell::changed(&handle, &changed);
+                    }
                 }
             });
             let handle = app.handle().clone();
@@ -465,7 +523,7 @@ pub fn run() {
                 let device = handle.state::<Device>();
                 device.tick();
                 // the uploader, after a sign-in too (one runs at a time)
-                if device.with_client(|_| Ok(())).is_ok() && !Device::uploading() {
+                if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
                     let h = handle.clone();
                     std::thread::spawn(move || h.state::<Device>().upload_loop());
                 }
@@ -479,9 +537,9 @@ pub fn run() {
                 // game servers' new backups into the owner's storage (games_worlds.rs)
                 if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
                     let g = games::live();
-                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
-                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
-                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(&device));
+                    if g.load_for(&src).is_ok() && g.worlds_due(&*src) {
+                        device.behind("games", move |_| g.worlds_pass(&src, None));
                     }
                 }
                 if synced {

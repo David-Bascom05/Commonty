@@ -93,6 +93,14 @@ def resolve(spec, fleet, repo, live):
         for key, field in spec["json_fleet"].items():
             doc[key] = fleet[field]
             decided[key] = fleet[field]
+        # a pinned box once carried a name for its home: which boxes share
+        # one is not Cloudflare's to hold (docs/design/addresses.md). Emptied
+        # and not taken out: the controller before this one does not read a
+        # pin without the field, and it must be possible to go back to it.
+        # Take it out with Node::legacy_home (core/control/worker/scheduler.rs)
+        for pin in doc.get("pins", []):
+            if isinstance(pin, dict) and isinstance(pin.get("node"), dict) and "home" in pin["node"]:
+                pin["node"]["home"] = ""
         out["text"] = json.dumps(doc)
     return out, decided
 
@@ -296,13 +304,17 @@ def check(cf, name, worker, fleet, repo, settings, expect=None, version=None):
                 wrong.append(f"binding {spec['name']}: {field} is not the declared one")
     for b in settings["bindings"]:
         if b["type"] == "secret_text":
-            if b["name"] not in worker["secrets"]:
+            if b["name"] not in worker["secrets"] and b["name"] not in worker.get("optional_secrets", {}):
                 wrong.append(f"secret {b['name']} is not declared")
         elif b["name"] not in declared and b["name"] != DEPLOYED:
             wrong.append(f"binding {b['name']} is not declared")
     for s in worker["secrets"]:
         if live.get(s, {}).get("type") != "secret_text":
             wrong.append(f"secret {s} is missing: set it by hand (wrangler secret put {s} --name {script})")
+    # a secret the Worker runs without: said each time, never a failure
+    for s, without in worker.get("optional_secrets", {}).items():
+        if live.get(s, {}).get("type") != "secret_text":
+            print(f"::notice title=release train::{name}: {s} is not set: {without}")
     if expect and deployed_digest(settings) != expect:
         wrong.append("the deployed digest is not this deploy's")
     if settings.get("compatibility_date") != worker["compatibility_date"]:
@@ -358,6 +370,29 @@ def healthy(worker, version):
         time.sleep(5)
 
 
+def answered(url):
+    """What `url` answers to a POST of {} now, as JSON"""
+    request = urllib.request.Request(url, data=b"{}", method="POST", headers={"Content-Type": "application/json", "User-Agent": "commonty-release-train"})
+    with urllib.request.urlopen(request, timeout=30) as r:
+        return json.load(r)
+
+
+def no_way_back(name, worker, files, ask=answered):
+    """Refuses code from before something the live Worker already serves and
+    those who hear it never go back from (`no_way_back` in fleet/workers.json).
+    Code that has it passes without a question; other code only when the live
+    Worker is seen not to serve it yet, never on no answer"""
+    for rule in worker.get("no_way_back", []):
+        if any(rule["code"].encode() in data for _, data, _ in files):
+            continue
+        try:
+            served = rule["field"] in ask(rule["url"])
+        except (OSError, ValueError) as e:
+            raise Refused(f"{name}: this version lacks {rule['code']!r}, and whether the live one serves it could not be read ({e}); not deployed. {rule['why']}") from None
+        if served:
+            raise Refused(f"{name}: NOT DEPLOYED, there is no way back to this version. The live one serves {rule['code']!r} and this one does not. {rule['why']}")
+
+
 def one(cf, name, worker, fleet, repo, mode, rev, build):
     script = worker["script"]
     listed, settings = live_state(cf, script)
@@ -366,6 +401,8 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         print(f"{name}: not built (--no-build); bindings checked only")
     have = deployed_digest(settings)
     needed = files is not None and have != d
+    if needed and mode in ("deploy", "dry-run"):
+        no_way_back(name, worker, files)
     if needed and mode in ("deploy", "dry-run"):
         newer = newer_deployed(repo, rev, settings)
         if newer:

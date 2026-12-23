@@ -43,7 +43,26 @@ pub struct Settings {
     /// a report has been shown to the person, so Always send may be offered.
     /// Set by the `crash` command, never by `set`
     pub crash_seen: bool,
+    /// Passwords on this device (docs/design/passwords.md): off until the
+    /// person turns it on in Settings while it is being built; changed by
+    /// the `passwords` command, never by `set`
+    pub passwords: bool,
+    /// Passwords' "Stay open for" (passwords.md, Keys and unlock): minutes
+    /// from the PIN step, 0 until Commonty locks
+    pub passwords_minutes: u32,
+    /// Passwords' "Show website icons" (passwords.md, Website icons): on
+    /// unless turned off; off, the server fetches and serves no icon
+    pub passwords_icons: bool,
+    /// Passwords' "Unlock with: Fingerprint, then PIN": the platform's fingerprint first, on
+    /// a device that has one; the PIN as ever after it. Set by the `passwords` command
+    /// (`fingerprint`), never by `set`
+    pub passwords_fingerprint: bool,
 }
+
+/// "Stay open after unlock": 15 minutes, 1 hour, 4 hours, or until Commonty locks (0);
+/// an hour unless the person changes it (David, 2026-12-20)
+pub const PASSWORDS_MINUTES: &[u32] = &[15, 60, 240, 0];
+pub const DEFAULT_PASSWORDS_MINUTES: u32 = 60;
 
 /// The services a program may use, each with its switch, in the order
 /// Developer settings shows them
@@ -70,6 +89,10 @@ impl Default for Settings {
             crash_reports: false,
             crash_always: false,
             crash_seen: false,
+            passwords: false,
+            passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
+            passwords_icons: true,
+            passwords_fingerprint: false,
         }
     }
 }
@@ -96,7 +119,16 @@ impl Settings {
 
     /// A damaged file is the defaults, not a failure to start
     pub fn parse(bytes: &[u8]) -> Settings {
-        serde_json::from_slice(bytes).unwrap_or_default()
+        Settings::read(bytes).unwrap_or_default()
+    }
+
+    /// The settings in `bytes`; none if they are damaged. One of another
+    /// version's making that this one cannot read is left out, the rest stand
+    pub fn read(bytes: &[u8]) -> Option<Settings> {
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+        let one = |k: &String, v: &serde_json::Value| serde_json::from_value::<Settings>(serde_json::Value::Object([(k.clone(), v.clone())].into_iter().collect())).is_ok();
+        let known = all.into_iter().filter(|(k, v)| one(k, v)).collect();
+        serde_json::from_value(serde_json::Value::Object(known)).ok()
     }
 
     /// One change from the window: a name and a value
@@ -130,6 +162,16 @@ impl Settings {
             }
             "developer" => return Err("turned on in Developer settings, with the PIN".into()),
             "apps" | "homeOrder" => return Err("changed by arranging Home or in Settings, Apps".into()),
+            "passwords" => return Err("turned on in Settings, Passwords".into()),
+            "passwordsMinutes" => {
+                let m = value.as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("minutes are a whole number")?;
+                if !PASSWORDS_MINUTES.contains(&m) {
+                    return Err("15 minutes, 1 hour, 4 hours, or until Commonty locks".into());
+                }
+                self.passwords_minutes = m;
+            }
+            "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
+            "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
             // one service at a time: {"mail": false}
             "previews" => {
                 let m = value.as_object().filter(|m| m.len() == 1).ok_or("one service's previews, on or off")?;
@@ -184,6 +226,17 @@ mod tests {
         assert!(!s.crash_reports && !s.crash_always, "off is off, always too");
     }
 
+    // A value of another version's making leaves the rest as they are, and a
+    // damaged file is told from one with nothing in it
+    #[test]
+    fn one_value_that_does_not_read_takes_no_other_with_it() {
+        let s = Settings::read(br#"{"idleMinutes":15,"previews":{"mail":false},"developer":"later","unknown":[1]}"#).unwrap();
+        assert_eq!((s.idle_minutes, s.preview_on("mail"), s.developer), (15, false, false));
+        assert_eq!(Settings::read(b"{}"), Some(Settings::default()));
+        let whole = serde_json::to_vec(&s).unwrap();
+        assert!((0..whole.len()).all(|n| Settings::read(&whole[..n]).is_none()));
+    }
+
     // cli.md: switches start off; a device on before them keeps what it served
     #[test]
     fn service_switches() {
@@ -222,6 +275,14 @@ mod tests {
         assert!(s.set("updates", &json!(false)).is_err());
         assert!(s.set("developer", &json!(true)).is_err(), "only with the PIN");
         assert!(!s.developer);
+        assert!(s.set("passwords", &json!(true)).is_err(), "only by the passwords command");
+        assert!(!s.passwords && !Settings::default().passwords, "off until turned on");
+        assert_eq!(Settings::default().passwords_minutes, 60, "an hour unless changed");
+        s.set("passwordsMinutes", &json!(0)).unwrap();
+        assert_eq!(s.passwords_minutes, 0);
+        for bad in [json!(2), json!(1), json!(-1), json!("60")] {
+            assert!(s.set("passwordsMinutes", &bad).is_err(), "{bad}");
+        }
         assert!(s.set("apps", &json!({ "git": { "on": false, "at": 1 } })).is_err(), "only by the apps command");
         assert_eq!(s.idle_minutes, 5);
         s.set("cacheMb", &json!(1000)).unwrap();

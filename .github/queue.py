@@ -20,7 +20,7 @@ import urllib.request
 
 # the rule the release gates use too, kept in gate.py: it runs alone elsewhere
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
-from gate import classify, unstarted  # noqa: E402
+from gate import advisory, classify, unstarted  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
@@ -53,11 +53,8 @@ QUEUE_ACTORS = {"github-actions[bot]"}
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
          "storage.yml": "storage-required", "vm.yml": "vm-required"}
-# jobs with continue-on-error: their failure does not fail their run, and
-# GitHub's job data does not say so, so it is said here (by job id; a matrix
-# job's name is "<id> (<values>)"). .github/tests/test_workflows.py holds
-# this to every job-level continue-on-error in .github/workflows
-ADVISORY = {"vm.yml": ["vm-windows"]}
+# jobs with continue-on-error (ADVISORY, advisory()): kept in gate.py, which
+# the release gates read too
 # the workflows whose run on main builds the caches queue runs read, and
 # runs no test (main runs no CI, docs/design/ci.md)
 CACHES = ("app.yml", "storage.yml", "proofs.yml")
@@ -225,12 +222,6 @@ def branches():
 def parse_time(s):
     from datetime import datetime
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-
-
-def advisory(wf, job):
-    """A job whose failure does not fail its run (ADVISORY)"""
-    name = job.get("name") or ""
-    return any(name == a or name.startswith(f"{a} (") for a in ADVISORY.get(wf, []))
 
 
 def broken(wf, job):

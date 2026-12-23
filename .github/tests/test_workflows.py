@@ -40,11 +40,11 @@ class Workflows(unittest.TestCase):
         self.assertIn("timeout-minutes: 150", job)
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows are not starved
-        self.assertIn("max-parallel: 10\n", job)
+        self.assertIn("max-parallel: 16\n", job)
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "times", "vm", "vm-required", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
@@ -75,7 +75,9 @@ class Workflows(unittest.TestCase):
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("vm", "vm-windows"):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
-            self.assertNotIn("run:", js[name].split("steps:")[1], name)
+            # but the one that shuts the live hosts out (test_no_live.py)
+            steps = js[name].split("steps:")[1].replace("run: python3 .github/no_live.py", "")
+            self.assertNotIn("run:", steps, name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -148,6 +150,9 @@ class Workflows(unittest.TestCase):
 
     def test_the_changes_code_holds_no_token(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
+        # the times job holds one, reads GitHub and checks nothing out
+        self.assertNotIn("checkout", js["times"])
+        self.assertNotRegex(js["times"], r": write\b")
         for name in ("changes", "vm", "vm-windows"):
             self.assertNotIn("GH_TOKEN", js[name], name)
             self.assertNotIn("github.token", js[name], name)
@@ -197,6 +202,25 @@ def triggers(text):
     return block[:re.search(r"\n[a-z]", block).start()]
 
 
+# main's own runs build the caches and test nothing; a full run by hand (a
+# dispatch on main with no base, for the release gate) tests everything
+NOT_CACHE_BUILD = "!(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))"
+
+
+class CiWindows(unittest.TestCase):
+    def test_os_checks_core_ci_for_windows_when_the_change_reaches_it(self):
+        js = jobs((WORKFLOWS / "os.yml").read_text())
+        job = js["ci-windows"]
+        self.assertIn("if: needs.changes.outputs.ci_windows == 'true'", job)
+        self.assertIn("targets: x86_64-pc-windows-gnu", job)
+        for crate in ("commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"):
+            self.assertIn(f"-p {crate}", job)
+        self.assertIn("cargo check --locked --target x86_64-pc-windows-gnu", job)
+        # the gate counts it; a skip passes as for the other jobs
+        self.assertIn("needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]", js["os-required"])
+        self.assertIn("ci_windows: ${{ steps.changes.outputs.ci_windows }}", js["changes"])
+
+
 class MainRunsNoCI(unittest.TestCase):
     """Main runs no CI, only CD (David, 2026-12-22): the merge queue tested
     the tree main becomes, and main builds only the caches its runs read
@@ -208,8 +232,8 @@ class MainRunsNoCI(unittest.TestCase):
     def test_only_cache_builds_and_the_vm_session_run_on_a_push_to_main(self):
         on_main = {p.name for p in WORKFLOWS.glob("*.yml")
                    if re.search(r"push:\n\s+branches: \[main\]", triggers(p.read_text()))}
-        # vm.yml is another session's to change (docs/design/ci.md)
-        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml"})
+        # vm.yml is another session's to change (docs/design/ci.md); release.yml is CD
+        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml", "release.yml"})
         for name in ("os.yml", "deps.yml"):
             self.assertNotIn("push:", triggers(self.text(name)), name)
 
@@ -219,36 +243,48 @@ class MainRunsNoCI(unittest.TestCase):
         self.assertEqual(caches, {"app.yml", "storage.yml", "proofs.yml"})
         self.assertIn("self.dispatch(cur, BASE, start, CACHES)", queue)
 
+    def test_every_gated_workflow_refuses_a_base_that_is_not_a_full_commit_id(self):
+        for wf in ("app.yml", "os.yml", "proofs.yml", "deps.yml", "storage.yml", "vm.yml"):
+            text = self.text(wf)
+            self.assertIn("- name: The base, a full commit id or none", text, wf)
+            self.assertIn("! [[ \"$BASE_IN\" =~ ^[0-9a-f]{40}$ ]]", text, wf)
+        import subprocess
+        for base, ok in (("", True), ("a" * 40, True), ("main", False), ("a" * 12, False), ("A" * 40, False),
+                         ("a" * 40 + "\nx", False)):
+            r = subprocess.run(["bash", "-c", "if [ -n \"$BASE_IN\" ] && ! [[ \"$BASE_IN\" =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi"],
+                               env={"BASE_IN": base, "PATH": "/usr/bin:/bin"})
+            self.assertEqual(r.returncode == 0, ok, base)
+
     def test_app_runs_no_test_on_main(self):
         app = self.text("app.yml")
         js = jobs(app)
         for job in ("linux", "walk", "platforms"):
-            self.assertIn("MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}", js[job], job)
+            self.assertIn("MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}", js[job], job)
         for job in ("linux", "platforms"):
-            self.assertIn("NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}", js[job], job)
+            self.assertIn("NORUN: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '--no-run' || '' }}", js[job], job)
         # clippy builds for the cache on main, its findings fail only a queue run
         for job in ("linux", "platforms", "android"):
-            self.assertIn("DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}", js[job], job)
+            self.assertIn("DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}", js[job], job)
             self.assertNotIn("-- -D warnings", js[job], job)
-        self.assertIn('"$OFF_MAIN")"', js["changes"], "the walk on main")
-        self.assertIn("github.ref != 'refs/heads/main'", js["linux-clean"])
+        self.assertIn('"$TESTS")"', js["changes"], "the walk on main")
+        self.assertIn(NOT_CACHE_BUILD, js["linux-clean"])
         # a run on main proves nothing: it tested nothing
         for step in re.findall(r"- name: proven [a-z]+\n\s+if: ([^\n]+)", js["app-required"]):
             self.assertTrue(step.startswith("github.ref != 'refs/heads/main' && "), step)
         self.assertEqual(len(re.findall(r"- name: proven ", js["app-required"])), 4)
         for check in ("One of each Linux package", "The oldest macOS it runs on"):
             step = js["bundle"][js["bundle"].index(check):][:300]
-            self.assertIn("github.ref != 'refs/heads/main'", step, check)
+            self.assertIn(NOT_CACHE_BUILD, step, check)
 
     def test_storage_and_proofs_check_nothing_on_main(self):
         storage, proofs = jobs(self.text("storage.yml")), jobs(self.text("proofs.yml"))
         for job in ("coverage", "tests", "storage-required"):
-            self.assertIn("github.ref != 'refs/heads/main'", storage[job].split("\n", 3)[1] + storage[job].split("\n", 3)[2], job)
-        self.assertIn("github.ref != 'refs/heads/main'", proofs["current"])
-        self.assertIn("github.ref != 'refs/heads/main'", proofs["proofs-required"])
+            self.assertIn(NOT_CACHE_BUILD, storage[job].split("\n", 3)[1] + storage[job].split("\n", 3)[2], job)
+        self.assertIn(NOT_CACHE_BUILD, proofs["current"])
+        self.assertIn(NOT_CACHE_BUILD, proofs["proofs-required"])
         for job in ("models", "code"):
-            audit = proofs[job][proofs[job].index("- name: Axioms audit"):][:120]
-            self.assertIn("if: github.ref != 'refs/heads/main'", audit, job)
+            audit = proofs[job][proofs[job].index("- name: Axioms audit"):][:200]
+            self.assertIn(f"if: ${{{{ {NOT_CACHE_BUILD} }}}}", audit, job)
 
     def test_main_builds_a_cache_only_when_its_key_is_new(self):
         action = (GITHUB / "actions/cargo-cache/action.yml").read_text()
@@ -282,6 +318,19 @@ class App(unittest.TestCase):
     def setUp(self):
         self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
 
+    def test_the_tested_builds_unify_features_and_the_shipped_ones_do_not(self):
+        for job in ("linux", "walk", "platforms", "platforms-lint", "android"):
+            body = self.jobs[job]
+            self.assertIn("uses: ./.github/actions/cargo-unify", body, job)
+            # before the cache, whose key names the cargo that built it
+            self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
+        self.assertNotIn("cargo-unify", self.jobs["bundle"])
+        action = (GITHUB / "actions" / "cargo-unify" / "action.yml").read_text()
+        self.assertRegex(action, r"NIGHTLY: nightly-\d{4}-\d\d-\d\d\n")
+        # these would change what rustc and build scripts see
+        for switch in ("RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN", "rustup default", "rustup override"):
+            self.assertNotIn(switch, action)
+
     def test_every_tested_system_starts_at_once(self):
         for job in ("linux", "walk", "android", "platforms-lint"):
             self.assertRegex(self.jobs[job], r"\n    needs: changes\n", job)
@@ -290,7 +339,13 @@ class App(unittest.TestCase):
 
     def test_a_failed_job_stops_the_others_from_a_job_that_builds_nothing(self):
         stop = self.jobs["stop"]
-        self.assertRegex(stop, r"\n    needs: changes\n    if: github.ref != 'refs/heads/main'\n")
+        self.assertIn("\n    needs: changes\n", stop)
+        self.assertIn("\n    if: github.ref != 'refs/heads/main' && !(inputs.keep_going && !startsWith(github.ref, 'refs/heads/queue/'))\n", stop)
+        # keep_going is a choice for runs by hand: the queue never sends it
+        app = (WORKFLOWS / "app.yml").read_text()
+        self.assertIn("      keep_going:\n", app)
+        self.assertIn("        default: false\n", app[app.index("      keep_going:\n"):])
+        self.assertNotIn("keep_going", (GITHUB / "queue.py").read_text())
         self.assertIn("run: python3 -B .github/stop.py", stop)
         self.assertNotIn("cargo-cache", stop)
         self.assertNotIn("cargo build", stop)
@@ -324,7 +379,7 @@ class App(unittest.TestCase):
 
 class Advisory(unittest.TestCase):
     """Jobs with continue-on-error fail without failing their run; GitHub's
-    job data does not say which, so queue.py lists them (ADVISORY) and the
+    job data does not say which, so gate.py lists them (ADVISORY) and the
     merge queue never takes a pull request out for one"""
 
     def constant(self, path, name):
@@ -340,13 +395,14 @@ class Advisory(unittest.TestCase):
             for job, lines in jobs(path.read_text()).items():
                 if re.search(r"^    continue-on-error:\s*(true|\$\{\{)", lines, re.M):
                     found.setdefault(path.name, []).append(job)
-        listed = self.constant("queue.py", "ADVISORY")
+        listed = self.constant("release/gate.py", "ADVISORY")
         self.assertEqual({k: sorted(v) for k, v in found.items()}, {k: sorted(v) for k, v in listed.items()})
 
-    def test_no_advisory_job_is_in_a_release_floor_workflow(self):
-        floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
-        self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
-                         "the release gates count every failed job of the floor's runs")
+    def test_both_release_gates_leave_out_the_same_advisory_jobs(self):
+        # the CLI gate's list, as Rust writes it: ("vm.yml", &["vm-windows"])
+        rust = (GITHUB.parent / "core/cli/src/releases/checks.rs").read_text()
+        for wf, names in self.constant("release/gate.py", "ADVISORY").items():
+            self.assertIn(f'("{wf}", &[{", ".join(chr(34) + n + chr(34) for n in names)}])', rust)
 
 
 class Skipped(unittest.TestCase):

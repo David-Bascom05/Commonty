@@ -31,8 +31,8 @@ export const files = {
   service: "Files",
   render(p) {
     const folder = p.folder ?? "";
-    const table = el("div", { className: "card ftable" });
-    const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search", autocomplete: "off" });
+    const table = el("div", { className: "card ftable", dataset: { monty: "files.table" } });
+    const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search", autocomplete: "off", dataset: { monty: "files.search" } });
     let things = [];
     const row = (name, kind, time, sz, onclick) => el("button", { type: "button", className: "frow", onclick },
       el("span", { className: "fname" }, icon(kind), el("span", { text: name, title: name })),
@@ -58,7 +58,7 @@ export const files = {
       table.replaceChildren(el("div", { className: "fhead" }, el("span", { text: "Name" }), el("span", { className: "when", text: "Changed" }), el("span", { text: "Size" })),
         ...(rows.length ? rows : [el("div", { className: "empty", text: "Nothing found" })]));
     };
-    const empty = el("div", { className: "no-files" }, icon("folder"), el("b", { text: "No files yet" }));
+    const empty = el("div", { className: "no-files", dataset: { monty: "files.table" } }, icon("folder"), el("b", { text: "No files yet" }));
     find.addEventListener("input", draw);
     invoke("list_things").then((t) => { things = t; draw(); }).catch(fail);
     const crumbs = [];

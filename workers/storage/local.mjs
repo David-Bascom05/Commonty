@@ -66,6 +66,7 @@ export function local(settings, { timers = true, meter = null } = {}) {
       object.accept = (socket, at) => instance.accept(socket, at);
       object.alarmAt = () => alarm;
       object.kept = kept;
+      object.name = name;
       objects.set(name, object);
       return object;
     };

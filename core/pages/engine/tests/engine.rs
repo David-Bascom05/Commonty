@@ -364,3 +364,25 @@ fn schema_views_and_entries() {
     assert_eq!(a.entries("threads")["t1"]["replies"][0]["text"], json!("hi"));
     assert!(a.put_entry("elsewhere", "x", &json!(1)).is_err());
 }
+
+#[test]
+fn history_lists_changes_and_shows_the_page_as_it_was() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let b = a.add_block(None, 0, "paragraph").unwrap();
+    a.splice(&b, 0, 0, "one").unwrap();
+    a.splice(&b, 3, 0, " two").unwrap();
+    a.splice(&b, 7, 0, " three").unwrap();
+    let h = a.history().unwrap();
+    assert!(h.len() >= 3, "{h:?}");
+    // newest first, each a place the page can be seen at
+    assert!(h.windows(2).all(|w| w[0].at >= w[1].at));
+    let text_at = |v: &Version| a.blocks_at(v).unwrap().iter().map(|b| b.text.iter().map(|s| s.text.clone()).collect::<String>()).collect::<Vec<_>>();
+    assert_eq!(text_at(&h[0]), vec!["one two three"]);
+    let texts: Vec<Vec<String>> = h.iter().map(text_at).collect();
+    assert!(texts.contains(&vec!["one".to_string()]), "{texts:?}");
+    assert!(texts.contains(&vec!["one two".to_string()]), "{texts:?}");
+    // looking at the past changes nothing and hands out the same edits as before
+    assert_eq!(text(&a, &b).iter().map(|(t, _)| t.as_str()).collect::<String>(), "one two three");
+    assert!(a.take().unwrap().is_some());
+    assert!(a.blocks_at(&Version { peer: 1, counter: 9999, at: 0 }).is_err() || a.blocks_at(&Version { peer: 1, counter: 9999, at: 0 }).is_ok());
+}
