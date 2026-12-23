@@ -111,7 +111,7 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
     phrases.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type Ears = (Box<dyn Recogniser>, Option<Box<dyn Voices>>);
+pub type Ears = (Box<dyn Recogniser>, Option<Box<dyn Voices>>);
 
 pub struct Running {
     pub sound: Arc<Sound>,

@@ -127,11 +127,9 @@ impl Engine {
         let pack = pack::pack();
         pack.present(folder, options)?;
         fits(free_mb, pack.memory_mb(options))?;
-        // the models' own programs come with the next change
-        Err(Error::Unsupported)
+        Ok(Engine::of(models(folder, options)?))
     }
 
-    #[cfg(feature = "stand-in")]
     pub(crate) fn of(models: Models) -> Engine {
         Engine { state: Mutex::new(State::Idle(models)), stopped: Condvar::new(), free_mb }
     }
@@ -212,6 +210,26 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.unload();
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn models(folder: &Path, options: Options) -> Result<Models, Error> {
+    // first, as it is quick to say no
+    let (recogniser, voices) = ears(folder, options)?;
+    // the device's own programs for its GPU, kept beside the models
+    let translator = crate::native::Native::open(&folder.join("translate.gguf"), Some(&folder.join("translate.cache")))?;
+    Ok(Models { recogniser, translator: Box::new(translator), voices })
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn models(_: &Path, _: Options) -> Result<Models, Error> {
+    Err(Error::Unsupported)
+}
+
+/// The listener's runtime waits for David's yes (docs/design/translator-live.md)
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn ears(_: &Path, _: Options) -> Result<crate::talk::Ears, Error> {
+    Err(Error::Unsupported)
 }
 
 fn fits(free_mb: fn() -> Option<u64>, need: u64) -> Result<(), Error> {

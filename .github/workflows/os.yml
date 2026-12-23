@@ -282,6 +282,10 @@ jobs:
               .#checks.x86_64-linux.pages
               .#checks.x86_64-linux.provenance
               .#checks.x86_64-linux.storage-released
+              .#checks.x86_64-linux.translate
+              .#checks.x86_64-linux.translate-android
+              .#checks.x86_64-linux.translate-kernels
+              .#checks.x86_64-linux.translate-kernels-cpu
               .#checks.x86_64-linux.updates
           - name: Monty
             checks: >-

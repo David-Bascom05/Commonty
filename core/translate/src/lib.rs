@@ -19,6 +19,8 @@ mod audio;
 mod commit;
 pub mod engine;
 mod listen;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod native;
 pub mod pack;
 #[cfg(feature = "stand-in")]
 pub mod standin;

@@ -68,6 +68,12 @@ crate::listen: pub trait Recogniser: Send :: fn pause(&self) -> bool
 crate::listen: pub trait Voices: Send
 crate::listen: pub trait Voices: Send :: fn hear(&mut self, pcm: &[i16])
 crate::listen: pub trait Voices: Send :: fn line(&mut self) -> Option<u32>
+crate::native: impl Drop for Native
+crate::native: impl Native
+crate::native: impl Native :: pub fn open(model: &Path, cache: Option<&Path>) -> Result<Native, Error>
+crate::native: impl Translator for Native
+crate::native: pub struct Native
+crate::native: unsafe impl Send for Native
 crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part
 crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Listen
 crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Speakers
@@ -117,6 +123,7 @@ crate::talk: impl Sound :: pub fn mute(&self, on: bool)
 crate::talk: pub struct Running
 crate::talk: pub struct Running :: pub sound: Arc<Sound>
 crate::talk: pub struct Sound
+crate::talk: pub type Ears = (Box<dyn Recogniser>, Option<Box<dyn Voices>>)
 crate::text: pub fn detect(s: &str) -> Lang
 crate::text: pub fn ends_clause(s: &str) -> bool
 crate::text: pub fn ends_sentence(s: &str) -> bool
