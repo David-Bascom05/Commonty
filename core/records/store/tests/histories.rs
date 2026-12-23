@@ -109,13 +109,16 @@ fn read(s: &Store, device: usize) -> Option<Vec<u8>> {
     shown.map(|v| v.bytes.to_vec())
 }
 
+/// A folder's files as they were
+type Files = Vec<(std::ffi::OsString, Vec<u8>)>;
+
 struct Device {
     store: Option<Store>,
     wrote: Option<Vec<u8>>,
     /// the last of its writes a sync carried off
     synced: Option<Vec<u8>>,
     /// its folder as copied once, and what it had written then
-    backup: Option<(Vec<(std::ffi::OsString, Vec<u8>)>, Option<Vec<u8>>)>,
+    backup: Option<(Files, Option<Vec<u8>>)>,
 }
 
 /// The step a value `device:step` was written at
@@ -129,7 +132,7 @@ fn waits(store: &Store, value: &Option<Vec<u8>>) -> bool {
     store.unsent().iter().any(|u| u.value == *value)
 }
 
-fn copy(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+fn copy(dir: &Path) -> Files {
     std::fs::read_dir(dir).unwrap().map(|f| f.unwrap()).filter(|f| f.path().is_file()).map(|f| (f.file_name(), std::fs::read(f.path()).unwrap())).collect()
 }
 
