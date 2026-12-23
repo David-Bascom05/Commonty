@@ -215,10 +215,11 @@ fn a_deleted_message_does_not_come_back_by_a_merge() {
 fn the_filter_keeps_both_devices_marks() {
     let (_dir, mut d) = devices(2);
     let train = |c: &mut Client, text: &str, is: bool| {
-        let (mut f, from) = read_filter(c).unwrap();
+        let from: Merged<Training> = merged::read(c, FILTER).unwrap();
+        let mut f = from.value.clone().map(|f| f.0).unwrap_or_default();
         f.train(text, is);
         tick(c);
-        write_filter(c, &from, &f).unwrap();
+        merged::write(c, FILTER, &from, &Training(f.clone())).unwrap();
     };
     train(&mut d[0], "free prize", true);
     sync(&mut d);

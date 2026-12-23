@@ -30,7 +30,7 @@ struct Draft {
     at: u64,
 }
 
-fn saves(d: &Device) -> Saves {
+pub(crate) fn saves(d: &Device) -> Saves {
     d.saves("mail")
 }
 
@@ -78,11 +78,9 @@ pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>) -> 
     }
 }
 
-// the names of the drafts there are. Core's saves list none: what waits to be
-// sent, and what storage has. This function alone knows that
+// the names of the drafts there are
 fn names(d: &Device) -> Result<BTreeSet<String>, String> {
-    let mut names: BTreeSet<String> = saves(d).waiting().into_iter().filter_map(|w| w.name).collect();
-    names.extend(d.read_copy()?.list().into_iter().map(|l| l.path));
+    let mut names = saves(d).names(NAMES)?;
     names.retain(|n| n.strip_prefix(NAMES).is_some_and(|id| hex_of(id, 32).is_ok()));
     Ok(names)
 }
@@ -160,25 +158,20 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     let kept: BTreeSet<String> = names(d)?.iter().flat_map(|n| files(n)).collect();
     for hash in had.difference(&kept).filter(|h| hex_of(h, 64).is_ok()) {
         let stored = format!("{STORED}{hash}");
-        if d.file_exists(&stored)? {
-            d.with_client_mut(|c| c.delete(&stored).map(drop).map_err(|e| e.to_string()))?;
+        while let Some(stamp) = s.stamp(&stored)? {
+            s.remove(&stored, stamp).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
-// Core's saves take 1 MB and no files: these two functions alone keep a
-// draft's attached files
-
-/// A picked file kept in storage, for a draft to name
+/// A picked file kept, for a draft to name
 pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFile, String> {
     let hash = blake3::hash(bytes).to_hex().to_string();
     let stored = format!("{STORED}{hash}");
-    if !d.file_exists(&stored)? {
-        d.with_client_mut(|c| {
-            c.put(&stored, bytes).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())
-        })?;
+    let s = saves(d);
+    if s.stamp(&stored)?.is_none() {
+        s.save(&stored, bytes, None).map_err(|e| e.to_string())?;
     }
     let name = message::safe_file_name(name);
     Ok(DraftFile { mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash })
@@ -187,10 +180,11 @@ pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFil
 /// An attached file's bytes
 fn bytes_of(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
     let hash = hex_of(hash, 64)?;
-    let bytes = d.get_file(&format!("{STORED}{hash}")).map_err(|e| {
+    let read = saves(d).read(&format!("{STORED}{hash}"));
+    let bytes = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|e| {
         eprintln!("mail: an attached file is not here: {e}");
         "an attached file has not reached this device yet".to_string()
-    })?;
+    })?.bytes;
     (blake3::hash(&bytes).to_hex().as_str() == hash).then_some(bytes).ok_or_else(|| "an attached file was changed".to_string())
 }
 
@@ -218,7 +212,11 @@ pub(crate) fn keep_open(app: &Path, open: Option<&Value>) -> Result<(), String> 
 }
 
 pub(crate) fn last_open(app: &Path) -> Value {
-    std::fs::read(app.join(OPEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    let kept = commonty_storage::kept::read(&app.join(OPEN)).unwrap_or_else(|e| {
+        eprintln!("mail: which draft was open: {e}");
+        None
+    });
+    kept.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 
 #[cfg(test)]

@@ -1,11 +1,14 @@
 //! Mail's two files every device writes, the inbox list and the spam filter:
 //! read with every version merged, written over what was read, and the list's
-//! one-time repair (docs/design/email.md, Reading).
+//! one-time repair (docs/design/email.md, Reading). What the person changes
+//! goes through core's one way to save (`change`): kept at once, a sync under
+//! way or not. Mail taken in is written with the client that took it.
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use commonty_app_core::message;
 use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Index};
 use commonty_mail::summary::Checks;
+use commonty_app_device::device::Device;
 use commonty_storage::client::Client;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
@@ -88,9 +91,55 @@ fn save_last(c: &Client, file: &Path, last: &Last) {
 /// The list to show: every version merged, else (not readable here yet) the
 /// last one this device had. True when it is that older one
 pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
+    show(c, file, read_index(c).map(|r| r.0))
+}
+
+/// The same with what this device saved and storage does not have yet
+pub(crate) fn here(d: &Device, file: &Path) -> Result<(Index, bool), String> {
+    let read = crate::drafts::saves(d).record::<List>(INDEX).map(|l| l.map(|l| l.0).unwrap_or_default());
+    d.with_client(|c| Ok(show(c, file, read)))
+}
+
+/// The list changed by the person: kept on this device when it returns
+pub(crate) fn change<R>(d: &Device, f: impl FnOnce(&mut Index) -> Result<R, String>) -> Result<R, String> {
+    changed(d, INDEX, |l: Option<&List>| {
+        let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
+        let r = f(&mut index)?;
+        Ok((List(index), r))
+    })
+}
+
+/// The same for the spam filter
+pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(), String> {
+    changed(d, FILTER, |t: Option<&Training>| {
+        let mut filter = t.map(|t| t.0.clone()).unwrap_or_default();
+        f(&mut filter);
+        Ok((Training(filter), ()))
+    })
+}
+
+fn changed<T: Mergeable, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {
+    let mut out = None;
+    let saved = crate::drafts::saves(d).update(name, |now| {
+        let (new, r) = f(now).inspect_err(|e| out = Some(Err(e.clone())))?;
+        out = Some(Ok(r));
+        Ok(Some(new))
+    });
+    match (saved, out) {
+        (_, Some(Err(e))) | (Err(e), Some(Ok(_))) => Err(e),
+        (Ok(_), Some(Ok(r))) => Ok(r),
+        // never asked for the change: the record could not be read
+        (e, None) => {
+            eprintln!("mail: {name} cannot be read and is left as it is: {:?}", e.err());
+            Err(BEHIND.into())
+        }
+    }
+}
+
+fn show(c: &Client, file: &Path, read: Result<Index, String>) -> (Index, bool) {
     let mut last = load_last(c, file);
-    let (mut index, behind) = match read_index(c) {
-        Ok((index, _)) => {
+    let (mut index, behind) = match read {
+        Ok(index) => {
             let at = c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect::<String>();
             if last.at != at {
                 (last.at, last.index) = (at, index.clone());
@@ -151,17 +200,9 @@ pub(crate) fn write_index(c: &mut Client, from: &Merged<List>, index: &Index) ->
     merged::write(c, INDEX, from, &List(index.clone())).map(drop).map_err(|e| e.to_string())
 }
 
-pub(crate) fn read_filter(c: &Client) -> Result<(spam::Filter, Merged<Training>), String> {
-    let r: Merged<Training> = merged::read(c, FILTER).map_err(|e| kept(FILTER, e))?;
-    Ok((r.value.clone().map(|f| f.0).unwrap_or_default(), r))
-}
-
-pub(crate) fn write_filter(c: &mut Client, from: &Merged<Training>, filter: &spam::Filter) -> Result<(), String> {
-    merged::write(c, FILTER, from, &Training(filter.clone())).map(drop).map_err(|e| e.to_string())
-}
-
 pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
-    Ok(read_filter(c)?.0)
+    let r: Merged<Training> = merged::read(c, FILTER).map_err(|e| kept(FILTER, e))?;
+    Ok(r.value.map(|f| f.0).unwrap_or_default())
 }
 
 fn without_deleted(c: &Client, index: &mut Index) {

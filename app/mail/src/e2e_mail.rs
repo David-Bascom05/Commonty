@@ -756,3 +756,61 @@ fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
     let open = ann.mail(&Mail::DraftOpen { id: id.clone() }).unwrap();
     assert_eq!((open["body"].as_str(), open["others"].clone()), (Some("half a sentence"), json!([])));
 }
+
+// What the person does to mail while a sync has the client, and mail that
+// comes in with that sync: nothing waits, nothing is refused, both are there
+#[test]
+fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
+    use commonty_mail::index::Entry;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let entry = |id: &str, raw: &[u8]| -> Entry {
+        serde_json::from_value(json!({ "id": id, "hash": blake3::hash(raw).to_hex().to_string(), "from": "Shop", "from_address": "shop@example.net", "to": "ann", "subject": id, "received": 1, "date": "", "size": raw.len(), "checks": commonty_mail::summary::Checks::default(), "member": false })).unwrap()
+    };
+    let raw = b"From: shop@example.net\r\nSubject: old\r\n\r\nwelcome\r\n";
+    ann.with_client_mut(|c| {
+        c.put(&crate::mail::message_file(&entry("old", raw)), raw).map_err(|e| e.to_string())?;
+        let (mut index, from) = crate::lists::read_index(c)?;
+        index.add(entry("old", raw));
+        crate::lists::write_index(c, &from, &index)
+    }).unwrap();
+    let old = || list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().find(|e| e["id"] == "old").unwrap().clone();
+    assert_eq!(old()["read"], false);
+
+    let (away, back) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+    let file = std::thread::scope(|s| {
+        s.spawn(|| ann.with_client_away(|c| {
+            away.wait();
+            back.wait();
+            // the sync takes in a message, knowing nothing of the marks
+            let (mut index, from) = crate::lists::read_index(c).unwrap();
+            index.add(entry("new", raw));
+            crate::lists::write_index(c, &from, &index).unwrap();
+        }).unwrap());
+        away.wait();
+        let began = std::time::Instant::now();
+        assert!(ann.mail(&Mail::Open { id: "old".into() }).unwrap()["text"].as_str().unwrap().contains("welcome"));
+        ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
+        ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
+        let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
+        assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
+        assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
+        let took = began.elapsed();
+        back.wait();
+        assert!(took < commonty_app_device::reads::WRITE_WAIT / 2, "{took:?}");
+        file
+    });
+    let done = |c: &commonty_storage::client::Client| {
+        let index = crate::lists::read_index(c).unwrap().0;
+        let e = index.entries.iter().find(|e| e.id == "old").unwrap().clone();
+        (index.entries.len(), e.read, e.labels, e.spam)
+    };
+    let saves = commonty_app_device::saves::folder(&ann.storage_dir());
+    ann.with_client_mut(|c| {
+        saves.give(c, true);
+        assert_eq!(done(c), (2, true, vec!["shops".to_string()], Some(true)));
+        assert_eq!(crate::lists::filter_of(c).unwrap().spam, 1, "trained once");
+        c.get(&format!("mail/drafts-files/{}", file.hash)).map(drop).map_err(|e| e.to_string())
+    }).unwrap();
+}

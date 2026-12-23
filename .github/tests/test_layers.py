@@ -165,8 +165,8 @@ class Threads(unittest.TestCase):
 # the window still holds. This list may only get shorter
 WRITES = {
     # can be the only copy: to be moved, these first
-    "app/mail/src/mail.rs": (3, 5, "yes: marks, labels and the filter, when storage refuses; the files: no, addresses heard again, and a file the person saves"),
-    "app/mail/src/drafts.rs": (1, 2, "no: which draft is open; the window keeps an attached file until it is stored"),
+    "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
+    "app/mail/src/drafts.rs": (1, 0, "no: which draft is open"),
     "app/pages/src/lib.rs": (0, 3, "yes: edits, in Pages' own sealed journal until storage has them"),
     "app/pages/src/pages_boxes.rs": (3, 0, "yes: that journal, and this device's copy of every document"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
