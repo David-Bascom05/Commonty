@@ -115,8 +115,8 @@ fn a_box_that_was_away_gives_a_folder() {
         c.sync().unwrap();
     }
     assert!(!w.index_of(&other, &w.far), "it is gone from the box");
-    // both hear where the pieces lie by now: with both boxes there the files
-    // were laid out on both
+    // these two syncs only until a device finds pieces laid out anew by
+    // itself: with both boxes there the files were laid out on both
     for c in [&mut third, &mut other] {
         c.sync().unwrap();
     }
