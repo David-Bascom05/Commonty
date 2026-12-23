@@ -402,6 +402,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
       # only the crates it touches. The walk reads this job's cache too
@@ -545,6 +546,8 @@ jobs:
         with:
           toolchain: stable
       - if: env.MODE == 'test'
+        uses: ./.github/actions/cargo-unify
+      - if: env.MODE == 'test'
         uses: ./.github/actions/cargo-cache
         with:
           job: linux-test
@@ -668,6 +671,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
         with:
@@ -755,6 +759,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -804,6 +809,7 @@ jobs:
           toolchain: stable
           targets: aarch64-linux-android
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
