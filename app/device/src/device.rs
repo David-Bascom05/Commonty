@@ -324,6 +324,7 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            not_on_boxes: self.with_client(|c| Ok(c.files_not_on_boxes())).unwrap_or_default().into_iter().filter(|n| !n.starts_with('.')).collect(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
             unread_saves: commonty_storage::inbox::unread(&self.storage_dir())
                 .map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
@@ -2303,6 +2304,38 @@ mod tests {
         let film: Vec<u8> = (0..20u32 << 18).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
         d.with_client_mut(|c| c.put("film.mp4", &film).map(|_| ()).map_err(|e| e.to_string())).unwrap();
         arrives(&mut b, "film.mp4", &film);
+    }
+
+    // what app 0.13 recorded as stored with its pieces deleted: the uploader
+    // finds it by itself and sends it again from this device's copy
+    #[test]
+    fn pieces_missing_on_the_box_go_up_again_by_themselves() {
+        use commonty_storage::boxes::{DirStore, PieceStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.save_file("note.txt", b"only copy").unwrap();
+        d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.waiting_uploads())).unwrap(), 0, "not stored");
+        let store = DirStore::open(&box_dir).unwrap();
+        let pieces = store.list("pieces/").unwrap();
+        assert!(!pieces.is_empty());
+        for n in &pieces {
+            store.delete(n).unwrap();
+        }
+        let up = d.clone();
+        std::thread::spawn(move || up.upload_loop());
+        let began = std::time::Instant::now();
+        while store.list("pieces/").unwrap() != pieces {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "never sent again");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let mut b = second(tmp.path(), keys, &box_dir);
+        arrives(&mut b, "note.txt", b"only copy");
+        assert!(d.with_client(|c| Ok(c.files_not_on_boxes())).unwrap().is_empty());
+        d.lock(Why::Asked);
     }
 
     // closing or quitting right after a save: it goes first, so another

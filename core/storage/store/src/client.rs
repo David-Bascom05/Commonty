@@ -4,6 +4,10 @@ pub use upload::{Prepared, Upload};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
+
+#[path = "missing.rs"]
+mod missing;
+pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};

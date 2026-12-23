@@ -444,6 +444,13 @@ function storageTab() {
     meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
       `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
   }) : null;
+  const lost = status.notOnBoxes ?? [];
+  const one = lost.length === 1;
+  const notOnBoxes = lost.length ? el("c-row", {
+    icon: "file", title: one ? "1 file is not on your boxes" : `${lost.length.toLocaleString()} files are not on your boxes`,
+    badge: "Missing", badgeTone: "amber",
+    meta: `${lost.slice(0, 20).join(", ")}${lost.length > 20 ? ` and ${(lost.length - 20).toLocaleString()} more` : ""}. Add ${one ? "it" : "them"} again if you still have ${one ? "it" : "them"}.`,
+  }) : null;
   // said once, here, where a member can add a box
   const homes = status.homesShort ? el("c-row", {
     icon: "box", title: "Protection against losing a home", badge: "Best effort", badgeTone: "amber",
@@ -458,7 +465,7 @@ function storageTab() {
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, sharedRow, homes)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
 }
 
 function device() {
