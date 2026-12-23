@@ -711,6 +711,33 @@ impl Fs {
         Ok(s)
     }
 
+    /// A save from before this sitting put back as a staged file, on the
+    /// version it was made on; `durable`: the sealed item that holds it,
+    /// which goes once it has landed. Folders not listed yet are made
+    pub(crate) fn take_in(&self, spot: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, durable: (String, String)) -> Result<(), String> {
+        let s = self.new_scratch(None).map_err(|e| format!("{e:?}"))?;
+        let mut buf = vec![0; 1 << 16];
+        let mut at = 0;
+        loop {
+            let n = from.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            s.write(at, &buf[..n]).map_err(|_| "not written")?;
+            at += n as u64;
+        }
+        s.set_durable(Some(durable));
+        let tree = self.snap().tree.clone();
+        let mut stage = lock(&self.stage);
+        let now = self.backend.now();
+        let above: Vec<Spot> = spot.path.match_indices('/').map(|(i, _)| Spot { root: spot.root.clone(), path: spot.path[..i].to_string() }).collect();
+        for at in above {
+            // refused where it is there already
+            let _ = stage.record(&tree, Event::Made { at: Target::Store(at) }, "drive", now);
+        }
+        stage.wrote_on(&tree, spot, s.id, base, "drive", now).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn handle(&self, fh: u64) -> Res<Arc<Handle>> {
         lock(&self.handles).get(&fh).cloned().ok_or(Errno::EBADF)
     }

@@ -604,15 +604,11 @@ impl Linux {
                     return;
                 }
                 let spaces = self.spaces.get();
-                let open = DeviceSpaces(device);
-                let refused = take_space_leftovers(&self.space_leftovers, &device.storage_dir(), |n| device.with_client_lent(|c| c.staged_for_space(n).map_err(|e| e.to_string())), &open, &spaces);
-                for (s, why) in refused {
-                    self.fs.backend().tell(refused_notice(s, why));
-                }
                 let seen = lock(&self.fs.stage).versions();
                 if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces, &seen))) {
                     self.take(snap);
                 }
+                stage_space_leftovers(&self.fs, &self.space_leftovers, &device.storage_dir(), |n| device.with_client_lent(|c| c.staged_for_space(n).map_err(|e| e.to_string())));
             }
             Err(e) => eprintln!("drive: spaces not read: {e}"),
         }
@@ -714,55 +710,36 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, client: &mu
 
 type SpaceSave = (String, String, Option<commonty_drive::VersionId>, commonty_storage::staging::StagedReader<std::fs::File>);
 
-/// Staged saves from before this sitting for files in spaces, each saved
-/// through its space on the version it was made on (another there by now is
-/// kept, this one beside it). One the space refuses or that cannot reach it
-/// yet stays sealed on the disk, tried again at the next reading of the
-/// spaces: only a save that landed goes. The ones refused
-pub(crate) fn take_space_leftovers(
-    leftovers: &Mutex<Vec<String>>,
-    storage: &Path,
-    open: impl Fn(&str) -> Result<Option<SpaceSave>, String>,
-    spaces: &dyn commonty_drive::space::Spaces,
-    held: &Spaces,
-) -> Vec<(Spot, String)> {
+/// Staged saves from before this sitting for files in spaces, put back in
+/// the drive: listed in their folders, readable, waiting to upload, and
+/// saved by its own commits on the version each was made on (another there
+/// by now is kept, this one beside it). Each stays sealed on the disk until
+/// its save lands; one that cannot be put back is tried again at the next
+/// reading of the spaces
+pub(crate) fn stage_space_leftovers(fs: &Fs, leftovers: &Mutex<Vec<String>>, storage: &Path, open: impl Fn(&str) -> Result<Option<SpaceSave>, String>) {
     let names = std::mem::take(&mut *lock(leftovers));
-    let (mut left, mut refused) = (Vec::new(), Vec::new());
+    let mut left = Vec::new();
     for name in names {
-        let item = storage.join(commonty_storage::staging::STAGING).join(&name);
-        if !item.exists() {
+        if !storage.join(commonty_storage::staging::STAGING).join(&name).exists() {
             continue;
         }
-        let (record, path, base, reader) = match open(&name) {
-            Ok(Some(s)) => s,
+        match open(&name) {
+            Ok(Some((record, path, base, mut reader))) => {
+                let named = commonty_storage::staging::space_name(&record, &path);
+                if let Err(e) = fs.take_in(Spot::space(&record, &path), base, &mut reader, (name.clone(), named)) {
+                    eprintln!("drive: a save from before not shown yet: {e}");
+                    left.push(name);
+                }
+            }
             // one of the person's own, taken in by the client
-            Ok(None) => continue,
+            Ok(None) => {}
             Err(e) => {
                 eprintln!("drive: a save from before not opened yet: {e}");
                 left.push(name);
-                continue;
             }
-        };
-        let at = Spot::space(&record, &path);
-        let reader = Mutex::new(Some(reader));
-        let staged = |_: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
-            let r = lock(&reader).take().ok_or_else(|| std::io::Error::other("read twice"))?;
-            Ok(Box::new(r))
-        };
-        let mut store = SpaceStore { spaces, listing: &held.spaces, things: &held.things, staged: &staged };
-        let save = Kept { at, stage: StageId(0), base };
-        match commit::land(&save, &mut store) {
-            Ok(true) => {
-                let _ = std::fs::remove_file(&item);
-                continue;
-            }
-            Ok(false) => {}
-            Err(e) => refused.push((save.at, e.to_string())),
         }
-        left.push(name);
     }
     lock(leftovers).extend(left);
-    refused
 }
 
 /// At an unlock, with the drive running: its leftovers taken in. False

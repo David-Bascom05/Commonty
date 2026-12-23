@@ -10,7 +10,7 @@ use super::scratch::Scratch;
 use commonty_accounts_core::access::Rung;
 use commonty_drive::cache::{Cache, Room};
 use commonty_drive::names::System;
-use commonty_drive::stage::{SETTLE, SETTLE_DELETE};
+use commonty_drive::stage::{Stage, SETTLE, SETTLE_DELETE};
 use commonty_drive::store::StageId;
 use commonty_drive::tree::{self, File, Id, Sources, Space, Tree};
 use commonty_storage::boxes::{MemStore, PieceStore};
@@ -834,19 +834,44 @@ fn threat_a_save_in_a_space_survives_a_quit() {
     assert_eq!(items.len(), 1);
     assert_eq!(w.c.take_staged_named(&items).unwrap(), 0);
     assert!(w.stored("plan.txt").is_none());
-    let left = Mutex::new(items.clone());
     let mem = Mem(Mutex::new((Names::from([("plan.txt".to_string(), b"theirs".to_vec())]), Some("offline"))));
-    let open = |n: &str| w.c.staged_for_space(n).map_err(|e| e.to_string());
-    let held = Spaces::default();
-    assert!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).is_empty());
+    // the app is started again: nothing staged, the save only on the disk
+    let restart = || {
+        *w.fs.stage.lock().unwrap() = Stage::new();
+        w.fs.drop_unused_scratches();
+        w.with_space(Some(Rung::Write));
+        let left = Mutex::new(commonty_storage::staging::items(&dev).unwrap());
+        super::linux::stage_space_leftovers(&w.fs, &left, &dev, |n| w.c.staged_for_space(n).map_err(|e| e.to_string()));
+        assert!(left.lock().unwrap().is_empty());
+    };
+    let commit = |after| {
+        let now = w.later(after);
+        let mut batch = super::linux::take(&w.fs, now);
+        let staged = super::linux::staged_reader(&w.fs);
+        let listing = [];
+        let things = Default::default();
+        commonty_drive::commit::run_spaces(&mut batch, &mut commonty_drive::space::SpaceStore { spaces: &mem, listing: &listing, things: &things, staged: &staged });
+        w.fs.stage.lock().unwrap().finish(batch, now);
+        drop_staged(&w.fs, &dev);
+    };
+    restart();
+    // listed and readable from the first listing, though the space is away
+    assert_eq!(w.read_all(&["Files", "Acme", "plan.txt"]).unwrap(), b"my plan");
+    let mut was = Default::default();
+    tell_waiting(&w.fs, &mut was);
+    assert!(was.contains(&Spot::space(ACME, "plan.txt")), "marked waiting: {was:?}");
+    commit(SETTLE + 1);
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap(), items, "kept until it lands");
     mem.0.lock().unwrap().1 = Some("this member may only read");
-    assert_eq!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).len(), 1);
+    restart();
+    commit(SETTLE + 1);
     assert_eq!(commonty_storage::staging::items(&dev).unwrap(), items, "kept until it lands");
     mem.0.lock().unwrap().1 = None;
-    assert!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).is_empty());
+    restart();
+    commit(SETTLE + 1);
     let names: Vec<(String, Vec<u8>)> = mem.0.lock().unwrap().0.clone().into_iter().collect();
     assert_eq!(names, [("plan (conflict).txt".to_string(), b"my plan".to_vec()), ("plan.txt".into(), b"theirs".to_vec())]);
-    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty() && left.lock().unwrap().is_empty());
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty());
 }
 
 // A stored file written anew and renamed while locked: the unlock's own
