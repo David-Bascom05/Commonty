@@ -1,7 +1,7 @@
 //! The walk's Translate (docs/design/translator.md, The screen): the real
 //! service and the stand-in engine, with a made-up phone whose microphone
 //! hears silence, and model files downloaded from a server on this machine
-use commonty_app_translate::models::{Manifest, OPTIONS};
+use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Utterance, Voice};
 use commonty_app_translate::{Host, Translate};
 use commonty_translate::pack::{File, Part};
@@ -120,7 +120,7 @@ fn translator() -> &'static Arc<Translate> {
         let sha256 = |size| Sha256::digest(vec![0u8; size]).iter().map(|b| format!("{b:02x}")).collect();
         let files = FILES.iter().map(|&(name, size)| File { name: name.into(), size: size as u64, sha256: sha256(size), part: Part::Translate, model: String::new() }).collect();
         let manifest = Manifest { address: serve(), files };
-        let load = Box::new(|_: &Path| Engine::stand_in(OPTIONS, Plan::default()));
+        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
         Arc::new(Translate::new(dir, manifest, load, Box::new(Phone)))
     })
 }

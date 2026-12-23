@@ -8,7 +8,7 @@ use commonty_app_translate::voice::{Out, Utterance, Voice};
 use commonty_app_translate::{Host, Translate, MEMORY};
 use commonty_translate::pack::{File, Part};
 use commonty_translate::standin::Plan;
-use commonty_translate::{Engine, Error, Lang, Options};
+use commonty_translate::{Engine, Error, Lang};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,7 +89,7 @@ fn manifest() -> Manifest {
 
 fn translator(dir: &Path, plan: Plan, phone: Phone) -> (Arc<Translate>, Arc<Phone>) {
     let phone = Arc::new(phone);
-    let load = Box::new(move |_: &Path| Engine::stand_in(Options::default(), plan.clone()));
+    let load = Box::new(move |_: &Path| Engine::stand_in(plan.clone()));
     let t = Arc::new(Translate::new(dir.into(), manifest(), load, Box::new(Shared(phone.clone()))));
     phone.to.set(Arc::downgrade(&t)).unwrap();
     (t, phone)

@@ -111,10 +111,10 @@ pub(crate) fn with(dir: PathBuf, behind: Behind, sitting: Box<dyn Fn() -> u64 + 
         let _ = std::fs::create_dir_all(dir.join("models"));
         let _ = std::fs::write(dir.join("models/stand-in"), b"stand-in");
         let file = File { name: "stand-in".into(), size: 8, sha256: String::new(), part: Part::Translate, model: String::new() };
-        let load = |_: &Path| Engine::stand_in(crate::models::OPTIONS, Plan::default());
+        let load = |_: &Path| Engine::stand_in(Plan::default());
         (Manifest { address: "https://files.invalid/".into(), files: vec![file] }, Box::new(load))
     } else {
-        (crate::models::shipped(), Box::new(|folder: &Path| Engine::load(folder, crate::models::OPTIONS)))
+        (crate::models::shipped(), Box::new(Engine::load))
     };
     Translate::new(dir, manifest, load, Box::new(Phone { test, behind, sitting }))
 }

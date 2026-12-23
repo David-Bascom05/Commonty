@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-storage = { path = "../../core/storage/store" }
 commonty-app-device = { path = "../device" }
 # the engine; `stand-in` for the walk and the emulator test
 commonty-translate = { path = "../../core/translate", features = ["stand-in"] }

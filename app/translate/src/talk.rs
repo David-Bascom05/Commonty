@@ -75,8 +75,7 @@ impl Talk {
                 l.said = solid;
                 l.draft = open;
             }
-            // not shown yet (models.rs, OPTIONS)
-            Event::Speaker { .. } | Event::Done { .. } => {}
+            Event::Done { .. } => {}
             Event::Behind { ms, lost_ms } => {
                 self.behind = ms > 0;
                 self.lost |= lost_ms > 0;

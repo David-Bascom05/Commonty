@@ -3,7 +3,6 @@
 //! The pack is part of the app, so whoever serves the files cannot change
 //! what is accepted
 use commonty_translate::pack::{self, File};
-use commonty_translate::Options;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,10 +13,6 @@ use std::time::Duration;
 /// is named. Not decided yet: empty, and the screen says so
 pub const ADDRESS: &str = "";
 
-/// What the screen's engine is loaded with: telling the people apart is not
-/// shown yet, so its model is not fetched
-pub const OPTIONS: Options = Options { speakers: false };
-
 #[derive(Clone, Debug, Default)]
 pub struct Manifest {
     pub address: String,
@@ -26,7 +21,7 @@ pub struct Manifest {
 
 /// The engine's pack (core/translate), from ADDRESS
 pub fn shipped() -> Manifest {
-    Manifest { address: ADDRESS.into(), files: pack::pack().files(OPTIONS).cloned().collect() }
+    Manifest { address: ADDRESS.into(), files: pack::pack().files.clone() }
 }
 
 // a name is a file in the models' folder, never a path out of it
@@ -297,7 +292,7 @@ mod tests {
     #[test]
     fn the_shipped_pack_is_the_engines_and_asks_nothing_until_it_has_an_address() {
         let m = shipped();
-        assert_eq!(m.files, pack::pack().files(OPTIONS).cloned().collect::<Vec<_>>());
+        assert_eq!(m.files, pack::pack().files);
         // a little over 1 GB, as the screen says before the download
         assert!((1_000_000_000..1_500_000_000).contains(&m.size()), "{}", m.size());
         assert!(!m.published() || m.address.starts_with("https://"));

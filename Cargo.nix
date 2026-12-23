@@ -7041,6 +7041,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "commonty-translate";
             packageId = "commonty-translate";
             features = [ "stand-in" ];

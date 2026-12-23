@@ -69,7 +69,6 @@ crate::models: impl Manifest :: pub fn size(&self) -> u64
 crate::models: impl Stopped
 crate::models: impl Stopped :: pub fn words(&self) -> Option<String>
 crate::models: pub const ADDRESS: &str
-crate::models: pub const OPTIONS: Options
 crate::models: pub fn shipped() -> Manifest
 crate::models: pub struct Fetch<'a>
 crate::models: pub struct Fetch<'a> :: pub cancel: &'a AtomicBool

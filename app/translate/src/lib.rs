@@ -13,6 +13,7 @@ pub mod voice;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_storage::kept;
 use commonty_translate::{Engine, Error, Event, Lang, Talk};
 use models::{Fetch, Manifest, Stopped};
 use serde::{Deserialize, Serialize};
@@ -135,13 +136,22 @@ impl Translate {
         self.dir.join("models")
     }
 
+    // the choices kept: the first ones where there are none, an error where
+    // the file cannot be read now, so that it is not written over
+    fn chosen(&self) -> Result<Choices, String> {
+        let kept = kept::read(&self.dir.join("choices.json")).map_err(|e| format!("Your choices cannot be read now: {e}"))?;
+        Ok(kept.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+    }
+
+    /// What the person chose; while that cannot be read, the first choices,
+    /// which speak nothing and use no mobile data
     pub fn choices(&self) -> Choices {
-        std::fs::read(self.dir.join("choices.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        self.chosen().unwrap_or_default()
     }
 
     fn keep(&self, c: &Choices) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        std::fs::write(self.dir.join("choices.json"), serde_json::to_vec(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        kept::write(&self.dir.join("choices.json"), &serde_json::to_vec(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
 
     fn enough_memory(&self) -> bool {
@@ -467,7 +477,7 @@ impl Translate {
         match action["do"].as_str().unwrap_or_default() {
             "state" => {}
             "set" => {
-                let mut c = self.choices();
+                let mut c = self.chosen()?;
                 if let Ok(l) = serde_json::from_value(action["yours"].clone()) {
                     c.yours = l;
                 }

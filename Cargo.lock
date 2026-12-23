@@ -1821,6 +1821,7 @@ name = "commonty-app-translate"
 version = "0.1.0"
 dependencies = [
  "commonty-app-device",
+ "commonty-storage",
  "commonty-translate",
  "jni 0.21.1",
  "serde",
