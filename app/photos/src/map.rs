@@ -96,7 +96,7 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
         (Some(k), Err(_)) => k.1,
         (None, Err(e)) => return Err(format!("{file} is not on this fleet yet: {e}")),
     };
-    Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(CACHE_DIR), cap: cap(device), key }))))
+    Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(CACHE_DIR), cap: cap(device), key: *key }))))
 }
 
 fn tiles(device: &Device) -> Result<Arc<PmTiles<Src>>, String> {

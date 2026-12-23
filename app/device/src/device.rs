@@ -60,7 +60,18 @@ pub struct Inner {
 /// shown, and the groups of it to type back
 pub type Replacing = (Keys, Keys, u64, Vec<u8>);
 
-pub struct Device {
+/// The device: a handle, so what runs beside it keeps it while it needs it
+#[derive(Clone)]
+pub struct Device(Arc<Parts>);
+
+impl std::ops::Deref for Device {
+    type Target = Parts;
+    fn deref(&self) -> &Parts {
+        &self.0
+    }
+}
+
+pub struct Parts {
     pub dir: PathBuf,
     pub store: Box<dyn KeyStore>,
     pub net: Net,
@@ -209,7 +220,7 @@ impl Device {
         let settings = settings.ok().flatten().map_or_else(Settings::default, |s| s.0);
         let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
         let settings_copy = settings.clone();
-        Device {
+        Device(Arc::new(Parts {
             dir: dir.to_path_buf(),
             store,
             net: Net::default(),
@@ -258,7 +269,7 @@ impl Device {
             before_client_lock: Mutex::new(None),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
-        }
+        }))
     }
 
     pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
