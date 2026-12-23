@@ -203,12 +203,12 @@ enum Latest {
     // not read from the disk yet, or not readable
     #[default]
     Unread,
-    Seen(Seen),
+    Known(Looked),
 }
 
 // kept as one line: the clock, then the answer's time, count and hash
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Seen {
+struct Looked {
     clock: u64,
     heard: Option<Heard>,
 }
@@ -222,15 +222,15 @@ struct Heard {
     hash: Key,
 }
 
-impl Seen {
-    fn read(b: &[u8]) -> Option<Seen> {
+impl Looked {
+    fn read(b: &[u8]) -> Option<Looked> {
         let words: Vec<&str> = std::str::from_utf8(b).ok()?.split_whitespace().collect();
         let heard = match words[..] {
             [_] => None,
             [_, at, count, hash] => Some(Heard { at: at.parse().ok()?, count: count.parse().ok()?, hash: crate::wire::unhex32(hash)? }),
             _ => return None,
         };
-        Some(Seen { clock: words[0].parse().ok()?, heard })
+        Some(Looked { clock: words[0].parse().ok()?, heard })
     }
 
     fn line(&self) -> String {
@@ -320,20 +320,20 @@ impl UsersLog {
     }
 
     // what is known, read from the disk at first
-    fn seen(&self, latest: &mut Latest) -> std::io::Result<Seen> {
+    fn seen(&self, latest: &mut Latest) -> std::io::Result<Looked> {
         if let Latest::Unread = latest {
-            let kept = self.latest_file.as_ref().map_or(Ok(None), |f| kept::read_twice(f, Seen::read))?;
-            *latest = Latest::Seen(kept.unwrap_or_default());
+            let kept = self.latest_file.as_ref().map_or(Ok(None), |f| kept::read_twice(f, Looked::read))?;
+            *latest = Latest::Known(kept.unwrap_or_default());
         }
-        Ok(if let Latest::Seen(s) = latest { *s } else { Seen::default() })
+        Ok(if let Latest::Known(s) = latest { *s } else { Looked::default() })
     }
 
     // on the disk first, then held
-    fn see(&self, latest: &mut Latest, new: Seen) -> std::io::Result<()> {
+    fn see(&self, latest: &mut Latest, new: Looked) -> std::io::Result<()> {
         if let Some(f) = &self.latest_file {
             kept::write_twice(f, new.line().as_bytes())?;
         }
-        *latest = Latest::Seen(new);
+        *latest = Latest::Known(new);
         Ok(())
     }
 
@@ -351,7 +351,7 @@ impl UsersLog {
         }
         // written each SKEW, not at each request
         if now >= seen.clock.saturating_add(SKEW) {
-            if let Err(e) = self.see(&mut latest, Seen { clock: now, ..seen }) {
+            if let Err(e) = self.see(&mut latest, Looked { clock: now, ..seen }) {
                 eprintln!("users log: the time is not kept: {e}");
                 return false;
             }
@@ -373,10 +373,10 @@ impl UsersLog {
         }
         let heard = log.map(|(count, hash)| Heard { at: now, count, hash }).or(old.heard.filter(|h| h.at <= now));
         let ready = match (was, &self.latest_file) {
-            (Err(_), Some(f)) => kept::give_up_damaged(f, Seen::read),
+            (Err(_), Some(f)) => kept::give_up_damaged(f, Looked::read),
             _ => Ok(()),
         };
-        if let Err(e) = ready.and_then(|_| self.see(&mut latest, Seen { clock: now, heard })) {
+        if let Err(e) = ready.and_then(|_| self.see(&mut latest, Looked { clock: now, heard })) {
             eprintln!("users log: the time is not kept: {e}");
         }
     }
