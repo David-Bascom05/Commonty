@@ -27,8 +27,9 @@
 using json = nlohmann::json;
 using tokens = std::vector<llama_token>;
 
-static constexpr int BATCH = 512;
-static constexpr int CONTEXT = 2048;
+// room for each batch's choices is kept beside the model: 0.5 MB a token
+static constexpr int BATCH = 64;
+static constexpr int CONTEXT = 1024;
 
 static tokens cut(const llama_vocab * vocab, const std::string & s, bool special) {
     tokens out(s.size() + 8);
@@ -119,7 +120,19 @@ int main(int argc, char ** argv) {
     e.n_vocab = llama_vocab_n_tokens(e.vocab);
     e.batch = llama_batch_init(BATCH, 0, 1);
 
-    e.eval(cut(e.vocab, "<｜hy_begin▁of▁sentence｜>", true), 0); // so the first request is not slower
+    // So the first requests are not slower: a GPU compiles its programs when a
+    // batch of a new size first needs them.
+    {
+        const tokens word = cut(e.vocab, "你好。", false);
+        for (int n : {1, 2, 4, 8, 16, 33, BATCH}) {
+            tokens all;
+            while ((int) all.size() < n) all.push_back(word[all.size() % word.size()]);
+            for (size_t first : {(size_t) 0, all.size() - 1}) {
+                e.eval(all, first);
+                e.eval({}, 0);
+            }
+        }
+    }
     std::cout << json{{"ready", true}}.dump() << std::endl;
 
     std::string line, before;
@@ -155,10 +168,11 @@ int main(int argc, char ** argv) {
             const size_t most = 32 + 3 * source.size();
             int made = 0;
             while (!llama_vocab_is_eog(e.vocab, next) && all.size() - given < most && all.size() + 1 < CONTEXT) {
-                if (!plain && !last && ahead > 0 && made >= ahead) break;
                 text += piece(e.vocab, next);
                 all.push_back(next);
                 made++;
+                // the choice after the last one would be thrown away
+                if (!plain && !last && ahead > 0 && made >= ahead) break;
                 next = e.eval(all, all.size() - 1).back();
             }
             text.resize(whole(text));
