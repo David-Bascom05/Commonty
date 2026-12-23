@@ -556,6 +556,64 @@ fn what_is_done_while_an_upload_is_sending_reaches_both_devices() {
     }
 }
 
+// Something a person does between a sync's two steps, the other device's
+// changes taken in and the client free: both devices end alike
+#[test]
+fn what_is_done_between_a_syncs_steps_reaches_both_devices() {
+    type Ends = &'static [(&'static str, &'static [u8])];
+    type Case = (&'static str, fn(&App), Ends);
+    let cases: [Case; 6] = [
+        ("another save", |a| a.put("mine.txt", b"mine"), &[("a.txt", b"one"), ("mine.txt", b"mine"), ("new.txt", b"new")]),
+        ("a save over what just came", |a| a.put("new.txt", b"newer"), &[("a.txt", b"one"), ("new.txt", b"newer")]),
+        ("a delete", |a| a.delete("a.txt"), &[("new.txt", b"new")]),
+        (
+            "a send",
+            |a| {
+                a.put("mine.txt", b"mine");
+                a.send();
+            },
+            &[("a.txt", b"one"), ("mine.txt", b"mine"), ("new.txt", b"new")],
+        ),
+        ("a lock", |a| a.lock(), &[("a.txt", b"one"), ("new.txt", b"new")]),
+        (
+            "a lock, a capture and an unlock",
+            |a| {
+                a.lock();
+                a.capture("locked.txt", b"locked");
+                a.unlock();
+            },
+            &[("a.txt", b"one"), ("locked.txt", b"locked"), ("new.txt", b"new")],
+        ),
+    ];
+    for (what, meanwhile, ends) in cases {
+        let w = World::new(Reached::Door);
+        let (laptop, phone) = w.two_devices();
+        laptop.put("a.txt", b"one");
+        laptop.send();
+        phone.an_hour_passes();
+        phone.put("new.txt", b"new");
+        phone.send();
+
+        let done = std::cell::Cell::new(false);
+        let told = crate::feed::Pending { gap: true, ..Default::default() };
+        laptop.d.sync_on_signal(&told, &|| {
+            meanwhile(&laptop);
+            done.set(true);
+        });
+        assert!(done.get(), "{what}: the sync took nothing in");
+        if what == "a lock" {
+            laptop.unlock();
+        }
+        laptop.send();
+        laptop.an_hour_passes();
+        phone.an_hour_passes();
+        let want: BTreeMap<String, Vec<u8>> = ends.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
+        for (who, app) in [("laptop", &laptop), ("phone", &phone)] {
+            assert_eq!(app.files(), want, "{what}: the {who}");
+        }
+    }
+}
+
 #[test]
 fn unsent_work_survives_a_quit() {
     let w = World::new(Reached::Door);

@@ -26,6 +26,7 @@ The first thing to build, built here: `app/device/src/two_devices.rs`.
 | `a_file_listed_elsewhere_can_be_opened` | On the app's own `upload_loop`, another device never lists a file it cannot open. |
 | `saves_in_one_second_are_taken_in_in_their_order` | What waits in the inbox is applied in the order saved. |
 | `a_sync_during_an_upload_loses_nothing`, `..._a_direct_upload_...` | A signal's sync beside a send, or beside an import's, leaves both devices with the file. |
+| `what_is_done_between_a_syncs_steps_reaches_both_devices` | Save, delete, send, lock, and lock with a capture and unlock, with a sync's changes taken in and not yet finished. |
 | the stories and the walk (The harness) | Quit, lock, offline, recovery and signals: both devices end alike. |
 
 Two pairs have their tests beside the code: a signal during a sync
@@ -117,7 +118,7 @@ No published test account of iCloud sync was found.
 | # | What | Would have caught | Cost | Runs |
 |---|------|-------------------|------|------|
 | 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | late sends, names before bytes, inbox order, a sync during an upload | done | every queue run, about 15 s |
-| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Left: pauses inside a sync, the same as steps of the walk | a sync beside an upload, without knowing to look | under a day left | every queue run, a few seconds |
+| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Built too: the same between a sync's two steps. Left: both as steps of the walk | a sync beside an upload, without knowing to look | under a day left | every queue run, a few seconds |
 | 3 | More stories. Built: quit and reopen, an upload cut off by a quit, a new device from the recovery key. Left: shared spaces (the setup is in `app/org`'s `e2e_org.rs`), the Files drive once merged, get back once the app can | unknown | a day each | every queue run |
 | 4 | The previous release's client beside today's on one box | this week's old-beside-new faults | several days (building the old release) | on demand |
 | 5 | Mutation testing of the sync and upload paths, to find asserts that are missing | missing asserts | a tool, see 5 below | on demand, hours |
