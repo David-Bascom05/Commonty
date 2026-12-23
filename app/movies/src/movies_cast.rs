@@ -650,6 +650,7 @@ impl MoviesCastExt for Device {
     /// `castStop`, `castState`.
     fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.movies_unlocked()?;
+        let sitting = self.this_sitting().ok_or("locked")?;
         match action["do"].as_str().unwrap_or_default() {
             "castFind" => {
                 let list = discover(Duration::from_millis(1500));
@@ -700,7 +701,10 @@ impl MoviesCastExt for Device {
                     };
                     if let Err(e) = res { st.lock().unwrap_or_else(|e| e.into_inner()).error.get_or_insert(e); }
                 });
-                *casting().lock().unwrap_or_else(|e| e.into_inner()) = Some(Casting { orders: tx, state, receiver, video, _serving: serving });
+                let mut on = casting().lock().unwrap_or_else(|e| e.into_inner());
+                // locked meanwhile: `locked` found none to stop, so this one is
+                if !sitting.now() { let _ = tx.send(Order::Stop); return Err("locked".into()); }
+                *on = Some(Casting { orders: tx, state, receiver, video, _serving: serving });
                 Ok(json!({ "ok": true }))
             }
             "castControl" => {

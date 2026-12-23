@@ -4,6 +4,10 @@ pub use upload::{Prepared, Upload};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
+
+#[path = "missing.rs"]
+mod missing;
+pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
@@ -311,9 +315,6 @@ pub struct Client {
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
     dir: PathBuf,
-    // this program's hold on `dir` (folder.rs); a read copy writes nothing
-    // there and has none
-    folder: Option<crate::folder::Folder>,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
     device: Arc<dyn DeviceKey>,
@@ -441,6 +442,10 @@ pub struct Client {
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
     pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
+    // this program's hold on `dir` (folder.rs); a read copy has none. The last
+    // field, so the last to go: all else of the client is gone before another
+    // program may open the folder
+    folder: Option<crate::folder::Folder>,
 }
 
 // what a revoked read copy hands out for the generations' keys: none
@@ -2923,7 +2928,14 @@ impl Client {
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
             // what the last commit found no longer holds: the next flush
-            // commits again, though nothing of this device's own changed
+            // commits again, though nothing of this device's own changed.
+            // Homes heard for the first time count: a commit made without
+            // them may not survive the loss of one house. Not on a device
+            // that saved nothing: it has nothing to protect, and that commit
+            // reads everything stored back while someone waits for the sync
+            if self.cat.seq == 0 {
+                return Ok(());
+            }
             match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -4807,7 +4819,8 @@ impl Client {
         if report.uploaded + report.migrated + report.strays == 0 && same {
             match note.get(1).copied() {
                 Some("ok") if note.len() == 2 => return Ok(report),
-                Some("best-effort") if recent(note.get(2)) => {
+                // a device that saved nothing has nothing to try again for
+                Some("best-effort") if self.cat.seq == 0 || recent(note.get(2)) => {
                     report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
                     return Ok(report);
                 }
@@ -5451,14 +5464,15 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        if self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        let took_in = self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        if took_in {
             self.save()?;
         }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
-        if let Err(e)=self.verify_recovery_if_due() {
+        if let Err(e)=self.verify_recovery_if_due(took_in) {
             let warning=format!("recovery verification failed: {e}");
             report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
         }

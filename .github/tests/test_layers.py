@@ -122,6 +122,58 @@ class Layers(unittest.TestCase):
         self.assertEqual(said(e for e in STILL_WRONG if e not in now), [], "fixed: delete these from STILL_WRONG")
 
 
+# Threads and tasks an app's crates, or the window, start other than by the
+# device's `behind`: how many in each file, and whether one can still be at
+# work on a person's things after a lock. This list may only get shorter
+THREADS = {
+    # none of a person's things is in them, locked or not
+    "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
+    "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
+    "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
+    "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
+    "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
+    "core/movies/convert/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
+    # the lock itself ends them
+    "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
+    "app/photos/src/photos.rs": (1, "it may finish, and what it made is dropped: the keys are kept only if no lock came since"),
+    "app/movies/src/movies.rs": (1, "it may finish, and what it made is dropped: the keys are kept only if no lock came since"),
+    "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
+    # told to stop, and a moment more: to be moved to `behind`
+    "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
+    "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
+    "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
+    "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
+    "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
+    "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
+    # the device's own work, begun by the window
+    "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
+    "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
+}
+# the walk and the checks the app runs on itself, in folders of their own; an
+# end-to-end test; and programs of their own
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+
+
+class Threads(unittest.TestCase):
+    def test_an_app_starts_work_only_for_a_sitting(self):
+        found = {f: n for f, n in layers.starts().items() if not any(x in f for x in NOT_THE_APP)}
+        self.assertEqual({f: n for f, n in found.items() if n > THREADS.get(f, (0,))[0]}, {},
+                         "start it with the device's `behind` (app/device/src/sitting.rs), so that a lock ends it")
+        self.assertEqual({f: n for f, (n, _) in THREADS.items() if found.get(f, 0) < n}, {}, "fewer now: say so in THREADS")
+
+    def test_every_way_to_start_one_is_seen(self):
+        for line in ("std::thread::spawn(|| x)", "thread::spawn(f)", "std::thread::Builder::new().spawn(f)", "tokio::spawn(f)",
+                     "tauri::async_runtime::spawn(f)", "tauri::async_runtime::spawn_blocking(f)", "rt.spawn(f)", "use std::thread::spawn;",
+                     "use std::thread::{sleep, spawn};"):
+            self.assertEqual(len(layers.STARTS.findall(layers.shipped(line))), 1, line)
+        for line in ("// thread::spawn(f)", "cmd.spawn()", "std::thread::scope(|s| s.spawn(f))", "device.behind(\"games\", f)", "std::thread::sleep(d)"):
+            self.assertEqual(layers.STARTS.findall(layers.shipped(line)), [], line)
+
+    def test_tests_are_not_the_app(self):
+        text = "fn a() { thread::spawn(f) }\n#[cfg(test)]\nmod tests {\n    fn b() { thread::spawn(f) }\n}\nfn c() { thread::spawn(f) }\n"
+        self.assertEqual(len(layers.STARTS.findall(layers.shipped(text))), 2)
+
+
 class Rule(unittest.TestCase):
     PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}

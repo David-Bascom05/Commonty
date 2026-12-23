@@ -208,6 +208,11 @@ analytics, ever. Crash reports only, and off until the person turns them on.
   "…". A source location keeps only the path inside our repository, or
   inside a library's own folder. A Java exception keeps its class, never
   its message.
+- A service that has not forgotten what it held ten seconds after a lock
+  makes the app close itself, so that locked is true (`app/device/src/hooks.rs`).
+  It counts time awake only, writes what was typed to the disk first, and the
+  lock screen says which service it was. With the setting on it is a report
+  too, of the kind panic, with the service's name.
 - The next start shows the report exactly as it would go, with Send and
   Don't send. Once the person has seen one it also offers Always send:
   later reports go without asking, until Settings turns it back.

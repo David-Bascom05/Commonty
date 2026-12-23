@@ -63,6 +63,12 @@ of the chain:
 
 Pending, failed, cancelled or missing all refuse.
 
+**No test reaches a live service.** The step after the checkout in every test
+job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
+pins to nowhere on that runner, and stops the job if one still leads
+somewhere. Only what deploys (`release.yml`) and the queue itself do without
+it. `.github/tests/test_no_live.py` holds every new job to it.
+
 ## The train
 
 `.github/workflows/release.yml`, on GitHub's runners:
@@ -373,7 +379,13 @@ run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
 moves back under `vm-required` once the hang is found and fixed. The
 release gates leave its jobs out too (`ADVISORY` in `.github/release/gate.py`
-and `checks.rs`).
+and `checks.rs`). So `vm-windows` runs only outside `queue/`, and no queue run
+builds the Windows guest. What it is built from is checked in every queue run
+that reaches it: os.yml's `ci-windows` job runs `cargo check` of core/ci's
+four Windows crates for `x86_64-pc-windows-gnu` when a change touches them,
+what they depend on, the lock or the toolchain (`.github/changes.py`,
+`ci_windows`), a few minutes. A Linux-only module used from code the guest
+builds broke it once, and only `vm-windows` found it (batch 4).
 
 `vm-required` also passes when the change reaches no VM test (`changes.py`,
 `vm`: only notes or the Lean proofs changed: anything under `.github` runs

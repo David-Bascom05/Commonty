@@ -36,11 +36,8 @@ impl Service for Photos {
     fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
         photos::keep_keys(dir, client, epoch);
     }
-    fn forget_keys(&self, dir: &Path) {
-        photos::forget_keys(dir);
-    }
-    fn forget(&self, device: &Device) {
-        photos::forget(device);
+    fn forget(&self, device: &Device, ended: u64) {
+        photos::forget(device, ended);
     }
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
@@ -72,6 +69,9 @@ impl Service for Photos {
 struct Map;
 
 impl Service for Map {
+    fn forget(&self, device: &Device, _: u64) {
+        map::forget(device);
+    }
     fn held(&self, device: &Device) -> u64 {
         map::held(device)
     }
