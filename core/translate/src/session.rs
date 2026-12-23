@@ -57,7 +57,8 @@ pub enum Event {
     /// newly committed translation, for the screen
     Show { lang: Lang, new: String },
     /// what may follow it, still open: shown grey, and replaced by the next
-    Draft { lang: Lang, text: String },
+    /// `whole`: the units of the translation as it now stands, shown or not
+    Draft { lang: Lang, text: String, whole: usize },
     /// a phrase to say
     Say { sink: Sink, lang: Lang, text: String },
     /// the segment's translation, whole
@@ -233,15 +234,15 @@ impl<T: Translator> Interpreter<T> {
             // where the engine says what it is sure of, only that is shown open
             let open = if made.sure > 0 { made.text.get(..made.sure).unwrap_or_default() } else { &made.text };
             let solid = self.committer.committed();
-            draft = Some(open.strip_prefix(&solid).unwrap_or_default().to_string());
+            draft = Some((open.strip_prefix(&solid).unwrap_or_default().to_string(), text::units(&made.text).len()));
             self.translated = source;
         }
         let mine = from == self.settings.mine;
         if !new.is_empty() && self.settings.screen {
             events.push(Event::Show { lang: to, new: new.clone() });
         }
-        if let (true, Some(text)) = (self.settings.screen, draft) {
-            events.push(Event::Draft { lang: to, text });
+        if let (true, Some((text, whole))) = (self.settings.screen, draft) {
+            events.push(Event::Draft { lang: to, text, whole });
         }
         if self.settings.voice {
             self.unsaid += &new;

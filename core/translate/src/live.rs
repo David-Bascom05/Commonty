@@ -60,6 +60,10 @@ pub struct Live {
     pub skipped: usize,
     /// segments whose words on screen are not the translation at its end
     pub taken_back: usize,
+    /// for each time words turned solid: when, and how long after the word of
+    /// the speaker's they answer to was first heard. It needs no transcript,
+    /// and leaves out how long the recogniser took to write that word
+    pub behind: Vec<(f64, f64)>,
     /// words shown while still open, and how many of those were then changed
     pub open: usize,
     pub changed: usize,
@@ -107,11 +111,13 @@ pub fn run<R: Recogniser, T: Translator + Send>(
     let mut out = Live::default();
     let poisoned = "a thread of the session failed";
     std::thread::scope(|scope| -> Result<(), String> {
-        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, usize, usize), String> {
+        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, Vec<(f64, f64)>, usize, usize), String> {
             let mut interpreter = Interpreter::new(Settings { voice: false, ..settings }, mt);
             let (mut times, mut taken_back) = (Vec::new(), 0);
             let (mut segment, mut place, mut shown) = (u64::MAX, 0, String::new());
             let mut sight = Sight::default();
+            // where in the sound each of their words was first heard, and how many of ours answer to them
+            let (mut places, mut solid, mut behind): (Vec<f64>, usize, Vec<(f64, f64)>) = Default::default();
             loop {
                 let (phrase, upto) = {
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
@@ -120,7 +126,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             break next;
                         }
                         if w.over {
-                            return Ok((said, times, taken_back, sight.open, sight.changed));
+                            return Ok((said, times, taken_back, behind, sight.open, sight.changed));
                         }
                         w = more.wait(w).map_err(|_| poisoned)?;
                     }
@@ -130,18 +136,26 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                     segment = phrase.segment;
                     place = said.iter().rposition(|s| s.from <= ms(upto)).unwrap_or(0);
                     shown.clear();
+                    places.clear();
+                    solid = 0;
                 }
+                places.resize(places.len().max(text::units(&phrase.text).len()), ms(upto));
                 let from = now();
                 let events = interpreter.take(&phrase)?;
                 let at = now();
                 times.push(at - from);
+                let (had, mut all) = (solid, 0);
                 for event in events {
                     match event {
                         Event::Show { new, .. } => {
                             shown += &new;
+                            solid += text::units(&new).len();
                             said[place].at.extend(text::units(&new).iter().map(|_| at));
                         }
-                        Event::Draft { text, .. } => sight.show(&format!("{shown}{text}"), at),
+                        Event::Draft { text, whole, .. } => {
+                            all = whole;
+                            sight.show(&format!("{shown}{text}"), at);
+                        }
                         Event::Done { source, translation, .. } => {
                             said[place].seen.append(&mut sight.close(&translation));
                             taken_back += usize::from(shown != translation);
@@ -152,6 +166,10 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                         }
                         Event::Heard { .. } | Event::Say { .. } => {}
                     }
+                }
+                if solid > had && !places.is_empty() {
+                    let place = (solid * places.len()).div_ceil(all.max(solid)).clamp(1, places.len()) - 1;
+                    behind.push((at, at - places[place]));
                 }
             }
         });
@@ -188,7 +206,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
         more.notify_one();
         let done = translating.join().map_err(|_| poisoned)??;
         heard?;
-        (out.said, out.translate, out.taken_back, out.open, out.changed) = done;
+        (out.said, out.translate, out.taken_back, out.behind, out.open, out.changed) = done;
         Ok(())
     })?;
     out.skipped = waiting.into_inner().map_err(|_| poisoned)?.skipped;

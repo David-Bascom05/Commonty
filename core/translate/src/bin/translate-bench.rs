@@ -3,6 +3,7 @@
 //! real-time factor and quality. The same program runs on a Linux computer
 //! and, built for aarch64, in `adb shell` on the phone.
 
+use commonty_translate::engines::checked::{Checked, Pace};
 use commonty_translate::engines::{llama, process::Process, Heard, Recogniser, Speaker, Translation, Translator};
 use commonty_translate::policy::Policy;
 use commonty_translate::session::{Session, Settings};
@@ -19,7 +20,7 @@ use std::time::Instant;
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
   [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600]
   [--limit N] [--out report.json] [--free]
-  [--live SECONDS [--gap-ms 800]]: in real time, listening and translating at once; 0 for once through
+  [--live SECONDS [--gap-ms 800] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]]]: in real time, listening and translating at once; 0 for once through
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
 --asr oracle: the reference's words at an even rate, to time translation alone";
 
@@ -123,6 +124,14 @@ impl<E: Recogniser> Recogniser for Timed<E> {
     }
 }
 
+struct Either(Box<dyn Recogniser>);
+
+impl Recogniser for Either {
+    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
+        self.0.recognise(segment, pcm, last)
+    }
+}
+
 struct Borrowed<'a>(&'a mut dyn Translator);
 
 impl<E: Translator> Translator for Timed<E> {
@@ -170,12 +179,17 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>) -> Result<(), String> {
+fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>, check: Option<(&str, Pace)>) -> Result<(), String> {
     let dir = data.parent().map(PathBuf::from).unwrap_or_default();
     let sentences = items.iter().map(|i| samples(&std::fs::read(dir.join(&i.audio)).map_err(|e| format!("{}: {e}", i.id))?)).collect::<Result<Vec<_>, String>>()?;
     let program = |e: &str| Process::start(e.strip_prefix("cmd:").ok_or("--live needs cmd: engines")?);
     let settings = Settings { mine: items.first().ok_or("no sentences")?.to, voice: false, ..settings };
-    let l = live::run(settings, program(asr)?, program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
+    // --check: a larger recogniser that corrects the first one, on a chip of its own
+    let ears: Box<dyn Recogniser> = match check {
+        Some((large, pace)) => Box::new(Checked::new(program(asr)?, program(large)?, pace)),
+        None => Box::new(program(asr)?),
+    };
+    let l = live::run(settings, Either(ears), program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
     let round = |v: Option<f64>| v.map(f64::round);
     let units = |s: &live::Said| text::units(&items[s.item].reference).len();
     let delays: Vec<f64> = l.said.iter().flat_map(|s| s.delays(units(s))).collect();
@@ -188,6 +202,14 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
         minutes.resize(minutes.len().max(m + 1), Vec::new());
         minutes[m].extend(s.delays(units(s)));
     }
+    let behind: Vec<f64> = l.behind.iter().map(|b| b.1).collect();
+    let mut by_minute: Vec<Vec<f64>> = Vec::new();
+    for (at, b) in &l.behind {
+        let m = (at / 60_000.0) as usize;
+        by_minute.resize(by_minute.len().max(m + 1), Vec::new());
+        by_minute[m].push(*b);
+    }
+    let whole = l.said.last().map_or(1.0, |s| s.end.max(1.0));
     let references: Vec<&str> = items.iter().map(|i| i.reference.as_str()).collect();
     let (bleu, chrf) = live::quality(&l.said, &references);
     let times = |v: &[f64]| json!({"steps": v.len(), "median_ms": round(live::quantile(v, 0.5)), "p90_ms": round(live::quantile(v, 0.9))});
@@ -198,6 +220,9 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
         "first_seen_median_ms": round(live::quantile(&first_seen, 0.5)), "open_words": l.open, "open_changed": l.changed,
         "first_text_median_ms": round(live::quantile(&first, 0.5)), "first_text_p90_ms": round(live::quantile(&first, 0.9)),
         "delay_by_minute_ms": minutes.iter().map(|m| round(live::quantile(m, 0.5))).collect::<Vec<_>>(),
+        "behind_median_ms": round(live::quantile(&behind, 0.5)), "behind_p90_ms": round(live::quantile(&behind, 0.9)),
+        "behind_by_minute_ms": by_minute.iter().map(|m| [round(live::quantile(m, 0.5)), round(live::quantile(m, 0.9))]).collect::<Vec<_>>(),
+        "busy": {"recognise": (l.recognise.iter().sum::<f64>() / whole).max(0.0), "translate": (l.translate.iter().sum::<f64>() / whole).max(0.0)},
         "recognise": times(&l.recognise), "translate": times(&l.translate), "skipped": l.skipped, "taken_back": l.taken_back,
         "bleu": (bleu * 10.0).round() / 10.0, "chrf": (chrf * 10.0).round() / 10.0,
     });
@@ -223,7 +248,10 @@ fn bench(args: &[String]) -> Result<(), String> {
     let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     if let Some(seconds) = value("--live") {
         let seconds = seconds.parse().map_err(|_| "--live: not a number")?;
-        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"));
+        let pace = Pace { every_ms: number("--check-every", 2500)?, ahead_ms: number("--check-ahead", 600)?, wait_ms: number("--check-wait", 1500)? as u64 };
+        let check = value("--check");
+        let check = check.as_deref().map(|c| (c, pace));
+        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check);
     }
     let mut voice: Box<dyn Speaker> = match value("--tts") {
         Some(t) => Box::new(Process::start(t.strip_prefix("cmd:").ok_or(HELP)?)?),

@@ -1,6 +1,7 @@
 //! The models, behind three traits: the session knows nothing of which
 //! runtime or chip runs them.
 
+pub mod checked;
 pub mod llama;
 pub mod process;
 
