@@ -30,6 +30,7 @@ crate: impl AuthorizedInput :: pub fn input(&self) -> &Input
 crate: impl AuthorizedInput :: pub fn owner_sequence(&self) -> Option<u64>
 crate: impl AuthorizedInput :: pub fn verify(evidence: &commonty_ci_client::start::Evidence, assignment: &JobAssignment, pins: &commonty_ci_client::start::Pins, owner: Option<String>, now: u64) -> Result<Self, String>
 crate: impl State
+crate: pub const CACHE_SERIAL: &str
 crate: pub const GUEST_PROTOCOL: u32
 crate: pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String>
 crate: pub mod adapter
