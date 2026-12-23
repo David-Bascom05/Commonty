@@ -116,6 +116,8 @@ pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
+    /// boxes that gave the list of the devices' catalogs
+    pub answered: usize,
     pub devices: usize,
     pub published: usize,
     pub flush: Option<String>,
@@ -5233,6 +5235,7 @@ impl Client {
                 listed.insert(*place, names);
             }
         }
+        report.answered = listed.len();
         // Published before taking anything in: a device must be known to the
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now

@@ -87,21 +87,6 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
-// every file of `from` moved into `to`; the first error, after trying all
-fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
-    let items = match std::fs::read_dir(from) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
-    };
-    std::fs::create_dir_all(to)?;
-    let mut all = Ok(());
-    for item in items {
-        let moved = item.and_then(|i| std::fs::rename(i.path(), to.join(i.file_name())));
-        all = all.and(moved);
-    }
-    all
-}
-
 type Steps = Vec<commonty_accounts_worker::wire::Signed>;
 
 fn read_pending_steps(dir: &Path) -> Result<Steps, String> {
@@ -898,10 +883,7 @@ impl Device {
         } else {
             // a new try starts clean: what an earlier one left beside is not used
             self.again.store(true, Ordering::SeqCst);
-            let staged = self.dir.join(crate::device::AGAIN);
-            if staged.exists() {
-                std::fs::remove_dir_all(&staged).map_err(|e| e.to_string())?;
-            }
+            crate::again::clear(&self.dir).map_err(|e| e.to_string())?;
             HeldKey::make(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(&pin_typed))?;
         }
         let step = match way {
@@ -957,19 +939,12 @@ impl Device {
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
-        crate::devkey::promote(self.store.as_ref(), pin(p))?;
+        crate::again::begin(&self.dir, self.store.as_ref(), pin(p))?;
+        crate::again::finish(&self.dir, self.store.as_ref(), pin(p))?;
         self.again.store(false, Ordering::SeqCst);
         if let Err(e) = crate::trust::begin_again(&self.dir) {
             eprintln!("what this device remembers of others was left as it is: {e}");
         }
-        let live = self.dir.join(crate::device::STORAGE);
-        let staged = self.dir.join(crate::device::AGAIN);
-        let old = staged.join("old");
-        std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
-        std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
-        // saved while locked: sealed to the account, not the old key, so the
-        // new storage takes it in at the unlock
-        let moved = move_all(&old.join(commonty_storage::inbox::INBOX), &live.join(commonty_storage::inbox::INBOX));
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
@@ -988,16 +963,6 @@ impl Device {
             let asked = self.users().and_then(|u| raced(|| u.remove_way(&account, &Speak(me.as_ref()), &old_key)));
             if let Err(e) = cut.and(asked) {
                 step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
-            }
-        }
-        match moved {
-            Ok(()) => {
-                let _ = std::fs::remove_dir_all(&staged);
-            }
-            // the only copy of what was saved while locked is in there
-            Err(e) => {
-                eprintln!("saves made while locked stay in {}: {e}", old.display());
-                step.pending.get_or_insert_with(|| "Some files saved while locked could not be taken over. They are still on this device.".into());
             }
         }
         Ok(step)

@@ -147,6 +147,9 @@ pub struct Uploads {
     /// the newest saves on this device were found damaged in the last week:
     /// one may be missing
     pub damaged: bool,
+    /// unsent changes from before this device was set up again are still
+    /// here and could not be opened
+    pub before: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
