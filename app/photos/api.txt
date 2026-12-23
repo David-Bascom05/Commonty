@@ -37,6 +37,7 @@ crate::photos: impl OfSitting for HiddenUntil
 crate::photos: impl OfSitting for Keys
 crate::photos: impl OfSitting for Open
 crate::photos: impl PhotosExt for Device
+crate::photos: impl Store<'_>
 crate::photos: impl<'a> Sending<'a>
 crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub enum Bring

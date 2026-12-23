@@ -759,3 +759,40 @@ fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
     assert_eq!(two.unread(), 0);
     two.gc(&b, T + GRACE).unwrap();
 }
+
+#[test]
+fn a_change_is_kept_here_without_writing_every_photo_again() {
+    let b = Mem::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, (0..70).map(|i| up(&format!("{i}.txt"), format!("note {i}").into_bytes(), T)).collect(), T).unwrap());
+    let at = |name: &str| dir.path().join(name.replace('/', "_"));
+    let disk = |name: &str| std::fs::read(at(name)).unwrap();
+    let whole = disk(STATE);
+    one.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+    let trip = one.album_named(&b, "Trip", T + 1).unwrap();
+    one.album(&b, &trip, |l| l.album_add(&trip, &a[..2])).unwrap();
+    assert!(disk(STATE) == whole && disk(SINCE).len() < whole.len() / 4);
+    let since = disk(SINCE);
+    let shown = |p: &Photos| (p.library().items.values().filter(|i| i.favourite).count(), p.library().albums.get(&trip).map(|a| a.items.len()));
+    assert_eq!(shown(&device(dir.path())), (1, Some(2)), "opened again");
+    // past so many the whole is written, and the changes before are in it
+    for id in &a[1..] { one.change(&b, id, T + 2, |l| l.favourite(id, true)).unwrap(); }
+    assert!(disk(STATE) != whole);
+    assert_eq!(shown(&device(dir.path())), (70, Some(2)));
+    // changes of another write of it are not put over this one, nor over
+    // one a version without them wrote
+    one.album(&b, &trip, |l| { l.albums.remove(&trip); Ok(()) }).unwrap();
+    one.refresh(&b).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(at(name), bytes).unwrap();
+    put(SINCE, &since);
+    assert_eq!(shown(&device(dir.path())), (70, None));
+    let d = Disk::new(dir.path(), [3; 32]).unwrap();
+    let mut older: serde_json::Value = serde_json::from_slice(&d.get(STATE).unwrap()).unwrap();
+    older.as_object_mut().unwrap().remove("write");
+    d.put(STATE, &serde_json::to_vec(&older).unwrap()).unwrap();
+    assert_eq!(shown(&device(dir.path())), (70, None));
+    let mut one = device(dir.path());
+    one.change(&b, &a[0], T + 3, |l| l.favourite(&a[0], false)).unwrap();
+    assert_eq!(shown(&device(dir.path())), (69, None));
+}

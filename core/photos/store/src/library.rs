@@ -107,7 +107,18 @@ struct Local {
     // when the freeing pass last ran here
     #[serde(default)]
     last_weekly: i64,
+    // which write this is, drawn anew each time: `Since` is of one of them.
+    // 0: a version without it wrote this
+    #[serde(default)]
+    write: u64,
 }
+
+// What was changed since the whole library was last written here: a star
+// writes this, not every photo there is
+#[derive(Default, Serialize, Deserialize)]
+struct Since { write: u64, items: BTreeMap<String, Item>, albums: BTreeMap<String, Option<core::Album>> }
+// so many changes, then the whole is written again
+const MOST_SINCE: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 struct Settings { trash_days: u32 }
@@ -129,6 +140,7 @@ pub struct Photos {
     stamps: BTreeMap<String, String>,
     seen_marks: BTreeMap<String, i64>,
     last_weekly: i64,
+    since: Since,
     unread: usize,
 }
 
@@ -143,6 +155,7 @@ type Tiles = Vec<([u8; 32], Vec<u8>)>;
 fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 
 const STATE: &str = "photos/state";
+const SINCE: &str = "photos/state-since";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
@@ -438,8 +451,17 @@ impl Photos {
     /// Opened with the recent cache's cap, in bytes (0 keeps none).
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
-        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
+        let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let since: Since = disk.get(SINCE).and_then(|b| serde_json::from_slice(&b).ok()).filter(|s: &Since| s.write == local.write)
+            .unwrap_or(Since { write: local.write, ..Since::default() });
+        for i in since.items.values() { local.lib.take(i.clone()); }
+        for (id, a) in &since.albums {
+            match a {
+                Some(a) => local.lib.albums.insert(id.clone(), a.clone()),
+                None => local.lib.albums.remove(id),
+            };
+        }
+        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, since, unread: 0 })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -477,9 +499,19 @@ impl Photos {
         f.entry(name.to_string()).or_default().clone()
     }
 
-    fn save(&self) -> Result<(), String> {
-        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
+    // the whole of it; what `Since` holds of the write before is in it
+    fn save(&mut self) -> Result<(), String> {
+        let write = u64::from_be_bytes(commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?).max(1);
+        self.since = Since { write, ..Since::default() };
+        let local = Local { write: self.since.write, lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
         self.disk.put(STATE, &serde_json::to_vec(&local).map_err(|e| e.to_string())?)
+    }
+
+    // one entry or album changed
+    fn save_since(&mut self, f: impl FnOnce(&mut Since)) -> Result<(), String> {
+        f(&mut self.since);
+        if self.since.write == 0 || self.since.items.len() + self.since.albums.len() > MOST_SINCE { return self.save(); }
+        self.disk.put(SINCE, &serde_json::to_vec(&self.since).map_err(|e| e.to_string())?)
     }
 
     pub fn library(&self) -> &Library { &self.lib }
@@ -1104,7 +1136,8 @@ impl Photos {
             Ok(item) => self.lib.take(item),
             Err(e) => { self.lib.take(before); return Err(e); }
         }
-        self.save()
+        let now = self.lib.get(id).cloned();
+        self.save_since(|s| s.items.extend(now.map(|i| (hex::encode(id), i))))
     }
 
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1124,7 +1157,8 @@ impl Photos {
             None => { self.lib.albums.remove(album); }
         }
         if let Some(e) = failed { return Err(e); }
-        self.save()
+        let now = self.lib.albums.get(album).cloned();
+        self.save_since(|s| { s.albums.insert(album.to_string(), now); })
     }
 
     /// The album of this name, made when there is none: an import's albums

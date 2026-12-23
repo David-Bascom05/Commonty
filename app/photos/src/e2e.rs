@@ -435,6 +435,45 @@ fn photos_an_import_cut_off_keeps_its_albums() {
     assert_eq!(count("Best"), Some(3.into()));
 }
 
+// A star, a caption and albums are kept at once while a sync has the
+// client, show after the library is read again or opened anew, and are in
+// storage after
+#[test]
+fn photos_marks_and_albums_wait_for_no_sync() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+    let added = d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
+    let ids: Vec<&str> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    let (old, new) = ("a".repeat(32), "b".repeat(32));
+    ask(serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" }));
+    let shows = |at: &str| {
+        let one = ask(serde_json::json!({ "do": "details", "id": ids[0] }));
+        assert_eq!((one["favourite"].as_bool(), one["caption"].as_str()), (Some(true), Some("the lake")), "{at}");
+        let albums = ask(serde_json::json!({ "do": "albums" }));
+        assert_eq!(albums.as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["count"].as_u64().unwrap())).collect::<Vec<_>>(), [("New", 2)], "{at}");
+    };
+    with_a_sync_out(&d, || {
+        ask(serde_json::json!({ "do": "favourite", "id": ids[0], "on": true }));
+        ask(serde_json::json!({ "do": "caption", "id": ids[0], "text": "the lake" }));
+        ask(serde_json::json!({ "do": "albumNew", "album": new, "name": "New" }));
+        ask(serde_json::json!({ "do": "albumAdd", "album": new, "ids": ids }));
+        ask(serde_json::json!({ "do": "albumDelete", "album": old }));
+        shows("changed");
+        ask(serde_json::json!({ "do": "refresh" }));
+        shows("read again");
+        crate::photos::close_library(&d);
+        shows("opened anew");
+    });
+    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    ask(serde_json::json!({ "do": "refresh" }));
+    shows("in storage");
+    let stored = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with("photos/a/")).count())).unwrap();
+    assert_eq!(stored, 1);
+}
+
 // Backup from this computer: new photos in a watched folder go up once; a
 // touched file with the same bytes is not sent again; a changed one is; a
 // file still being written waits; a deleted one stays in Photos

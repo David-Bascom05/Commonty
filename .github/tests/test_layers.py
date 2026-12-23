@@ -183,7 +183,7 @@ WRITES = {
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (0, 13, "yes: captions, albums and favourites, when storage refuses; an import's originals: no, at their source"),
+    "app/photos/src/photos.rs": (0, 12, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/passwords.rs": (1, 5, "yes: an entry, when storage refuses; the file: no, made from the keys"),

@@ -12,10 +12,11 @@ use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
-use commonty_photos_store::{Added, Blobs, Photos};
+use commonty_photos_store::{joined, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
@@ -123,14 +124,37 @@ pub fn recap(device: &Device) {
 
 pub struct Store<'a>(pub &'a Device);
 
+// Entries and albums: records every device changes, saved through core's
+// saves, with how two sides of one are joined
+fn record(name: &str) -> Option<merged::Join> {
+    let of = |folder: &str| name.starts_with(folder) && !name.contains(" (conflict from ");
+    if of("photos/e/") { return Some(joined::entry); }
+    of("photos/a/").then_some(joined::album as merged::Join)
+}
+
+impl Store<'_> {
+    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("photos") }
+}
+
 impl Blobs for Store<'_> {
-    // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
+    // read with no client held while the boxes answer (plans.rs); a record
+    // changed here and not in storage yet, as changed
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        match record(name) {
+            // no mark, as nearly always: known at once, no file gone through
+            _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
+            Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
+            _ => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
+        }
+    }
     // a small file by Device::save_file (plain screen state into the inbox
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
+        if name.starts_with("photos/a/") {
+            return self.saves().update_joined(name, joined::album, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
+        }
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.save_file(name, bytes);
         }
@@ -138,16 +162,36 @@ impl Blobs for Store<'_> {
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
+        if name.starts_with("photos/a/") {
+            let s = self.saves();
+            while let Some(stamp) = s.stamp(name)? { s.remove(name, stamp).map_err(|e| e.to_string())?; }
+            return Ok(());
+        }
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // read, changed and written with the client held, so nothing arrives between
+    // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| merged::update(c, name, join, change))
+        self.saves().update_joined(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        let stamp = |v: &commonty_storage::VersionId| format!("{}.{}", v.device, v.seq);
+        let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(match &c.heads_of(prefix)[..] {
+            // one file, by its whole name: looked up, the others not gone through
+            [one] => vec![(prefix.to_string(), stamp(&one.id))],
+            _ => c.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, stamp(&l.version))).collect(),
+        }))?;
+        let s = self.saves();
+        if record(prefix).is_none() || !s.waits() { return Ok(all); }
+        // what storage has not heard of yet: made, changed or let go here
+        let (there, waiting) = (s.names(prefix)?, s.waiting());
+        all.retain(|(n, _)| record(n).is_none() || there.contains(n));
+        let mut all: BTreeMap<String, String> = all.into_iter().collect();
+        for w in waiting {
+            let Some(name) = w.name.filter(|n| there.contains(n)) else { continue };
+            all.insert(name, format!("saved here {}", w.at));
+        }
+        Ok(all.into_iter().collect())
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
