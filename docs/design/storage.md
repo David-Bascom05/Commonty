@@ -1111,6 +1111,16 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   lower as well, and the box that came back has no word to drop it by), and in a fleet with no box
   to spare the next box lost finds no room for its piece until it is back
   (`storage-mixed` names it).
+- **What only history needs, today** (2026-12-23): the boxes do not repair it.
+  Their repair goes by the stripe records on their disks, and cleaning up
+  deletes the record of a bundle nothing live uses any more. Its pieces stay,
+  pinned by the recovery commits that name them, but after a box is gone for
+  good no box makes the missing one again. One of the owner's devices does, at
+  its next recovery commit: it goes through the older commits still in force
+  and places what they lack. Until a device saves, history that a lost box
+  held a piece of is one piece short, and losing a second home can lose it.
+  That is less than the requirement above; the test `history_rebuilt` holds
+  the boxes to the requirement.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises
