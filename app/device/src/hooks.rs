@@ -1,0 +1,123 @@
+//! The services built on the device (Photos, Movies, Git, ...): the device
+//! is built before them and names none, so each tells it here what it keeps
+//! and what it must hear of. The app registers every one before the window
+//! starts (commonty-app's services.rs); a service's own tests register it
+use crate::device::Device;
+use commonty_accounts_worker::content::Namespace;
+use commonty_storage::client::Client;
+use std::path::Path;
+use std::sync::RwLock;
+
+/// One service's part in the device's own work. Each part does nothing
+/// unless the service says otherwise
+pub trait Service: Sync + Send {
+    /// Unlocked (or signed in): what reads that never wait need from the
+    /// client, kept by the service under `dir` for this sitting (`epoch`)
+    fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64) {}
+    /// An idle lock: what `keep_keys` kept, gone
+    fn forget_keys(&self, _dir: &Path) {}
+    /// Locked: everything the service holds of the sitting, gone
+    fn forget(&self, _device: &Device) {}
+    /// What its copies take of the recently viewed budget (Settings,
+    /// cacheMb), in bytes
+    fn held(&self, _device: &Device) -> u64 {
+        0
+    }
+    /// The unlock's sync, with the users service asked: what the service
+    /// needs of it while unlocked (Git: its records' order)
+    fn users_ready(&self, _device: &Device) {}
+    /// After the unlock's sync, behind Home: the service's own passes
+    fn after_unlock(&self, _device: &Device) {}
+    /// A shared space of the service's changed (a feed signal); None when
+    /// the space is not the service's
+    fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
+        None
+    }
+    /// The account's boxes changed (one added, removed or settled)
+    fn boxes_changed(&self) {}
+    /// The account's boxes as this device has them, after a sync and after
+    /// a removal: each one's key, when it was last added or removed, and
+    /// whether it is removed
+    fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen]) {}
+    /// A newer version of the app ready to install, by its number
+    fn update_ready(&self) -> Option<String> {
+        None
+    }
+}
+
+/// One of the account's boxes, as `Service::boxes_known` hears of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxSeen {
+    pub key: [u8; 32],
+    pub at: u64,
+    pub removed: bool,
+}
+
+static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
+
+/// The service named `name`, once: a second registration of a name is
+/// ignored. The device calls services in the order they were registered
+pub fn register(name: &'static str, service: &'static dyn Service) {
+    let mut all = SERVICES.write().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|(n, _)| *n == name) {
+        all.push((name, service));
+    }
+}
+
+/// Every registered service, in order (none held while they are called)
+pub fn services() -> Vec<(&'static str, &'static dyn Service)> {
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// What the recently viewed copies of every service but those named hold
+pub fn held_except(device: &Device, except: &[&str]) -> u64 {
+    services().into_iter().filter(|(n, _)| !except.contains(n)).map(|(_, s)| s.held(device)).fold(0, u64::saturating_add)
+}
+
+pub fn keep_keys(dir: &Path, client: &Client, epoch: u64) {
+    services().into_iter().for_each(|(_, s)| s.keep_keys(dir, client, epoch));
+}
+
+pub fn forget_keys(dir: &Path) {
+    services().into_iter().for_each(|(_, s)| s.forget_keys(dir));
+}
+
+pub fn forget(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.forget(device));
+}
+
+pub fn users_ready(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.users_ready(device));
+}
+
+pub fn after_unlock(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.after_unlock(device));
+}
+
+pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
+    services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
+}
+
+pub fn boxes_changed() {
+    services().into_iter().for_each(|(_, s)| s.boxes_changed());
+}
+
+pub fn boxes_known(device: &Device, boxes: &[BoxSeen]) {
+    services().into_iter().for_each(|(_, s)| s.boxes_known(device, boxes));
+}
+
+pub fn update_ready() -> Option<String> {
+    services().into_iter().find_map(|(_, s)| s.update_ready())
+}
+
+/// Whether the app is ending (a UI test's end, commonty-app's testexit.rs):
+/// background loops stop taking new work
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn stop() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+}

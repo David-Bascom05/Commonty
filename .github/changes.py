@@ -15,11 +15,14 @@ import subprocess
 import sys
 import tomllib
 
+import units
+
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh",
-          ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
+          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
+          ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -101,11 +104,11 @@ JOBS = {
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
-# The VM tests (vm.yml) read the whole flake: every file but the notes, the
-# Lean proofs and the other workflows' own files; vm.yml and what every job
-# reads are theirs too
-VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
-VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes and the
+# Lean proofs. A change to anything under .github runs every one of them: the
+# workflows and scripts decide what runs (.github/vm-plan.py)
+VM_UNREAD = DOCS + ["docs", "proofs"]
+VM_READ = SHARED + [".github"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
@@ -259,10 +262,10 @@ def changed(base, head):
 
 
 def main_push(env):
-    """A run for main itself: a push, or a dispatch on main (the merge
+    """A run for main itself: a push, the daily run, or a dispatch on main (the merge
     queue's after it merged gives a base, and main still runs everything).
     Never a queue branch's run"""
-    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
+    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch", "schedule") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
 def plan(files, reasons_of):
@@ -275,6 +278,10 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    # the flake's checks that no other workflow runs (os.yml, rust-checks)
+    # build every crate and more: any file but notes and proofs
+    out["rust_checks"] = files is None or any(
+        needs([f], SHARED + [".github/workflows/os.yml"]) or not needs([f], VM_UNREAD + [".github"]) for f in files)
     out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 
@@ -296,7 +303,27 @@ def main():
         return reasons
 
     out = plan(files, reasons_of)
+    # the units the change touches, and their dependents where it changed
+    # their promises (units.py); a crate's own change now runs app.yml for
+    # that crate's tests alone
+    names, deps = units.graph()
+    u = units.plan(files, names, deps)
+    out["app"] = out["app"] or bool(u["units"]) or u["walk"]
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
+    # what Windows and the Macs test: the app's crates and the loopback servers
+    app_crates = sorted(names[d] for d in deps if d.startswith("app/") or d == "core/loopback")
+    lines += [
+        "units=" + " ".join(u["units"]),
+        "app_units=" + " ".join(n for n in u["units"] if n in app_crates),
+        # empty when the whole walk runs
+        "sections=" + ("" if u["all"] or u.get("every_section") else ",".join(u["sections"])),
+        f"walk={'true' if u['walk'] else 'false'}",
+        # a run that tested less than everything proves nothing for the merge
+        f"full={'true' if u['all'] or set(u['units']) == set(names.values()) else 'false'}",
+        f"full_walk={'true' if u['all'] or u.get('every_section') else 'false'}",
+    ]
+    for k in ("touched", "promised"):
+        print(f"{k}: {' '.join(u[k]) or '-'}", file=sys.stderr)
     print(f"{len(files) if files is not None else 'all'} files changed", file=sys.stderr)
     for f, why in reasons[:20]:
         print(f"platforms: {f}: {why}", file=sys.stderr)

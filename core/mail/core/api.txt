@@ -1,0 +1,78 @@
+# commonty-mail-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod address
+crate: pub mod directory
+crate: pub mod hold
+crate: pub mod stream
+crate::address: #[derive(Clone, Copy, PartialEq, Eq)] pub enum AddressKind
+crate::address: #[derive(Clone, Copy, PartialEq, Eq)] pub enum AddressKind :: Alias
+crate::address: #[derive(Clone, Copy, PartialEq, Eq)] pub enum AddressKind :: Neither
+crate::address: #[derive(Clone, Copy, PartialEq, Eq)] pub enum AddressKind :: Username
+crate::address: pub const DOT: u8
+crate::address: pub const HYPHEN: u8
+crate::address: pub const MAX_ALIAS: usize
+crate::address: pub const MAX_NAME: usize
+crate::address: pub const MIN_ALIAS: usize
+crate::address: pub const MIN_NAME: usize
+crate::address: pub fn address_byte(b: u8) -> bool
+crate::address: pub fn alias_ok(s: &[u8]) -> bool
+crate::address: pub fn has_dot(s: &[u8]) -> bool
+crate::address: pub fn kind(s: &[u8]) -> AddressKind
+crate::address: pub fn letter_or_digit(b: u8) -> bool
+crate::address: pub fn lower(s: &[u8]) -> Vec<u8>
+crate::address: pub fn lower_byte(b: u8) -> u8
+crate::address: pub fn same(a: &[u8], b: &[u8]) -> bool
+crate::address: pub fn username_ok(s: &[u8]) -> bool
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NameMoved
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NameTwice
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NoSuchAlias
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NotAUsername
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NotAnAlias
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: NotYours
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: Taken
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: TooMany
+crate::directory: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Refusal :: TooManyToday
+crate::directory: #[derive(Clone, Debug)] pub struct Alias
+crate::directory: #[derive(Clone, Debug)] pub struct Alias :: pub account: Key
+crate::directory: #[derive(Clone, Debug)] pub struct Alias :: pub day: u64
+crate::directory: #[derive(Clone, Debug)] pub struct Alias :: pub name: Vec<u8>
+crate::directory: #[derive(Clone, Debug)] pub struct Alias :: pub on: bool
+crate::directory: #[derive(Clone, Debug)] pub struct Directory
+crate::directory: #[derive(Clone, Debug)] pub struct Directory :: pub aliases: Vec<Alias>
+crate::directory: #[derive(Clone, Debug)] pub struct Directory :: pub names: Vec<Name>
+crate::directory: #[derive(Clone, Debug)] pub struct Name
+crate::directory: #[derive(Clone, Debug)] pub struct Name :: pub account: Key
+crate::directory: #[derive(Clone, Debug)] pub struct Name :: pub name: Vec<u8>
+crate::directory: pub const ALIASES_A_DAY: u64
+crate::directory: pub const DAY: u64
+crate::directory: pub const MAX_ALIASES: u64
+crate::directory: pub fn alias_at(aliases: &[Alias], s: &[u8]) -> Option<usize>
+crate::directory: pub fn aliases_of(aliases: &[Alias], account: &Key) -> u64
+crate::directory: pub fn check_names(old: &[Name], new: &[Name]) -> Result<(), Refusal>
+crate::directory: pub fn deliver(d: &Directory, to: &[u8]) -> Option<Key>
+crate::directory: pub fn holder(d: &Directory, s: &[u8]) -> Option<Key>
+crate::directory: pub fn made_on(aliases: &[Alias], account: &Key, day: u64) -> u64
+crate::directory: pub fn make_alias(d: &mut Directory, account: &Key, name: &[u8], day: u64) -> Result<(), Refusal>
+crate::directory: pub fn name_at(names: &[Name], s: &[u8]) -> Option<usize>
+crate::directory: pub fn new_directory() -> Directory
+crate::directory: pub fn same_key(a: &Key, b: &Key) -> bool
+crate::directory: pub fn switch_alias(d: &mut Directory, account: &Key, name: &[u8], on: bool) -> Result<(), Refusal>
+crate::directory: pub fn take_names(d: &mut Directory, new: Vec<Name>) -> Result<(), Refusal>
+crate::directory: pub fn well_kept(d: &Directory) -> bool
+crate::directory: pub type Key = [u8; 32]
+crate::hold: pub fn acks_needed(fetchers: u64) -> u64
+crate::hold: pub fn may_drop(_box_acks: u64, _fetchers: u64, device_took: bool) -> bool
+crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening
+crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening :: pub done: bool
+crate::stream: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Opening :: pub next: u64
+crate::stream: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Broken
+crate::stream: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Broken :: AfterLast
+crate::stream: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Broken :: TooMany
+crate::stream: pub const MOST: u64
+crate::stream: pub const MOST_PIECES: u64
+crate::stream: pub const PIECE: u64
+crate::stream: pub fn fits(size: u64) -> bool
+crate::stream: pub fn nonce(index: u64, last: bool) -> [u8; 12]
+crate::stream: pub fn pieces_for(size: u64) -> u64
+crate::stream: pub fn start() -> Opening
+crate::stream: pub fn take(s: &Opening, last: bool) -> Result<Opening, Broken>

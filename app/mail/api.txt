@@ -1,0 +1,38 @@
+# commonty-app-mail: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl commonty_app_device::hooks::Service for Mail
+crate: pub fn register()
+crate: pub mod mail
+crate: pub mod prelude
+crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::lists: impl Mergeable for List
+crate::lists: impl Mergeable for Training
+crate::mail: impl KeySigner for Signer
+crate::mail: impl MailExt for Device
+crate::mail: pub const FILTER: &str
+crate::mail: pub const INDEX: &str
+crate::mail: pub enum Sent
+crate::mail: pub enum Sent :: AliasOf(String)
+crate::mail: pub enum Sent :: Done(Option<String>)
+crate::mail: pub struct Signer(Arc<dyn DeviceKey>)
+crate::mail: pub trait MailExt
+crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attach(&self, paths: &[PathBuf]) -> Result<Value, String>
+crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>
+crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>
+crate::mail: pub trait MailExt :: #[cfg(target_os = "android")] fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>
+crate::mail: pub trait MailExt :: fn addresses(&self, account: &Key) -> Vec<String>
+crate::mail: pub trait MailExt :: fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>
+crate::mail: pub trait MailExt :: fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>
+crate::mail: pub trait MailExt :: fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>
+crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>
+crate::mail: pub trait MailExt :: fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>
+crate::mail: pub trait MailExt :: fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>
+crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users)
+crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
+crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
+crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>
+crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users)
+crate::mail: pub trait MailExt :: fn send_member_mail(&self, account: &Key, key: Arc<dyn DeviceKey>, to: &str, subject: &str, body: &str, confirm: Option<&str>, with_draft: bool) -> Result<Sent, String>
+crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
+crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
+crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
+crate::prelude: pub use crate::mail::MailExt

@@ -1,0 +1,799 @@
+# commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] pub mod convert
+crate: pub mod arbiter
+crate: pub mod backoff
+crate: pub mod closed
+crate: pub mod compute_now
+crate: pub mod config
+crate: pub mod disks
+crate: pub mod feed
+crate: pub mod game
+crate: pub mod link
+crate: pub mod listed
+crate: pub mod mine
+crate: pub mod network
+crate: pub mod noise
+crate: pub mod public
+crate: pub mod public_fetch
+crate: pub mod reach
+crate: pub mod relay_budget
+crate: pub mod relay_check
+crate: pub mod relay_gate
+crate: pub mod remote
+crate: pub mod removed
+crate: pub mod resource
+crate: pub mod server
+crate: pub mod service
+crate: pub mod shared
+crate: pub mod status
+crate: pub mod tpm
+crate: pub mod wire
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub addrs: Vec<String>
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub at: u64
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub key: Key
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub name: String
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub relay: Option<RelayRecord>
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct FleetBox :: pub tpm_sig: Option<String>
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct RelayRecord
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct RelayRecord :: pub at: u64
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct RelayRecord :: pub ok: bool
+crate::arbiter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct RelayRecord :: pub spec: RelaySpec
+crate::arbiter: impl Arbiter for Worker
+crate::arbiter: impl Worker
+crate::arbiter: impl Worker :: pub fn account(&self, account: &[u8]) -> Result<(), String>
+crate::arbiter: impl Worker :: pub fn account_now(&self) -> Result<Vec<Vec<u8>>, String>
+crate::arbiter: impl Worker :: pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String], relay: Option<&(RelaySpec, bool)>) -> Result<crate::reach::Record, String>
+crate::arbiter: impl Worker :: pub fn boxes(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String>
+crate::arbiter: impl Worker :: pub fn boxes_signed(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String>
+crate::arbiter: impl Worker :: pub fn boxes_signed_text(&self, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
+crate::arbiter: impl Worker :: pub fn call(&self, op: &str, fields: Value) -> Result<Value, String>
+crate::arbiter: impl Worker :: pub fn mine_list(&self) -> Result<MineRecords, String>
+crate::arbiter: impl Worker :: pub fn mine_put(&self, id: &[u8; 32], slot: &[u8; 32], sealed: Option<&[u8]>) -> Result<(), String>
+crate::arbiter: impl Worker :: pub fn name_home(&self, box_key: &Key, home: &str) -> Result<Value, String>
+crate::arbiter: impl Worker :: pub fn new(base: &str, key: Arc<dyn KeySigner>) -> Worker
+crate::arbiter: impl Worker :: pub fn post(&self, path: &str, op: &str, mut fields: Value) -> Result<Value, String>
+crate::arbiter: impl Worker :: pub fn report(&self, r: &Report) -> Result<Value, String>
+crate::arbiter: impl Worker :: pub fn where_now(&self) -> Result<(Vec<Seen>, Vec<Named>), String>
+crate::arbiter: pub const PIECE_PORT: u16
+crate::arbiter: pub const RELAY_FRESH: u64
+crate::arbiter: pub const WORKER_CONTEXT: &str
+crate::arbiter: pub fn addr_ok(a: &str) -> bool
+crate::arbiter: pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String
+crate::arbiter: pub fn box_message(name: &str, key: &Key, at: u64) -> String
+crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
+crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
+crate::arbiter: pub fn lease_name(l: &Lease) -> String
+crate::arbiter: pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>)
+crate::arbiter: pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
+crate::arbiter: pub fn parse_mine_list(text: &str) -> Result<MineRecords, String>
+crate::arbiter: pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>)
+crate::arbiter: pub fn public_ip(ip: &std::net::IpAddr) -> bool
+crate::arbiter: pub fn relay_message(key: &Key, at: u64, spec: &str, ok: bool) -> String
+crate::arbiter: pub fn relay_ok(r: &RelaySpec) -> bool
+crate::arbiter: pub struct Worker
+crate::arbiter: pub struct Worker :: pub receipts: Option<Key>
+crate::arbiter: pub type MineRecords = Vec<([u8; 32], Vec<u8>)>
+crate::backoff: #[derive(Default)] pub struct Backoff
+crate::backoff: impl Backoff
+crate::backoff: impl Backoff :: pub fn failed(&self, now: u64, retry_after: Option<u64>) -> u64
+crate::backoff: impl Backoff :: pub fn new() -> Backoff
+crate::backoff: impl Backoff :: pub fn ok(&self)
+crate::backoff: impl Backoff :: pub fn sleep_for(&self, now: u64) -> Duration
+crate::backoff: impl Backoff :: pub fn waiting(&self, now: u64) -> Option<u64>
+crate::backoff: pub const BASE: u64
+crate::backoff: pub const CAP: u64
+crate::backoff: pub fn backs_off(status: u16) -> bool
+crate::backoff: pub fn retry_after<B>(r: &ureq::http::Response<B>) -> Option<u64>
+crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed
+crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub expired: bool
+crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub index: u64
+crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub storage: Key
+crate::closed: impl Closures
+crate::closed: impl Closures :: pub fn erased(&self, storage: &Key, index: u64) -> bool
+crate::closed: impl Closures :: pub fn load(data: &Path, policy: Policy, time: Box<dyn TimeSource>) -> io::Result<Closures>
+crate::closed: impl Closures :: pub fn pass(&self, _data: &Path, closed: &[Closed]) -> io::Result<u64>
+crate::closed: impl Closures :: pub fn started(&self, storage: &Key, index: u64) -> bool
+crate::closed: impl TimeSource for Roughtime
+crate::closed: pub const FILE: &str
+crate::closed: pub struct Closures
+crate::closed: pub struct Roughtime
+crate::closed: pub trait TimeSource: Send + Sync
+crate::closed: pub trait TimeSource: Send + Sync :: fn evidence(&self, policy: &Policy, nonce: &[u8; 32]) -> io::Result<Evidence>
+crate::closed: pub use commonty_accounts_worker::closing::CLOSE_SECONDS
+crate::compute_now: impl ComputeNow
+crate::compute_now: impl ComputeNow :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::compute_now: pub const ALPN: &[u8]
+crate::compute_now: pub fn may_ask(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bool
+crate::compute_now: pub struct ComputeNow
+crate::compute_now: pub struct ComputeNow :: pub router: Arc<Router>
+crate::compute_now: pub struct ComputeNow :: pub socket: PathBuf
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub admin_keys: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub checkers: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_game: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_now: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_wake: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub control_key: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub convert_socket: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub data: PathBuf
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub disk_states: Vec<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub disks: Vec<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub home: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub key_file: PathBuf
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub listen: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub name: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub network_attach: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub network_attach_group: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub owner: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub owner_file: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub owners: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub owners_file: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub peers: Vec<Peer>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub public_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub public_index: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub public_rate: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub region: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_address: Option<std::net::IpAddr>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_check_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_listen: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_public: bool
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_rate: u32
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_url: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub removed_grace: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub repair_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub repair_rate: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_custodian_socket: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_disk: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_poll_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_reserve_bytes: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_socket: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub retention_time_policy: Option<commonty_storage::time_evidence::Policy>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub staged_limit: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub state_dir: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub time_policy: Option<commonty_storage::time_evidence::Policy>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub time_scale: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub transport: bool
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub users: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub users_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub users_names_key: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub users_owner: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub via: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub worker: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub worker_key: Option<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer :: pub addrs: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer :: pub home: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer :: pub key: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer :: pub name: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Peer :: pub region: String
+crate::config: impl BoxConfig
+crate::config: impl BoxConfig :: pub fn load(path: &Path) -> Result<BoxConfig, Error>
+crate::config: impl BoxConfig :: pub fn on_disk(&self, disk: u64) -> BoxConfig
+crate::config: impl BoxConfig :: pub fn owner_keys(&self) -> Result<Vec<Key>, Error>
+crate::config: impl BoxConfig :: pub fn place(&self, key: &Key) -> Place
+crate::config: impl BoxConfig :: pub fn shared_gate(&self, me: Key) -> Result<Option<crate::shared::SharedGate>, Error>
+crate::config: impl BoxConfig :: pub fn state(&self) -> &Path
+crate::config: impl BoxConfig :: pub fn store(&self, read_only: bool) -> io::Result<commonty_storage::boxes::DirStore>
+crate::config: impl BoxConfig :: pub fn time_policy(&self) -> commonty_storage::time_evidence::Policy
+crate::config: impl BoxConfig :: pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error>
+crate::config: impl BoxConfig :: pub fn worker_key(&self) -> Result<Option<Key>, Error>
+crate::config: impl Peer
+crate::config: impl Peer :: pub fn key(&self) -> Result<Key, Error>
+crate::config: pub fn hash64(s: &str) -> u64
+crate::config: pub fn load_or_make_key(path: &Path) -> Result<SigningKey, Error>
+crate::config: pub fn owner_signer(keys: &commonty_storage::keys::Keys) -> SigningKey
+crate::config: pub fn place_for(key: &Key, region: &str, home: &str, name: &str) -> Place
+crate::config: pub fn place_id(key: &Key) -> u64
+crate::convert: impl Convert
+crate::convert: impl Convert :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::convert: impl Convert :: pub fn check(&self, bytes: &[u8], now: u64) -> Result<Order, String>
+crate::convert: impl Convert :: pub fn check_head(&self, head: &[u8], peer: Option<&Key>) -> Result<(), String>
+crate::convert: impl Convert :: pub fn new(me: Key, socket: PathBuf, servers: Vec<Arc<PieceServer>>, stores: Stores) -> Arc<Convert>
+crate::convert: impl Convert :: pub fn serve_order(self: &Arc<Self>, bytes: &[u8], now: u64, tx: &tokio::sync::mpsc::Sender<(Kind, Vec<u8>)>) -> Result<(), String>
+crate::convert: impl Drop for Admitted
+crate::convert: impl Drop for Film
+crate::convert: impl Film
+crate::convert: impl Held
+crate::convert: pub const MOST: usize
+crate::convert: pub const MOST_PER_OWNER: usize
+crate::convert: pub const READING: usize
+crate::convert: pub const READING_PER_CONN: usize
+crate::convert: pub struct Convert
+crate::convert: pub struct Convert :: pub me: Key
+crate::convert: pub struct Convert :: pub servers: Vec<Arc<PieceServer>>
+crate::convert: pub struct Convert :: pub socket: PathBuf
+crate::convert: pub struct Convert :: pub stores: Stores
+crate::convert: pub type Stores = Arc<dyn Fn(&Key) -> HashMap<u64, Arc<dyn PieceStore>> + Send + Sync>
+crate::convert: pub use commonty_movies_convert::order::ALPN
+crate::disks: impl DiskServers
+crate::disks: impl DiskServers :: pub fn new(key: SigningKey, disks: Vec<(u64, Option<PieceServer>)>, states: Vec<(u64, PathBuf)>) -> DiskServers
+crate::disks: impl DiskServers :: pub fn servers(&self) -> Vec<Arc<PieceServer>>
+crate::disks: impl Handle for DiskServers
+crate::disks: impl Handle for PieceServer
+crate::disks: impl PieceStore for Watched
+crate::disks: impl Watched
+crate::disks: pub fn disks_body(report: &[(u64, u64, u64, bool)]) -> Vec<u8>
+crate::disks: pub fn healthy(state: Option<&Path>) -> bool
+crate::disks: pub fn parse_disks(body: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>>
+crate::disks: pub struct DiskServers
+crate::disks: pub struct Watched
+crate::disks: pub struct Watched :: pub inner: Arc<dyn PieceStore>
+crate::disks: pub struct Watched :: pub state: PathBuf
+crate::disks: pub trait Handle: Send + Sync
+crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
+crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
+crate::feed: impl BoxGate
+crate::feed: impl Gate for BoxGate
+crate::feed: impl Wake for WorkerWake
+crate::feed: pub struct BoxGate
+crate::feed: pub struct BoxGate :: pub servers: Vec<Arc<PieceServer>>
+crate::feed: pub struct WorkerWake
+crate::feed: pub struct WorkerWake :: pub hub: OnceLock<Weak<Hub>>
+crate::feed: pub struct WorkerWake :: pub worker: crate::arbiter::Worker
+crate::game: #[cfg(unix)] pub fn wake_hook(router: std::sync::Weak<Router>, socket: PathBuf) -> commonty_network::Wake
+crate::game: impl Game
+crate::game: impl Game :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::game: pub const ALPN: &[u8]
+crate::game: pub fn is_game_server(router: &Router, node: &str) -> bool
+crate::game: pub fn needs(ask: &Value) -> Option<Action>
+crate::game: pub fn place_of(keeper: &Keeper, router: &Router, peer: &NodeKey, node: &str, now: u64) -> Place
+crate::game: pub fn shown(place: Place, ask: &Value, mut answer: Value) -> Value
+crate::game: pub struct Game
+crate::game: pub struct Game :: pub keeper: Arc<Keeper>
+crate::game: pub struct Game :: pub router: Arc<Router>
+crate::game: pub struct Game :: pub socket: PathBuf
+crate::link: impl Link
+crate::link: impl Link :: pub fn clear(&self)
+crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
+crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
+crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
+crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
+crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
+crate::link: impl Trust for BoxTrust
+crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)
+crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>)
+crate::link: pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>)
+crate::link: pub const ALPN: &[u8]
+crate::link: pub const PORT: u16
+crate::link: pub fn roster_of(boxes: &[(String, Key)]) -> HashMap<NodeKey, Peer>
+crate::link: pub struct BoxTrust
+crate::link: pub struct BoxTrust :: pub boxes: Arc<Roster>
+crate::link: pub struct BoxTrust :: pub servers: Vec<Arc<PieceServer>>
+crate::link: pub struct Link
+crate::link: pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>
+crate::listed: #[derive(Default)] pub struct Listed
+crate::listed: impl Listed
+crate::listed: impl Listed :: pub fn book(&self) -> Book
+crate::listed: impl Listed :: pub fn boxes(&self) -> Vec<FleetBox>
+crate::listed: impl Listed :: pub fn has(&self, key: &Key) -> bool
+crate::listed: impl Listed :: pub fn heard(&self, text: &str, boxes: Vec<FleetBox>)
+crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed
+crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed
+crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
+crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
+crate::listed: impl Listed :: pub fn take_book(&self, mut other: Book) -> usize
+crate::listed: impl Listed :: pub fn take_own(&self, own: crate::reach::Record)
+crate::listed: pub const FILE: &str
+crate::listed: pub const FRESH_FOR: u64
+crate::listed: pub fn kept_status(path: &PathBuf, worker_key: &Key, me: &str, t: u64) -> (bool, usize)
+crate::listed: pub fn read_kept(path: &PathBuf, worker_key: &Key) -> Option<(Vec<FleetBox>, u64)>
+crate::mine: impl Slots for WorkerSlots
+crate::mine: impl WorkerSlots
+crate::mine: impl WorkerSlots :: pub fn new(base: &str, asker: Arc<dyn KeySigner>) -> WorkerSlots
+crate::mine: pub struct WorkerSlots
+crate::mine: pub use commonty_storage::mine::
+crate::network: pub fn chains(stores: &[Arc<dyn PieceStore>], owners: &[[u8; 32]]) -> Vec<Vec<u8>>
+crate::network: pub fn feed_own(hub: Arc<commonty_feed::Hub>, keeper: Arc<Keeper>, users: String, stores: Vec<Arc<dyn PieceStore>>, data: std::path::PathBuf, every: Duration)
+crate::network: pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, String>
+crate::network: pub fn signers(cfg: &Config) -> Option<Signers>
+crate::noise: impl Client
+crate::noise: impl Client :: pub fn connect(url: &str, box_key: &Key) -> io::Result<Client>
+crate::noise: impl Client :: pub fn exchange(&mut self, frame: &[u8]) -> io::Result<Vec<u8>>
+crate::noise: impl Static
+crate::noise: impl Static :: pub fn of(key: &SigningKey) -> Static
+crate::noise: pub async fn serve(listener: tokio::net::TcpListener, key: SigningKey, handle: Handler) -> io::Result<()>
+crate::noise: pub async fn serve_with(listener: tokio::net::TcpListener, key: SigningKey, handle: Handler, budget: crate::resource::Budget) -> io::Result<()>
+crate::noise: pub const PATTERN: &str
+crate::noise: pub fn address(url: &str) -> io::Result<SocketAddr>
+crate::noise: pub fn serve_connection(stream: TcpStream, s: &Static, handle: &dyn Fn(&[u8]) -> Vec<u8>) -> io::Result<()>
+crate::noise: pub fn serve_connection_with(mut stream: TcpStream, s: &Static, handle: &dyn Fn(&[u8]) -> Vec<u8>, budget: &crate::resource::Budget) -> io::Result<()>
+crate::noise: pub struct Client
+crate::noise: pub struct Static
+crate::noise: pub struct Static :: pub public: [u8; 32]
+crate::noise: pub type Handler = std::sync::Arc<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>
+crate::public: impl PieceStore for Gated
+crate::public: impl PublicGate
+crate::public: impl PublicGate :: pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer
+crate::public: impl PublicGate :: pub fn new(admins: Vec<String>) -> PublicGate
+crate::public: impl PublicGate :: pub fn sweep(&self, store: &DirStore, at: u64) -> usize
+crate::public: pub fn upstream_builds() -> Result<Vec<u8>, String>
+crate::public: pub struct Gated
+crate::public: pub struct Gated :: pub gate: std::sync::Arc<PublicGate>
+crate::public: pub struct Gated :: pub store: std::sync::Arc<DirStore>
+crate::public: pub struct PublicGate
+crate::public_fetch: impl Resuming
+crate::public_fetch: impl Resuming :: pub fn new(url: &str, size: u64) -> Resuming
+crate::public_fetch: impl std::io::Read for Resuming
+crate::public_fetch: pub fn agent() -> ureq::Agent
+crate::public_fetch: pub fn days(date: u64) -> i64
+crate::public_fetch: pub fn get(agent: &ureq::Agent, url: &str, most: u64) -> Result<Vec<u8>, String>
+crate::public_fetch: pub fn room(record: &Record, boxes: &Boxes) -> Result<(), String>
+crate::public_fetch: pub fn round(index_url: &str, admins: &[String], me: &str, boxes: &Boxes, rate: u64) -> Vec<String>
+crate::public_fetch: pub fn stager<'a>(record: &Record, boxes: &'a Boxes) -> Option<&'a str>
+crate::public_fetch: pub struct Resuming
+crate::public_fetch: pub struct Resuming :: pub head: Vec<u8>
+crate::public_fetch: pub type Boxes = [(String, Arc<dyn PieceStore>)]
+crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book
+crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub records: BTreeMap<Key, Record>
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record :: pub addrs: Vec<String>
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record :: pub addrs_at: u64
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record :: pub addrs_sig: Option<[u8; 64]>
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record :: pub key: Key
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Record :: pub relay: Option<Relay>
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub at: u64
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub ok: bool
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub sig: [u8; 64]
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub spec: String
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub vouch_at: u64
+crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub vouch_sig: [u8; 64]
+crate::reach: impl Book
+crate::reach: impl Book :: pub fn apply(&self, boxes: &mut[FleetBox])
+crate::reach: impl Book :: pub fn current(&self, t: u64) -> Book
+crate::reach: impl Book :: pub fn for_guest(&self) -> Book
+crate::reach: impl Book :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Book
+crate::reach: impl Book :: pub fn from_legacy_list(text: &str, t: u64) -> Book
+crate::reach: impl Book :: pub fn keep_only(&mut self, keys: &[Key])
+crate::reach: impl Book :: pub fn merge(&mut self, other: Book) -> usize
+crate::reach: impl Book :: pub fn parse(text: &[u8], worker: &Key) -> Book
+crate::reach: impl Book :: pub fn put(&mut self, r: Record)
+crate::reach: impl Book :: pub fn take(&mut self, r: Record) -> bool
+crate::reach: impl Book :: pub fn to_json(&self) -> Value
+crate::reach: impl Record
+crate::reach: impl Record :: pub fn current(&self, t: u64) -> Option<Record>
+crate::reach: impl Record :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Option<Record>
+crate::reach: impl Record :: pub fn relay_record(&self) -> Option<RelayRecord>
+crate::reach: impl Record :: pub fn to_json(&self) -> Value
+crate::reach: pub const ADDRS_FRESH: u64
+crate::reach: pub const AHEAD: u64
+crate::reach: pub const FILE: &str
+crate::reach: pub const MOST_RECORDS: usize
+crate::reach: pub const VOUCH_FOR: u64
+crate::reach: pub fn ask(store: &crate::remote::RemoteStore, worker: &Key) -> std::io::Result<Book>
+crate::reach: pub fn asking() -> (crypto_box::SecretKey, Vec<u8>)
+crate::reach: pub fn open_answer(secret: &crypto_box::SecretKey, sealed: &[u8], worker: &Key) -> Option<Book>
+crate::reach: pub fn sealed_answer(book: &Book, body: &[u8]) -> Option<Vec<u8>>
+crate::reach: pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Background
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Urgent
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub day: u32
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub minute: u32
+crate::relay_budget: impl RelayBudget
+crate::relay_budget: impl RelayBudget :: pub fn answered(&self)
+crate::relay_budget: impl RelayBudget :: pub fn caps(&self) -> Caps
+crate::relay_budget: impl RelayBudget :: pub fn counts(&self) -> (u64, u64)
+crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str>, now: u64)
+crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
+crate::relay_budget: impl RelayBudget :: pub fn quiet(&self, now: u64) -> bool
+crate::relay_budget: impl RelayBudget :: pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64
+crate::relay_budget: impl RelayBudget :: pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64>
+crate::relay_budget: pub const BOX: Caps
+crate::relay_budget: pub const DEVICE: Caps
+crate::relay_budget: pub const HEADER: &str
+crate::relay_budget: pub const QUIET: Caps
+crate::relay_budget: pub const SPENT_HEADER: &str
+crate::relay_budget: pub const URGENT_HEADER: &str
+crate::relay_budget: pub fn background<T>(f: impl FnOnce() -> T) -> T
+crate::relay_budget: pub fn default_urgency() -> Urgency
+crate::relay_budget: pub fn effective(store: Urgency) -> Urgency
+crate::relay_budget: pub fn global() -> Arc<RelayBudget>
+crate::relay_budget: pub fn init(caps: Caps)
+crate::relay_budget: pub fn quiet_now() -> bool
+crate::relay_budget: pub fn refusal(wait: u64) -> std::io::Error
+crate::relay_budget: pub fn stretch(every: u64, quiet: bool) -> u64
+crate::relay_budget: pub struct RelayBudget
+crate::relay_check: #[derive(Default)] pub struct RelaySet
+crate::relay_check: impl RelayRole
+crate::relay_check: impl RelayRole :: pub fn heard(&self, from: &NodeKey, spec: &str, at: u64) -> bool
+crate::relay_check: impl RelayRole :: pub fn home_of(&self, key: &NodeKey) -> Option<String>
+crate::relay_check: impl RelayRole :: pub fn new(key: NodeKey, cert: RelayCert, stale: u64, homes: Homes) -> Arc<RelayRole>
+crate::relay_check: impl RelayRole :: pub fn offer(&self, spec: Option<RelaySpec>) -> bool
+crate::relay_check: impl RelayRole :: pub fn offered(&self) -> Option<RelaySpec>
+crate::relay_check: impl RelayRole :: pub fn record(&self, at: u64) -> Option<(RelaySpec, bool)>
+crate::relay_check: impl RelaySet
+crate::relay_check: impl RelaySet :: pub async fn listed(&self, t: &IrohTransport, l: Vec<RelaySpec>)
+crate::relay_check: impl RelaySet :: pub async fn own(&self, t: &IrohTransport, o: Option<RelaySpec>)
+crate::relay_check: impl RelaySet :: pub async fn probed(&self, t: &IrohTransport, l: Vec<RelaySpec>)
+crate::relay_check: pub async fn answer(conn: Conn, role: Arc<RelayRole>)
+crate::relay_check: pub async fn check_others(t: Arc<IrohTransport>, set: &RelaySet, secret: [u8; 32], my_home: Option<String>, others: Vec<(NodeKey, Option<String>, RelaySpec)>) -> Vec<RelaySpec>
+crate::relay_check: pub async fn tend(role: &RelayRole, mapping: &Mapping, t: &IrohTransport, set: &RelaySet, named: Option<IpAddr>, running: &mut Option<Running>, start: &(dyn Fn(&RelaySpec) -> futures_util::future::BoxFuture<'static, Result<commonty_transport::relay::Relay, String>> + Sync)) -> bool
+crate::relay_check: pub const CHECK_ALPN: &[u8]
+crate::relay_check: pub const RELAY_TCP: u16
+crate::relay_check: pub const RELAY_UDP: u16
+crate::relay_check: pub fn candidate(mapped: Option<(SocketAddrV4, SocketAddrV4)>, found: &[SocketAddr], named: Option<IpAddr>, pin: [u8; 32]) -> Option<RelaySpec>
+crate::relay_check: pub fn own_alias(pin: [u8; 32]) -> RelaySpec
+crate::relay_check: pub struct RelayRole
+crate::relay_check: pub struct RelayRole :: pub cert: RelayCert
+crate::relay_check: pub struct RelayRole :: pub key: NodeKey
+crate::relay_check: pub struct RelayRole :: pub stale: u64
+crate::relay_check: pub struct Running
+crate::relay_check: pub struct Running :: pub relay: Arc<commonty_transport::relay::Relay>
+crate::relay_check: pub struct Running :: pub spec: RelaySpec
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub device: Key
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub host: Key
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub inviter: Vec<u8>
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub link: Key
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub proof: [u8; 64]
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub sig: [u8; 64]
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub thing: String
+crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub until: u64
+crate::relay_gate: impl Admit for RelayGate
+crate::relay_gate: impl GuestLedger for commonty_network::kept::Keeper
+crate::relay_gate: impl GuestPass
+crate::relay_gate: impl GuestPass :: pub fn parse(token: &str) -> Option<GuestPass>
+crate::relay_gate: impl GuestPass :: pub fn signed_for(&self, key: &Key) -> bool
+crate::relay_gate: impl GuestPass :: pub fn token(&self) -> String
+crate::relay_gate: impl RelayGate
+crate::relay_gate: impl RelayGate :: pub fn admit_device(&self, key: &NodeKey, token: &str) -> bool
+crate::relay_gate: impl RelayGate :: pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool
+crate::relay_gate: impl RelayGate :: pub fn kept(boxes: Arc<Roster>, members: Option<Arc<RootGate>>, store: Option<Arc<dyn PieceStore>>, dir: Option<PathBuf>) -> Arc<RelayGate>
+crate::relay_gate: impl RelayGate :: pub fn new(boxes: Arc<Roster>, members: Option<Arc<RootGate>>) -> Arc<RelayGate>
+crate::relay_gate: impl RelayGate :: pub fn on_kick(&self, f: Kick)
+crate::relay_gate: impl RelayGate :: pub fn recheck(&self) -> usize
+crate::relay_gate: impl RelayGate :: pub fn sweep(&self) -> usize
+crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate>
+crate::relay_gate: pub const MOST_PASS: u64
+crate::relay_gate: pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String
+crate::relay_gate: pub fn token(account: &[u8]) -> String
+crate::relay_gate: pub struct RelayGate
+crate::relay_gate: pub struct RelayGate :: pub boxes: Arc<Roster>
+crate::relay_gate: pub struct RelayGate :: pub dir: Option<PathBuf>
+crate::relay_gate: pub struct RelayGate :: pub members: Option<Arc<RootGate>>
+crate::relay_gate: pub struct RelayGate :: pub store: Option<Arc<dyn PieceStore>>
+crate::relay_gate: pub trait GuestLedger: Send + Sync
+crate::relay_gate: pub trait GuestLedger: Send + Sync :: fn reaches(&self, guest: &Key, thing: &str) -> Option<bool>
+crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route
+crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Direct(String)
+crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Net(commonty_transport::NodeAddr)
+crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Relay(String)
+crate::remote: #[derive(Default)] pub struct Latency
+crate::remote: #[derive(Default)] pub struct Nearest
+crate::remote: #[derive(Default)] pub struct Nearest :: pub latency: Arc<Latency>
+crate::remote: impl Latency
+crate::remote: impl Latency :: pub fn get(&self, place: u64) -> Option<u64>
+crate::remote: impl Latency :: pub fn note(&self, place: u64, micros: u64)
+crate::remote: impl Latency :: pub fn note_failed(&self, place: u64)
+crate::remote: impl Nearest
+crate::remote: impl Nearest :: pub fn track(&self, place: u64, store: RemoteStore) -> RemoteStore
+crate::remote: impl PieceStore for RemoteStore
+crate::remote: impl Ranker for Nearest
+crate::remote: impl RemoteStore
+crate::remote: impl RemoteStore :: pub fn binding(&self) -> io::Result<(String, u64, String)>
+crate::remote: impl RemoteStore :: pub fn call(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer>
+crate::remote: impl RemoteStore :: pub fn guess(&self) -> u64
+crate::remote: impl RemoteStore :: pub fn measured(mut self, place: u64, latency: Arc<Latency>) -> RemoteStore
+crate::remote: impl RemoteStore :: pub fn new(key: Key, signer: Arc<dyn KeySigner>, routes: Vec<Route>) -> RemoteStore
+crate::remote: impl RemoteStore :: pub fn on_disk(mut self, disk: u64) -> RemoteStore
+crate::remote: impl RemoteStore :: pub fn route_used(&self) -> Option<&Route>
+crate::remote: impl RemoteStore :: pub fn routes(&self) -> &[Route]
+crate::remote: impl RemoteStore :: pub fn spot(&self, stripe: &str, piece: u32, leaf: u64) -> io::Result<spot::Answer>
+crate::remote: impl RemoteStore :: pub fn urgency(mut self, urgency: Urgency) -> RemoteStore
+crate::remote: impl RemoteStore :: pub fn users_log(&self, from: u64) -> io::Result<Vec<u8>>
+crate::remote: impl RemoteStore :: pub fn with_budget(mut self, budget: Arc<RelayBudget>) -> RemoteStore
+crate::remote: impl RemoteStore :: pub fn with_link(mut self, link: Arc<crate::link::Link>) -> RemoteStore
+crate::remote: impl Route
+crate::remote: pub const FAILED_US: u64
+crate::remote: pub const MOST_BLOB: u64
+crate::remote: pub const NEAR_US: u64
+crate::remote: pub const PART: u64
+crate::remote: pub const PROBE_EVERY: u64
+crate::remote: pub const RELAY_US: u64
+crate::remote: pub fn fleet_routes(key: &Key, addrs: &[String], relay: &str, via: &[String]) -> Vec<Route>
+crate::remote: pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)>
+crate::remote: pub fn spec(key: &Key, routes: &[Route]) -> String
+crate::remote: pub fn spec_disk(spec: &str) -> (&str, u64)
+crate::remote: pub fn spec_tpm(spec: &str) -> Option<String>
+crate::remote: pub struct RemoteStore
+crate::remote: pub struct RemoteStore :: pub key: Key
+crate::removed: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen
+crate::removed: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen :: pub at: u64
+crate::removed: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen :: pub erased: bool
+crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays
+crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays :: Absent
+crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays :: Holds
+crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays :: Not
+crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays :: Unread
+crate::removed: impl Removed
+crate::removed: impl Removed :: pub fn all(&self) -> BTreeMap<Key, Seen>
+crate::removed: impl Removed :: pub fn due(&self, now: u64) -> Vec<Key>
+crate::removed: impl Removed :: pub fn erase(&self, data: &Path, owner: &Key, now: u64) -> io::Result<u64>
+crate::removed: impl Removed :: pub fn erase_decision(&self, data: &Path, decision: &PurgeDecision) -> io::Result<u64>
+crate::removed: impl Removed :: pub fn has(&self, owner: &Key) -> bool
+crate::removed: impl Removed :: pub fn load(data: &Path, grace: u64) -> io::Result<Removed>
+crate::removed: impl Removed :: pub fn none() -> Removed
+crate::removed: impl Removed :: pub fn note(&self, roots: &[Key], now: u64) -> io::Result<Vec<Key>>
+crate::removed: impl RootGate
+crate::removed: impl RootGate :: pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> bool
+crate::removed: impl RootGate :: pub fn check(&self, storage: &Key, root: &Key, now: u64) -> RootSays
+crate::removed: impl RootGate :: pub fn fresh(&self, now: u64) -> bool
+crate::removed: impl RootGate :: pub fn kept_in(mut self, file: std::path::PathBuf) -> RootGate
+crate::removed: impl RootGate :: pub fn member(&self, storage: &Key, now: u64) -> bool
+crate::removed: impl RootGate :: pub fn members(&self) -> Vec<Key>
+crate::removed: impl RootGate :: pub fn new(source: Box<dyn RootSource>, every: u64) -> RootGate
+crate::removed: impl RootGate :: pub fn refresh(&self, now: u64)
+crate::removed: impl RootGate :: pub fn refresh_due(&self, now: u64) -> bool
+crate::removed: impl RootGate :: pub fn refuses(&self, storage: &Key, root: &Key, now: u64) -> bool
+crate::removed: impl RootGate :: pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool
+crate::removed: impl RootSource for UsersLog
+crate::removed: impl RootSource for std::sync::Arc<UsersLog>
+crate::removed: impl UsersLog
+crate::removed: impl UsersLog :: pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String>
+crate::removed: impl UsersLog :: pub fn checked_state(&self) -> Result<State, String>
+crate::removed: impl UsersLog :: pub fn clock(mut self, clock: fn() -> u64) -> UsersLog
+crate::removed: impl UsersLog :: pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String>
+crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog
+crate::removed: impl UsersLog :: pub fn members(&self) -> Result<Vec<(Key, Key)>, String>
+crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog
+crate::removed: impl UsersLog :: pub fn purges(&self) -> Result<Vec<PurgeDecision>, String>
+crate::removed: impl UsersLog :: pub fn removed(&self) -> Result<Vec<Key>, String>
+crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>)
+crate::removed: pub const FILE: &str
+crate::removed: pub const GRACE: u64
+crate::removed: pub const LOG_EVERY: u64
+crate::removed: pub const PROVISIONAL: u64
+crate::removed: pub const RETRY: u64
+crate::removed: pub const ROOTS_FROM_COPY: u64
+crate::removed: pub struct PurgeDecision
+crate::removed: pub struct Removed
+crate::removed: pub struct Removed :: pub grace: u64
+crate::removed: pub struct RootGate
+crate::removed: pub struct UsersLog
+crate::removed: pub trait RootSource: Send + Sync
+crate::removed: pub trait RootSource: Send + Sync :: fn allows(&self, _storage: &Key, _purpose: Purpose, _now: u64) -> Result<bool, String>
+crate::removed: pub trait RootSource: Send + Sync :: fn roots(&self) -> Result<BTreeMap<Key, Key>, String>
+crate::removed: pub type Failed = (String, Option<u64>)
+crate::resource: #[derive(Clone)] pub struct Budget
+crate::resource: #[derive(Clone)] pub struct Budget :: pub busy_wait: Duration
+crate::resource: #[derive(Clone)] pub struct Budget :: pub connections: Arc<Semaphore>
+crate::resource: #[derive(Clone)] pub struct Budget :: pub frames: Arc<Semaphore>
+crate::resource: #[derive(Default)] pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>)
+crate::resource: impl Budget
+crate::resource: impl Budget :: pub fn frame(&self) -> Option<OwnedSemaphorePermit>
+crate::resource: impl Budget :: pub fn frame_until(&self, deadline: std::time::Instant) -> Option<OwnedSemaphorePermit>
+crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) -> Self
+crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
+crate::resource: impl PeerCache
+crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: pub const BUSY_WAIT: Duration
+crate::resource: pub const CONNECTIONS: usize
+crate::resource: pub const FRAME_TIME: Duration
+crate::resource: pub const PER_CONNECTION: usize
+crate::resource: pub fn get(store: &dyn commonty_storage::boxes::PieceStore, name: &str) -> std::io::Result<Vec<u8>>
+crate::resource: pub fn network() -> &'static Budget
+crate::resource: pub fn per_server() -> Budget
+crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
+crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
+crate::resource: pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>)
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Answer
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Boxes
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Request
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Way
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Checker
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Peer
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Stranger
+crate::server: impl PieceServer
+crate::server: impl PieceServer :: pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8>
+crate::server: impl PieceServer :: pub fn cached_owners(&self) -> usize
+crate::server: impl PieceServer :: pub fn disk(&self) -> u64
+crate::server: impl PieceServer :: pub fn expire_staged(&self) -> usize
+crate::server: impl PieceServer :: pub fn handle(&self, frame: &[u8]) -> Vec<u8>
+crate::server: impl PieceServer :: pub fn key(&self) -> Key
+crate::server: impl PieceServer :: pub fn knows(&self, key: &Key) -> Option<commonty_transport::Kind>
+crate::server: impl PieceServer :: pub fn may_read(&self, owner: &Key, device: &Key) -> bool
+crate::server: impl PieceServer :: pub fn new(store: Arc<DirStore>, key: SigningKey, owners: &[Key], peers: &[Key], checkers: &[Key], staged_limit: u64) -> PieceServer
+crate::server: impl PieceServer :: pub fn on_disk(mut self, disk: u64) -> PieceServer
+crate::server: impl PieceServer :: pub fn public_store(&self) -> Option<Arc<dyn PieceStore>>
+crate::server: impl PieceServer :: pub fn refresh_members(&self)
+crate::server: impl PieceServer :: pub fn restarted_at(&self, at: u64)
+crate::server: impl PieceServer :: pub fn serves(&self, owner: &Key) -> bool
+crate::server: impl PieceServer :: pub fn set_feed(&self, hub: Arc<commonty_feed::Hub>)
+crate::server: impl PieceServer :: pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_worker::service::LogCopy>)
+crate::server: impl PieceServer :: pub fn shared_gate(&self) -> Option<&Arc<crate::shared::SharedGate>>
+crate::server: impl PieceServer :: pub fn signers(&self, owner: &Key) -> Signers
+crate::server: impl PieceServer :: pub fn space(&self) -> std::io::Result<(u64, u64)>
+crate::server: impl PieceServer :: pub fn sweep_public(&self) -> usize
+crate::server: impl PieceServer :: pub fn sweep_public_checked(&self) -> io::Result<usize>
+crate::server: impl PieceServer :: pub fn with_arbiter(mut self, key: Key) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_public(mut self, admins: Vec<String>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<crate::removed::Removed>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl ReplayCache
+crate::server: pub const SKEW: u64
+crate::server: pub const STAGED_FOR: u64
+crate::server: pub const STARTED: &str
+crate::server: pub const USERS_LOG: &str
+crate::server: pub fn join_kind(name: &str) -> Option<(&str, JoinPart)>
+crate::server: pub fn join_parts(name: &str) -> Option<(&str, bool)>
+crate::server: pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result<usize>
+crate::server: pub fn name_ok(name: &str) -> bool
+crate::server: pub fn own_fingerprint(file: &[u8]) -> Option<(Hash, piece::Header)>
+crate::server: pub fn owner_parts(name: &str) -> Option<(Key, &str)>
+crate::server: pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)>
+crate::server: pub fn prefix_ok(prefix: &str) -> bool
+crate::server: pub fn spot_answer(body: &[u8]) -> Option<spot::Answer>
+crate::server: pub fn spot_body(a: &spot::Answer) -> Vec<u8>
+crate::server: pub struct PieceServer
+crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
+crate::service: impl Repairer
+crate::service: impl Repairer :: pub fn bind(&self)
+crate::service: impl Repairer :: pub fn erase_closed(&self) -> u64
+crate::service: impl Repairer :: pub fn erase_removed(&self) -> u64
+crate::service: impl Repairer :: pub fn fleet(&self) -> Fleet
+crate::service: impl Repairer :: pub fn home_of(&self, key: &Key) -> Option<String>
+crate::service: impl Repairer :: pub fn learn_removals(&self)
+crate::service: impl Repairer :: pub fn linked(cfg: &BoxConfig, key: &SigningKey, local: Arc<dyn PieceStore>, link: Option<Arc<crate::link::Link>>) -> Result<Repairer, commonty_storage::Error>
+crate::service: impl Repairer :: pub fn my_place(&self) -> u64
+crate::service: impl Repairer :: pub fn new(cfg: &BoxConfig, key: &SigningKey, local: Arc<dyn PieceStore>) -> Result<Repairer, commonty_storage::Error>
+crate::service: impl Repairer :: pub fn on_disk(mut self, disk: u64) -> Repairer
+crate::service: impl Repairer :: pub fn public_boxes(&self, local: Arc<dyn PieceStore>) -> Vec<(String, Arc<dyn PieceStore>)>
+crate::service: impl Repairer :: pub fn pull_book(&self) -> usize
+crate::service: impl Repairer :: pub fn relocate(&self)
+crate::service: impl Repairer :: pub fn round(&self) -> Report
+crate::service: impl Repairer :: pub fn serving(&self) -> Vec<Key>
+crate::service: impl Repairer :: pub fn sharing_daemon(mut self, peers: &Arc<crate::resource::PeerCache>, throttle: &Arc<Throttle>) -> Repairer
+crate::service: impl Repairer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer
+crate::service: impl Repairer :: pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer
+crate::service: pub async fn direct(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey) -> std::io::Result<()>
+crate::service: pub async fn direct_with(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey, budget: crate::resource::Budget) -> std::io::Result<()>
+crate::service: pub async fn relay(server: Arc<dyn crate::disks::Handle>, key: SigningKey, base: String)
+crate::service: pub const RELAY_CONTEXT: &str
+crate::service: pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String
+crate::service: pub fn describe(r: &Report) -> String
+crate::service: pub fn lan_addrs(listen: &str) -> Vec<String>
+crate::service: pub fn my_place(key: &SigningKey) -> u64
+crate::service: pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers
+crate::service: pub fn spaces(data: &std::path::Path) -> Vec<Key>
+crate::service: pub fn spaces_in(store: &dyn PieceStore) -> Vec<Key>
+crate::service: pub fn udp_addrs(http: &[String]) -> Vec<String>
+crate::service: pub fn with_transport(http: Vec<String>, found: &[std::net::SocketAddr]) -> Vec<String>
+crate::service: pub struct Repairer
+crate::service: pub struct Repairer :: pub arbiter: Arc<dyn Arbiter>
+crate::service: pub struct Repairer :: pub binding: Option<(u64, String)>
+crate::service: pub struct Repairer :: pub cfg: BoxConfig
+crate::service: pub struct Repairer :: pub closures: Option<Arc<crate::closed::Closures>>
+crate::service: pub struct Repairer :: pub link: Option<Arc<crate::link::Link>>
+crate::service: pub struct Repairer :: pub own_disks: Vec<(u64, Option<Arc<dyn PieceStore>>)>
+crate::service: pub struct Repairer :: pub owners: Vec<Key>
+crate::service: pub struct Repairer :: pub peers: Arc<crate::resource::PeerCache>
+crate::service: pub struct Repairer :: pub places: Vec<commonty_storage_core::place::Place>
+crate::service: pub struct Repairer :: pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>
+crate::service: pub struct Repairer :: pub removed: Arc<Removed>
+crate::service: pub struct Repairer :: pub stores: Vec<Arc<dyn PieceStore>>
+crate::service: pub struct Repairer :: pub throttle: Arc<Throttle>
+crate::service: pub struct Repairer :: pub users: Option<Arc<UsersLog>>
+crate::service: pub struct Repairer :: pub worker: Option<Worker>
+crate::shared: #[derive(Debug, PartialEq, Eq)] pub enum FeedDecision
+crate::shared: #[derive(Debug, PartialEq, Eq)] pub enum FeedDecision :: Answer(bool)
+crate::shared: #[derive(Debug, PartialEq, Eq)] pub enum FeedDecision :: Ask
+crate::shared: impl PieceStore for SharedStore
+crate::shared: impl SharedGate
+crate::shared: impl SharedGate :: pub fn answer(&self, req: &Request, store: &dyn PieceStore, now: u64) -> Answer
+crate::shared: impl SharedGate :: pub fn feed_keeps(&self, prefix_: &str, reader: &Key) -> bool
+crate::shared: impl SharedGate :: pub fn feed_reads(&self, prefix_: &str, reader: &Key, now: u64, at_follow: bool) -> bool
+crate::shared: impl SharedGate :: pub fn new(me: Key, owner: Key, names_key: Key, transport: Arc<dyn Transport>) -> Self
+crate::shared: impl SharedGate :: pub fn remembering_for(mut self, seconds: u64) -> Self
+crate::shared: impl SharedStore
+crate::shared: impl SharedStore :: pub fn new(to: Key, open: Opener, reader: &[u8; 32], users: Arc<Users>, account: Key, way: Arc<dyn Speaker>, namespace: Namespace) -> Self
+crate::shared: pub const GATE_FOR: u64
+crate::shared: pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last_ask: Option<u64>, now: u64, claimed: &Key, at_follow: bool) -> FeedDecision
+crate::shared: pub struct SharedGate
+crate::shared: pub struct SharedStore
+crate::shared: pub type Opener = Arc<dyn Fn(Arc<dyn KeySigner>) -> Arc<dyn PieceStore> + Send + Sync>
+crate::status: pub const HEALTH_STALE_AFTER: u64
+crate::status: pub const HISTORY_ALERT_BYTES: u64
+crate::status: pub const HISTORY_ALERT_PERCENT: u64
+crate::status: pub const LIST_STALE: &str
+crate::status: pub const ONE_COPY: &str
+crate::status: pub const ROUNDS_STALE: u64
+crate::status: pub fn last_round_path(cfg: &BoxConfig) -> PathBuf
+crate::status: pub fn now_status(cfg: &BoxConfig, store: Arc<dyn PieceStore>, owners: &[Key]) -> Value
+crate::status: pub fn read_round(cfg: &BoxConfig) -> Option<Value>
+crate::status: pub fn round_json(at: u64, r: &Report) -> Value
+crate::status: pub fn save_round(cfg: &BoxConfig, at: u64, r: &Report) -> std::io::Result<()>
+crate::status: pub fn status(cfg: &BoxConfig, store: Arc<dyn PieceStore>, owners: &[Key], round: Option<Value>, t: u64) -> Value
+crate::tpm: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Taken
+crate::tpm: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Taken :: pub at: u64
+crate::tpm: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Taken :: pub key: String
+crate::tpm: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Taken :: pub retired: Vec<String>
+crate::tpm: pub fn message(name: &str, key: &Key, at: u64) -> Vec<u8>
+crate::tpm: pub fn spki_url(tpm: &str) -> String
+crate::tpm: pub fn take(kept: &mut Bindings, name: &str, key: &Key, at: u64) -> Result<(), String>
+crate::tpm: pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool
+crate::tpm: pub type Bindings = std::collections::BTreeMap<String, Taken>
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ChargedUsage = 21
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Delete = 5
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Disks = 10
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Exists = 3
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Free = 7
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Get = 1
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: List = 6
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ListPage = 26
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ProtectionLatch = 15
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ProtectionReceipt = 25
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ProtectionState = 14
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Put = 4
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Range = 2
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Reach = 11
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RecoveryCertificate = 18
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RecoveryCommit = 13
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RecoveryCommitListed = 27
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RecoveryReceipt = 17
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ReserveCapacity = 19
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionAuthority = 16
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionCapability = 12
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetirementProof = 22
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedAuthorization = 24
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedChallenge = 23
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Spot = 8
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: Bad = 3
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: Failed = 4
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: NotFound = 1
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: Ok = 0
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: Refused = 2
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Status :: Stale = 5
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Answer
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Answer :: pub body: Vec<u8>
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Answer :: pub status: Status
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub a: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub b: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub body: Vec<u8>
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub disk: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub from: Key
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub name: String
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub nonce: [u8; 16]
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub op: Op
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub time: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Request :: pub to: Key
+crate::wire: impl Answer
+crate::wire: impl Answer :: pub fn ok(body: Vec<u8>) -> Answer
+crate::wire: impl Answer :: pub fn open(frame: &[u8], box_key: &Key, request: &[u8; 32]) -> Result<Answer, Error>
+crate::wire: impl Answer :: pub fn seal(&self, key: &SigningKey, request: &[u8; 32]) -> Vec<u8>
+crate::wire: impl Answer :: pub fn status(status: Status, why: &str) -> Answer
+crate::wire: impl Op
+crate::wire: impl Request
+crate::wire: impl Request :: pub fn new(op: Op, name: &str, a: u64, b: u64, to: Key, body: Vec<u8>) -> Request
+crate::wire: impl Request :: pub fn open(frame: &[u8]) -> Result<(Request, [u8; 32]), Error>
+crate::wire: impl Request :: pub fn seal(&mut self, key: &dyn KeySigner, time: u64) -> Result<Vec<u8>, Error>
+crate::wire: impl Status
+crate::wire: pub const ANSWER_MAGIC: &[u8; 4]
+crate::wire: pub const BUSY: &[u8]
+crate::wire: pub const MOST_FRAME: usize
+crate::wire: pub const MOST_NAME: usize
+crate::wire: pub const REQUEST_MAGIC: &[u8; 4]
+crate::wire: pub const REQUEST_MAGIC_DISK: &[u8; 4]
+crate::wire: pub fn hash(bytes: &[u8]) -> [u8; 32]
+crate::wire: pub fn hex(b: &[u8]) -> String
+crate::wire: pub fn names_body(names: &[String]) -> Vec<u8>
+crate::wire: pub fn names_of(body: &[u8]) -> Vec<String>
+crate::wire: pub fn now() -> u64
+crate::wire: pub fn request_id(frame: &[u8]) -> Result<[u8; 32], Error>
+crate::wire: pub fn unhex32(s: &str) -> Option<Key>
+crate::wire: pub fn unhex_vec(s: &str) -> Option<Vec<u8>>
+crate::wire: pub type Key = [u8; 32]

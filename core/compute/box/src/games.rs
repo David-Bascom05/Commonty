@@ -1020,10 +1020,13 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let release_rx = Arc::new(Mutex::new(release_rx));
-        let look_at = move |r: Record, _held: Held| {
+        let look_at = move |r: Record, held: Held| {
             if r.settings.id.starts_with('a') {
                 let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
             } else {
+                // its place given back before the word goes out: the next look
+                // may come at once, and passes over whoever still holds one
+                drop(held);
                 tx.send(r.settings.id).unwrap();
             }
         };
@@ -1036,6 +1039,9 @@ mod tests {
         each();
         assert!(t.elapsed() < Duration::from_secs(1), "the look is not held up");
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "bbbbbbbbbbbbbbbb");
+        // the other's look says its id before it lets its server go: wait for
+        // that, or the next look passes it over too
+        drop(g.channels.take("bbbbbbbbbbbbbbbb", Duration::from_secs(2)).expect("its look ends"));
         // the hung one is still held: passed over, the other looked at again
         each();
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "bbbbbbbbbbbbbbbb");

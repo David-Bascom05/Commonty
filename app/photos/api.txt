@@ -1,0 +1,151 @@
+# commonty-app-photos: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Map
+crate: impl Service for Photos
+crate: pub fn register()
+crate: pub mod map
+crate: pub mod photos
+crate: pub mod photos_agent
+crate: pub mod photos_albums
+crate: pub mod photos_backup
+crate: pub mod photos_fit
+crate: pub mod photos_import
+crate: pub mod photos_mend
+crate: pub mod prelude
+crate::map: impl Source for Src
+crate::map: impl Source for World
+crate::map: pub const COPYRIGHT: &str
+crate::map: pub const FILE: &str
+crate::map: pub const GLYPHS: &str
+crate::map: pub const WORLD_ZOOM: u8
+crate::map: pub fn admins() -> Vec<String>
+crate::map: pub fn forget(device: &Device)
+crate::map: pub fn glyph(device: &Device, path: &str) -> Result<Vec<u8>, String>
+crate::map: pub fn held(device: &Device) -> u64
+crate::map: pub fn planet(device: &Device) -> bool
+crate::map: pub fn recap(device: &Device)
+crate::map: pub fn status(device: &Device) -> Result<serde_json::Value, String>
+crate::map: pub fn tile(device: &Device, path: &str) -> Result<Vec<u8>, String>
+crate::map: pub fn weekly(device: &Device, now: u64)
+crate::map: pub fn world_tile(path: &str) -> Result<Vec<u8>, String>
+crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub const DECODER_RANKS: &str
+crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn decoders_first()
+crate::photos: impl Blobs for Sending<'_>
+crate::photos: impl Blobs for Store<'_>
+crate::photos: impl Drop for Sending<'_>
+crate::photos: impl PhotosExt for Device
+crate::photos: impl<'a> Sending<'a>
+crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
+crate::photos: pub enum Bring
+crate::photos: pub enum Bring :: Big(PathBuf, Upload)
+crate::photos: pub enum Bring :: Whole(Upload)
+crate::photos: pub fn app_origin(origin: &str) -> bool
+crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
+crate::photos: pub fn forget(device: &Device)
+crate::photos: pub fn forget_keys(dir: &std::path::Path)
+crate::photos: pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64)
+crate::photos: pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String>
+crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
+crate::photos: pub fn recap(device: &Device)
+crate::photos: pub fn recent_held(device: &Device) -> u64
+crate::photos: pub fn session_token(device: &Device) -> Result<String, String>
+crate::photos: pub fn used_here(device: &Device) -> bool
+crate::photos: pub fn writer() -> std::sync::MutexGuard<'static, ()>
+crate::photos: pub struct Sending<'a>
+crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::AtomicBool
+crate::photos: pub struct Store<'a>(pub &'a Device)
+crate::photos: pub trait PhotosExt
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
+crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
+crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
+crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
+crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn photos_prefetch(&self, action: &Value)
+crate::photos: pub trait PhotosExt :: fn photos_unlocked(&self) -> Result<(), String>
+crate::photos: pub trait PhotosExt :: fn photos_warm_videos(&self, action: &Value)
+crate::photos: pub trait PhotosExt :: fn photos_weekly(&self)
+crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>
+crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool)
+crate::photos: pub use commonty_app_device::played::Played
+crate::photos_agent: #[derive(Default)] pub struct Originals
+crate::photos_agent: impl Originals
+crate::photos_agent: impl Originals :: pub fn allowed(&self, program: &str)
+crate::photos_agent: impl Originals :: pub fn take(&self, program: &str, every: u64, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<(), String>
+crate::photos_agent: impl PhotosAgentExt for Device
+crate::photos_agent: pub fn forget()
+crate::photos_agent: pub fn originals() -> &'static Originals
+crate::photos_agent: pub trait PhotosAgentExt
+crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
+crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
+crate::photos_agent: pub trait PhotosAgentExt :: fn photos_album_names(&self) -> Vec<Value>
+crate::photos_albums: impl PhotosAlbumsExt for Device
+crate::photos_albums: impl album::Space for Space<'_, '_>
+crate::photos_albums: pub fn forget()
+crate::photos_albums: pub trait PhotosAlbumsExt
+crate::photos_albums: pub trait PhotosAlbumsExt :: #[cfg(not(target_os = "android"))] fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn photos_shared(&self, action: &Value) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_get(&self, name: &str) -> Option<Value>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_card(&self, v: &Value) -> Value
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8])
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep_named(&self, name: &str, bytes: &[u8])
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>
+crate::photos_backup: #[derive(Default, Serialize, Deserialize)] pub struct State
+crate::photos_backup: impl PhotosBackupExt for Device
+crate::photos_backup: pub const EVERY: std::time::Duration
+crate::photos_backup: pub trait PhotosBackupExt
+crate::photos_backup: pub trait PhotosBackupExt :: #[cfg(not(target_os = "android"))] fn photos_backup_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn backup_save(&self, s: &State) -> Result<(), String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn backup_state(&self) -> Result<State, String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, now: i64)
+crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
+crate::photos_fit: impl Fitted
+crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
+crate::photos_fit: impl Fitted :: pub fn get(&self, id: &str, size: (u32, u32), screen: impl FnOnce(Size) -> Result<Vec<u8>, String>) -> Result<Arc<Vec<u8>>, String>
+crate::photos_fit: impl Fitted :: pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted>
+crate::photos_fit: pub fn from_size((w, h): (u32, u32)) -> Size
+crate::photos_fit: pub struct Fitted
+crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
+crate::photos_import: impl Pending
+crate::photos_import: impl PhotosImportExt for Device
+crate::photos_import: pub trait PhotosImportExt
+crate::photos_import: pub trait PhotosImportExt :: #[cfg(not(target_os = "android"))] fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value
+crate::photos_import: pub trait PhotosImportExt :: fn already_in(&self, f: &Pending) -> bool
+crate::photos_import: pub trait PhotosImportExt :: fn pending_read(&self) -> Vec<Pending>
+crate::photos_import: pub trait PhotosImportExt :: fn pending_write(&self, list: &[Pending])
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_clear(&self) -> Value
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_failed(&self, why: &str)
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_pending(&self, list: Vec<Pending>, stage: &str)
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_plan(&self, source: &str, key: Option<Zeroizing<String>>) -> Result<Vec<Found>, String>
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_run(&self, found: Vec<Found>)
+crate::photos_import: pub trait PhotosImportExt :: fn photos_import_state(&self) -> Value
+crate::photos_import: pub trait PhotosImportExt :: fn photos_pending(&self) -> usize
+crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&self, failed: Option<String>)
+crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
+crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
+crate::photos_mend: impl Drop for Done
+crate::photos_mend: impl PhotosMendExt for Device
+crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
+crate::photos_mend: pub trait PhotosMendExt
+crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
+crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool
+crate::prelude: pub use crate::photos::PhotosExt
+crate::prelude: pub use crate::photos_agent::PhotosAgentExt
+crate::prelude: pub use crate::photos_albums::PhotosAlbumsExt
+crate::prelude: pub use crate::photos_backup::PhotosBackupExt
+crate::prelude: pub use crate::photos_import::PhotosImportExt
+crate::prelude: pub use crate::photos_mend::PhotosMendExt

@@ -27,6 +27,12 @@ let
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
         imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
+        # a test's VMs have no hardware for firmware or microcode, and no one
+        # reads their manuals
+        defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.amd.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
+        defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
@@ -214,13 +220,13 @@ in
 
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./docs-links.py} ${self} > $out
+    python3 ${./docs-links.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # no Worker reads the caller's address but where listed, and every Worker
   # deploys with its logs off (docs/design/addresses.md)
   no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
-    bash ${./no-addresses.sh} ${self} > $out
+    bash ${./no-addresses.sh} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
@@ -235,14 +241,15 @@ in
         ];
       }
       ''
-        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        # queue.py beside the rule it shares with the release gates (release/gate.py)
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
         cat log
         mv log $out
       '';
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./cookies.py} ${self} > $out
+    python3 ${./cookies.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # git.commonty.org's page, for an anonymous visitor in a real browser
@@ -390,6 +397,8 @@ in
     assert !(storageOf service place storesOnly).commonty.mail.enable;
     assert !(storageOf service { } both).commonty.mail.enable;
     assert settings.accounts_file == box.sops.secrets.mail-accounts.path;
+    # with a users service nothing is written by hand
+    assert (storageOf (service // { usersOwner = "4444444444444444444444444444444444444444444444444444444444444444"; usersUrl = "https://users.invalid"; }) place storesOnly).commonty.mail.enable;
     assert box.sops.secrets.mail-accounts.owner == "commonty-storage";
     assert settings.worker == "https://mail.invalid" && settings.data == "/data/storage";
     assert box.systemd.services.commonty-mail.serviceConfig.User == "commonty-storage";
@@ -561,7 +570,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -578,9 +587,9 @@ in
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
-        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
-        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
-        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
+        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
         cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
@@ -638,6 +647,10 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Pages' rules without the merge engine: levels and permission boundaries,
+  # the signed update header, gaps and snapshot checks, formulas and views
+  # (docs/design/pages.md)
+  pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -667,6 +680,22 @@ in
     commonty = pkgs.callPackage ../core/cli/package.nix { };
     commontyGit = pkgs.callPackage ../core/git/package.nix { testing = true; };
   };
+
+  # hostile HTML in the window's mail frame (part of `app`, and alone here:
+  # the walk runs in app.yml, this did not)
+  app-mail-frame = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.mail-frame;
+  # no window command reads a member's files unlisted (part of `app` too)
+  app-audit = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.audit;
+
+  # the update replay rules' tests
+  updates =
+    let
+      rust = import ../core/rust.nix {
+        inherit pkgs;
+        lib = pkgs.lib;
+      };
+    in
+    (rust.tested (rust.workspace { }).workspaceMembers.commonty-updates-core).test;
 
   # the app for Android, as phones install it (unsigned; app/android.nix)
   android-apk = android.release;
