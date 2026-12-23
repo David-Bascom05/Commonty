@@ -147,8 +147,9 @@ crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
+crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
-crate::app: pub fn forget_all()
+crate::app: pub fn forget_all(ended: u64)
 crate::app: pub fn moved(owner: &crate::record::Key, repo: &str)
 crate::app: pub fn on_moved(tell: Told)
 crate::app: pub fn tell_moved(repo: &str)
@@ -161,7 +162,7 @@ crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::coll
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
 crate::app: pub struct Local :: pub username: String
-crate::app: pub use commonty_git_view::search::Card
+crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
 crate::area: impl Area for Public
 crate::area: impl Private<'_>
@@ -478,12 +479,17 @@ crate::notify: pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String>
 crate::notify: pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String>
 crate::notify: pub fn took_part(local: &Local, owner: &str, repo: &str)
 crate::notify: pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch
+crate::order: impl Order for NotThere
+crate::order: pub const NOT_THERE: &str
 crate::order: pub const REPO_CONTEXT: &[u8]
-crate::order: pub fn clear()
+crate::order: pub fn expect()
+crate::order: pub fn forget(ended: u64)
 crate::order: pub fn get(owner: &[u8; 32]) -> Option<Arc<dyn Order>>
+crate::order: pub fn is_set(owner: &[u8; 32]) -> bool
 crate::order: pub fn placed(owner: &[u8; 32]) -> Option<Vec<String>>
 crate::order: pub fn repo_hash(owner: &[u8; 32], repo: &str) -> [u8; 32]
 crate::order: pub fn set(owner: &[u8; 32], o: Option<Arc<dyn Order>>)
+crate::order: pub fn set_for(owner: &[u8; 32], o: Arc<dyn Order>, still: impl Fn() -> Option<u64>)
 crate::order: pub trait Order: Send + Sync
 crate::order: pub trait Order: Send + Sync :: fn current(&self, repo: &[u8; 32]) -> Result<(Option<Head>, bool), String>
 crate::order: pub trait Order: Send + Sync :: fn migrated(&self) -> Result<(), String>

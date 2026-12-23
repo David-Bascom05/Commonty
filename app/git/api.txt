@@ -21,6 +21,7 @@ crate::git: pub trait GitExt
 crate::git: pub trait GitExt :: fn git(&self, action: Action) -> Result<Value, String>
 crate::git: pub trait GitExt :: fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>
 crate::git: pub trait GitExt :: fn order_git(&self)
+crate::git: pub trait GitExt :: fn order_ready(&self)
 crate::git: pub use commonty_app_device::gitlocal::
 crate::gitworld: impl Counter
 crate::gitworld: impl Far
