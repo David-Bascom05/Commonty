@@ -237,6 +237,8 @@ fn a_box_from_before_the_device_was_added_has_no_removal() {
                 taken.put(n, b"the thief's").unwrap();
             }
             taken.delete("deleted").unwrap();
+            // the catalog goes first to a box it never met, then the content
+            taken.sync().unwrap();
             taken.sync().unwrap();
             assert!(there.inner.exists(&format!("index/{:016x}", taken.cat.device)).unwrap());
             far.away(false);
