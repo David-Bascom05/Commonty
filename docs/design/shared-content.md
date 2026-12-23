@@ -247,6 +247,15 @@ identity. The device must join or restart MLS through current membership
 checks before writing; a restarted group uses a new generation at the log's
 end. The existing root-only recovery waiting/contestation rules still apply.
 
+## Sending what was queued
+
+A file saved while locked or offline waits sealed in the device's outbox and
+is sent by the upkeep, each pass for up to 20 seconds. What a save costs does
+not grow with what the space holds: the device keeps each item's top folders
+while unlocked and opens only the items it has not seen, and small queued
+files of one item (up to 64) share a commit, so its manifest is written once
+for them. A single save still writes the whole manifest of its item.
+
 ## Completion checks
 
 Organisations are on (2026-12-07). Each check and where it is exercised

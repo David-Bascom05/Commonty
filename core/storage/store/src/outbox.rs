@@ -110,7 +110,9 @@ pub fn next_intent(base:&Path,intents:&Path)->Result<Option<PathBuf>,Error>{
 /// flushed before background reclamation may remove the encrypted source.
 pub fn acknowledge(base:&Path,intent:&Path)->Result<(),Error>{
     let Some(_lock)=lock(base,false)?else{return Err(Error::Refused("queued source publication is busy; acknowledgement remains pending".into()));};
-    fs::remove_file(intent)?;if let Some(parent)=intent.parent(){crate::retention::sync_parents(parent,parent)?;}Ok(())
+    fs::remove_file(intent)?;if let Some(parent)=intent.parent(){crate::retention::sync_parents(parent,parent)?;}
+    // its turn too, so that many sent at once leave none to step over
+    if let Some(name)=intent.file_name().and_then(|name|name.to_str()){index(base)?.remove(&format!("i:{name}")).map_err(index_error)?;}Ok(())
 }
 pub fn extend_chain(previous:&[u8;32],plain:&[u8])->[u8;32]{
     let mut hash=blake3::Hasher::new();hash.update(b"commonty queued source chunk v1\0");hash.update(previous);hash.update(blake3::hash(plain).as_bytes());*hash.finalize().as_bytes()

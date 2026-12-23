@@ -240,6 +240,28 @@ fn what_was_queued_for_a_shared_space_goes_in_one_pass() {
     });
 }
 
+// Queued files of one folder go in one commit, so the folder's list of files
+// is written once for them: as often for nine as for three
+#[test]
+fn queued_files_of_one_folder_share_a_commit() {
+    with_two_devices(|_, ann, phone, id| {
+        ann.set_outbox_time(std::time::Duration::from_secs(600));
+        let pass = |files: std::ops::Range<usize>| {
+            for n in files {
+                ann.queue_shared_file(id, &format!("notes/{n:02}"), format!("note {n}").as_bytes()).unwrap();
+            }
+            let before = (ann.shared_opens(), ann.shared_commits());
+            ann.send_queued_shared().unwrap();
+            (ann.shared_opens() - before.0, ann.shared_commits() - before.1)
+        };
+        pass(0..1);
+        let three = pass(1..4);
+        assert_eq!(three.1, 1, "commits");
+        assert_eq!(pass(4..13), three, "opens and commits for nine, and for three");
+        assert_eq!(phone.shared_things(id).unwrap().len(), 13);
+    });
+}
+
 // A save into a space opens the same few items whether the space holds three
 // or nine: what it costs does not grow with what is there
 #[test]

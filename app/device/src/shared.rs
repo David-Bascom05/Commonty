@@ -782,7 +782,9 @@ impl Device {
         let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
         self.save_stream_intent(&filename,&intent)?;staged.keep();Ok(filename)
     }
-    fn stream_outbox_item(&self,path:&std::path::Path)->Result<(),String>{
+    // `until`: other queued files of the same item go in the same commit while
+    // there is time, so its list of files is written once for all of them
+    fn stream_outbox_item(&self,path:&std::path::Path,until:std::time::Instant)->Result<(),String>{
         let sealed=read_limited(path,16*1024*1024+4096).map_err(|e|e.to_string())?;
         let mut intent:StreamIntent=self.with_client(|client|{let plain=Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e|e.to_string())?);serde_json::from_slice(&plain).map_err(|e|e.to_string())})?;
         if intent.account!=self.account_key()? || intent.id!=intent.source.id{return Err("queued source belongs to another account or intent".into());}
@@ -796,6 +798,7 @@ impl Device {
         let key=crate::feed::shared_prefix(&namespace);
         // what the item holds once this is in it, kept for the next save
         let mut entries=Vec::new();
+        let mut along=Vec::new();
         let complete=self.with_shared_client(namespace,true,|content,_,device|{
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
@@ -813,7 +816,12 @@ impl Device {
                 }
                 if !progress.complete(){return Ok(false);}
                 if intent.chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
-                content.finish_streaming_edit(&progress)?;content.commit()?;entries=content.entries();Ok(true)
+                content.finish_streaming_edit(&progress)?;
+                along=self.queued_along(content,device.as_ref(),path,&intent,until)?;
+                content.commit()?;
+                #[cfg(any(test, feature = "testing"))]
+                self.shared_commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                entries=content.entries();Ok(true)
             })();
             // A failed final admission may mean staged pieces disappeared.
             // Keep the encrypted source and rebuild from it on a later turn.
@@ -822,9 +830,64 @@ impl Device {
         })?;
         self.remember_folders(key,&entries)?;
         if complete {
-            commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
+            for sent in std::iter::once(path).chain(along.iter().map(std::path::PathBuf::as_path)) {
+                commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),sent).map_err(|e|e.to_string())?;
+            }
         }
         Ok(())
+    }
+    // Other queued files that go where `lead` goes, taken into the same
+    // uncommitted change, oldest turn first. One that cannot be is left for a
+    // turn of its own, which says why
+    fn queued_along(&self,content:&mut Content<'_>,device:&dyn DeviceKey,path:&std::path::Path,lead:&StreamIntent,until:std::time::Instant)->Result<Vec<std::path::PathBuf>,String>{
+        // the most files one commit carries
+        const ALONG:usize=63;
+        // and the most looked at that go elsewhere, so one file's turn does
+        // not grow with the queue
+        const ELSEWHERE:usize=64;
+        let mut elsewhere=0;
+        let (data,dir)=(self.dir.join("shared/outbox-data"),self.dir.join("shared/outbox"));
+        let mut seen=std::collections::BTreeSet::from([path.to_path_buf()]);
+        let mut taken=Vec::new();
+        while taken.len()<ALONG && elsewhere<ELSEWHERE && std::time::Instant::now()<until {
+            let Some(next)=commonty_storage::outbox::next_intent(&data,&dir).map_err(|e|e.to_string())? else{break};
+            if !seen.insert(next.clone()){break;}
+            if next.extension().and_then(|extension|extension.to_str())==Some("stream") && self.take_along(content,device,&next,lead).is_ok() {
+                taken.push(next);
+            } else {
+                elsewhere+=1;
+            }
+        }
+        Ok(taken)
+    }
+    fn take_along(&self,content:&mut Content<'_>,device:&dyn DeviceKey,path:&std::path::Path,lead:&StreamIntent)->Result<(),String>{
+        let sealed=read_limited(path,16*1024*1024+4096).map_err(|e|e.to_string())?;
+        let plain=Zeroizing::new(device.unseal(&sealed).map_err(|e|e.to_string())?);
+        let intent:StreamIntent=serde_json::from_slice(&plain).map_err(|e|e.to_string())?;
+        let namespace=&lead.edit.as_ref().ok_or("no item chosen")?.namespace;
+        let folder=|name:&str|name.split('/').next().map(str::to_owned);
+        let goes_there=match &intent.edit {
+            Some(edit)=>edit.namespace==*namespace,
+            None=>folder(&intent.name)==folder(&lead.name),
+        };
+        // a large one, or one begun already, takes its own turns
+        if !goes_there || intent.account!=lead.account || intent.record!=lead.record || intent.id!=intent.source.id
+            || intent.progress.is_some() || intent.source.bytes>4*commonty_storage::outbox::CHUNK as u64 {
+            return Err("not for this commit".into());
+        }
+        let header=match &intent.edit {
+            Some(edit)=>commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base:edit.base,time:edit.time,bytes:vec![]},
+            None=>{let mut edit=commonty_accounts_keys::content::FileEdit::new(namespace.clone(),&intent.name,&[],intent.time)?;edit.id=intent.id;edit}
+        };
+        let mut progress=content.begin_streaming_edit(header,intent.source.bytes)?;
+        let mut chain=[0;32];
+        while !progress.complete() {
+            let index=progress.offset()/commonty_storage::outbox::CHUNK as u64;
+            let plain=commonty_storage::outbox::read_chunk(&self.dir.join("shared/outbox-data"),&intent.source,index,device).map_err(|e|e.to_string())?;
+            content.append_streaming_edit(&mut progress,&plain)?;chain=commonty_storage::outbox::extend_chain(&chain,&plain);
+        }
+        if chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
+        content.finish_streaming_edit(&progress)?;Ok(())
     }
     fn migrate_legacy_outbox(&self,path:&std::path::Path)->Result<(),String>{
         // Existing all-in-one JSON remains readable within an explicit safe
@@ -880,7 +943,7 @@ impl Device {
 
     // Queued saves sent in turn until `most` has passed (one at least); true
     // when the time ended it
-    fn shared_send(&self, most: std::time::Duration) -> Result<bool, String> {
+    pub(crate) fn shared_send(&self, most: std::time::Duration) -> Result<bool, String> {
         let began = std::time::Instant::now();
         self.with_client(|client|{
             let device=client.device_key();
@@ -901,7 +964,7 @@ impl Device {
         }
         let (failures, more) = send_queued(
             || commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string()),
-            |path| if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(path)}else{self.migrate_legacy_outbox(path)},
+            |path| if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(path,began+most)}else{self.migrate_legacy_outbox(path)},
             || began.elapsed() < most,
         )?;
         if failures.is_empty() { Ok(more) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }

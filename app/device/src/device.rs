@@ -127,6 +127,8 @@ pub struct Parts {
     pub(crate) folders: Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
     #[cfg(any(test, feature = "testing"))]
     pub(crate) shared_opens: std::sync::atomic::AtomicUsize,
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) shared_commits: std::sync::atomic::AtomicUsize,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
@@ -306,6 +308,8 @@ impl Device {
             folders: Default::default(),
             #[cfg(any(test, feature = "testing"))]
             shared_opens: Default::default(),
+            #[cfg(any(test, feature = "testing"))]
+            shared_commits: Default::default(),
             outbox_ms: std::sync::atomic::AtomicU64::new(20_000),
             homes_short: Default::default(),
             views: Default::default(),
@@ -453,6 +457,18 @@ impl Device {
     #[cfg(any(test, feature = "testing"))]
     pub fn shared_opens(&self) -> usize {
         self.shared_opens.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many commits queued saves have taken, for a test that counts them
+    #[cfg(any(test, feature = "testing"))]
+    pub fn shared_commits(&self) -> usize {
+        self.shared_commits.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The upkeep's send of what is queued, without the rest of the upkeep
+    #[cfg(any(test, feature = "testing"))]
+    pub fn send_queued_shared(&self) -> Result<(), String> {
+        self.shared_send(std::time::Duration::from_millis(self.outbox_ms.load(std::sync::atomic::Ordering::SeqCst))).map(|_| ())
     }
 
     /// How long one upkeep sends queued shared saves, for a test that counts
