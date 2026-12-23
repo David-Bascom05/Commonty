@@ -291,11 +291,13 @@ const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
 // notes what had still moved
 window.__layoutAt = async (step, size, width, look, check) => {
   let said = "wait";
-  const resized = window.__size !== size;
   if (window.innerWidth === width) {
-    window.__size = size;
     said = "done";
     if (look) {
+      // whether this look is at another size than the last one (the walk asks
+      // without looking first, which is not a look)
+      const resized = window.__size !== size;
+      window.__size = size;
       await window.__laidOut(resized);
       if (check) {
         const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
