@@ -320,16 +320,45 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
     Some(data.to_vec())
 }
 
+// the system's own numbers for a block that cannot be read back: they mean
+// other things elsewhere (5 is "access denied" on Windows), and one not
+// listed for this system is no answer
+#[cfg(target_os = "linux")]
+const DAMAGED: &[i32] = &[EIO, EBADMSG, EUCLEAN];
+#[cfg(target_os = "linux")]
+const EIO: i32 = 5;
+// what file systems say of a block, and of a structure, that fails its check
+#[cfg(target_os = "linux")]
+const EBADMSG: i32 = 74;
+#[cfg(target_os = "linux")]
+const EUCLEAN: i32 = 117;
+#[cfg(target_os = "macos")]
+const DAMAGED: &[i32] = &[EIO];
+#[cfg(target_os = "macos")]
+const EIO: i32 = 5;
+#[cfg(windows)]
+const DAMAGED: &[i32] = &[ERROR_CRC, ERROR_READ_FAULT, ERROR_FILE_CORRUPT, ERROR_DISK_CORRUPT];
+#[cfg(windows)]
+const ERROR_CRC: i32 = 23;
+#[cfg(windows)]
+const ERROR_READ_FAULT: i32 = 30;
+#[cfg(windows)]
+const ERROR_FILE_CORRUPT: i32 = 1392;
+#[cfg(windows)]
+const ERROR_DISK_CORRUPT: i32 = 1393;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+const DAMAGED: &[i32] = &[];
+
 // whether a store holds the piece whole; None when it did not say, which is
-// no word that the piece is gone. A disk's own read error (EIO, and ZFS's of
-// a damaged block) is one: nothing whole can be read there
+// no word that the piece is gone. A disk that cannot read its block is one:
+// nothing whole can be read there
 pub fn held_whole(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let fp = st.fingerprints.get(piece as usize)?;
     match store.get(&piece_name(&st.bundle, st.k, st.m, piece)) {
         Ok(file) => Some(piece::verify(&file, fp).is_ok_and(|(head, _)| {
             head.len == st.piece_len && head.index == piece && head.bundle == st.bundle
         })),
-        Err(e) if crate::boxes::says_absent(&e) || matches!(e.raw_os_error(), Some(5 | 74 | 117)) => Some(false),
+        Err(e) if crate::boxes::says_absent(&e) || e.raw_os_error().is_some_and(|n| DAMAGED.contains(&n)) => Some(false),
         Err(_) => None,
     }
 }
@@ -558,13 +587,13 @@ impl Quiet {
         q
     }
 
-    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+    pub(crate) fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
         format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
     }
 
     // the holder did not serve its piece now: how long it has not, counted
     // from the first time
-    fn unanswered(&self, key: String, now: u64) -> u64 {
+    pub(crate) fn unanswered(&self, key: String, now: u64) -> u64 {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         let e = m.entry(key).or_insert((now, now));
         e.1 = now.max(e.1);
@@ -573,7 +602,7 @@ impl Quiet {
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
-    fn answered(&self, key: &str) {
+    pub(crate) fn answered(&self, key: &str) {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         if m.remove(key).is_some() {
             self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -203,6 +203,10 @@ const TELL_AGAIN: u64 = 3600;
 // a sync signs every stripe's keep record at least this often (sign_changed_keeps)
 const KEEPS_AGAIN: u64 = 3600;
 const KEEPS_SIGNED: &str = "keeps-signed";
+// a copy that did not answer is asked for again at this many syncs in a row,
+// then with all the others (KEEPS_AGAIN): a box that never answers costs a
+// device no more than one that is off
+const KEEPS_ASKED: u32 = 3;
 
 // what a stripe's catalog record was when its keep record was last worked out
 fn keep_mark(st: &Stripe) -> String {
@@ -4477,8 +4481,19 @@ impl Client {
             }
             // its box says which pieces the record there lists; until it does,
             // nothing is known of what repair put back there
-            let named = stripe_name(&x.bundle, x.k, x.m);
-            if store.get(&named).is_err_and(|e| !crate::boxes::says_absent(&e)) {
+            // The record it sent decides, checked as the owner's and of this
+            // very stripe; one that is not says nothing
+            let known = self.cat.bundles.get(&x.bundle).and_then(|b| [&b.stripe, &b.old].into_iter().flatten().find(|st| (st.k, st.m) == (x.k, x.m)).cloned());
+            let lets_go = match store.get(&stripe_name(&x.bundle, x.k, x.m)) {
+                Err(e) => crate::boxes::says_absent(&e),
+                Ok(bytes) => Stripe::decode(&bytes).is_ok_and(|st| {
+                    st.valid(&self.signers())
+                        && (st.bundle, st.k, st.m) == (x.bundle, x.k, x.m)
+                        && known.as_ref().is_none_or(|k| k.fingerprints == st.fingerprints)
+                        && !st.holders.iter().any(|h| h.piece == x.piece as u64 && h.place == x.place)
+                }),
+            };
+            if !lets_go {
                 left.push(x);
                 continue;
             }
@@ -4562,9 +4577,8 @@ impl Client {
         for st in &stripes {
             let (new, sure) = self.sign_keep(st);
             signed += new as usize;
-            if sure {
-                done.insert(keep_name(&st.bundle, st.k, st.m), keep_mark(st));
-            }
+            let mark = keep_mark(st);
+            done.insert(keep_name(&st.bundle, st.k, st.m), if sure { mark } else { format!("{mark}?1") });
         }
         let at = self.now();
         let places = self.keeps_context();
@@ -4591,14 +4605,17 @@ impl Client {
         for st in &stripes {
             let name = keep_name(&st.bundle, st.k, st.m);
             let mark = keep_mark(st);
-            if done.get(&name) != Some(&mark) {
+            let was = done.get(&name).filter(|m| m.starts_with(&mark));
+            // how often a copy of it did not answer since all were asked
+            let asked = was.map_or(0, |m| m[mark.len()..].strip_prefix('?').map_or(KEEPS_ASKED, |n| n.parse().unwrap_or(KEEPS_ASKED)));
+            let now_is = if asked >= KEEPS_ASKED {
+                was.cloned().unwrap_or(mark)
+            } else {
                 let (new, sure) = self.sign_keep(st);
                 signed += new as usize;
-                if !sure {
-                    continue;
-                }
-            }
-            current.insert(name, mark);
+                if sure { mark } else { format!("{mark}?{}", asked + 1) }
+            };
+            current.insert(name, now_is);
         }
         done = current;
         self.write_keeps_signed(at, &places, &done);

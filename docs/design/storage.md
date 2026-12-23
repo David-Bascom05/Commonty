@@ -1080,6 +1080,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   The nonces a box took go with a restart, so it takes nothing signed at or
   before the second it started; it says that second in its refusal, signed,
   and a sender whose clock is behind signs again just after it, once.
+- No answer is never a fact about the piece: a read that failed or was refused
+  deletes, signs and rebuilds nothing, and is asked again.
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's devices have signed its

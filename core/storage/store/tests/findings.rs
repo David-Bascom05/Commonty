@@ -1554,4 +1554,25 @@ fn a_stray_is_kept_while_its_box_does_not_say_what_it_lists() {
     silent[free as usize - 1].on.store(false, Ordering::SeqCst);
     assert_eq!(c.clean_strays(), 0);
     assert!(honest[free as usize - 1].exists(&name).unwrap(), "its record lists it");
+    // a record that is not the owner's, or another stripe's, says nothing
+    let record = stripe_name(&st.bundle, st.k, st.m);
+    let mut forged = st.clone();
+    forged.holders.retain(|h| h.place != free);
+    forged.signature = [7; 64];
+    let mut other = st.clone();
+    other.holders.retain(|h| h.place != free);
+    other.fingerprints.swap(0, 1);
+    other.sign(c.device_key().as_ref());
+    for bytes in [forged.encode(), other.encode(), b"not a record".to_vec()] {
+        honest[free as usize - 1].put(&record, &bytes).unwrap();
+        assert_eq!(c.clean_strays(), 0);
+        assert!(honest[free as usize - 1].exists(&name).unwrap());
+        assert_eq!(c.cat.strays.len(), 1);
+    }
+    // the owner's record without it there: then it goes
+    let mut without = st.clone();
+    without.holders.retain(|h| h.place != free);
+    honest[free as usize - 1].put(&record, &without.encode()).unwrap();
+    assert_eq!(c.clean_strays(), 1);
+    assert!(!honest[free as usize - 1].exists(&name).unwrap());
 }
