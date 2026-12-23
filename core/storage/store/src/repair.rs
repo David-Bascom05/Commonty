@@ -1368,6 +1368,11 @@ mod tests {
             fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
             fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
             fn free(&self) -> std::io::Result<u64> { Ok(0) }
+            crate::no_retention!();
+            fn list_page(&self, _: &str, _: &str, _: usize) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn space(&self) -> std::io::Result<(u64, u64)> { Ok((0, 0)) }
+            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { Ok(vec![]) }
+            fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
         }
         assert_eq!(block_state(&Answers(|| absent("p")), "p", size, &h, 0), Some(false));
         assert_eq!(block_state(&Answers(|| std::io::ErrorKind::WouldBlock.into()), "p", size, &h, 0), None, "the relay's budget");
