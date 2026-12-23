@@ -1233,6 +1233,18 @@ The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) is the queue's blind spot: main tests nothing again.
 
+### apt
+
+A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file
+stalled seven minutes. Every install goes through `.github/apt-install.sh`: a
+silent connection is dropped after 15 s, an attempt after 2 min, and the next
+takes Ubuntu's main archive first, keeping what was already fetched.
+
+The app's Linux jobs keep the `.deb` files (`.github/actions/apt`), saved by
+main's `linux` job once a week and image, about 0.2 GB of the 10. apt itself
+takes a file it finds in its folder on its size alone, so the script hands it
+only those whose SHA-256 is the signed index's. A release keeps nothing.
+
 ### Caches from main
 
 Decided by David 2026-12-20: "cache the build of each OS and thing that is

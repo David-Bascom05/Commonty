@@ -20,7 +20,8 @@ import units
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt",
+          ".github/tests/test_apt.py", ".github/units.py", ".github/tests/test_units.py",
           ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
           ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]

@@ -203,6 +203,7 @@ def stale(caches):
             if f not in newest or c["created_at"] > newest[f]["created_at"]:
                 newest[f] = c
     storage = max((c for c in caches if c["key"].startswith(STORAGE)), key=lambda c: c["created_at"], default=None)
+    debs = max((c for c in caches if c["key"].startswith("apt-")), key=lambda c: c["created_at"], default=None)
     out = []
     for c in caches:
         k = c["key"]
@@ -213,6 +214,9 @@ def stale(caches):
         # the packages' caches: no job restores them
         elif k.startswith("cargo-") and ("-bundle-" in k or newest[family(k)] is not c):
             out.append(c)
+        elif k.startswith("apt-"):
+            if c is not debs:
+                out.append(c)
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)
