@@ -110,6 +110,13 @@ one the device last learned at a sync. What the drive is refused it keeps on
 the device, and that counts as kept. Only the drive's side is checked: that the
 boxes and Workers refuse a reader is not simulated.
 
+Where the fast run's time goes (instructions, 600 runs on one thread):
+allocation about 36%, hashing 7%, and by caller the drive's own
+`tree::build`, which rebuilds the whole tree after each change, 37%, and the
+storage index's merge 11%. Only 18% of those builds had the same input as an
+earlier one, so keeping built trees would gain some 7% at most. 40 years a
+second needs the drive to update its tree in place, not to rebuild it.
+
 ## What must hold
 
 The model is each device's folder as its person sees it, and the set of
@@ -350,6 +357,15 @@ and a failure found by a new seed may need several.
 Not covered: the network layer under the store interface (#478's `busy`
 answers between a box of 0.46 and one of main), and a second device.
 
+## Space comes back
+
+`tests/space.rs`: random saves and deletes on three boxes, a keep-for rule,
+then history thinned and space collected. The boxes then hold at most twice
+what the live files take (a bundle is repacked once under half of it is
+wanted), and every live file reads back. Without a folder rule history is kept
+forever, and only the command line thins or collects: the app never does. One
+device only, so the wait for other devices to see a mark is not covered.
+
 ## Status
 
 Done: the simulator with its faults and operations, shrinking, coverage
@@ -363,7 +379,7 @@ Not done:
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
   compares them. See The client itself in the fast mode.
-- Slow disks, space being freed after deletion, and who may read what beyond the drive's side.
+- Slow disks, and who may read what beyond the drive's side.
 - The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
   only what holds with them standing: as each is fixed, its test in `found.rs`
   fails; make it `mended` and widen `gate.rs`. `files-drive` at 2dc4a528 fails
