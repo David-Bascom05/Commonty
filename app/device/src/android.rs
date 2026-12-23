@@ -279,6 +279,20 @@ pub fn files_dir() -> Option<std::path::PathBuf> {
     .map(std::path::PathBuf::from)
 }
 
+/// A debuggable build only (the emulator test's): `test-fleet.json` in the
+/// app's folder, put there by `adb shell run-as`, names the services the app
+/// uses in place of those it was built with: a made-up fleet on the test's
+/// machine, to sign in for real. A release is not debuggable and reads no
+/// such file
+pub fn test_fleet() -> Option<String> {
+    if !debuggable() {
+        return None;
+    }
+    let text = std::fs::read_to_string(files_dir()?.join("test-fleet.json")).ok()?;
+    eprintln!("test fleet: the services this file names are used");
+    Some(text)
+}
+
 /// A debuggable build only (the test phone's): with a file named
 /// `keystore-test` in the app's folder (put there by `adb shell run-as`),
 /// a secret is kept and read back with the phone's keystore, and where the
