@@ -86,6 +86,7 @@ crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Ch
 crate::checkpoint: impl Checkpoint
 crate::checkpoint: impl Checkpoint :: pub fn cells(&self) -> Option<Cells>
 crate::checkpoint: impl Checkpoint :: pub fn decode(bytes: &[u8]) -> Option<Checkpoint>
+crate::checkpoint: impl Checkpoint :: pub fn decode_manifest(manifest: &[u8]) -> Option<(Checkpoint, Vec<Hash>)>
 crate::checkpoint: impl Checkpoint :: pub fn encode(&self) -> Vec<u8>
 crate::checkpoint: impl Checkpoint :: pub fn id(&self) -> Hash
 crate::checkpoint: impl Checkpoint :: pub fn manifest(&self) -> Vec<u8>
@@ -140,12 +141,16 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut 
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_bytes(&self) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut self, settled: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: pub fn head_pages(head: &[u8]) -> Option<Vec<Hash>>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
 crate::replica: pub struct Replica<D: Disk, S: Seal>
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D

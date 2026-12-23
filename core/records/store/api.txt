@@ -101,6 +101,8 @@ crate::seal: impl Keys :: pub fn link_name(&self, number: u64) -> String
 crate::seal: impl Keys :: pub fn log_dir(&self, log: &LogId) -> String
 crate::seal: impl Keys :: pub fn new(ring: Arc<Ring>, device: Arc<dyn KeySigner>, store: &str) -> Keys
 crate::seal: impl Keys :: pub fn open_as(&self, name: &str, bytes: &[u8]) -> Option<(Vec<u8>, [u8; 32])>
+crate::seal: impl Keys :: pub fn page_dir(&self) -> String
+crate::seal: impl Keys :: pub fn page_name(&self, page: &commonty_records::Hash) -> String
 crate::seal: impl Keys :: pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>>
 crate::seal: impl Keys :: pub fn settled_name(&self, total: u64, log: &LogId) -> String
 crate::seal: impl Seal for Keys

@@ -126,12 +126,41 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if base.checkpoint.cells().is_none() || base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
             return false;
         }
+        self.adopt(base);
+        true
+    }
+
+    /// [`Replica::start_from`] for a settled checkpoint kept in parts: `head` as
+    /// [`Replica::settled_head`] gives it, and each page by its hash from
+    /// `page`. A page this device already holds is not asked for again.
+    pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool {
+        let Some((acks, manifest)) = read_acks(head) else { return false };
+        let Some((mut checkpoint, want)) = Checkpoint::decode_manifest(manifest) else { return false };
+        let id = hash(manifest);
+        let mut base = Base { id: Some(id), checkpoint: checkpoint.clone(), acks };
+        // checked first: nothing is fetched for one that would not be taken
+        if base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
+            return false;
+        }
+        let held: BTreeMap<Hash, &Vec<u8>> = self.base.checkpoint.pages.iter().map(|p| (hash(p), p)).collect();
+        for want in &want {
+            let Some(found) = held.get(want).map(|p| (*p).clone()).or_else(|| page(want).filter(|p| hash(p) == *want)) else { return false };
+            checkpoint.pages.push(found);
+        }
+        if checkpoint.id() != id || checkpoint.cells().is_none() {
+            return false;
+        }
+        base.checkpoint = checkpoint;
+        self.adopt(base);
+        true
+    }
+
+    fn adopt(&mut self, base: Base) {
         self.base = base;
         self.candidate = None;
         self.ack = None;
         self.rewrite_journal();
         self.refold();
-        true
     }
 
     /// What this device settled under an earlier log of its own, when it joins
@@ -160,6 +189,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// The settled checkpoint and the agreements to it, to keep on the boxes
     pub fn settled_bytes(&self) -> Option<Vec<u8>> {
         self.base.id.map(|_| write_base(&self.base))
+    }
+
+    /// The same without the pages: the agreements and the manifest
+    pub fn settled_head(&self) -> Option<Vec<u8>> {
+        self.base.id.map(|_| {
+            let mut w = write_acks(&self.base);
+            w.raw(&self.base.checkpoint.manifest());
+            w.0
+        })
     }
 
     pub fn access(&self) -> &Access {
@@ -499,15 +537,25 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Folds the same batches and compares; agrees, in the next batch, only
     /// to what it finds equal
     pub fn verify(&mut self, cp: &Checkpoint) -> bool {
+        self.verify_manifest(&cp.manifest())
+    }
+
+    /// The same from the manifest alone, which names every page by its hash
+    pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool {
+        let Some((cp, _)) = Checkpoint::decode_manifest(manifest) else { return false };
         if cp.access != self.access.version || cp.after != self.base.id || !self.ahead_of_base(&cp.frontier) {
             return false;
         }
         let mut fold = self.base_fold();
         self.advance(&mut fold, Some(&cp.frontier));
-        if fold.applied != cp.frontier || self.checkpoint_of(&fold) != *cp {
+        if fold.applied != cp.frontier {
             return false;
         }
-        self.take_candidate(cp.clone());
+        let own = self.checkpoint_of(&fold);
+        if own.manifest() != manifest {
+            return false;
+        }
+        self.take_candidate(own);
         true
     }
 
@@ -600,7 +648,7 @@ pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8]
     Op { table: table.into(), record, field: field.into(), member: member.to_vec(), kind, time: 0, creates: false, value: value.map(<[u8]>::to_vec), replaces: Vec::new() }
 }
 
-fn write_base(base: &Base) -> Vec<u8> {
+fn write_acks(base: &Base) -> Writer {
     let mut w = Writer::default();
     w.varint(base.acks.len() as u64);
     for (log, a) in &base.acks {
@@ -608,17 +656,33 @@ fn write_base(base: &Base) -> Vec<u8> {
         w.varint(a.n);
         w.bytes(&a.sealed);
     }
-    w.raw(&base.checkpoint.encode());
-    w.0
+    w
 }
 
-fn read_base(body: &[u8]) -> Option<Base> {
+/// The agreements, and what follows them
+fn read_acks(body: &[u8]) -> Option<(BTreeMap<LogId, Agreed>, &[u8])> {
     let mut r = Reader(body);
     let mut acks = BTreeMap::new();
     for _ in 0..r.count(18)? {
         let log = r.array()?;
         acks.insert(log, Agreed { n: r.varint()?, sealed: r.bytes()?.to_vec() });
     }
-    let checkpoint = Checkpoint::decode(r.0)?;
+    Some((acks, r.0))
+}
+
+fn write_base(base: &Base) -> Vec<u8> {
+    let mut w = write_acks(base);
+    w.raw(&base.checkpoint.encode());
+    w.0
+}
+
+fn read_base(body: &[u8]) -> Option<Base> {
+    let (acks, rest) = read_acks(body)?;
+    let checkpoint = Checkpoint::decode(rest)?;
     Some(Base { id: Some(checkpoint.id()), checkpoint, acks })
+}
+
+/// The hashes of the pages a [`Replica::settled_head`] names
+pub fn head_pages(head: &[u8]) -> Option<Vec<Hash>> {
+    Some(Checkpoint::decode_manifest(read_acks(head)?.1)?.1)
 }

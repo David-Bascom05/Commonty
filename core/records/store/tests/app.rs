@@ -247,3 +247,56 @@ fn a_checkpoint_being_agreed_is_read_once() {
     }
     assert_eq!(read(), once, "read again after agreeing");
 }
+
+/// Settles everything `a` holds with `b`, and gives the pages on the box
+fn settle(a: &mut Db, b: &mut Db, boxes: &[&dyn PieceStore]) -> std::collections::BTreeSet<String> {
+    a.checkpoint(boxes).unwrap();
+    b.sync(boxes).unwrap();
+    a.sync(boxes).unwrap();
+    b.sync(boxes).unwrap();
+    boxes[0].list("records/").unwrap().into_iter().filter(|n| n.contains("/p/")).collect()
+}
+
+#[test]
+fn a_new_checkpoint_sends_only_the_pages_that_changed() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = db(&dir.path().join("a"), 11);
+    let mut b = db(&dir.path().join("b"), 12);
+    a.sync(&boxes).unwrap();
+    b.sync(&boxes).unwrap();
+    let mut songs = Vec::new();
+    for _ in 0..30 {
+        a.edit(&SONGS, |e| {
+            for _ in 0..1000 {
+                let song = e.new_record();
+                e.put(song, TITLE, "x");
+                songs.push(song);
+            }
+        })
+        .unwrap();
+    }
+    a.sync(&boxes).unwrap();
+    let first = settle(&mut a, &mut b, &boxes);
+    assert!(first.len() >= 3, "{} pages", first.len());
+
+    a.edit(&SONGS, |e| e.put(songs[7], TITLE, "changed")).unwrap();
+    a.sync(&boxes).unwrap();
+    let second = settle(&mut a, &mut b, &boxes);
+    assert_eq!(second.difference(&first).count(), 1, "one page changed");
+    // the page it replaced is not kept
+    assert_eq!(second.len(), first.len());
+
+    // a box that lost a page gets it back from a device that has it
+    let lost = second.iter().next().unwrap().clone();
+    place.delete(&lost).unwrap();
+    a.sync(&boxes).unwrap();
+    assert!(place.exists(&lost).unwrap());
+
+    // a new device reads all of it from the pages
+    let mut c = db(&dir.path().join("c"), 13);
+    c.sync(&boxes).unwrap();
+    assert_eq!(c.list(&SONGS, usize::MAX).len(), 30_000);
+    assert_eq!(c.text(&SONGS, songs[7], TITLE).as_deref(), Some("changed"));
+}

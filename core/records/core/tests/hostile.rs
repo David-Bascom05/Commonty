@@ -1,6 +1,7 @@
 //! Hostile bytes into every decoder: no panic, no hang, and nothing built
 //! bigger than what was sent could hold. Thousands of inputs a run;
 //! `RECORDS_FUZZ=<n>` for a night of them.
+use commonty_records::replica::head_pages;
 use commonty_records::batch::{Batch, Kind, Op, OpRef};
 use commonty_records::checkpoint::{pages, read_page, Checkpoint, Head};
 use commonty_records::disk::{entries, frame};
@@ -40,7 +41,7 @@ fn samples() -> Vec<Vec<u8>> {
     let mut journal = frame(1, &batch.encode());
     journal.extend(frame(3, &cp.encode()));
     let page = cp.pages[0].clone();
-    vec![batch.encode(), cp.encode(), page, journal]
+    vec![batch.encode(), cp.encode(), page, journal, cp.manifest()]
 }
 
 fn mutate(r: &mut Rng, base: &[u8]) -> Vec<u8> {
@@ -74,6 +75,10 @@ fn decode_all(bytes: &[u8]) {
         assert_eq!(Checkpoint::decode(&c.encode()), Some(c.clone()));
         let _ = c.cells();
     }
+    if let Some((c, pages)) = Checkpoint::decode_manifest(bytes) {
+        assert!(pages.len() <= bytes.len() && c.frontier.len() <= bytes.len());
+    }
+    let _ = head_pages(bytes);
     let mut cells = Cells::default();
     let _ = read_page(bytes, &mut cells);
     assert!(cells.map.len() <= bytes.len());

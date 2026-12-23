@@ -183,8 +183,9 @@ signer, sealed bytes, and the signer's signature over all of it and the name.
 | --- | --- |
 | `<store>/access/<number>` | one change of who may write |
 | `<store>/l/<log>/<n>` | a device's batch `n` |
-| `<store>/cp/<access>-<after>` | the checkpoint being agreed |
-| `<store>/settled/<total>` | the newest agreed checkpoint |
+| `<store>/cp/<access>-<after>` | the manifest of the checkpoint being agreed |
+| `<store>/settled/<total>` | the newest agreed checkpoint: who agreed, and its manifest |
+| `<store>/p/<page>` | one page of a settled checkpoint, named by a keyed hash of its own |
 
 A box checks a put with the public key alone. It writes each name once: a
 different second put is refused, except over a copy whose signature no longer
@@ -370,7 +371,10 @@ theorem its hypotheses. The fold around them is only tested.
 
 A checkpoint being agreed is read once by each device, not on every sync.
 A sync offers a checkpoint by itself once 256 batches or 1 MiB sit above the
-settled one, which keeps logs short. A settled checkpoint is still copied
-whole, not page by page.
+settled one, which keeps logs short.
+A settled checkpoint goes page by page: a later one sends only the pages that
+changed, a device fetches only the pages it lacks, and one that holds the
+checkpoint puts back a page a box lost. A page ends at about 4,096 records or
+4 MiB, so no object outgrows what a box takes.
 
 Not built: see the pull request's Handoff.

@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 const MAGIC: &[u8; 4] = b"CRC1";
 /// A page ends after a record whose id says so: about one record in this many
 const PAGE_RECORDS: u16 = 4096;
-/// and never holds more than this many cells
+/// and never holds more than this many cells, or grows past this many bytes by
+/// more than one cell: each is an object on a box
 const PAGE_MOST: usize = 16384;
+const PAGE_BYTES: usize = 4 << 20;
 
 /// How far a checkpoint, or a device, has applied a log
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,7 +65,7 @@ pub fn pages(cells: &Cells) -> Vec<Vec<u8>> {
         }
         held += 1;
         let last_of_record = entries.peek().is_none_or(|(n, _)| n.record != k.record || n.table != k.table);
-        if entries.peek().is_none() || held >= PAGE_MOST || (last_of_record && ends_page(&k.record)) {
+        if entries.peek().is_none() || held >= PAGE_MOST || w.0.len() >= PAGE_BYTES || (last_of_record && ends_page(&k.record)) {
             out.push(std::mem::take(&mut w.0));
             held = 0;
         }
@@ -150,7 +152,20 @@ impl Checkpoint {
 
     pub fn decode(bytes: &[u8]) -> Option<Checkpoint> {
         let mut outer = Reader(bytes);
-        let mut r = Reader(outer.bytes()?);
+        let (mut checkpoint, want) = Checkpoint::decode_manifest(outer.bytes()?)?;
+        for want in want {
+            let page = outer.bytes()?;
+            if hash(page) != want {
+                return None;
+            }
+            checkpoint.pages.push(page.to_vec());
+        }
+        outer.done().then_some(checkpoint)
+    }
+
+    /// A manifest alone: the checkpoint without its pages, and their hashes
+    pub fn decode_manifest(manifest: &[u8]) -> Option<(Checkpoint, Vec<Hash>)> {
+        let mut r = Reader(manifest);
         if r.raw(4)? != MAGIC {
             return None;
         }
@@ -174,14 +189,9 @@ impl Checkpoint {
         let n = r.count(32)?;
         let mut pages = Vec::with_capacity(n);
         for _ in 0..n {
-            let want: Hash = r.array()?;
-            let page = outer.bytes()?;
-            if hash(page) != want {
-                return None;
-            }
-            pages.push(page.to_vec());
+            pages.push(r.array()?);
         }
-        (r.done() && outer.done()).then_some(Checkpoint { access, after, frontier, floor, pages })
+        r.done().then(|| (Checkpoint { access, after, frontier, floor, pages: Vec::new() }, pages))
     }
 
     /// The cells its pages hold

@@ -4,7 +4,8 @@ use crate::chain::{Chain, Change};
 use crate::journal::Journal;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Access, Checkpoint, Op, Refused, Replica, LogId};
+use commonty_records::replica::head_pages;
+use commonty_records::{Access, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::BTreeSet;
 use std::io;
@@ -394,7 +395,12 @@ impl Store {
                 break;
             }
             let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
-            if self.chain.signers.get(&log) == Some(&signer) && self.replica.start_from(&plain) {
+            let keys = &self.keys;
+            let page = |hash: &commonty_records::Hash| {
+                let name = keys.page_name(hash);
+                get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+            };
+            if self.chain.signers.get(&log) == Some(&signer) && self.replica.start_from_head(&plain, page) {
                 break;
             }
         }
@@ -416,9 +422,8 @@ impl Store {
         let applied: u64 = self.replica.applied().values().map(|h| h.count).sum();
         let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX));
         if !seen && !self.replica.owes_ack() && self.admitted() {
-            let cp = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)).and_then(|(plain, _)| Checkpoint::decode(&plain));
-            if let Some(cp) = cp {
-                let agreed = self.replica.verify(&cp);
+            if let Some((manifest, _)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
+                let agreed = self.replica.verify_manifest(&manifest);
                 self.examined = Some((name, if agreed { u64::MAX } else { applied }));
             }
         }
@@ -482,20 +487,50 @@ impl Store {
         agreed.len() >= 2 || self.chain.signers.keys().filter_map(listed).all(|s| agreed.contains(s))
     }
 
-    /// The settled checkpoint, and the batches under it dropped
+    /// The settled checkpoint, and the batches under it dropped. Its pages go
+    /// each by itself, so only those that changed are sent
     fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
-        let (Some(cp), Some(bytes)) = (self.replica.settled(), self.replica.settled_bytes()) else { return Ok(()) };
+        let (Some(cp), Some(head)) = (self.replica.settled(), self.replica.settled_head()) else { return Ok(()) };
         let total: u64 = cp.frontier.values().map(|h| h.count).sum();
         let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
         let settled = self.settled(b)?;
+        let top = settled.last().map_or(0, |x| x.0);
+        // a later one is its holders' to look after
+        if top > total || (top < total && !self.admitted()) {
+            return Ok(());
+        }
+        // the pages first, and again if a box lost or dropped one
+        let there: BTreeSet<String> = names(b, &self.keys.page_dir())?.into_iter().collect();
+        for page in &cp.pages {
+            let name = self.keys.page_name(&commonty_records::hash(page));
+            if !there.contains(&name) {
+                let sealed = self.keys.seal_as(&name, page).ok_or(Error::Keys)?;
+                if let Err(e) = b.put(&name, &sealed) {
+                    // another device may have put it just now
+                    if !b.exists(&name)? {
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
         // one copy signed by a writer still open is enough
-        if settled.iter().all(|x| x.0 < total) && self.admitted() {
+        if top < total {
             let name = self.keys.settled_name(total, &self.replica.log);
-            let sealed = self.keys.seal_as(&name, &bytes).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &head).ok_or(Error::Keys)?;
             b.put(&name, &sealed)?;
-            // older ones are kept by the box for its 90 days
-            for (_, _, old) in settled.into_iter().filter(|_| self.held_elsewhere()) {
-                b.delete(&old)?;
+            // older ones, and pages only they name, are kept by the box for its 90 days
+            if self.held_elsewhere() {
+                let used: BTreeSet<commonty_records::Hash> = cp.pages.iter().map(|p| commonty_records::hash(p)).collect();
+                for (_, _, old) in settled {
+                    let pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| head_pages(&plain));
+                    b.delete(&old)?;
+                    for page in pages.into_iter().flatten().filter(|p| !used.contains(p)) {
+                        let name = self.keys.page_name(&page);
+                        if b.exists(&name)? {
+                            b.delete(&name)?;
+                        }
+                    }
+                }
             }
         }
         // the batches go only once such a copy is there, and another listed
@@ -551,7 +586,7 @@ impl Store {
             }
         }
         let cp = self.replica.make_checkpoint();
-        let sealed = self.keys.seal_as(&name, &cp.encode()).ok_or(Error::Keys)?;
+        let sealed = self.keys.seal_as(&name, &cp.manifest()).ok_or(Error::Keys)?;
         for b in able {
             b.put(&name, &sealed)?;
         }

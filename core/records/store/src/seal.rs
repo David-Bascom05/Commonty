@@ -62,6 +62,14 @@ impl Keys {
         format!("{}settled/{total:020}-{}", self.dir(), self.hidden("settled", log))
     }
 
+    /// One page of a checkpoint, by its hash
+    pub fn page_dir(&self) -> String {
+        format!("{}p/", self.dir())
+    }
+    pub fn page_name(&self, page: &commonty_records::Hash) -> String {
+        format!("{}{}", self.page_dir(), self.hidden("page", page))
+    }
+
     /// Sealed and signed, to be kept as `name`
     pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>> {
         let (generation, keys) = self.ring.current();
