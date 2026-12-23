@@ -58,20 +58,20 @@ alone() {
   ! grep -qvxF -- "$BOX" <<<"$names"
 }
 
-# The piece server's last repair round: stripes that cannot be rebuilt until
-# boxes return, and missing pieces with nowhere to go
+# What the piece server's last repair round of each disk leaves for a person to
+# do, in its own words (core/storage/net/src/service.rs, asks): files that
+# cannot be opened, or keep no spare until a box is back or added
 storage() {
-  local line stuck room
-  line=$(journalctl -u commonty-storage.service -o cat --since -1h | grep '^repair: ' | tail -n1) || true
-  stuck=$(sed -n 's/.* stuck \([0-9]*\).*/\1/p' <<<"$line")
-  room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
-  local wrong=
+  local wrong= said
+  said=$(journalctl -u commonty-storage.service -o cat --since -1h | awk '
+    /^repair \(disk [0-9]+\): / { sub(/\):.*/, ")"); d = $0; sub(/^repair /, "", d); words[d] = "" }
+    /^repair needs you \(disk [0-9]+\): / { d = $4 " " $5; sub(/:$/, "", d); t = $0; sub(/^[^:]*: /, "", t); words[d] = t }
+    END { for (d in words) if (words[d] != "" && !(words[d] in seen)) { seen[words[d]] = 1; printf "%s ", words[d] } }') || true
   # never well while it is the only copy: the open check is mailed again each day
   if alone; then
     wrong+="ONE COPY ONLY: $BOX is the only box storing, no redundancy; losing it or its disk loses the files. "
   fi
-  [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
-  [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
+  wrong+=$said
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 

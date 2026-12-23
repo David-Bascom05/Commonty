@@ -361,6 +361,150 @@ test('the relay holds every sender and every box to its budget, refusing before 
   assert.equal(budgetRefusal(0.2, 'x').headers.get('retry-after'), '1');
 });
 
+// A refusal is a lost piece to a box of 0.46, which rebuilds it at once
+// (storage-mixed): it has caps of its own, spends nobody's, and is held back
+// by no quiet fleet, until it shows it knows the budget or the date comes
+async function olderBoxes(extra = {}) {
+  const made = await service();
+  const { env } = made;
+  Object.assign(env, extra);
+  fakeBox(env, boxA, honest);
+  fakeBox(env, boxB, honest);
+  const quiet = { until: 0 };
+  env.CONTROL = { get: async () => String(quiet.until) };
+  const send = async (who, said, to = boxA) => {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(to.pub) }, who.sign, unhex(who.pub));
+    const headers = said === undefined ? {} : { 'x-commonty-urgent': said };
+    return (await worker.fetch(new Request(`https://storage/relay/send/${to.pub}`, { method: 'POST', headers, body: frame }), env)).status;
+  };
+  return { ...made, quiet, send };
+}
+
+test('a box of 0.46 is not held to the budget it does not know, up to its own caps', async () => {
+  const { RELAY_BOX, RELAY_FROM, RELAY_OLD, RELAY_SHARE, relayCountOld, QUIET_KEPT } = await import('./worker.js');
+  const { env, quiet, send } = await olderBoxes();
+  const share = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
+  later(60 - (now() % 60));
+  for (let i = 0; i < 2 * RELAY_BOX.minute; i += 1) assert.equal(await send(boxB), 200, `frame ${i} of a box of 0.46`);
+  // it spent none of the box's budget; and a device that says nothing is no old box
+  for (let i = 0; i < share; i += 1) assert.equal(await send(owner), 200);
+  assert.equal(await send(owner), 429);
+  quiet.until = now() + 7200;
+  later(QUIET_KEPT + 60 - (now() % 60));
+  assert.equal(await send(boxB), 200, 'a quiet fleet');
+  assert.equal(await send(owner), 429);
+  // its own caps, in the Worker's memory and at the box's mailbox
+  const t = now() + 86400;
+  assert.ok(RELAY_OLD.minute > 10 * RELAY_FROM.minute);
+  for (let i = 0; i < RELAY_OLD.minute; i += 1) assert.equal(relayCountOld(env, 'old', t), null);
+  assert.equal(relayCountOld(env, 'old', t).status, 429);
+  const mailbox = env.MAILBOX.get('cc'.repeat(32));
+  const frame = () => mailbox.fetch('https://mailbox/send', { method: 'POST', headers: { 'x-commonty-relayed': 'old', 'x-commonty-relay-from': 'older' }, body: new Uint8Array(8) });
+  later(60 - (now() % 60));
+  const said = [];
+  for (let i = 0; i <= RELAY_OLD.minute; i += 1) said.push((await frame()).status);
+  assert.deepEqual([said.filter((x) => x === 502).length, said.at(-1)], [RELAY_OLD.minute, 429], 'let through to a box not connected, then refused');
+});
+
+test('with a box lost and none to take its place the mail says what a person needs', async () => {
+  const { mail, call } = await olderBoxes();
+  const text = () => mail.map((m) => m.text ?? JSON.stringify(m)).join('\n');
+  const since = now() - 1200;
+  const lost = { ...REPORT, stripes: 32, unhoused: 7, quiet: [{ name: 'b', since }, { name: 'not a box <b>', since }] };
+  await call(boxA, 'report', { report: lost });
+  await call(boxA, 'report', { report: lost });
+  assert.equal(mail.length, 1, 'once');
+  assert.match(text(), /b has not answered for 2\d minutes\. Your files still open\. If another box is lost before this one is back or a new one is added, files are lost\./);
+  assert.doesNotMatch(text(), /not a box|nowhere to go|UTC/);
+  // with the box's own time zone, the hour there too
+  const { agoWords, clockWords } = await import('./worker.js');
+  const at = Date.UTC(2026, 11, 23, 1, 10) / 1000;
+  assert.equal(`${agoWords(3 * 3600)}${clockWords(at, at + 3 * 3600, 'America/New_York')}`, '3 hours, since 8:10 PM');
+  assert.equal(clockWords(at, at + 86_400, 'America/New_York'), ', since Dec 22, 8:10 PM');
+  assert.deepEqual([clockWords(at, at, ''), clockWords(at, at, 'Nowhere/City'), agoWords(3600), agoWords(86_400 * 3)], ['', '', '60 minutes', '3 days']);
+  // a box that is there and full is another thing
+  await call(boxA, 'report', { report: { ...REPORT, no_room: 3 } });
+  assert.match(text(), /the other boxes are full: add room/);
+});
+
+// A box looks at 32 stripes a round: with 20,000 it is days until it has seen
+// each once, which is no piece waiting (service.rs, round). Only a piece that
+// is mails
+test('days of rounds over 20,000 stripes with nothing wrong mail nobody', async () => {
+  const { mail, call } = await olderBoxes();
+  const behind = () => mail.map((m) => JSON.stringify(m)).filter((m) => m.includes('waiting for repair')).length;
+  const round = (waiting) => call(boxA, 'report', { report: { ...REPORT, stripes: 32, waiting, held: 0 } });
+  for (let i = 0; i < 20_000 / 32; i += 1) {
+    assert.equal((await round(0))[0], 200);
+    later(300);
+  }
+  assert.equal(behind(), 0);
+  // one that waits for two days does
+  for (let i = 0; i <= 2 * 24; i += 1) {
+    await round(1);
+    later(3600);
+  }
+  assert.equal(behind(), 1);
+});
+
+const REPORT = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
+// how many of a minute's frames from `who`, saying nothing, get through
+async function through(send, who) {
+  const { RELAY_BOX } = await import('./worker.js');
+  let n = 0;
+  later(60 - (now() % 60));
+  for (let i = 0; i < RELAY_BOX.minute; i += 1) n += (await send(who)) === 200;
+  return n;
+}
+
+test('a box gone back to 0.46 has the caps of one again, and the status names it', async () => {
+  const { RELAY_BOX, RELAY_SHARE } = await import('./worker.js');
+  const share = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
+  const { call, send } = await olderBoxes();
+  const unknowing = async () => (await call(owner, 'status', {}))[1].relay_budget_unknown_to.length;
+  assert.equal(await unknowing(), 2);
+  assert.equal((await call(boxB, 'report', { report: { ...REPORT, relay_budget: true } }))[0], 200);
+  assert.equal(await unknowing(), 1);
+  // it knows the budget, and is held to it
+  later(60 - (now() % 60));
+  for (let i = 0; i < share; i += 1) assert.equal(await send(boxB, '1'), 200);
+  assert.equal(await send(boxB, '1'), 429);
+  // its update failed, and it went back by itself
+  assert.equal((await call(boxB, 'report', { report: REPORT }))[0], 200);
+  assert.equal(await unknowing(), 2);
+  assert.equal(await through(send, boxB), RELAY_BOX.minute);
+  // the override, for every box at once
+  const other = await olderBoxes({ RELAY_ALL_KNOW: '1' });
+  assert.equal(await through(other.send, boxB), share);
+});
+
+test('the caps of boxes of 0.46 end at the date set, with a mail each day from the week before', async () => {
+  const { RELAY_BOX, RELAY_SHARE } = await import('./worker.js');
+  const until = (Math.floor(now() / 86400) + 20) * 86400;
+  const { env, mail, call, send } = await olderBoxes({ RELAY_OLD_UNTIL: new Date(until * 1000).toISOString().slice(0, 10) });
+  const fleet = env.STORAGE.get(env.STORAGE.idFromName('fleet'));
+  const said = () => mail.map((m) => JSON.stringify(m)).filter((m) => m.includes('not updated yet'));
+  await fleet.ring();
+  assert.equal(said().length, 0, 'three weeks before');
+  later(until - now() - 6 * 86400);
+  await fleet.ring();
+  await fleet.ring();
+  assert.equal(said().length, 1, 'once a day');
+  later(until - now() - 60);
+  assert.equal(await through(send, boxB), Math.ceil(RELAY_BOX.minute * RELAY_SHARE), 'the date has come');
+  // both updated: no mail; one gone back since is named
+  for (const b of [boxA, boxB]) await call(b, 'report', { report: { ...REPORT, relay_budget: true } });
+  later(86400);
+  await fleet.ring();
+  const before = said().length;
+  await call(boxB, 'report', { report: REPORT });
+  later(86400);
+  await fleet.ring();
+  assert.equal(said().length, before + 1);
+  assert.match(said().at(-1), /b runs a release/);
+  assert.doesNotMatch(said().at(-1), /a runs a release that/);
+});
+
 // Spraying made-up sender keys (each signs its own frame) resets nobody's
 // count: a stranger is refused before it is counted, and a full map of
 // senders lets the one heard from longest ago go, never all of them

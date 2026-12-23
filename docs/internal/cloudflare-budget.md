@@ -202,7 +202,21 @@ one sender at one box          8     250   RELAY_SHARE: a quarter of the box's m
 members' devices at one box          600   all but RELAY_RESERVED (40%), which is kept for
                                            the fleet's boxes, this service and the fleet
                                            owner's devices
+a box of 0.46, for now       300  10,000   RELAY_OLD, apart from all the above, quiet or not
 ```
+
+A box of 0.46 knows no budget, and takes a refusal for a lost piece, which it
+rebuilds at once and asks about again: held to these caps it would rebuild
+what nobody lost, round after round. So a box of the fleet that says nothing
+of urgency, as every later sender does, has a cap of its own. This gives up
+part of what the caps were made for: such a box on a bad day (2026-12-20) can
+spend 10,000 requests, a tenth of the free plan's day, and three of them
+nearly a third. A box that once knew the budget and keeps silent now gets the
+same, as boxes go back to 0.46 by themselves when an update fails. It ends for
+all at `RELAY_OLD_UNTIL` (fleet/workers.json): from a week before it, a mail
+each day names the boxes that do not know the budget, and after it any box
+gone back since. `RELAY_ALL_KNOW` set to `1` ends it at once. `commonty-storage
+fleet status` lists those boxes (`relay_budget_unknown_to`).
 
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).

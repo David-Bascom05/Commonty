@@ -1117,7 +1117,7 @@ export class Mailbox {
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
         const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
-        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, reserved);
+        const [wait, whose] = counted === 'old' ? await this.oldBudget(now(), from) : await this.budget(now(), counted === 'quiet', from, reserved);
         if (wait > 0) {
           const r = budgetRefusal(wait, whose === 'box' ? 'that box\'s relay budget is spent' : 'your share of that box\'s relay budget is spent');
           r.headers.set(SPENT_HEADER, whose);
@@ -1181,6 +1181,23 @@ export class Mailbox {
     day.by[who] = (day.by[who] ?? 0) + 1;
     if (!reserved) day.open += 1;
     if ((this.relay.normal.n + this.relay.quiet.n) % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay', this.relay);
+    return [0, ''];
+  }
+
+  // the frames of a box of 0.46 (RELAY_OLD), counted beside the budget above:
+  // they spend none of it, and it holds none of them back
+  async oldBudget(t, from) {
+    const d = Math.floor(t / 86400);
+    const m = Math.floor(t / 60);
+    this.old ??= (await this.ctx.storage.get('relay-old')) ?? { d, by: {} };
+    if (this.old.d !== d) this.old = { d, by: {} };
+    if (this.oldMinute?.m !== m) this.oldMinute = { m, by: {} };
+    const caps = scaled(this.env, RELAY_OLD);
+    if ((this.old.by[from] ?? 0) >= caps.day) return [(d + 1) * 86400 - t, 'sender'];
+    if ((this.oldMinute.by[from] ?? 0) >= caps.minute) return [(m + 1) * 60 - t, 'sender'];
+    this.old.by[from] = (this.old.by[from] ?? 0) + 1;
+    this.oldMinute.by[from] = (this.oldMinute.by[from] ?? 0) + 1;
+    if (this.old.by[from] % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay-old', this.old);
     return [0, ''];
   }
 
@@ -1322,7 +1339,7 @@ export class Storage {
       if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
       if (path === 'claim') return this.claim(key, msg);
       if (path === 'commit') return this.commit(key, msg);
-      return this.report(key, msg);
+      return this.report(key, msg, request.headers.get('x-commonty-zone') ?? '');
     }
     if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
     // the newest account taken for each owner the caller signs for: a device
@@ -1935,6 +1952,32 @@ export class Storage {
     return out;
   }
 
+  // The names of the boxes whose last repair report does not say they know
+  // the relay's budget (RELAY_OLD), one that never reported among them
+  async budgetUnknownTo() {
+    const out = [];
+    for (const [key, b] of Object.entries(await this.boxes())) {
+      if ((await this.boxState(key)).report?.relay_budget !== true) out.push(b.name);
+    }
+    return out.sort();
+  }
+  // from a week before RELAY_OLD_UNTIL, once a day: who is held to the budget
+  // from then on without knowing it, a box gone back to 0.46 since too
+  async warnOld(t = now()) {
+    const until = oldUntil(this.env);
+    const day = Math.floor(t / 86400);
+    if (t < until - RELAY_OLD_WARN || (await this.storage.get('old-warned')) === day) return;
+    const old = await this.budgetUnknownTo();
+    if (!old.length) return;
+    const from = t < until ? `from ${new Date(until * 1000).toISOString().slice(0, 10)} it is` : 'it is now';
+    try {
+      await mail(this.env, 'boxes not updated yet', old.map((name) => `${name} runs a release that does not know the relay's budget: ${from} held to it, and may rebuild pieces nobody lost. Update it`));
+      await this.storage.put('old-warned', day);
+    } catch (error) {
+      console.error(`not mailed: ${error.message}`);
+    }
+  }
+
   // Each bound box of the fleet: its name, network key and when its TPM key
   // bound it, with the TPM's signature where it was kept, and this service's
   // signature over the three. Anyone may ask: nothing here says whose a box is
@@ -2109,7 +2152,7 @@ export class Storage {
   // A box's repair round: written only when what it says changes, or once a
   // day. Stuck stripes, missing room, and waiting for longer than BEHIND are
   // mailed once each, and their mending once.
-  async report(key, { report }) {
+  async report(key, { report }, zone = '') {
     const fields = ['stripes', 'rebuilt', 'removed', 'bad_pieces', 'waiting', 'stuck', 'no_room', 'lease_refused'];
     if (!report || !fields.every((f) => Number.isSafeInteger(report[f]) && report[f] >= 0)) {
       return text(400, 'not a report');
@@ -2120,9 +2163,17 @@ export class Storage {
     const before = JSON.stringify(s);
     const behindFor = Number(this.env.BEHIND ?? BEHIND);
     s.behindSince = report.waiting > 0 ? (s.behindSince ?? t) : null;
+    // the boxes it hears nothing from, named as the fleet names them
+    const names = new Set(Object.values(await this.boxes()).map((b) => b.name));
+    const quiet = (Array.isArray(report.quiet) ? report.quiet : []).slice(0, 32)
+      .filter((q) => names.has(q?.name) && Number.isSafeInteger(q.since) && q.since > 0 && q.since <= t)
+      .map((q) => `${q.name} has not answered for ${agoWords(t - q.since)}${clockWords(q.since, t, zone)}. `).join('');
+    const unhoused = Number.isSafeInteger(report.unhoused) && report.unhoused > 0;
     const wrong = {
+      unhoused: unhoused && report.stuck === 0
+        ? `${quiet}Your files still open. If another box is lost before this one is back or a new one is added, files are lost. Bring the box back, or add one.` : null,
       stuck: report.stuck > 0 ? `${report.stuck} stripe(s) have too few pieces left to rebuild` : null,
-      room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go: add room` : null,
+      room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go, as the other boxes are full: add room` : null,
       behind: s.behindSince !== null && t - s.behindSince >= behindFor
         ? `${report.waiting} piece(s) waiting for repair since ${new Date(s.behindSince * 1000).toISOString()}` : null,
       damaged: report.bad_pieces > 0 ? `${report.bad_pieces} damaged piece(s) found and thrown away` : null,
@@ -2145,7 +2196,7 @@ export class Storage {
     }
     s.summary = { waiting: report.waiting > 0, stuck: report.stuck, no_room: report.no_room };
     s.report = { ...report, at: t };
-    const kept = (x) => JSON.stringify([x.alerted, x.behindSince ?? null, x.summary ?? null]);
+    const kept = (x) => JSON.stringify([x.alerted, x.behindSince ?? null, x.summary ?? null, x.report?.relay_budget === true]);
     if (kept(s) !== kept(JSON.parse(before)) || t - s.at >= REFRESH) {
       s.at = t;
       await this.storage.put(`box:${key}`, s);
@@ -2288,7 +2339,10 @@ export class Storage {
       const stored = await this.storage.get(this.accountRow(o));
       out.owners[o] = { devices: stored ? stored.devices.length : 0 };
     }
-    if (fleet) for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+    if (fleet) {
+      for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+      out.relay_budget_unknown_to = await this.budgetUnknownTo();
+    }
     for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) {
       const owner = name.slice(6, 6 + 64);
       if (mine.includes(owner)) out.leases[name.slice(6 + 65)] = e;
@@ -2300,6 +2354,7 @@ export class Storage {
     await this.learnRemoved();
     await this.dropRemoved();
     await this.forgetOld();
+    await this.warnOld();
     await this.checkRound(CHECKS);
     await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
   }
@@ -2561,11 +2616,22 @@ export const RELAY_BOX = { minute: 30, day: 1000 };
 export const RELAY_QUIET_BOX = { minute: 5, day: 100 };
 export const RELAY_FROM = { minute: 20, day: 600 };
 export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
+// A box of 0.46 knows none of this: a refusal is a lost piece to it, which it
+// rebuilds at once. It says nothing of urgency (every later sender does), so
+// a frame of a box of the fleet that does not is held to these caps alone,
+// apart from everyone's, quiet or not: also when the box once did, as boxes go
+// back to 0.46 by themselves when an update fails. It ends for all at
+// RELAY_OLD_UNTIL (a date; from a week before it, a mail each day names the
+// boxes that do not know it), or with RELAY_ALL_KNOW "1". A box that lies
+// about its age gets these, where the Worker of 0.46 had none. It all goes
+// with the code for 0.46
+export const RELAY_OLD = { minute: 300, day: 10000 };
+export const RELAY_OLD_WARN = 7 * 86400;
 export const RELAY_SAVE_EVERY = 10;
 export const BUDGET_HEADER = 'x-commonty-budget';
 export const URGENT_HEADER = 'x-commonty-urgent';
-// from the Worker to a mailbox: a frame from outside, counted ("1", or
-// "quiet" while the fleet is quiet), its sender as the Worker checked it,
+// from the Worker to a mailbox: a frame from outside, counted ("1",
+// "quiet" while the fleet is quiet, or "old" for a box of 0.46), its sender as the Worker checked it,
 // and whether the sender may spend the box's reserve; nothing else sets them
 const RELAYED_HEADER = 'x-commonty-relayed';
 const RELAY_FROM_HEADER = 'x-commonty-relay-from';
@@ -2589,6 +2655,26 @@ export const scaled = (env, caps) => {
   const k = Number(env.RELAY_SCALE ?? 1) || 1;
   return { minute: caps.minute * k, day: caps.day * k };
 };
+
+export function agoWords(s) {
+  const say = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (s < 7200) return say(Math.floor(s / 60), 'minute');
+  if (s < 172_800) return say(Math.floor(s / 3600), 'hour');
+  return say(Math.floor(s / 86_400), 'day');
+}
+// ", since 8:10 PM" where the reader is, with the day when it was another;
+// nothing when the zone is not known
+export function clockWords(at, t, zone) {
+  if (!zone) return '';
+  try {
+    const f = (s, o) => new Intl.DateTimeFormat('en-US', { timeZone: zone, ...o }).format(new Date(s * 1000)).replace(/\u202f/g, ' ');
+    const day = { month: 'short', day: 'numeric' };
+    const clock = f(at, { hour: 'numeric', minute: '2-digit' });
+    return `, since ${f(at, day) === f(t, day) ? '' : `${f(at, day)}, `}${clock}`;
+  } catch {
+    return '';
+  }
+}
 
 export function budgetRefusal(wait, why, quiet = null) {
   const headers = { 'retry-after': String(Math.max(1, Math.ceil(wait))) };
@@ -2724,6 +2810,20 @@ async function reservedSender(env, from) {
 export function relayCount(env, from, quiet, t = now()) {
   const wait = relayTake(relayCountsFor(env).senders, `${quiet ? 'quiet:' : ''}${from}`, scaled(env, quiet ? RELAY_QUIET_FROM : RELAY_FROM), t);
   return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
+}
+
+// when boxes of 0.46 stop having caps of their own, in seconds: past already
+// with RELAY_ALL_KNOW, never with no date set
+function oldUntil(env) {
+  if (env.RELAY_ALL_KNOW === '1') return 0;
+  const at = Date.parse(env.RELAY_OLD_UNTIL ?? '') / 1000;
+  return Number.isFinite(at) ? at : Infinity;
+}
+
+// the same for a box of 0.46 (RELAY_OLD)
+export function relayCountOld(env, from, t = now()) {
+  const wait = relayTake(relayCountsFor(env).senders, `old:${from}`, scaled(env, RELAY_OLD), t);
+  return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent') : null;
 }
 
 // whoever sends through the relay signs for a box of the fleet: the owner or
@@ -3056,9 +3156,10 @@ export default {
         const t = now();
         const quiet = await fleetQuiet(env, t);
         const urgent = request.headers.get(URGENT_HEADER) === '1';
+        const mayBeOld = !request.headers.has(URGENT_HEADER);
         // the cheap refusals first: nothing read, no object asked
         const gated = relayGate(env, box, urgent, quiet, t);
-        if (gated) return gated;
+        if (gated && !mayBeOld) return gated;
         const frame = new Uint8Array(await request.arrayBuffer());
         let peeked;
         try {
@@ -3069,14 +3170,16 @@ export default {
         // counted only once the sender is one the fleet knows: a stranger's
         // key, made up per frame, is refused and never counted
         if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
-        const over = relayCount(env, peeked.from, quiet, t);
+        const old = mayBeOld && t < oldUntil(env) && Object.hasOwn(await fleetBoxes(env, peeked.from), peeked.from);
+        if (gated && !old) return gated;
+        const over = old ? relayCountOld(env, peeked.from, t) : relayCount(env, peeked.from, quiet, t);
         if (over) return over;
         const reserved = await reservedSender(env, peeked.from);
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
         const headers = {
-          [RELAYED_HEADER]: quiet ? 'quiet' : '1',
+          [RELAYED_HEADER]: old ? 'old' : quiet ? 'quiet' : '1',
           [RELAY_FROM_HEADER]: peeked.from,
           [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
         };
@@ -3113,6 +3216,8 @@ export default {
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
         // where a bind came from: a box's relay is taken only at that address
         if (path === '/storage/bind') headers['x-commonty-ip'] = request.headers.get('cf-connecting-ip') ?? '';
+        // the time zone a box reports from, for the hours in its mail; not kept
+        if (path === '/storage/report') headers['x-commonty-zone'] = String(request.cf?.timezone ?? '');
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
         // the fleet's budget, said on every answer while it is quiet
         return withBudget(answer, await fleetQuiet(env));

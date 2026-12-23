@@ -109,7 +109,7 @@ fn read_frame(stream: &mut TcpStream, t: &mut snow::TransportState) -> io::Resul
     read_frame_admitted(stream, t, None).map(|(frame, _)| frame)
 }
 fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, admitted: Option<&crate::resource::Budget>) -> io::Result<(Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>)> {
-    let deadline = Instant::now() + crate::resource::FRAME_TIME;
+    let mut deadline = Instant::now() + crate::resource::FRAME_TIME;
     let mut buf = vec![0u8; MOST_MESSAGE];
     let mut plain = Vec::new();
     let mut prefix = Vec::with_capacity(4);
@@ -120,6 +120,8 @@ fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, adm
         if let (Some(budget), None) = (admitted, &permit) {
             let wait = deadline.min(Instant::now() + budget.busy_wait);
             permit = Some(budget.frame_until(wait).ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
+            // the wait is not the caller's: it has a frame's whole time from here
+            deadline = Instant::now() + crate::resource::FRAME_TIME;
         }
         let n = t.read_message(&msg, &mut buf).map_err(err)?;
         let mut bytes = &buf[..n];

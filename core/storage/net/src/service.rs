@@ -13,7 +13,7 @@ use commonty_storage_core::disks::{disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
@@ -104,6 +104,32 @@ pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String {
     )
 }
 
+// what an answer on its way out still holds: its slot, or its place among
+// other boxes' short questions
+enum Held {
+    Slot { _slot: tokio::sync::OwnedSemaphorePermit },
+    Glance { _pass: commonty_transport::lane::Pass },
+}
+
+// A frame off the relay is read already, so it waits here for its slot, its
+// bytes counted (a small one as 64 KiB: a task each): never "busy" at once,
+// which a box of 0.46 takes for a lost piece. The key a frame names only
+// picks where it waits; `handle` checks the signature
+async fn relay_admit(server: &Arc<dyn crate::disks::Handle>, budget: &crate::resource::Budget, frame: &[u8]) -> Option<Held> {
+    let from = crate::wire::Request::said(frame).map(|(_, _, from)| from).filter(|k| server.is_box(k));
+    if let Some(key) = from {
+        if crate::wire::Request::glance(frame, crate::resource::GLANCE).is_some() {
+            if let Some(pass) = budget.glances.take(commonty_transport::NodeKey(key)) {
+                return Some(Held::Glance { _pass: pass });
+            }
+        }
+    }
+    let line = if from.is_some() { &budget.boxes_waiting } else { &budget.waiting };
+    let _waiting = line.clone().try_acquire_many_owned(frame.len().max(64 << 10) as u32).ok()?;
+    let slot = tokio::time::timeout(budget.busy_wait, budget.frames.clone().acquire_owned()).await.ok()?.ok()?;
+    Some(Held::Slot { _slot: slot })
+}
+
 async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, base: &str) -> Result<(), String> {
     let url = connect_url(key, base, now());
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
@@ -115,7 +141,7 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
         .map_err(|e| e.to_string())?;
     eprintln!("relay: connected to {base}");
     let (mut tx, mut rx) = ws.split();
-    let (out, mut outq) = tokio::sync::mpsc::channel::<(Message, Option<tokio::sync::OwnedSemaphorePermit>)>(4);
+    let (out, mut outq) = tokio::sync::mpsc::channel::<(Message, Option<Held>)>(4);
     let mut handlers = tokio::task::JoinSet::new();
     let mut writer = tokio::spawn(async move {
         while let Some((m, _permit)) = outq.recv().await {
@@ -140,13 +166,6 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                 incoming_deadline = tokio::time::Instant::now() + crate::resource::FRAME_TIME;
                 match m {
                 Some(Ok(Message::Binary(data))) if data.len() > 4 => {
-                    let Some(permit) = crate::resource::network().frame() else {
-                        // already received: holding it would be unbounded; say busy
-                        let mut msg = data[..4].to_vec();
-                        msg.extend_from_slice(crate::wire::BUSY);
-                        let _ = out.send((Message::Binary(msg.into()), None)).await;
-                        continue;
-                    };
                     let s = server.clone();
                     let out = out.clone();
                     let k = key.clone();
@@ -159,17 +178,23 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                             if req.op == crate::wire::Op::Place {
                                 let mut msg = id.to_vec();
                                 msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
-                                let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
+                                let _ = out.send((Message::Binary(msg.into()), None)).await;
                                 return;
                             }
                         }
-                        let Ok((answer, permit)) = tokio::task::spawn_blocking(move || (s.handle(&frame), permit)).await else { return; };
+                                                let Some(held) = relay_admit(&s, crate::resource::network(), &frame).await else {
+                            let mut msg = id.to_vec();
+                            msg.extend_from_slice(crate::wire::BUSY);
+                            let _ = out.send((Message::Binary(msg.into()), None)).await;
+                            return;
+                        };
+                        let Ok((answer, held)) = tokio::task::spawn_blocking(move || (s.handle(&frame), held)).await else { return; };
                         if answer.len() > MOST_FRAME { return; }
                         let mut msg = Vec::with_capacity(4 + answer.len());
                         msg.extend_from_slice(&id);
                         msg.extend_from_slice(&answer);
                         drop(answer);
-                        let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
+                        let _ = out.send((Message::Binary(msg.into()), Some(held))).await;
                     });
                 }
                 Some(Ok(Message::Close(_))) | None => break Ok(()),
@@ -210,6 +235,15 @@ pub struct Repairer {
     // the relay this box offers, when it runs one (relay_check)
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     seen: Mutex<HashMap<u64, u64>>,
+    // by place, the rounds in a row that asked it and heard nothing, and when
+    // the last was asked
+    missed: Mutex<HashMap<u64, (u32, std::time::Instant)>>,
+    // what boxes that stay silent leave to do before anything else
+    urgent: Mutex<Urgent>,
+    // the other boxes silent past their time, by name, and since when
+    quiet_boxes: Mutex<Vec<(String, u64)>>,
+    // the doubles counted so far in this look at every stripe, and in the last
+    doubles: Mutex<(usize, usize)>,
     // how long each holder has not served its piece (repair::Quiet)
     quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
@@ -293,6 +327,42 @@ fn remote_store(key: &SigningKey, link: &Option<Arc<crate::link::Link>>, pk: &Ke
     })
 }
 
+// every box's store as one owner's space of it
+fn scoped(fleet: &Fleet, owner: &Key) -> Fleet {
+    Fleet {
+        places: fleet.places.clone(),
+        stores: fleet.stores.iter().map(|s| s.clone().map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)).collect(),
+    }
+}
+
+// The stripes boxes now silent leave this one to rebuild, those with no spare
+// piece first: taken a batch at a time between rounds, as the ordinary look at
+// every stripe, 32 a round, reaches the last of 10,000 after a day
+#[derive(Default)]
+struct Urgent {
+    silent: BTreeSet<u64>,
+    // the last round's, asked again only of the silent ones
+    fleet: Option<Fleet>,
+    // each with its owner
+    bare: VecDeque<(Key, String)>,
+    spare: VecDeque<(Key, String)>,
+    homeless: usize,
+}
+// stripes a batch takes, as a round's
+const BATCH: usize = 32;
+/// Between two batches, and when the next has to wait for the repair budget.
+pub const URGENT_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+pub const URGENT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+// a place asked at `at` that did not answer; one question counts once,
+// however many disks' rounds share it (resource::PeerCache)
+fn miss(missed: &mut HashMap<u64, (u32, std::time::Instant)>, place: u64, at: std::time::Instant) {
+    let was = missed.get(&place).copied();
+    if was.is_none_or(|(_, last)| at > last) {
+        missed.insert(place, (was.map_or(0, |(n, _)| n).saturating_add(1), at));
+    }
+}
+
 // the addresses, the relay and its check, and when they were told
 type Told = (Vec<String>, Option<(commonty_transport::RelaySpec, bool)>, u64);
 
@@ -353,6 +423,10 @@ impl Repairer {
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
             seen: Mutex::new(HashMap::new()),
+            missed: Mutex::new(HashMap::new()),
+            urgent: Mutex::new(Urgent::default()),
+            quiet_boxes: Mutex::new(Vec::new()),
+            doubles: Mutex::new((0, 0)),
             quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
@@ -557,16 +631,21 @@ impl Repairer {
         let indices: Vec<_> = (0..members.stores.len()).collect();
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
-            if *i == 0 { return (st.free().ok(), None); }
+            if *i == 0 {
+                return crate::resource::PeerObservation { free: st.free().ok(), disks: None, asked: true, at: std::time::Instant::now() };
+            }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
             self.peers.observe((*key, route_id), || {
-                let free = st.free().ok();
-                let disks = if free.is_some() { st.disks().ok() } else { None };
-                (free, disks)
+                let at = std::time::Instant::now();
+                let free = st.free();
+                let asked = !free.as_ref().is_err_and(crate::relay_budget::held_back);
+                let disks = if free.is_ok() { st.disks().ok() } else { None };
+                crate::resource::PeerObservation { free: free.ok(), disks, asked, at }
             })
         });
-        let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
+        let free: Vec<_> = observed.iter().map(|o| o.free).collect();
+        let asked: Vec<_> = observed.iter().map(|o| (o.asked, o.at)).collect();
         let t = now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut places = members.places.clone();
@@ -581,11 +660,15 @@ impl Repairer {
                 (p.region, p.home, p.box_id) = (at.region, at.home, at.box_id);
             }
         }
-        for (p, f) in places.iter_mut().zip(&free) {
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        for ((p, f), (asked, at)) in places.iter_mut().zip(&free).zip(&asked) {
             p.up = f.is_some();
             p.free = f.unwrap_or(0);
             if p.up {
                 seen.insert(p.id, t);
+                missed.remove(&p.id);
+            } else if *asked {
+                miss(&mut missed, p.id, *at);
             }
         }
         let mut stores: Vec<Option<Arc<dyn PieceStore>>> = members.stores.iter().cloned().map(Some).collect();
@@ -595,11 +678,15 @@ impl Repairer {
         let base = places.clone();
         for (id, st) in &self.own_disks {
             let f = st.as_ref().and_then(|st| st.free().ok());
+            match f {
+                Some(_) => { missed.remove(id); }
+                None => miss(&mut missed, *id, std::time::Instant::now()),
+            }
             places.push(Place { id: *id, up: f.is_some(), free: f.unwrap_or(0), ..base[0] });
             stores.push(st.clone());
         }
         // what each peer box says of its disks, or nothing from one that is down
-        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|(_, disks)| disks).collect();
+        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|o| o.disks).collect();
         let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
         known.retain(|(pk, _), _| members.ways.iter().any(|(key, _)| key == pk));
         for (i, said) in (1..members.stores.len()).zip(said) {
@@ -632,6 +719,9 @@ impl Repairer {
                 };
                 if up {
                     seen.insert(id, t);
+                    missed.remove(&id);
+                } else if asked[i].0 {
+                    miss(&mut missed, id, asked[i].1);
                 }
                 places.push(Place { id, up, free, ..base[i] });
                 stores.push(Some(st));
@@ -783,12 +873,176 @@ impl Repairer {
         *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
     }
 
+    // How long each place has been silent, at `t`. Two rounds in a row have
+    // to ask in vain before the time counts: one miss was silence for as long
+    // as rounds are apart, which is past ten minutes when a round takes five
+    // or the fleet is quiet (relay_budget::stretch), and a round the relay's
+    // budget held back asked nobody. `held`: nobody is silent (stay_silent)
+    fn silence(&self, t: u64, held: bool) -> impl Fn(u64) -> u64 {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let missed = self.missed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (scale, started) = (self.cfg.time_scale.max(1), self.started);
+        move |place| {
+            if held || missed.get(&place).is_none_or(|(n, _)| *n < 2) {
+                return 0;
+            }
+            let last = seen.get(&place).copied().unwrap_or(started);
+            t.saturating_sub(last).saturating_mul(scale)
+        }
+    }
+
+    // The other boxes' places silent long enough to rebuild around. Each is
+    // asked once more first, itself and now: what a round heard may be half a
+    // minute old (resource::PeerCache), and one that came back meanwhile was
+    // rebuilt around. When most of the others are silent it is more likely
+    // this box's own link: none is rebuilt around, and how many is said
+    fn stay_silent(&self, fleet: &mut Fleet, t: u64) -> (BTreeSet<u64>, usize) {
+        use commonty_storage_core::repair::URGENT_AFTER;
+        let own: BTreeSet<u64> = self.places.first().into_iter().map(|p| p.id).chain(self.own_disks.iter().map(|(id, _)| *id)).collect();
+        let long = {
+            let silence = self.silence(t, false);
+            move |p: &Place| !own.contains(&p.id) && !p.up && silence(p.id) >= URGENT_AFTER
+        };
+        for i in 0..fleet.places.len() {
+            if !long(&fleet.places[i]) {
+                continue;
+            }
+            let Some(Ok(free)) = fleet.stores[i].as_ref().map(|s| s.free()) else { continue };
+            let p = &mut fleet.places[i];
+            (p.up, p.free) = (true, free);
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(p.id, now());
+            self.missed.lock().unwrap_or_else(|e| e.into_inner()).remove(&p.id);
+        }
+        let silent: BTreeSet<u64> = fleet.places.iter().filter(|p| long(p)).map(|p| p.id).collect();
+        let members = self.members();
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        *self.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()) = members.places.iter().zip(&members.names).skip(1)
+            .filter(|(p, _)| silent.contains(&p.id))
+            .map(|(p, name)| (name.clone(), seen.get(&p.id).copied().unwrap_or(self.started)))
+            .collect();
+        let boxes = |of: &dyn Fn(&Place) -> bool| fleet.places.iter().filter(|p| of(p)).map(|p| p.box_id).collect::<BTreeSet<_>>();
+        let mine = fleet.places[0].box_id;
+        let others = boxes(&|p| p.box_id != mine).len();
+        let gone = boxes(&|p| silent.contains(&p.id)).len();
+        if gone >= 2 && gone * 2 > others {
+            return (BTreeSet::new(), gone);
+        }
+        (silent, 0)
+    }
+
+    // the records looked through for what the silent boxes leave in danger:
+    // when that is another set of boxes, and again each round after, as what
+    // could not be done waits there
+    fn look_for_urgent(&self, fleet: &Fleet, silent: &BTreeSet<u64>, t: u64) {
+        let mut u = self.urgent.lock().unwrap_or_else(|e| e.into_inner());
+        if silent.is_empty() {
+            *u = Urgent::default();
+            return;
+        }
+        if u.silent == *silent && !u.bare.is_empty() {
+            u.fleet = Some(fleet.clone());
+            return;
+        }
+        let day: BTreeSet<u64> = {
+            let silence = self.silence(t, false);
+            silent.iter().copied().filter(|p| silence(*p) >= commonty_storage_core::repair::RELAXED_AFTER).collect()
+        };
+        *u = Urgent { silent: silent.clone(), fleet: Some(fleet.clone()), ..Urgent::default() };
+        for owner in self.serving() {
+            match commonty_storage::repair::endangered(&scoped(fleet, &owner), 0, silent) {
+                Ok(found) => {
+                    u.homeless += found.homeless;
+                    u.bare.extend(found.bare.into_iter().map(|n| (owner, n)));
+                    // one with a spare piece waits a day, as in any round
+                    if !day.is_empty() {
+                        u.spare.extend(found.spare.into_iter().map(|n| (owner, n)));
+                    }
+                }
+                Err(e) => eprintln!("repair: what a silent box leaves not looked up: {e}"),
+            }
+        }
+        if !u.bare.is_empty() || !u.spare.is_empty() {
+            eprintln!("repair: {} box place(s) silent: {} stripe(s) with no spare first, then {} with one", silent.len(), u.bare.len(), u.spare.len());
+        }
+    }
+
+    /// The other boxes silent past their time, by name, and since when.
+    pub fn quiet_boxes(&self) -> Vec<(String, u64)> {
+        self.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn urgent_left(&self) -> usize {
+        let u = self.urgent.lock().unwrap_or_else(|e| e.into_inner());
+        u.bare.len() + u.spare.len()
+    }
+
+    /// The next batch of what silent boxes leave to do, and how long to wait
+    /// before another; None when nothing is left. The silent boxes are asked
+    /// once more before it, and nobody else.
+    pub fn urgent_batch(&self) -> Option<(Report, std::time::Duration)> {
+        let mut u = self.urgent.lock().unwrap_or_else(|e| e.into_inner());
+        if u.bare.is_empty() && u.spare.is_empty() {
+            return None;
+        }
+        let t = now();
+        let mut fleet = u.fleet.clone()?;
+        let (silent, held) = self.stay_silent(&mut fleet, t);
+        if held > 0 || silent != u.silent {
+            // another state of things: the next round looks again
+            *u = Urgent::default();
+            return None;
+        }
+        let silence = self.silence(t, false);
+        // With no spare left and every box in this house, nobody's upload is
+        // spent: as fast as it goes, half of the time (a pause as long as the
+        // batch took; ZFS heeds no I/O priority). Else at the box's setting
+        let free = Throttle::new(0);
+        let began = std::time::Instant::now();
+        let fast = !u.bare.is_empty() && self.one_house(&fleet);
+        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
+            arbiter: self.arbiter.as_ref(),
+            throttle: if fast { &free } else { &self.throttle },
+            now: t,
+            // these are looked at for the silent box; the ordinary round reads
+            // each of this box's own in full when its time comes
+            full: FullCheck { since: t, every: WEEK },
+            quiet: &self.quiet,
+        };
+        let mut r = Report::default();
+        for _ in 0..BATCH {
+            let bare = !u.bare.is_empty();
+            if fast && !bare {
+                break;
+            }
+            let Some((owner, name)) = u.bare.pop_front().or_else(|| u.spare.pop_front()) else { break };
+            let space = scoped(&fleet, &owner);
+            let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
+            let part = commonty_storage::repair::run_box_stripes(&space, 0, &signers, &silence, &helpers, std::slice::from_ref(&name));
+            let paid = part.throttled == 0;
+            r.add(&part);
+            if !paid {
+                if bare { u.bare.push_front((owner, name)) } else { u.spare.push_front((owner, name)) }
+                return Some((r, URGENT_WAIT));
+            }
+        }
+        Some((r, if fast { URGENT_PAUSE.max(began.elapsed()) } else { URGENT_PAUSE }))
+    }
+
+    // whether every box that answers is in this one's home, where the Worker
+    // knows it to be
+    fn one_house(&self, fleet: &Fleet) -> bool {
+        let known = self.located.lock().unwrap_or_else(|e| e.into_inner()).get(&fleet.places[0].id).is_some_and(|(_, home)| home != UNKNOWN);
+        known && fleet.places.iter().filter(|p| p.up).all(|p| p.home == fleet.places[0].home)
+    }
+
     pub fn round(&self) -> Report {
         self.bind();
         self.learn_removals();
         self.relocate();
-        let fleet = self.fleet();
+        let mut fleet = self.fleet();
         let t = now();
+        let (silent, held) = self.stay_silent(&mut fleet, t);
+        self.look_for_urgent(&fleet, &silent, t);
         // Persist only completed batches. Restarting resumes its lexical
         // cursor; two startup cycle boundaries cover a partially resumed cycle
         // plus one complete validation of everything changed while offline.
@@ -811,15 +1065,14 @@ impl Repairer {
             since: if self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0 { 0 } else { scan.completed_since },
             every: WEEK,
         };
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let scale = self.cfg.time_scale.max(1);
-        let started = self.started;
-        let silence = |place: u64| -> u64 {
-            let last = seen.get(&place).copied().unwrap_or(started);
-            t.saturating_sub(last).saturating_mul(scale)
-        };
+        let silence = self.silence(t, held > 0);
         // each owner's space on its own: its records, its pieces, its signers, its leases
-        let mut r = Report::default();
+        let mut r = Report { held, ..Report::default() };
+        {
+            let gone: Vec<&Place> = fleet.places.iter().filter(|p| silent.contains(&p.id)).collect();
+            r.silent = gone.iter().map(|p| p.box_id).collect::<BTreeSet<_>>().len();
+            r.silent_homes = gone.iter().map(|p| p.home).collect::<BTreeSet<_>>().len();
+        }
         // a removed owner's space is left as it is until it is erased
         let mut owners = match self.serving_checked() {
             Ok(owners) => owners,
@@ -841,17 +1094,7 @@ impl Repairer {
                 full,
                 quiet: &self.quiet,
             };
-            let space = Fleet {
-                places: fleet.places.clone(),
-                stores: fleet
-                    .stores
-                    .iter()
-                    .map(|s| {
-                        s.clone()
-                            .map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)
-                    })
-                    .collect(),
-            };
+            let space = scoped(&fleet, owner);
             let local = Scoped::new(self.stores[0].clone(), owner);
             let signers = signers_in(&local, owner);
             match run_box_batch(&space, 0, &signers, &silence, &helpers, &scan.after, left, read_left) {
@@ -880,7 +1123,9 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+        }
+        // (a round that has stripes left for the next is no piece waiting:
+        // scrub_pending says it)
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         if let Err(e) = self.quiet.save(t) {
             eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;
@@ -890,8 +1135,18 @@ impl Repairer {
                 eprintln!("repair scan progress not durable: {e}"); r.waiting += 1; r.scrub_pending = true;
             }
         }
+        r.waiting += self.urgent_left();
+        r.unhoused = r.unhoused.max(self.urgent.lock().unwrap_or_else(|e| e.into_inner()).homeless);
+        {
+            let mut d = self.doubles.lock().unwrap_or_else(|e| e.into_inner());
+            d.0 += r.doubles;
+            if complete_cycle {
+                *d = (0, d.0);
+            }
+            r.doubles = d.1.max(d.0);
+        }
         if let Some(w) = &self.worker {
-            if let Err(e) = w.report(&r) {
+            if let Err(e) = w.report(&r, &self.quiet_boxes()) {
                 eprintln!("repair: report not taken: {e}");
             }
         }
@@ -943,11 +1198,39 @@ pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
     }
 }
 
+/// What a round leaves for a person to do, in words, if anything: `quiet`,
+/// the boxes that do not answer and since when.
+pub fn asks(r: &Report, quiet: &[(String, u64)], t: u64) -> Option<String> {
+    let mut out = Vec::new();
+    if !quiet.is_empty() {
+        let who: Vec<String> = quiet.iter().map(|(n, at)| format!("{n} has not answered for {}", span(t.saturating_sub(*at)))).collect();
+        out.push(format!("{}.", who.join(", ")));
+    }
+    if r.stuck > 0 {
+        out.push(format!("{} parts of files cannot be opened until a box comes back.", r.stuck));
+    } else if r.unhoused > 0 {
+        out.push("Your files still open. If another box is lost before this one is back or a new one is added, files are lost. Bring the box back, or add one.".into());
+    }
+    if r.no_room > 0 {
+        out.push("The other boxes are full: add room, or files keep no spare.".into());
+    }
+    (r.stuck + r.unhoused + r.no_room > 0).then(|| out.join(" "))
+}
+
+fn span(s: u64) -> String {
+    match s {
+        0..=7199 => format!("{} minutes", s / 60),
+        7200..=172_799 => format!("{} hours", s / 3600),
+        _ => format!("{} days", s / 86_400),
+    }
+}
+
 pub fn describe(r: &Report) -> String {
     format!(
         "{} stripe(s): rebuilt {}, removed {}, retained {}, bad {}, waiting {}, stuck {}, no room {}, lease refused {}",
         r.stripes, r.rebuilt, r.removed, r.retained, r.bad_pieces, r.waiting, r.stuck, r.no_room, r.lease_refused
-    )
+    ) + &(if r.silent > 1 && r.silent_homes == 1 { format!("; {} boxes of one home silent: its power or its line, more likely than as many boxes lost", r.silent) } else { String::new() })
+        + &(if r.held > 0 { format!("; {} other boxes silent: this one's own link, more likely, so none is rebuilt around", r.held) } else { String::new() })
 }
 
 pub fn my_place(key: &SigningKey) -> u64 {
@@ -1043,5 +1326,100 @@ mod lan_tests {
             assert!(!a.contains("127.0.0.1") && !a.contains("[::1]") && !a.contains("[fe80"), "{a}");
         }
         assert!(super::lan_addrs("no port").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod asks_tests {
+    use super::*;
+
+    #[test]
+    fn a_round_says_in_words_what_a_person_can_do_and_nothing_when_there_is_nothing() {
+        let quiet = [("home2".to_string(), 1_000)];
+        assert_eq!(asks(&Report::default(), &quiet, 9_000), None, "being rebuilt around: nothing to do");
+        let lost = asks(&Report { unhoused: 4, ..Report::default() }, &quiet, 2_200).unwrap();
+        assert!(lost.starts_with("home2 has not answered for 20 minutes. Your files still open. If another box is lost before this one is back"), "{lost}");
+        let full = asks(&Report { no_room: 4, ..Report::default() }, &[], 0).unwrap();
+        assert!(full.contains("full") && !full.contains("still open"), "{full}");
+        // too much gone: not "still open"
+        let stuck = asks(&Report { stuck: 2, unhoused: 1, ..Report::default() }, &quiet, 200_000).unwrap();
+        assert!(stuck.contains("cannot be opened") && !stuck.contains("still open") && stuck.contains("2 days"), "{stuck}");
+    }
+}
+
+#[cfg(test)]
+mod relay_line_tests {
+    use super::*;
+    use crate::resource::Budget;
+    use crate::wire::{Op, Request};
+
+    struct Knows([u8; 32]);
+    impl crate::disks::Handle for Knows {
+        fn handle(&self, _: &[u8]) -> Vec<u8> {
+            vec![]
+        }
+        fn is_box(&self, key: &crate::wire::Key) -> bool {
+            *key == self.0
+        }
+    }
+    fn frame(key: &SigningKey, op: Op, body: usize) -> Vec<u8> {
+        Request::new(op, "pieces/x", 0, 4096, [8; 32], vec![0; body]).seal(key, 1).unwrap()
+    }
+
+    // "busy" at once on the relay was a lost piece to a box of 0.46, which
+    // sent the box the piece it already had (storage-mixed)
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_off_the_relay_waits_for_its_slot() {
+        let (sibling, device) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let server: Arc<dyn crate::disks::Handle> = Arc::new(Knows(sibling.verifying_key().to_bytes()));
+        let budget = Budget::new(1, 1);
+        let slot = budget.frame().unwrap();
+        // another box's short question goes past the line, two at once
+        let short = frame(&sibling, Op::Range, 0);
+        let one = relay_admit(&server, &budget, &short).await;
+        let two = relay_admit(&server, &budget, &short).await;
+        assert!(matches!((&one, &two), (Some(Held::Glance { .. }), Some(Held::Glance { .. }))));
+        // a third waits like the rest, up to 45 s
+        let (s, b, f) = (server.clone(), budget.clone(), short.clone());
+        let third = tokio::spawn(async move { relay_admit(&s, &b, &f).await });
+        let (s, b, f) = (server.clone(), budget.clone(), frame(&device, Op::Range, 0));
+        let theirs = tokio::spawn(async move { relay_admit(&s, &b, &f).await });
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        assert!(!third.is_finished() && !theirs.is_finished());
+        drop(slot);
+        assert!(matches!(third.await.unwrap(), Some(Held::Slot { .. })));
+        assert!(matches!(theirs.await.unwrap(), Some(Held::Slot { .. })));
+        // past the wait: busy
+        let slot = budget.frame().unwrap();
+        let began = tokio::time::Instant::now();
+        assert!(relay_admit(&server, &budget, &frame(&device, Op::Get, 0)).await.is_none());
+        assert_eq!(began.elapsed().as_secs(), 45);
+        drop(slot);
+    }
+
+    // what waits is counted: a flood of devices' frames is refused past one
+    // full frame's worth, and takes none of the other boxes' share
+    #[tokio::test(start_paused = true)]
+    async fn waiting_frames_are_bounded_and_devices_never_fill_the_boxes_share() {
+        let (sibling, device) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let server: Arc<dyn crate::disks::Handle> = Arc::new(Knows(sibling.verifying_key().to_bytes()));
+        let budget = Budget::new(1, 1);
+        let slot = budget.frame().unwrap();
+        let small = frame(&device, Op::Range, 0);
+        let mut waiting = Vec::new();
+        for _ in 0..600 {
+            let (s, b, f) = (server.clone(), budget.clone(), small.clone());
+            waiting.push(tokio::spawn(async move { relay_admit(&s, &b, &f).await.is_some() }));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let refused = waiting.iter().filter(|w| w.is_finished()).count();
+        assert_eq!(refused, 600 - (MOST_FRAME + 4096) / (64 << 10), "a small frame counts as 64 KiB");
+        let (s, b, f) = (server.clone(), budget.clone(), frame(&sibling, Op::Put, 1 << 20));
+        let theirs = tokio::spawn(async move { relay_admit(&s, &b, &f).await.is_some() });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!theirs.is_finished(), "another box's frame waits, whatever devices send");
+        for w in &waiting { w.abort(); }
+        drop(slot);
+        assert!(theirs.await.unwrap());
     }
 }

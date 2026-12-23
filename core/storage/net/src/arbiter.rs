@@ -246,13 +246,20 @@ impl Worker {
         })
     }
 
-    pub fn report(&self, r: &Report) -> Result<Value, String> {
+    // `quiet`: the boxes this one hears nothing from, by name, and since when
+    pub fn report(&self, r: &Report, quiet: &[(String, u64)]) -> Result<Value, String> {
         self.call(
             "report",
             json!({ "report": {
                 "stripes": r.stripes, "rebuilt": r.rebuilt, "removed": r.removed,
                 "bad_pieces": r.bad_pieces, "waiting": r.waiting, "stuck": r.stuck,
                 "no_room": r.no_room, "lease_refused": r.lease_refused,
+                // relay_budget.rs: refusals of it are heeded, not lost pieces
+                "relay_budget": true,
+                // boxes silent that are not rebuilt around (stay_silent)
+                "held": r.held, "silent": r.silent, "silent_homes": r.silent_homes,
+                "unhoused": r.unhoused, "doubles": r.doubles,
+                "quiet": quiet.iter().take(32).map(|(n, at)| json!({ "name": n, "since": at })).collect::<Vec<_>>(),
             }}),
         )
     }

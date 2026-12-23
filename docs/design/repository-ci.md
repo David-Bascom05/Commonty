@@ -391,6 +391,16 @@ builds broke it once, and only `vm-windows` found it (batch 4).
 `vm`: only notes or the Lean proofs changed: anything under `.github` runs
 them all).
 
+`storage-mixed` guards every release: a rollout is always boxes of the last
+release beside boxes of the new one, for minutes or for weeks. It runs both
+side by side, the last release's own code (`flake.nix`, `released`) and this
+tree's, first under the last release's storage Worker and then under this
+one's, as Workers go out first. Each box in turn is lost and updated while
+devices read and write, and it fails if a piece nobody lost is rebuilt. An
+answer the last release cannot read is to it a lost piece, so a new kind of
+refusal between boxes shows here. `released` moves to each release once every
+box runs it.
+
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
 `pull_request_target`, and `.github/tests/test_workflows.py` (run by

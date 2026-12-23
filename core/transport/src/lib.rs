@@ -21,6 +21,7 @@ use std::sync::{Arc, RwLock};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub mod iroh;
+pub mod lane;
 pub mod mem;
 #[cfg(feature = "relay")]
 pub mod relay;

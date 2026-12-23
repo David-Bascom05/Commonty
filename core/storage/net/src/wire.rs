@@ -213,6 +213,43 @@ impl Request {
     }
 
     // the request and the hash of its signed head, if the signature holds
+    /// Who a frame says asks, if it is a short question: one whose frame and
+    /// answer are small. Nothing is checked: this picks where it waits, and
+    /// `open` still checks it before it is answered
+    pub fn glance(frame: &[u8], most: usize) -> Option<Key> {
+        if frame.len() > most {
+            return None;
+        }
+        let (op, b, from) = Request::said(frame)?;
+        match op {
+            Op::Range => b <= most as u64,
+            Op::Exists | Op::Free | Op::Binding | Op::Disks => true,
+            _ => false,
+        }
+        .then_some(from)
+    }
+
+    // what a frame's head says of itself, unchecked: its op, its second
+    // number, who asks
+    pub fn said(frame: &[u8]) -> Option<(Op, u64, Key)> {
+        let mut r = Reader::new(frame);
+        let mut h = Reader::new(r.bytes().ok()?);
+        let disk = match h.raw(4).ok()? {
+            m if m == REQUEST_MAGIC => false,
+            m if m == REQUEST_MAGIC_DISK => true,
+            _ => return None,
+        };
+        let op = Op::from(h.u8().ok()?)?;
+        if disk {
+            h.u64().ok()?;
+        }
+        h.string().ok()?;
+        h.u64().ok()?;
+        let b = h.u64().ok()?;
+        h.hash().ok()?;
+        Some((op, b, h.hash().ok()?))
+    }
+
     pub fn open(frame: &[u8]) -> Result<(Request, [u8; 32]), Error> {
         let mut r = Reader::new(frame);
         let head = r.bytes()?;

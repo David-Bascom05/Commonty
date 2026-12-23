@@ -851,7 +851,18 @@ fn run(cli: Cli) -> Result<(), Error> {
                         loop {
                             // longer while the fleet is quiet (relay_budget.rs)
                             let quiet = commonty_storage_net::relay_budget::quiet_now();
-                            tokio::time::sleep(Duration::from_secs(commonty_storage_net::relay_budget::stretch(every.as_secs(), quiet))).await;
+                            let next = tokio::time::Instant::now() + Duration::from_secs(commonty_storage_net::relay_budget::stretch(every.as_secs(), quiet));
+                            // until then, what a silent box leaves in danger
+                            while tokio::time::Instant::now() < next && commonty_storage_net::disks::healthy(state.as_deref()) {
+                                let Ok(permit) = commonty_storage_net::resource::repair_rounds().acquire_owned().await else { break };
+                                let r = repairer.clone();
+                                let Ok(Some((report, pause))) = tokio::task::spawn_blocking(move || { let _permit = permit; r.urgent_batch() }).await else { break };
+                                if report.changed() {
+                                    eprintln!("repair for a silent box, disk {d}: {}", describe(&report));
+                                }
+                                tokio::time::sleep(pause).await;
+                            }
+                            tokio::time::sleep_until(next).await;
                             // a disk that failed is not touched at all: reads of a
                             // pool that lost its disk can spin in the kernel, past
                             // any kill, and hold up the box's shutdown
@@ -875,6 +886,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                             .await;
                             if let Ok(report) = done {
                                 eprintln!("repair (disk {d}): {}", describe(&report));
+                                // for the box's alerts (os/base/alerts/report.sh)
+                                if let Some(asks) = commonty_storage_net::service::asks(&report, &repairer.quiet_boxes(), commonty_storage_net::wire::now()) {
+                                    eprintln!("repair needs you (disk {d}): {asks}");
+                                }
                                 // the box's report is disk 0's
                                 if d == 0 {
                                     let at = commonty_storage_net::wire::now();

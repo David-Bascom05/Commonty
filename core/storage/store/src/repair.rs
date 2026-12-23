@@ -328,6 +328,7 @@ impl Arbiter for NoArbiter {
 
 // The boxes as one box sees them: where each is, and a way to reach it (the
 // relay, in the fleet). `stores[i]` belongs to `places[i]`.
+#[derive(Clone)]
 pub struct Fleet {
     pub places: Vec<Place>,
     pub stores: Vec<Option<Arc<dyn PieceStore>>>,
@@ -357,6 +358,19 @@ pub struct Report {
     // redundant copies left out of the stripe record whose bytes a recovery
     // commitment still pins: retained until the pin expires, then reclaimed
     pub retained: usize,
+    // boxes silent past their time that this one does not rebuild around:
+    // most of the others are, which is more likely its own link
+    pub held: usize,
+    // boxes silent past their time, and of how many homes: all of one home is
+    // more likely its power or its line than as many boxes lost
+    pub silent: usize,
+    pub silent_homes: usize,
+    // pieces missing with no other box to put them on, where `no_room` has one
+    // and it is full
+    pub unhoused: usize,
+    // of the stripes looked at: this box's copies the owner's record keeps on
+    // a lower box alone. No box may drop them and no record will
+    pub doubles: usize,
 }
 
 impl Report {
@@ -379,6 +393,11 @@ impl Report {
         self.missing_pieces += o.missing_pieces;
         self.short_stripes += o.short_stripes;
         self.retained += o.retained;
+        self.held = self.held.max(o.held);
+        self.unhoused += o.unhoused;
+        self.doubles += o.doubles;
+        self.silent = self.silent.max(o.silent);
+        self.silent_homes = self.silent_homes.max(o.silent_homes);
     }
 }
 
@@ -401,6 +420,49 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
         return None;
     }
     Some(data.to_vec())
+}
+
+// the system's own numbers for a block that cannot be read back: they mean
+// other things elsewhere (5 is "access denied" on Windows), and one not
+// listed for this system is no answer
+#[cfg(target_os = "linux")]
+const DAMAGED: &[i32] = &[EIO, EBADMSG, EUCLEAN];
+#[cfg(target_os = "linux")]
+const EIO: i32 = 5;
+// what file systems say of a block, and of a structure, that fails its check
+#[cfg(target_os = "linux")]
+const EBADMSG: i32 = 74;
+#[cfg(target_os = "linux")]
+const EUCLEAN: i32 = 117;
+#[cfg(target_os = "macos")]
+const DAMAGED: &[i32] = &[EIO];
+#[cfg(target_os = "macos")]
+const EIO: i32 = 5;
+#[cfg(windows)]
+const DAMAGED: &[i32] = &[ERROR_CRC, ERROR_READ_FAULT, ERROR_FILE_CORRUPT, ERROR_DISK_CORRUPT];
+#[cfg(windows)]
+const ERROR_CRC: i32 = 23;
+#[cfg(windows)]
+const ERROR_READ_FAULT: i32 = 30;
+#[cfg(windows)]
+const ERROR_FILE_CORRUPT: i32 = 1392;
+#[cfg(windows)]
+const ERROR_DISK_CORRUPT: i32 = 1393;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+const DAMAGED: &[i32] = &[];
+
+// whether a store holds the piece whole; None when it did not say, which is
+// no word that the piece is gone. A disk that cannot read its block is one:
+// nothing whole can be read there
+pub fn held_whole(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+    let fp = st.fingerprints.get(piece as usize)?;
+    match store.get(&piece_name(&st.bundle, st.k, st.m, piece)) {
+        Ok(file) => Some(piece::verify(&file, fp).is_ok_and(|(head, _)| {
+            head.len == st.piece_len && head.index == piece && head.bundle == st.bundle
+        })),
+        Err(e) if crate::boxes::says_absent(&e) || e.raw_os_error().is_some_and(|n| DAMAGED.contains(&n)) => Some(false),
+        Err(_) => None,
+    }
 }
 
 // A piece's header checked against the signed fingerprint, and its length:
@@ -665,13 +727,13 @@ impl Quiet {
         q
     }
 
-    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+    pub(crate) fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
         format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
     }
 
     // the holder did not serve its piece now: how long it has not, counted
     // from the first time
-    fn unanswered(&self, key: String, now: u64) -> u64 {
+    pub(crate) fn unanswered(&self, key: String, now: u64) -> u64 {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         let e = m.entry(key).or_insert((now, now));
         e.1 = now.max(e.1);
@@ -680,7 +742,7 @@ impl Quiet {
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
-    fn answered(&self, key: &str) {
+    pub(crate) fn answered(&self, key: &str) {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         if m.remove(key).is_some() {
             self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -906,6 +968,66 @@ pub fn run_box_batch(
     Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
 }
 
+/// The stripes this box is due to rebuild a piece of on account of the boxes
+/// at `silent`, by its own records alone: those with no spare piece left, and
+/// those with one. `homeless`: how many more have no spare left and no other
+/// box to put the piece on: only a box added, or back, helps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Endangered {
+    pub bare: Vec<String>,
+    pub spare: Vec<String>,
+    pub homeless: usize,
+}
+
+// Which stripes a silent box leaves in danger, for them to be taken before the
+// ordinary look at every stripe, which is days long on a full box. The records
+// only say the order: each stripe is checked as in any round when its turn comes
+pub fn endangered(fleet: &Fleet, me: usize, silent: &BTreeSet<u64>) -> std::io::Result<Endangered> {
+    let mine = fleet.stores[me].as_ref().ok_or_else(|| std::io::Error::other("local disk unavailable"))?;
+    let my_place = fleet.places[me].id;
+    let mut out = Endangered::default();
+    let mut after = String::new();
+    loop {
+        let page = mine.list_page("stripes/", &after, 1024)?;
+        for name in &page {
+            let Some(st) = mine.get(name).ok().and_then(|b| Stripe::decode(&b).ok()) else { continue };
+            let there = |h: &Holder| !silent.contains(&h.place) && fleet.store(h.place).is_some();
+            let mut alive: Vec<u64> = st.holders.iter().filter(|h| there(h)).map(|h| h.place).collect();
+            alive.sort_unstable();
+            alive.dedup();
+            let lost: Vec<u64> = (0..st.n() as u64)
+                .filter(|i| {
+                    let mut of = st.holders.iter().filter(|h| h.piece == *i).peekable();
+                    of.peek().is_some() && !of.any(there)
+                })
+                .collect();
+            let surviving = (0..st.n() as u64).filter(|i| st.holders.iter().any(|h| h.piece == *i && there(h))).count();
+            if surviving < st.k as usize || !lost.iter().any(|i| commonty_storage_core::repair::repairer(&alive, *i) == Some(my_place)) {
+                continue;
+            }
+            let room = fleet.places.iter().any(|p| p.up && !silent.contains(&p.id) && !alive.contains(&p.id));
+            match (surviving == st.k as usize, room) {
+                (true, true) => out.bare.push(name.clone()),
+                (true, false) => out.homeless += 1,
+                (false, true) => out.spare.push(name.clone()),
+                (false, false) => (),
+            }
+        }
+        match page.last() {
+            Some(last) if page.len() == 1024 => after = last.clone(),
+            _ => return Ok(out),
+        }
+    }
+}
+
+/// A round over these stripes alone.
+pub fn run_box_stripes(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, names: &[String],
+) -> Report {
+    run_box_names(fleet, me, owner, silence, h, names)
+}
+
 fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
@@ -964,14 +1086,28 @@ fn run_box_names(
             (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
         };
         let mut own_good: BTreeSet<u32> = BTreeSet::new();
+        // my own copies my store said nothing of (its authority busy): kept
+        // as they are, and silent like a sibling's until it does
+        let mut own_silent: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
-            if !mine.exists(&pname).unwrap_or(false) {
-                continue;
+            match mine.exists(&pname) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(_) => {
+                    own_silent.insert(i);
+                    continue;
+                }
             }
             let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
             let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
-                good_piece(mine.as_ref(), &st, i).is_some()
+                match held_whole(mine.as_ref(), &st, i) {
+                    Some(good) => good,
+                    None => {
+                        own_silent.insert(i);
+                        continue;
+                    }
+                }
             } else {
                 true
             };
@@ -983,7 +1119,7 @@ fn run_box_names(
                 // verified archive instead of removing it. A bad copy it keeps
                 // (its archive damaged too) is evidence, not a holder: it
                 // leaves the record, so another box rebuilds the piece
-                if good_piece(mine.as_ref(), &st, i).is_none() {
+                if held_whole(mine.as_ref(), &st, i) != Some(true) {
                     let before = st.holders.len();
                     st.holders.retain(|h| !(h.piece == i as u64 && h.place == my_place));
                     changed |= st.holders.len() != before;
@@ -1004,13 +1140,17 @@ fn run_box_names(
                 });
                 changed = true;
             }
+            if let Some(kp) = &keep {
+                let mut at = kp.kept.iter().filter(|h| h.piece == i as u64).map(|h| h.place).peekable();
+                report.doubles += (at.peek().is_some() && at.all(|p| p < my_place)) as usize;
+            }
         }
         // a box holding nothing of the stripe (its copies went bad, or were
         // moved) has only an old record: it drops it and leaves the stripe to
         // the boxes that hold pieces
-        let holds_any = (0..st.n()).any(|i| {
+        let holds_any = !own_silent.is_empty() || (0..st.n()).any(|i| {
             mine.exists(&piece_name(&st.bundle, st.k, st.m, i))
-                .unwrap_or(false)
+                .unwrap_or(true)
         });
         if !holds_any {
             // the keep record stays: it shows the Worker the piece moved away
@@ -1028,7 +1168,7 @@ fn run_box_names(
                     // silent, as a box away is: rebuilding then made a copy
                     // the upload in flight was still writing
                     let present = if h.place == my_place {
-                        Some(own_good.contains(&(h.piece as u32)))
+                        (!own_silent.contains(&(h.piece as u32))).then(|| own_good.contains(&(h.piece as u32)))
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32, spots)
                     };
@@ -1082,7 +1222,8 @@ fn run_box_names(
             p
         };
         report.waiting += p.waiting.len();
-        report.no_room += p.no_room as usize;
+        let other = fleet.places.iter().any(|x| x.up && !seen.iter().any(|h| h.alive && h.holder.place == x.id));
+        if other { report.no_room += p.no_room as usize; } else { report.unhoused += p.no_room as usize; }
         if p.stuck {
             report.stuck += 1;
         }

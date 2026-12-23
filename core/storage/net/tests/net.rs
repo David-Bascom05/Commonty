@@ -5,7 +5,7 @@ use commonty_storage::repair::{
     receipt_name, run_box, Arbiter, Fleet, Helpers, Lease, LocalArbiter, Throttle,
 };
 use commonty_storage::spot;
-use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, Keep, Stripe};
+use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage_net::arbiter::FleetBox;
 use commonty_storage_net::config::{owner_signer, place_for, place_id, BoxConfig};
 use commonty_storage_net::listed::Listed;
@@ -3908,4 +3908,242 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     assert!(through > 0 && through <= caps.minute as usize, "{through} frames from the old box to the new one");
     assert!(old_budget.counts().0 <= u64::from(caps.minute));
     assert_eq!(all_pieces_somewhere(&w), stripes);
+}
+
+// A repairer for box `i` as its daemon makes it, its clock so fast that the
+// time between two rounds is past the day a piece with one to spare waits, as
+// rounds half an hour apart (a quiet fleet) are past the ten minutes of one
+// with none
+fn slow_rounds(w: &World, i: usize, listed: &Arc<Listed>, relay: Option<&str>) -> Repairer {
+    let b = &w.boxes[i];
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "data": b.disk.root(),
+        "key_file": w.dir.path().join(format!("box{i}.key")),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "region": b.region,
+        "home": b.home,
+        "name": format!("box{i}"),
+        "relay": relay,
+        "time_scale": 100_000,
+    }))
+    .unwrap();
+    let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone());
+    r.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
+    r
+}
+
+// one round of each, a second after the last, every box asked anew
+fn rounds(all: &mut [Repairer]) -> usize {
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    all.iter_mut()
+        .map(|r| {
+            r.peers = Default::default();
+            r.round().rebuilt
+        })
+        .sum()
+}
+
+// One answer missed was silence for as long as rounds are apart, and the
+// pieces of a box that is there were rebuilt: it takes two rounds in a row
+#[test]
+fn one_round_that_a_box_does_not_answer_rebuilds_nothing_and_two_do() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 51)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let gone = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let mut all: Vec<Repairer> = (0..4).filter(|i| *i != gone).map(|i| slow_rounds(&w, i, &listed, None)).collect();
+    assert_eq!(rounds(&mut all), 0, "every box is there");
+    // out of reach: a stopped box's open connections would still answer
+    let key = w.boxes[gone].key.verifying_key().to_bytes();
+    listed.replace(listed.boxes().into_iter().map(|mut b| {
+        if b.key == key {
+            b.addrs.clear();
+        }
+        b
+    }).collect());
+    assert_eq!(rounds(&mut all), 0, "one round without an answer");
+    // the disks of a box share one question for half a minute: heard again,
+    // it is still the same one
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    assert_eq!(all.iter().map(|r| r.round().rebuilt).sum::<usize>(), 0, "the same question counted twice");
+    assert!(rounds(&mut all) > 0, "two rounds without an answer");
+}
+
+// Out of relay budget a box asks nobody: that is no silence of the others,
+// however long it lasts
+#[test]
+fn boxes_not_asked_for_want_of_budget_are_never_silent() {
+    use commonty_storage_net::relay_budget::{Caps, RelayBudget};
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 52)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let (relay, _frames) = counting_relay_for(&w);
+    // the relay is the only way to one that holds pieces, and its budget is
+    // spent; the others answer directly, one of them with room to spare
+    let far = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let far_key = w.boxes[far].key.verifying_key().to_bytes();
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        if b.key == far_key {
+            b.addrs.clear();
+        }
+        b
+    }).collect()));
+    let mut all: Vec<Repairer> = (0..4)
+        .filter(|i| *i != far)
+        .map(|i| slow_rounds(&w, i, &blind, Some(&relay)).with_relay_budget(Arc::new(RelayBudget::new(Caps { minute: 0, day: 0 }))))
+        .collect();
+    for round in 0..4 {
+        assert_eq!(rounds(&mut all), 0, "round {round}: a box nobody asked was taken for silent");
+    }
+}
+
+// A round's word that a box is silent may be half a minute old, shared by the
+// box's disks: one that came back meanwhile was rebuilt around (storage-mixed).
+// It is asked itself once more first
+#[test]
+fn a_box_that_came_back_is_asked_before_it_is_rebuilt_around() {
+    let _scenario = scenario_resources();
+    let (mut w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 53)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let gone = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    w.stop(gone);
+    let live: Vec<usize> = (0..4).filter(|i| *i != gone).collect();
+    let mut all: Vec<Repairer> = live.iter().map(|i| slow_rounds(&w, *i, &listed, None)).collect();
+    assert_eq!(rounds(&mut all), 0, "one round without an answer");
+    // another disk of this daemon asked it a moment ago, in vain
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    for (r, i) in all.iter_mut().zip(&live) {
+        r.peers = Default::default();
+        let mut disk = slow_rounds(&w, *i, &listed, None);
+        disk.peers = r.peers.clone();
+        assert_eq!(disk.round().rebuilt, 0);
+    }
+    w.start(gone);
+    assert_eq!(all.iter().map(|r| r.round().rebuilt).sum::<usize>(), 0, "rebuilt around a box that is back");
+    assert!(all.iter().all(|r| r.urgent_batch().is_none()));
+}
+
+// With most of the others silent nothing is rebuilt around any, and the round
+// says so
+#[test]
+fn most_boxes_silent_is_this_ones_own_link() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 54)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let hide = |gone: &[usize]| {
+        let keys: Vec<_> = gone.iter().map(|i| w.boxes[*i].key.verifying_key().to_bytes()).collect();
+        Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+            if keys.contains(&b.key) {
+                b.addrs.clear();
+            }
+            b
+        }).collect()))
+    };
+    let holder = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let live: Vec<usize> = (0..4).filter(|i| *i != holder).collect();
+    // two of three silent: held, whatever the time
+    let r = slow_rounds(&w, live[0], &hide(&[holder, live[1]]), None);
+    let mut one = [r];
+    for _ in 0..3 {
+        assert_eq!(rounds(&mut one), 0);
+    }
+    let said = one[0].round();
+    assert_eq!((said.held, said.rebuilt), (2, 0), "{said:?}");
+    assert!(one[0].urgent_batch().is_none());
+    assert!(commonty_storage_net::service::describe(&said).contains("own link"));
+}
+
+// `n` small stripes at 2+1, signed by a device and laid on `boxes` in turn: as
+// many uploads take minutes
+fn many_stripes(w: &World, n: usize, boxes: usize) {
+    use commonty_storage_core::durable::Holder;
+    let mut c = w.device("laptop");
+    c.put("first", &data(2_000, 600)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    for i in 0..n {
+        let bytes = data(2_000, 1_000 + i as u64);
+        let bundle = *blake3::hash(&bytes).as_bytes();
+        let (piece_len, files) = commonty_storage::pipeline::pieces(&bundle, &bytes, 2, 1).unwrap();
+        let on: Vec<usize> = (0..3).map(|p| (i + p) % boxes).collect();
+        let mut st = Stripe {
+            bundle,
+            k: 2,
+            m: 1,
+            piece_len,
+            len: bytes.len() as u64,
+            fingerprints: files.iter().map(|f| f.fingerprint).collect(),
+            roots: files.iter().map(|f| f.root).collect(),
+            signer: [0; 32],
+            signature: [0; 64],
+            rev: 1,
+            holders: on.iter().enumerate().map(|(p, b)| Holder { piece: p as u64, place: place_id(&w.boxes[*b].key.verifying_key().to_bytes()), gen: 0 }).collect(),
+        };
+        st.sign(c.device_key().as_ref());
+        for (p, b) in on.iter().enumerate() {
+            w.boxes[*b].store.put(&piece_name(&bundle, 2, 1, p as u32), &files[p].file).unwrap();
+            w.boxes[*b].store.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+        }
+    }
+}
+
+// More stripes than a round looks at: the rest is for the next rounds, and no
+// piece waits for it (the storage Worker mails when one does for two days)
+#[test]
+fn a_round_with_stripes_left_for_the_next_says_no_piece_waits() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(3);
+    many_stripes(&w, 40, 3);
+    let held = w.boxes[0].store.list("stripes/").unwrap().len();
+    assert!(held > 32, "{held} stripes");
+    let r = w.repairer(0, &listed);
+    for _ in 0..4 {
+        let said = r.round();
+        assert_eq!((said.waiting, said.missing_pieces), (0, 0), "{said:?}");
+    }
+}
+
+// What a silent box leaves is taken between rounds, not 32 stripes a round
+#[test]
+fn what_a_silent_box_leaves_is_done_between_two_rounds() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    many_stripes(&w, 80, 4);
+    let gone = (0..4).max_by_key(|&i| w.boxes[i].store.list("pieces/").unwrap().len()).unwrap();
+    let held: std::collections::BTreeSet<String> = w.boxes[gone].store.list("pieces/").unwrap().into_iter().collect();
+    assert!(held.len() > 40, "{} pieces", held.len());
+    let key = w.boxes[gone].key.verifying_key().to_bytes();
+    let there = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        if b.key == key {
+            b.addrs.clear();
+        }
+        b
+    }).collect()));
+    let mut all: Vec<Repairer> = (0..4).filter(|i| *i != gone).map(|i| slow_rounds(&w, i, &there, None)).collect();
+    let missing = || held.iter().filter(|p| !(0..4).any(|i| i != gone && w.boxes[i].store.exists(p).unwrap())).count();
+    rounds(&mut all);
+    rounds(&mut all);
+    // the second round did what one round does; the rest comes before a third
+    for r in &all {
+        let mut batches = 0;
+        while let Some((_, pause)) = r.urgent_batch() {
+            assert!(pause <= commonty_storage_net::service::URGENT_WAIT);
+            batches += 1;
+            assert!(batches < 50);
+        }
+    }
+    assert_eq!(missing(), 0, "of {}", held.len());
 }
