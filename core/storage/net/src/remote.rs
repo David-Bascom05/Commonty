@@ -296,7 +296,7 @@ impl RemoteStore {
         let url = route.url(&self.key);
         let budget = match &self.budget {
             Some(b) => Some(b.clone()),
-            None if url.starts_with("https://") => Some(crate::relay_budget::global()),
+            None if crate::relay_budget::counted(&url) => Some(crate::relay_budget::global()),
             None => None,
         };
         let urgency = crate::relay_budget::effective(self.urgency);

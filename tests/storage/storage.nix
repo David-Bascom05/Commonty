@@ -19,8 +19,8 @@
   older ? [ ],
   # all boxes in the first home, finding each other only by what the storage
   # Worker and the boxes say, on a network as a house's is: they reach each
-  # other directly. The Worker's caps on the relay are the real ones; a box's
-  # own (relay_budget.rs) are not in this test, whose relay is plain http
+  # other directly. The Worker's caps on the relay are the real ones, and this
+  # release's boxes count its relay as they count Cloudflare's (relayCounted)
   flat ? false,
   # seconds between reads of the signed boxes list, an hour as on a box when
   # null (transport.md); 60 is the least either release takes
@@ -354,7 +354,8 @@ let
           home = homeName p.home;
           addrs = lib.optional (p.home == b.home) "http://${p.ip}:7480";
         }) (lib.filterAttrs (n: _: n != name) boxes));
-      };
+      }
+      // lib.optionalAttrs (flat && !old) { relayCounted = true; };
       # restarted sooner than on a box, as the test kills it
       commonty.shed.commonty-storage = {
         restartSec = "1s";

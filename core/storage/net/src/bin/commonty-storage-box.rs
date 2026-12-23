@@ -192,6 +192,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             if commonty_storage_net::resource::network().frames.available_permits() == 0 {
                 eprintln!("ALERT: {}", commonty_storage::retention_rpc::MEMORY_FLOOR_MESSAGE);
             }
+            if cfg.relay_counted {
+                commonty_storage_net::relay_budget::count_stand_ins();
+            }
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
             let peers: Vec<[u8; 32]> = cfg

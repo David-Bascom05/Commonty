@@ -72,6 +72,7 @@ let
     public_every = cfg.publicEvery;
     public_rate = cfg.publicRate;
     time_scale = cfg.timeScale;
+    relay_counted = cfg.relayCounted;
     retention_poll_every = cfg.retentionPollEvery;
     users = cfg.usersUrl;
     users_owner = cfg.usersOwner;
@@ -469,6 +470,11 @@ in
       type = lib.types.ints.unsigned;
       default = 30 * 24 * 60 * 60;
       description = "Legacy removal grace in seconds. Expiry does not authorize physical deletion: storage retention must independently permit reclamation, which is currently blocked.";
+    };
+    relayCounted = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Tests only. A relay over plain http, the tests' stand-in for Cloudflare's, counts against the box's relay budget as the real one does.";
     };
     # tests only: silence counts this many times faster
     timeScale = lib.mkOption {

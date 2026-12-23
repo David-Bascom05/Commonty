@@ -254,6 +254,20 @@ fn parse_quiet(v: &str) -> Option<u64> {
 
 static GLOBAL: OnceLock<Arc<RelayBudget>> = OnceLock::new();
 
+static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A relay over plain http is a stand-in of ours, a test's or a local Worker,
+/// which bills nobody and is not counted; from here on in this process it is
+/// (BoxConfig::relay_counted, a test of what a box sends in life)
+pub fn count_stand_ins() {
+    PLAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether requests to the relay at `url` count
+pub fn counted(url: &str) -> bool {
+    url.starts_with("https://") || PLAIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // This process's budget: a box's caps unless `init` said otherwise first
 pub fn global() -> Arc<RelayBudget> {
     GLOBAL.get_or_init(|| Arc::new(RelayBudget::new(BOX))).clone()

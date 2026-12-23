@@ -176,6 +176,10 @@ pub struct BoxConfig {
     // how often the boxes list is read and other homes' relays checked
     #[serde(default = "default_relay_check")]
     pub relay_check_every: u64,
+    // tests only: a relay over plain http, a stand-in for Cloudflare's, counts
+    // against the box's budget as the real one does (relay_budget.rs)
+    #[serde(default)]
+    pub relay_counted: bool,
 }
 
 fn default_relay_check() -> u64 {

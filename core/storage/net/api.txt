@@ -188,6 +188,7 @@ crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxCon
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay: Option<String>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_address: Option<std::net::IpAddr>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_check_every: u64
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_counted: bool
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_listen: Option<String>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_public: bool
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub relay_rate: u32
@@ -613,6 +614,8 @@ crate::relay_budget: pub const QUIET: Caps
 crate::relay_budget: pub const SPENT_HEADER: &str
 crate::relay_budget: pub const URGENT_HEADER: &str
 crate::relay_budget: pub fn background<T>(f: impl FnOnce() -> T) -> T
+crate::relay_budget: pub fn count_stand_ins()
+crate::relay_budget: pub fn counted(url: &str) -> bool
 crate::relay_budget: pub fn default_urgency() -> Urgency
 crate::relay_budget: pub fn effective(store: Urgency) -> Urgency
 crate::relay_budget: pub fn global() -> Arc<RelayBudget>
