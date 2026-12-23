@@ -3719,6 +3719,59 @@ fn boxes_started_together_find_each_other_within_a_minute() {
     }
 }
 
+// A round the relay's budget held back stops the clocks of that round alone. A
+// disk pulled meanwhile, which its box names no more, and a box taken off the
+// list are silent from then on like any other
+#[test]
+fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
+    use commonty_storage_core::disks::disk_place;
+    use commonty_storage_core::repair::URGENT_AFTER;
+    use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+    let (w, listed) = World::listed(3);
+    let (cf, _) = counting_relay_for(&w);
+    let b = &w.boxes[0];
+    // a second counts for longer than a piece with no spare waits
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 1000,
+    })).unwrap();
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        b.addrs.clear();
+        b
+    }).collect()));
+    let budget = Arc::new(RelayBudget::new(BOX));
+    let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(blind.clone()).with_relay_budget(budget.clone());
+    let second = || std::thread::sleep(std::time::Duration::from_millis(1100));
+    let key = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
+    let (there, leaves) = (place_id(&key(1)), place_id(&key(2)));
+    let pulled = disk_place(there, 1);
+
+    // nothing may be asked: no clock runs, however long
+    budget.refused(now(), Some(600));
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!([there, leaves, pulled].map(|p| r.silence(p, t)), [0, 0, 0]);
+    // asked: both answer, neither names a second disk
+    budget.answered();
+    r.peers = Arc::default();
+    assert!(r.fleet().places.iter().all(|p| p.up));
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(pulled, t) >= URGENT_AFTER, "a disk its box no longer names is never missed");
+    // one leaves the list, though it still answers
+    blind.replace(blind.boxes().into_iter().filter(|b| b.key != key(2)).collect());
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
+}
+
 // What a box remembers of another being away runs on the clock its silence
 // runs on. On two clocks a box back for a while was still taken for away, and
 // when the silence was long enough its pieces were rebuilt though it had them
@@ -3854,7 +3907,11 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     // nothing rebuilt, nothing removed, every piece where it was
     for x in [&rep, &again] {
         assert_eq!((x.rebuilt, x.removed, x.bad_pieces), (0, 0, 0), "{x:?}");
+        assert_eq!((x.stuck, x.missing_pieces, x.waiting, x.no_room), (0, 0, 0, 0), "{x:?}");
+        assert!(x.not_asked > 0, "{x:?}");
     }
+    let fleet = r.fleet();
+    assert!(fleet.places.iter().all(|p| p.up), "a box counts as away for a frame not sent: {:?}", fleet.places);
     assert_eq!(all_pieces_somewhere(&w), stripes);
     // and the day: however many rounds, never more than the day's cap
     let (day0, _) = budget.counts();

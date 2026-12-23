@@ -192,6 +192,7 @@ crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
+crate::boxes: #[derive(Debug)] pub struct NotAsked(pub String)
 crate::boxes: #[derive(Default)] pub struct Faults
 crate::boxes: #[derive(Default)] pub struct Faults :: pub steps: AtomicU64
 crate::boxes: #[derive(Default)] pub struct MemStore
@@ -247,17 +248,21 @@ crate::boxes: impl PieceStore for Scoped
 crate::boxes: impl Scoped
 crate::boxes: impl Scoped :: pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped
 crate::boxes: impl std::error::Error for Absent
+crate::boxes: impl std::error::Error for NotAsked
 crate::boxes: impl std::fmt::Display for Absent
+crate::boxes: impl std::fmt::Display for NotAsked
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
+crate::boxes: pub fn not_asked(e: &io::Error) -> bool
 crate::boxes: pub fn owner_prefix(owner: &[u8; 32]) -> String
 crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<Vec<String>>
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub fn unasked(why: String) -> io::Error
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
@@ -1548,6 +1553,10 @@ crate::reference_index: pub fn size(path: &Path) -> io::Result<u64>
 crate::reference_index: pub fn stamp(directory: &Path) -> io::Result<Vec<u8>>
 crate::reference_index: pub struct ReferenceIndex
 crate::reference_index: pub type ReplayNames<'a> = &'a mut dyn FnMut(&mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Answered
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: NotAsked
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Silent
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub every: u64
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub since: u64
@@ -1578,6 +1587,7 @@ crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub lease_refused: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub missing_pieces: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub no_room: usize
+crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub not_asked: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub rebuilt: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub records_sent: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub removed: usize
@@ -1614,6 +1624,11 @@ crate::repair: impl Receipt :: pub fn stripe_message(owner: &Hash, p: &StripePie
 crate::repair: impl Report
 crate::repair: impl Report :: pub fn add(&mut self, o: &Report)
 crate::repair: impl Report :: pub fn changed(&self) -> bool
+crate::repair: impl Silences
+crate::repair: impl Silences :: pub fn begin(&mut self)
+crate::repair: impl Silences :: pub fn new(started: u64) -> Silences
+crate::repair: impl Silences :: pub fn note(&mut self, place: u64, asked: Asked, now: u64)
+crate::repair: impl Silences :: pub fn of(&self, place: u64, now: u64) -> u64
 crate::repair: impl Throttle
 crate::repair: impl Throttle :: pub fn abandon(&self, rebuild: &Lease)
 crate::repair: impl Throttle :: pub fn forget_unasked(&self, now: u64)
@@ -1644,6 +1659,7 @@ crate::repair: pub struct Helpers<'a> :: pub throttle: &'a Throttle
 crate::repair: pub struct LocalArbiter
 crate::repair: pub struct NoArbiter
 crate::repair: pub struct Quiet
+crate::repair: pub struct Silences
 crate::repair: pub struct Throttle
 crate::repair: pub struct Throttle :: pub burst: u64
 crate::repair: pub struct Throttle :: pub rate: u64
