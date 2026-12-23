@@ -97,6 +97,7 @@ CHECKED = {
     "core/control/package.nix": "control-agent control-core control-worker",
     "core/feed/package.nix": "feed",
     "core/games/package.nix": "games-core games-mods games-runner",
+    "core/buckets/package.nix": "buckets buckets-files",
     "core/git/package.nix": "git git-box git-core git-testing git-view",
     "core/mail/package.nix": "mail mail-box mail-core",
     "core/movies/package.nix": "movies-convert movies-core movies-store",

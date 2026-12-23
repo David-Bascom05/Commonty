@@ -176,6 +176,7 @@ jobs:
             checks: >-
               .#checks.x86_64-linux.accounts
               .#checks.x86_64-linux.accounts-worker
+              .#checks.x86_64-linux.buckets
               .#checks.x86_64-linux.ci
               .#checks.x86_64-linux.ci-engine
               .#checks.x86_64-linux.ci-windows-lean-capability
