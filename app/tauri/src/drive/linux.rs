@@ -475,6 +475,9 @@ impl Linux {
         }
         self.tell_kernel();
         self.keep_staged(device);
+        // a change undone (a file deleted before it went) leaves the staging
+        // at once, locked or offline too: never back after a restart
+        self.drop_staged(device);
         tell_waiting(&self.fs, &mut lock(&self.waiting));
         if device.session().is_none() {
             return;
@@ -897,8 +900,8 @@ pub(crate) fn staged_path(at: &Spot) -> String {
 
 /// Scratches committed: they and their staged saves go
 pub(crate) fn drop_staged(fs: &Fs, storage: &Path) {
-    let staged = lock(&fs.stage).stage_ids();
-    let going: Vec<_> = lock(&fs.scratches).values().filter(|s| !staged.contains(&s.id) && s.writers() == 0).cloned().collect();
+    let used = fs.ids_in_use();
+    let going: Vec<_> = lock(&fs.scratches).values().filter(|s| !used.contains(&s.id) && s.writers() == 0).cloned().collect();
     for s in going {
         if let Some((name, _)) = s.durable() {
             let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(name));

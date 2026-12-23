@@ -1588,6 +1588,9 @@ fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
         assert_eq!(w.fs.readdir(w.ino(&["Files"])), Err(Errno::EACCES), "{why}: not known, not empty");
         // unlocked: one's own saves taken in, the space's back in the folder
         take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+        // a worker's clean-up before the space is listed again keeps it
+        drop_staged(&w.fs, &w.dir.path().join("dev"));
+        assert_eq!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().len(), 1, "{why}: its staged copy kept");
         w.with_space(Some(Rung::Write));
         w.fs.record_restored(start + 3600);
         assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["family.jpg", "plan.txt"], "{why}: there again");
@@ -1598,4 +1601,83 @@ fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
         assert_eq!(w.space.bytes(&Spot::space(ACME, "family.jpg")), Some(&b"not sent yet"[..]), "{why}");
         assert!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().is_empty(), "{why}");
     }
+}
+
+// The drive's state after a restart and a staged space save read back
+fn restarted_with_a_space_save(w: &mut World, name: &str) -> Vec<String> {
+    use super::linux::take_leftovers;
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.write_new(&["Files", "Acme"], name, b"not sent yet");
+    keep_staged(&w.fs, &w.dir.path().join("dev"), T0 + 1);
+    let staged = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+    let mut fs = Fs::new(&w.dir.path().join("dev").join("drive"), w.fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    w.fs = Arc::new(fs);
+    take_leftovers(&std::sync::Mutex::new(Some(staged.clone())), &w.fs, &mut w.c);
+    staged
+}
+
+// A device removed from a space (or the account) after a restart: what was
+// read back of its unsent files goes with everything else, never brought
+// back into the folder (files-drive.md, Threats: a revoked device)
+#[test]
+fn threat_revoked_after_a_restart_brings_nothing_back() {
+    let mut w = world();
+    restarted_with_a_space_save(&mut w, "family.jpg");
+    w.fs.revoked();
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(T0 + 2);
+    assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["plan.txt"]);
+    assert!(w.fs.ids_in_use().is_empty());
+}
+
+// A space now view only after a restart: the unsent file stays on this
+// device and the person is told, once; nothing is dropped
+#[test]
+fn a_space_view_only_after_a_restart_keeps_the_unsent_file_and_says_so() {
+    let mut w = world();
+    restarted_with_a_space_save(&mut w, "family.jpg");
+    w.fake.told.lock().unwrap().clear();
+    w.with_space(Some(Rung::Read));
+    w.fs.record_restored(T0 + 2);
+    w.fs.record_restored(T0 + 3);
+    assert_eq!(*w.fake.told.lock().unwrap(), [Notice::ViewOnly(Spot::space(ACME, "family.jpg"), true)]);
+    drop_staged(&w.fs, &w.dir.path().join("dev"));
+    assert_eq!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().len(), 1, "its bytes kept");
+    assert_eq!(w.fs.ids_in_use().len(), 1);
+}
+
+// A file written while its space was out of reach, staged, then deleted by
+// the person before it went: its staged copy leaves at once (locked or
+// offline too), so after a restart nothing comes back and nothing is sent
+#[test]
+fn a_file_deleted_before_it_went_never_comes_back_after_a_restart() {
+    use super::linux::take_leftovers;
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.space.away.insert(Root::Space(ACME.into()));
+    w.write_new(&["Files", "Acme"], "oops.jpg", b"not to be shared");
+    let dev = w.dir.path().join("dev");
+    keep_staged(&w.fs, &dev, T0 + 1);
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap().len(), 1);
+    w.fs.unlink(w.ino(&["Files", "Acme"]), OsStr::new("oops.jpg"), 0).unwrap();
+    // the worker's turn: no commit is due while the space is away
+    keep_staged(&w.fs, &dev, T0 + 2);
+    drop_staged(&w.fs, &dev);
+    let staged = commonty_storage::staging::items(&dev).unwrap();
+    assert!(staged.is_empty(), "gone from the staging at once");
+    let mut fs = Fs::new(&dev.join("drive"), w.fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    w.fs = Arc::new(fs);
+    take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+    w.space.away.clear();
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(T0 + 3);
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["plan.txt"], "nothing restored");
+    assert!(w.space.bytes(&Spot::space(ACME, "oops.jpg")).is_none(), "nothing sent");
 }

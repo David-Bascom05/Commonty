@@ -228,7 +228,8 @@ pub(crate) struct Fs {
     freeing: Mutex<std::collections::HashSet<Id>>,
     // a space's saves staged before a restart, read back at the unlock:
     // recorded once the space is in the tree again
-    restored: Mutex<Vec<(Spot, Option<VersionId>, Arc<Scratch>)>>,
+    // (and whether the person was told it cannot go where it was)
+    restored: Mutex<Vec<(Spot, Option<VersionId>, Arc<Scratch>, bool)>>,
     // a tree read unlocked since the app started: until then (locked after a
     // restart) a folder's names are not known, and none is listed as empty
     known: AtomicBool,
@@ -1170,14 +1171,14 @@ impl Fs {
             at_byte += n as u64;
         }
         s.set_durable(Some((item, super::linux::staged_path(&at))));
-        lock(&self.restored).push((at, base, s));
+        lock(&self.restored).push((at, base, s, false));
         Ok(())
     }
 
     // a staging item already back in the folder, or waiting to be
     fn restored_or_staged(&self, item: &str) -> bool {
         let named = |s: &Scratch| s.durable().is_some_and(|(n, _)| n == item);
-        lock(&self.restored).iter().any(|(_, _, s)| named(s)) || lock(&self.scratches).values().any(|s| named(s))
+        lock(&self.restored).iter().any(|(_, _, s, _)| named(s)) || lock(&self.scratches).values().any(|s| named(s))
     }
 
     /// The saves read back since the restart recorded where their root is in
@@ -1187,16 +1188,34 @@ impl Fs {
         let mut waiting = lock(&self.restored);
         let before = waiting.len();
         let mut stage = lock(&self.stage);
-        waiting.retain(|(at, base, s)| {
+        let mut refused = Vec::new();
+        waiting.retain_mut(|(at, base, s, told)| {
             let tree_has = match &at.root {
                 Root::Own => true,
                 Root::Space(r) => snap.tree.get(&Id::space(r, b"", true)).is_some(),
             };
-            !tree_has || stage.wrote_on(&snap.tree, at.clone(), s.id, *base, "restored", now).is_err()
+            if !tree_has {
+                return true;
+            }
+            match stage.wrote_on(&snap.tree, at.clone(), s.id, *base, "restored", now) {
+                Ok(_) => false,
+                // the space is view only now: the bytes stay here, and the
+                // person is told, once
+                Err(_) => {
+                    if !*told {
+                        *told = true;
+                        refused.push(at.clone());
+                    }
+                    true
+                }
+            }
         });
         let recorded = waiting.len() < before;
         drop(stage);
         drop(waiting);
+        for at in refused {
+            self.backend.tell(Notice::ViewOnly(at, true));
+        }
         if recorded {
             self.backend.kick();
         }
@@ -1238,17 +1257,29 @@ impl Fs {
 
     /// Every staged file's bytes still waited on or written now; the rest go
     pub fn drop_unused_scratches(&self) {
-        let staged = lock(&self.stage).stage_ids();
-        lock(&self.scratches).retain(|id, s| staged.contains(id) || s.writers() > 0);
+        let used = self.ids_in_use();
+        lock(&self.scratches).retain(|id, s| used.contains(id) || s.writers() > 0);
+    }
+
+    /// The scratches a change still needs: staged ones, and those read back
+    /// after a restart and not in the stage yet (`restore`). Locks as
+    /// `record_restored` does: what was read back, then the stage
+    pub fn ids_in_use(&self) -> std::collections::HashSet<StageId> {
+        let restored = lock(&self.restored);
+        let mut used = lock(&self.stage).stage_ids();
+        used.extend(restored.iter().map(|(_, _, s, _)| s.id));
+        used
     }
 
     /// This device was removed from the account: everything kept of the
     /// files goes, and the folder lists nothing
     pub fn revoked(&self) {
         self.kept.clear();
+        lock(&self.restored).clear();
         *lock(&self.stage) = Stage::new();
         lock(&self.scratches).clear();
         self.swap(Snap::default());
+        self.known.store(false, Ordering::SeqCst);
     }
 
     /// The scratch behind a staged file's bytes
