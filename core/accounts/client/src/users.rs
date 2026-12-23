@@ -105,11 +105,12 @@ pub struct Users {
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
     let text = String::from_utf8_lossy(&r.body).into_owned();
     if r.status != 200 {
-        let why = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| v["error"].as_str().map(String::from))
-            .unwrap_or(text);
-        return Err(format!("the users service refused ({}): {why}", r.status));
+        let said = serde_json::from_str::<Value>(&text).ok();
+        let wait = said.as_ref().and_then(|v| v["retry_after"].as_u64());
+        let why = said.and_then(|v| v["error"].as_str().map(String::from)).unwrap_or(text);
+        // how long it says to wait goes with it: the drive obeys it
+        let wait = wait.map_or_else(String::new, |s| format!("; retry after {s} s"));
+        return Err(format!("the users service refused ({}): {why}{wait}", r.status));
     }
     serde_json::from_str(&text).map_err(|_| "the users service answered something else".into())
 }
