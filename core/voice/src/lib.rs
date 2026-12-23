@@ -15,6 +15,7 @@ pub mod library;
 pub mod meeting;
 pub mod models;
 pub mod pipeline;
+pub mod power;
 pub mod recording;
 pub mod session;
 pub mod settings;

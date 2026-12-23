@@ -271,7 +271,8 @@ fn transcribe_file(device: &Device, api: &Api, id: &str, path: &str, decode: Dec
 /// unlock: the first file it plans, if this device is a computer and the rule wants
 /// any. A claim keeps another of the member's computers off the same file.
 fn auto_pass(sitting: &Sitting, decode: Decode) {
-    if cfg!(target_os = "android") || cfg!(target_os = "ios") {
+    // long work only on a computer that is plugged in (or has no battery to run down)
+    if cfg!(target_os = "android") || cfg!(target_os = "ios") || !commonty_voice::power::now().plugged_in() {
         return;
     }
     let device = sitting.device();

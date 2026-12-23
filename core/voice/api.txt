@@ -11,6 +11,7 @@ crate: pub mod library
 crate: pub mod meeting
 crate: pub mod models
 crate: pub mod pipeline
+crate: pub mod power
 crate: pub mod recording
 crate: pub mod session
 crate: pub mod settings
@@ -258,6 +259,13 @@ crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub raw: Stri
 crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub text: String
 crate::pipeline: pub fn process(raw: &str, mode: Mode, vocab: &Vocabulary, cleaner: Option<Cleaner>) -> Outcome
 crate::pipeline: pub type Cleaner<'a> = &'a mut dyn FnMut(&[Message]) -> Option<String>
+crate::power: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Power
+crate::power: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Power :: pub battery: Option<u8>
+crate::power: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Power :: pub charging: bool
+crate::power: impl Power
+crate::power: impl Power :: pub fn plugged_in(&self) -> bool
+crate::power: pub fn now() -> Power
+crate::power: pub fn read(root: &Path) -> Power
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub added: u64
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub id: String
