@@ -569,9 +569,10 @@ fn an_old_invite_list_is_stale_when_its_server_is_placed_again() {
     assert_eq!(again.take(&[old], now()).1, vec![Refused::Stale]);
 }
 
-// The kept records damaged at any place, or the marks: what was held is held
-// (at most the last change is asked for again), and an older record is still
-// known for one. A file that cannot be read now is left as it is
+// The kept records damaged at any place, or the marks: what was held is held,
+// and an older record is still known for one. Only with the newest file
+// damaged is the last change missing: what it replaced is refused, and it is
+// taken when it is sent again, as all is on every new link between boxes. A file that cannot be read now is left as it is
 #[test]
 fn damage_to_what_is_kept_forgets_nothing() {
     use commonty_storage::kept as files;
@@ -601,8 +602,11 @@ fn damage_to_what_is_kept_forgets_nothing() {
             }
             std::fs::write(name, bad).unwrap();
             let k = open();
-            assert_eq!(k.all().len(), held);
+            let there = k.all().len();
+            assert!(there == held || (n == 0 && there == held - 1), "damage to {}: {there} of {held}", name.display());
             assert_eq!(k.take(&[list(2)], now()).1, vec![Refused::Stale], "damage to {}", name.display());
+            assert_eq!(k.take(&[list(3)], now()).1.is_empty(), there < held);
+            assert!(k.all().len() == held && k.all().contains(&list(3)));
         }
     }
     // not to be read now: nothing is written there, and it is read once it can be
