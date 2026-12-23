@@ -45,7 +45,6 @@ STILL = {
     "core/storage/net/src/bin/commonty-storage.rs": 1,
     "core/storage/net/src/copies.rs": 1,
     "core/storage/net/src/listed.rs": 2,
-    "core/storage/net/src/removed.rs": 1,
     "core/storage/store/src/client.rs": 10,
     "core/storage/store/src/recovery_client.rs": 3,
 }

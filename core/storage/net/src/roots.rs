@@ -60,8 +60,8 @@ impl Known {
             Word::Root(r) => r != *root,
             // an account the log does not name has its first root only
             Word::Absent => root != name,
-            // the first root only, and only if nothing else was ever held
-            Word::Unread => owed || root != name || self.held.iter().any(|h| h != root),
+            // the first root only; replaced, it is among those gone
+            Word::Unread => owed || root != name,
         }
     }
 
@@ -550,6 +550,11 @@ mod tests {
         }
         assert!(w.book.refuses(&NAMES[0], &root(0, 0), || None) && !w.book.owed());
         assert!(!w.book.refuses(&NAMES[1], &root(1, 0), || None));
+        // a name the log stopped listing for a while keeps what it held
+        for what in [Do::ReadWithout, Do::Move(0), Do::Read(None), Do::ReadOld] {
+            w.step(what);
+            assert!(w.book.refuses(&NAMES[0], &root(0, 0), || None) && (what == Do::ReadWithout || w.book.refuses(&NAMES[0], &root(0, 1), || None)));
+        }
     }
 
     // A box updates by itself with the users service away for a day: whom it
@@ -583,6 +588,10 @@ mod tests {
             let b = Book::start(&files);
             assert!(b.owed() && b.members().is_empty() && b.refuses(&NAMES[0], &NAMES[0], || Some(NAMES[0])));
         }
+        // that release stopped between its two lists: a root in both is replaced
+        let files = Folder { gone: Some([NAMES[0], NAMES[0]].concat()), held: Some(held.clone()), ..Folder::default() }.files();
+        assert_eq!(Book::start(&files).members(), vec![NAMES[1]]);
+        assert!(Book::start(&files).refuses(&NAMES[0], &NAMES[0], || Some(NAMES[0])));
         // nor do whole older lists stand in for ours when ours are damaged
         w.step(Do::Read(None));
         w.step(Do::BothBad);
