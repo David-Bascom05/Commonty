@@ -83,7 +83,7 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
-                                  ".github/proven.py"],
+                                  ".github/proven.py", ".github/test-run.py", ".github/tests/test_test_run.py"],
     "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test

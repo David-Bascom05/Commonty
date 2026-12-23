@@ -262,19 +262,33 @@ fn genuine_failure_is_terminal_without_becoming_a_pass() {
 }
 
 #[cfg(unix)]
+// A script to run, written by a child process: were this process to hold it open
+// for writing, another test's spawn could inherit that for a moment, and running
+// the script then fails ("Text file busy").
+#[cfg(unix)]
+fn program(path: &std::path::Path, body: &str) {
+    use std::{io::Write, process::{Command, Stdio}};
+    let mut sh = Command::new("/bin/sh")
+        .args(["-c", "cat >\"$1\" && chmod 700 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success());
+}
+
 #[test]
 fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
     use commonty_ci_executor::{adapter, vm};
-    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    use std::collections::BTreeMap;
     let dir = tempfile::tempdir().unwrap();
     let (input, _) = fixture();
     let script = dir.path().join("systemctl");
-    fs::write(
+    program(
         &script,
         "#!/bin/sh\ncase \"$1\" in show) echo inactive;; stop) exit 5;; *) exit 99;; esac\n",
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let config = adapter::Config {
         spool: dir.path().join("spool"),
         private_dir: dir.path().join("private"),
@@ -495,16 +509,14 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
 #[test]
 fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
     use commonty_ci_executor::{adapter, vm};
-    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    use std::{collections::BTreeMap, fs};
     let (_, _, _, a, pins, _) = fixture_data("22".repeat(32));
     let dir = tempfile::tempdir().unwrap();
     let ctl = dir.path().join("systemctl");
-    fs::write(
+    program(
         &ctl,
         "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-transport.service loaded active exited identity'\n",
-    )
-    .unwrap();
-    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let config = adapter::Config {
         spool: dir.path().join("spool"),
         private_dir: dir.path().join("private"),
@@ -553,24 +565,23 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
     let restored: adapter::Config =
         serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
     assert!(adapter::busy(&restored, None).unwrap().draining);
-    fs::write(
+    program(
         &ctl,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-{id}.service loaded active running attempt'\n"
         ),
-    )
-    .unwrap();
+    );
     assert!(adapter::busy(&restored, None).unwrap().busy);
     assert!(
         adapter::busy(&restored, Some(true)).unwrap().busy,
         "drain never stops an existing job"
     );
-    fs::write(&ctl, "#!/bin/sh\nexit 1\n").unwrap();
+    program(&ctl, "#!/bin/sh\nexit 1\n");
     assert!(
         adapter::busy(&restored, None).is_err(),
         "failed observation cannot permit an update"
     );
-    fs::write(&ctl, "#!/bin/sh\nexit 0\n").unwrap();
+    program(&ctl, "#!/bin/sh\nexit 0\n");
     assert!(!adapter::busy(&restored, Some(false)).unwrap().draining);
 }
 

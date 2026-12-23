@@ -1345,6 +1345,12 @@ what is built on them. One that turns a new feature on in a crate low down
 each set of features the job builds (clippy, the app, the tests), until
 main's cache holds it: cargo has no other way.
 
+`cargo test` runs one test binary after another, and most of a binary's time
+is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
+and hands each binary over, and four run at a time, the longest first. On four
+cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
+A test must therefore keep to folders and ports of its own.
+
 ### Debug information and optimisation
 
 `Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
