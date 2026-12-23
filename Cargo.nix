@@ -9359,6 +9359,12 @@ rec {
             name = "sha1";
             packageId = "sha1 0.10.7";
           }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Security" "Win32_NetworkManagement_IpHelper" "Win32_Networking_WinSock" "Win32_System_Threading" ];
+          }
         ];
         devDependencies = [
           {

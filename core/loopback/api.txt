@@ -100,6 +100,7 @@ crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Oth
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Unknown
 crate::owner: pub fn checked_here() -> bool
 crate::owner: pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner
+crate::owner::imp: impl Drop for Handle
 crate::owner::imp: pub fn owner(_peer: SocketAddr, _local: SocketAddr) -> Owner
 crate::owner::imp: pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner
 crate::server: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Service

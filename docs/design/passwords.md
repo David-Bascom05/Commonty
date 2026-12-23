@@ -125,7 +125,14 @@ By David, later on 2026-12-20, answering the open questions:
   end of each connection (Linux `/proc/net/tcp` and `tcp6`; Windows
   `GetExtendedTcpTable` and the process's user; macOS `proc_pidfdinfo`) and
   closes connections from another user. Android does not tell apps this;
-  there the secret alone separates apps.
+  there the secret alone separates apps. Built: Linux, and Windows (the
+  client's own row of the owner-PID table, then that process's user against
+  ours; a process that cannot be looked at, such as another user's or a
+  higher privilege's, is closed). Windows' is compile-checked for Windows and
+  its table reading is tested on built tables, but was not run on a Windows
+  machine; macOS is not built: `libc` has no `socket_fdinfo` for
+  `proc_pidfdinfo`, and its layout declared by hand cannot be checked without
+  a Mac.
 - It checks `Host` is its own address and port (no DNS rebinding), takes
   no cookies (Bitwarden apps send bearer tokens), and answers CORS only for
   extension and desktop-app origins (`chrome-extension://`,
