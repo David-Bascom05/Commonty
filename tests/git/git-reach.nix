@@ -1,0 +1,79 @@
+# The box's git service as a box runs it (os/services/git), beside the real
+# storage service: it answers, and sees only what it serves. `git-reach` is a
+# program under the git service's own settings, `git-open` the same one with
+# the settings under test left out, so the test knows its checks can fail.
+{ inputs, self }:
+{ pkgs, lib, ... }:
+let
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  key = "/var/lib/storage-key/box.key";
+  probe = pkgs.writeShellScript "git-reach-probe" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux pkgs.bash pkgs.socat ]}
+    says() { if "''${@:2}" >/dev/null 2>&1; then echo "$1: reached"; else echo "$1: refused"; fi; }
+    pid=$(cat /run/storage-pid)
+    says user test "$(id -un)" = commonty-storage
+    says key head -c 32 ${key}
+    says key-by-proc head -c 32 "/proc/$pid/root${key}"
+    says environ head -c 1 "/proc/$pid/environ"
+    says feed sh -c 'echo x | socat -u - UNIX-SENDTO:/run/commonty-feed/sock'
+    says attach socat -u /dev/null UNIX-CONNECT:/run/commonty-network/attach.sock
+    says secret cat /run/secrets/test
+    says store socat -u /dev/null UNIX-CONNECT:/run/commonty-retention/store.sock
+  '';
+in
+{
+  name = "git-reach";
+  nodes.box =
+    { config, ... }:
+    let
+      asGit = config.systemd.services.commonty-git.serviceConfig;
+      program = settings: {
+        serviceConfig = settings // {
+          ExecStart = lib.mkForce probe;
+          Type = "oneshot";
+          Restart = lib.mkForce "no";
+        };
+      };
+    in
+    {
+      imports = [
+        ../../os/services/storage
+        ../../os/services/git
+        inputs.sops-nix.nixosModules.sops
+      ];
+      virtualisation.memorySize = 3072;
+      commonty.storage = {
+        enable = true;
+        package = packages.storage;
+        region = "r";
+        home = "h";
+        name = "box";
+        worker = null;
+        # members by a users log that never answers: it starts, and serves nobody
+        usersUrl = "http://127.0.0.1:9";
+        usersOwner = lib.strings.replicate 32 "05";
+        usersNamesKey = "01" + lib.strings.replicate 31 "00";
+        adminKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBl/ayPhbIUyxqvIOPrNXqeJvgx2spIDNAOb+os9No1h" ];
+        keyFile = key;
+        # its capability changes what the checks see
+        publicRelay.enable = false;
+      };
+      environment.etc.names.text = "";
+      commonty.git = {
+        enable = true;
+        package = packages.git-box;
+        site = null;
+        tunnel = false;
+        namesFile = "/etc/names";
+        stateDir = "/var/lib/commonty-git";
+      };
+      # as sops leaves a secret of the storage user's
+      systemd.tmpfiles.rules = [
+        "d /run/secrets 0751 root root -"
+        "f /run/secrets/test 0400 commonty-storage commonty-storage - x"
+      ];
+      systemd.services.git-reach = program asGit;
+      systemd.services.git-open = program (removeAttrs asGit [ "InaccessiblePaths" "PrivateUsers" ]);
+      environment.systemPackages = [ pkgs.curl ];
+    };
+}

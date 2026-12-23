@@ -854,6 +854,8 @@ in
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  # the box's git service sees only what it serves
+  git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job

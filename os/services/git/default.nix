@@ -132,7 +132,17 @@ in
         Group = "commonty-storage";
         ProtectSystem = "strict";
         ProtectHome = true;
-        InaccessiblePaths = [ storage.dataDir ];
+        # only what it serves: the store is read through the retention socket
+        InaccessiblePaths = [
+          storage.dataDir
+          "-${dirOf storage.keyFile}"
+          "-/run/commonty-feed"
+          "-/run/secrets"
+          "-/run/secrets.d"
+        ]
+        ++ lib.optional (storage.networkAttach != null) "-${dirOf storage.networkAttach}";
+        # hidden in /proc too
+        PrivateUsers = true;
         ReadWritePaths = [ cfg.stateDir ];
         PrivateTmp = true;
         PrivateDevices = true;
