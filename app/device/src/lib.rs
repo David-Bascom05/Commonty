@@ -43,6 +43,11 @@ pub mod thread_cpu;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+// the example of docs/design/layers.md, which names this crate as an app does
+#[cfg(test)]
+extern crate self as commonty_app_device;
+#[cfg(all(test, unix))]
+mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]

@@ -45,6 +45,8 @@ They come from David; follow them unless he says otherwise in the conversation.
 
 ## Design
 
+- Building or changing an app, or adding a crate: read docs/design/layers.md
+  first (the wall between core and the apps, what an app is given, an example).
 - New libraries only for security- or data-loss-critical code, or where
   unavoidable (like Tauri). Ask the coordinator before adding one.
 - Architecture changes and anything a user would notice go to David first, as one

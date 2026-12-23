@@ -102,7 +102,7 @@ class Layers(unittest.TestCase):
     def test_every_crate_has_a_layer(self):
         _, deps = units.graph()
         self.assertEqual([d for d in sorted(deps) if layers.layer(d) is None], [],
-                         "say in .github/layers.py whether it is core or an app")
+                         "say in .github/layers.py whether it is core or an app (docs/design/layers.md, Adding an app or a crate)")
 
     def test_no_crate_hides_outside_the_members(self):
         # cargo takes a path dependency as a member without its being listed
@@ -111,7 +111,7 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
-        self.assertEqual(sorted(found - set(deps)), [])
+        self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
         self.assertEqual(said(e for e in layers.now() if e not in STILL_WRONG), [],
@@ -120,6 +120,22 @@ class Layers(unittest.TestCase):
     def test_the_list_only_gets_shorter(self):
         now = layers.now()
         self.assertEqual(said(e for e in STILL_WRONG if e not in now), [], "fixed: delete these from STILL_WRONG")
+
+
+class Page(unittest.TestCase):
+    PAGE = "docs/design/layers.md"
+
+    def read(self, path):
+        with open(os.path.join(units.ROOT, path), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_page_shows_the_example_that_runs(self):
+        code = "app/device/src/example_app.rs"
+        runs = self.read(code).split("// page: begin\n")[1].split("// page: end\n")[0]
+        self.assertIn(f"```rust\n{runs}```\n", self.read(self.PAGE), f"{self.PAGE} shows another example than {code}: copy it there")
+
+    def test_the_page_says_how_many_are_still_wrong(self):
+        self.assertIn(f" {len(STILL_WRONG)} dependencies\n", self.read(self.PAGE), f"say the number in {self.PAGE}")
 
 
 # Threads and tasks an app's crates, or the window, start other than by the
@@ -190,7 +206,7 @@ class Threads(unittest.TestCase):
     def test_an_app_starts_work_only_for_a_sitting(self):
         found = {f: n for f, n in layers.starts().items() if not any(x in f for x in NOT_THE_APP)}
         self.assertEqual({f: n for f, n in found.items() if n > THREADS.get(f, (0,))[0]}, {},
-                         "start it with the device's `behind` (app/device/src/sitting.rs), so that a lock ends it")
+                         "start it with the device's `behind` (app/device/src/sitting.rs), so that a lock ends it: docs/design/layers.md, The gate")
         self.assertEqual({f: n for f, (n, _) in THREADS.items() if found.get(f, 0) < n}, {}, "fewer now: say so in THREADS")
 
     def test_an_app_keeps_nothing_past_the_device(self):
@@ -198,7 +214,7 @@ class Threads(unittest.TestCase):
         found = {f: n for f, n in layers.keeps().items() if not any(x in f for x in (*NOT_THE_APP, "/gitworld.rs", "/testexit.rs"))}
         named = {f: n for f, (n, _) in KEEPS.items()}
         new = {f: left for f, n in found.items() if (left := [x for x in n if x not in named.get(f, [])])}
-        self.assertEqual(new, {}, "keep it in the device's memory (`Sitting::memory`, app/device/src/sitting.rs), so that a lock drops it")
+        self.assertEqual(new, {}, "keep it in the device's memory (`Sitting::memory`, app/device/src/sitting.rs), so that a lock drops it: docs/design/layers.md, The gate")
         gone = {f: left for f, n in named.items() if (left := [x for x in n if x not in found.get(f, [])])}
         self.assertEqual(gone, {}, "fewer now: say so in KEEPS")
 
