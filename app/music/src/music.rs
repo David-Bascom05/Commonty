@@ -401,6 +401,8 @@ pub(crate) struct Imported {
 #[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
+    // a big folder writes this device's state every so often, not after each song
+    lib.hold_saves();
     for (i, path) in files.iter().enumerate() {
         progress(i);
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -423,6 +425,7 @@ pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], no
             Err(e) => out.failed.push((name, e)),
         }
     }
+    if let Err(e) = lib.release_saves() { out.failed.push(("this device's list of songs".into(), e)); }
     out
 }
 

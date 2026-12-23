@@ -342,6 +342,8 @@ pub struct Fetched {
 pub struct Snapshot { stamps: BTreeMap<String, String>, mine_stamps: BTreeMap<String, String>, changes: u64 }
 
 const STATE: &str = "music/state";
+/// Changes held back at most while saves are held (`Music::hold_saves`)
+const HELD_EVERY: u64 = 200;
 
 fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn random_id() -> Result<String, String> { Ok(hex_of(&commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?)) }
@@ -380,6 +382,10 @@ pub struct Music {
     standing: Standing,
     local: Local,
     changes: AtomicU64,
+    // writes of this device's state to its disk, and those a long run (an import) holds back: see `hold_saves`
+    state_writes: AtomicU64,
+    held: AtomicU64,
+    holding: std::sync::atomic::AtomicBool,
 }
 
 impl Music {
@@ -392,7 +398,8 @@ impl Music {
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let standing = Standing { role: None, rung: None, rights: Default::default() };
         Ok(Music { disk, cache_key, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
-            space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0) })
+            space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0),
+            state_writes: AtomicU64::new(0), held: AtomicU64::new(0), holding: std::sync::atomic::AtomicBool::new(false) })
     }
 
     /// Where the person stands in a shared library now, at the newest access
@@ -406,8 +413,32 @@ impl Music {
 
     fn save(&self) -> Result<(), String> {
         self.changes.fetch_add(1, Ordering::SeqCst);
+        // a long run of adds writes the whole state only every `HELD_EVERY` of them, not each time
+        if self.holding.load(Ordering::SeqCst) && self.held.fetch_add(1, Ordering::SeqCst) + 1 < HELD_EVERY { return Ok(()); }
+        self.write_state()
+    }
+
+    fn write_state(&self) -> Result<(), String> {
+        self.held.store(0, Ordering::SeqCst);
+        self.state_writes.fetch_add(1, Ordering::SeqCst);
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
     }
+
+    /// For a long run of adds (an import of a whole folder): the state on this
+    /// device's disk is written every `HELD_EVERY` changes and when `release_saves`
+    /// ends it, not after each one, which for a big library is the whole list
+    /// again each time. What is in storage is written at once, as ever; this
+    /// device's own state is made again from it if the app ends in between.
+    pub fn hold_saves(&self) { self.holding.store(true, Ordering::SeqCst); }
+
+    /// The run is over: what was held is written.
+    pub fn release_saves(&self) -> Result<(), String> {
+        self.holding.store(false, Ordering::SeqCst);
+        if self.held.load(Ordering::SeqCst) > 0 { self.write_state() } else { Ok(()) }
+    }
+
+    /// How many times this device's state was written to its disk.
+    pub fn state_writes(&self) -> u64 { self.state_writes.load(Ordering::SeqCst) }
 
     // this object's parts on this device
     fn parts(&self, object: &str) -> Disk {

@@ -1064,3 +1064,44 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         }
     }
 }
+
+// 10,000 songs: what a person with a big library meets. Each add is one save of
+// the library's list (it must not grow quadratic), the list stays well under a
+// record's limit, and opening and grouping it again are quick
+#[test]
+fn an_import_writes_the_device_state_every_so_often_not_after_each_song() {
+    let (d, lib) = (tempfile::tempdir().unwrap(), Mem::default());
+    let mut m = own(d.path(), 1);
+    m.hold_saves();
+    for i in 0..450u64 {
+        m.add_file(&lib, &*opener(&bytes(64, i)), &read(&format!("S{i}"), "A", "B", None, None), Tags::default(), None, 100).unwrap();
+    }
+    m.release_saves().unwrap();
+    // 450 changes at one write each were 450 writes; held, it is two in the run and one at its end
+    assert!(m.state_writes() <= 450 / 200 + 1 + 1, "{}", m.state_writes());
+    // and nothing is lost: another open of this device's state has every song
+    assert_eq!(own(d.path(), 1).tracks().count(), 450);
+}
+
+#[test]
+fn a_library_of_ten_thousand_songs_adds_opens_and_groups_within_bounds() {
+    let (d, lib) = (tempfile::tempdir().unwrap(), Mem::default());
+    let mut m = own(d.path(), 1);
+    m.hold_saves();
+    let t = std::time::Instant::now();
+    for i in 0..10_000u64 {
+        let audio = bytes(64, i);
+        m.add_file(&lib, &*opener(&audio), &read(&format!("Song {i}"), &format!("Artist {}", i % 400), &format!("Album {}", i % 1000), None, None), Tags::default(), None, 100).unwrap();
+    }
+    m.release_saves().unwrap();
+    let added = t.elapsed();
+    assert_eq!(m.tracks().count(), 10_000);
+    // the stored list per song: the account's one list is limited (16 MiB), so a song must stay small
+    let listed: usize = lib.0.lock().unwrap().iter().filter(|(k, _)| !k.contains("/o/") && !k.contains("/s/")).map(|(_, v)| v.0.len()).sum();
+    eprintln!("10,000 songs: added in {added:?}, {} bytes of records", listed);
+    assert!(listed / 10_000 < 1_000, "a song's own record should be under 1 kB, was {}", listed / 10_000);
+    let t = std::time::Instant::now();
+    let m2 = own(d.path(), 1);
+    let g = m2.grouped();
+    assert!(g.albums.len() >= 1000 && t.elapsed().as_secs() < 5, "reopen and group took {:?}", t.elapsed());
+}
