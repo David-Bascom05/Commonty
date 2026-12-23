@@ -91,6 +91,7 @@ crate::games: pub trait Source: Send + Sync :: fn scratch(&self) -> Result<PathB
 crate::games: pub trait Source: Send + Sync :: fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn sleep(&self, d: Duration)
 crate::games: pub trait Source: Send + Sync :: fn ssh_key(&self) -> Result<String, String>
+crate::games: pub trait Source: Send + Sync :: fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String>
 crate::games: pub trait Source: Send + Sync :: fn store_list(&self, prefix: &str) -> Vec<String>
 crate::games: pub trait Source: Send + Sync :: fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String>
 crate::games: pub trait Source: Send + Sync :: fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>

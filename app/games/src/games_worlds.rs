@@ -111,8 +111,64 @@ pub fn asked_again(game: &str, shown: &Value) -> Value {
     })
 }
 
+/// The list as stored: none yet, or one that reads, or one that does not,
+/// with its bytes. Never taken for each other
+enum Stored {
+    Missing,
+    Read(Index),
+    Unreadable(Vec<u8>),
+}
+
+fn stored_index(src: &dyn Source, id: &str) -> Result<Stored, String> {
+    Ok(match src.store_read(&index_path(id))? {
+        None => Stored::Missing,
+        Some(b) => serde_json::from_slice(&b).map_or(Stored::Unreadable(b), Stored::Read),
+    })
+}
+
+/// The list, or none yet. One that does not read is made again from the
+/// versions of the world storage holds, with the name and game it still says
 fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
-    Ok(src.store_read(&index_path(id))?.and_then(|b| serde_json::from_slice(&b).ok()))
+    let odd = match stored_index(src, id)? {
+        Stored::Missing => return Ok(None),
+        Stored::Read(i) => return Ok(Some(i)),
+        Stored::Unreadable(b) => serde_json::from_slice::<Value>(&b).unwrap_or_default(),
+    };
+    let word = |k: &str| odd[k].as_str().unwrap_or_default().to_string();
+    let mut versions = src.store_history(&world_path(id))?;
+    versions.reverse();
+    versions.sort_by_key(|(_, at, _)| *at);
+    let mut index = Index { name: word("name"), game: word("game"), worlds: vec![] };
+    for (version, at, bytes) in versions {
+        // no box's backup is known for it: save 0
+        add_world(&mut index, World { version, save: 0, at, bytes });
+    }
+    Ok(Some(index))
+}
+
+/// `world` last in the list, once, and the oldest let go past the most
+fn add_world(index: &mut Index, world: World) {
+    index.worlds.retain(|w| w.version != world.version);
+    index.worlds.push(world);
+    let extra = index.worlds.len().saturating_sub(INDEX_MOST);
+    index.worlds.drain(..extra);
+}
+
+/// The list written. One that does not read is first kept beside it, under a
+/// name not used yet, as it was
+fn write_index(src: &dyn Source, id: &str, index: &Index) -> Result<(), String> {
+    if let Stored::Unreadable(odd) = stored_index(src, id)? {
+        let mut n = 1;
+        loop {
+            let aside = format!("{FOLDER}{id}/worlds.unread-{n}.json");
+            match src.store_read(&aside)? {
+                None => break src.store_write(&aside, &odd)?,
+                Some(b) if b == odd => break,
+                Some(_) => n += 1,
+            }
+        }
+    }
+    src.store_write(&index_path(id), &serde_json::to_vec(index).map_err(|e| e.to_string())?)
 }
 
 impl Games {
@@ -198,10 +254,8 @@ impl Games {
         let version = put?;
         index.name = k.name.clone();
         index.game = k.game.clone();
-        index.worlds.push(World { version, save, at, bytes: offset });
-        let extra = index.worlds.len().saturating_sub(INDEX_MOST);
-        index.worlds.drain(..extra);
-        src.store_write(&index_path(&k.id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
+        add_world(&mut index, World { version, save, at, bytes: offset });
+        write_index(src, &k.id, &index)
     }
 
     /// The Worlds section: the backups kept in storage, newest first, those
@@ -734,8 +788,8 @@ impl Games {
                     index.name = k.name.clone();
                     index.game = k.game.clone();
                     // no box's backup: save 0
-                    index.worlds.push(World { version, save: 0, at: s.now(), bytes });
-                    s.store_write(&index_path(&id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
+                    add_world(&mut index, World { version, save: 0, at: s.now(), bytes });
+                    write_index(&*s, &id, &index)
                 });
             self.roll_end(&id, r.err());
         }));
@@ -746,6 +800,9 @@ impl Games {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use commonty_games_core::access::Place;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
 
     fn index(worlds: &[(u64, u64)]) -> Index {
         Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1 }).collect(), ..Index::default() }
@@ -823,6 +880,130 @@ mod tests {
         assert_eq!(to_take(&json!({ "error": "x" }), &index(&[])), None);
         // an asleep server's: the copy its box took out
         assert_eq!(to_take(&json!({ "backups": [{ "save": 7, "at": 400, "bytes": 3, "files": 2, "copy": true }] }), &index(&[(4, 200)])), Some((7, 400, 3)));
+    }
+
+    // storage with every version of every file, and one box with a backup
+    #[derive(Default)]
+    struct Store {
+        files: std::sync::Mutex<BTreeMap<String, Vec<Vec<u8>>>>,
+        dir: PathBuf,
+    }
+
+    impl Store {
+        fn put(&self, path: &str, bytes: &[u8]) -> String {
+            let mut files = self.files.lock().unwrap();
+            let list = files.entry(path.into()).or_default();
+            list.push(bytes.to_vec());
+            format!("1:{}", list.len())
+        }
+    }
+
+    impl Source for Store {
+        fn me(&self) -> Result<(String, [u8; 32]), String> {
+            Err("no".into())
+        }
+        fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
+            Err("no".into())
+        }
+        fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
+            Ok(match ask["box"]["do"].as_str() {
+                Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3 }] }),
+                _ => json!({ "bytes_b64": "bmV3", "offset": 0, "total": 3, "end": true }),
+            })
+        }
+        fn invited(&self) -> Vec<crate::games::Invited> {
+            vec![]
+        }
+        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> {
+            vec![]
+        }
+        fn names(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
+        fn invites(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn poke(&self, _: &str, _: u16) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn ssh_key(&self) -> Result<String, String> {
+            Err("no".into())
+        }
+        fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no".into())
+        }
+        fn dir(&self) -> Option<PathBuf> {
+            None
+        }
+        fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()))
+        }
+        fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.put(path, bytes);
+            Ok(())
+        }
+        fn store_put(&self, path: &str, file: &Path) -> Result<String, String> {
+            Ok(self.put(path, &std::fs::read(file).map_err(|e| e.to_string())?))
+        }
+        fn store_versions(&self, path: &str) -> Result<Vec<String>, String> {
+            let n = self.files.lock().unwrap().get(path).map_or(0, Vec::len);
+            Ok((1..=n).rev().map(|i| format!("1:{i}")).collect())
+        }
+        fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+            let files = self.files.lock().unwrap();
+            let list = files.get(path).map(Vec::as_slice).unwrap_or_default();
+            Ok(list.iter().enumerate().rev().map(|(i, b)| (format!("1:{}", i + 1), 10 * (i as u64 + 1), b.len() as u64)).collect())
+        }
+        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
+            Err("no".into())
+        }
+        fn store_list(&self, prefix: &str) -> Vec<String> {
+            self.files.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+        }
+        fn scratch(&self) -> Result<PathBuf, String> {
+            Ok(self.dir.clone())
+        }
+        fn now(&self) -> u64 {
+            1000
+        }
+        fn later(&self, f: Box<dyn FnOnce() + Send>) {
+            f()
+        }
+        fn sleep(&self, _: Duration) {}
+    }
+
+    // a list that does not read is not an empty one: it is kept aside as it
+    // was, and the list is made again from the versions storage holds
+    #[test]
+    fn an_unreadable_world_list_is_kept_and_built_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store { dir: dir.path().into(), ..Store::default() };
+        let id = "00000000000000a1";
+        for world in [b"one", b"two"] {
+            store.put(&world_path(id), world);
+        }
+        let odd = br#"{"name":"Ours","game":"terraria","worlds":17}"#;
+        store.put(&index_path(id), odd);
+        let games = Games::default();
+        let listed = |games: &Games| games.newest_kept(&store, id).unwrap().map(|(v, _)| v);
+        assert_eq!(listed(&games).as_deref(), Some("1:2"), "what storage has is listed");
+        assert_eq!(store.store_read(&index_path(id)).unwrap().unwrap(), odd, "looking writes nothing");
+
+        let k = Known {
+            id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
+            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
+        };
+        games.take(&store, &k).unwrap();
+        let aside: Vec<String> = store.store_list(FOLDER).into_iter().filter(|n| n.contains("unread")).collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(store.store_read(&aside[0]).unwrap().unwrap(), odd);
+        let now: Index = serde_json::from_slice(&store.store_read(&index_path(id)).unwrap().unwrap()).unwrap();
+        let versions: Vec<&str> = now.worlds.iter().map(|w| w.version.as_str()).collect();
+        assert_eq!(versions, ["1:1", "1:2", "1:3"]);
+        assert_eq!((now.name.as_str(), now.game.as_str()), ("Ours", "terraria"));
     }
 
     #[test]

@@ -87,6 +87,8 @@ pub trait Source: Send + Sync {
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>;
     /// `path`'s versions, newest first, those deleted left out
     fn store_versions(&self, path: &str) -> Result<Vec<String>, String>;
+    /// the same with when each was saved and its size: (id, time, bytes)
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String>;
     /// up to `len` bytes of one version from `offset`, and its size
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String>;
     /// the names under a folder
@@ -1416,6 +1418,14 @@ impl Source for Live {
     fn store_versions(&self, path: &str) -> Result<Vec<String>, String> {
         self.device().with_client(|c| match c.history(path) {
             Ok(h) => Ok(h.iter().filter(|e| !e.deleted).map(|e| commonty_storage::client::show_version(&e.version)).collect()),
+            Err(commonty_storage::Error::NotFound(_)) => Ok(vec![]),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        self.device().with_client(|c| match c.history(path) {
+            Ok(h) => Ok(h.iter().filter(|e| !e.deleted).map(|e| (commonty_storage::client::show_version(&e.version), e.time, e.size)).collect()),
             Err(commonty_storage::Error::NotFound(_)) => Ok(vec![]),
             Err(e) => Err(e.to_string()),
         })
