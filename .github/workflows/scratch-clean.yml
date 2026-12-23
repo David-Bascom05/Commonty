@@ -1,0 +1,41 @@
+name: scratch-clean
+on:
+  push:
+    branches: [ci/clean-now]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux-clean:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-linux-x86_64
+          path: bundle
+          run-id: 51204754523
+          github-token: ${{ github.token }}
+      - name: Samples, made outside the containers
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh" && sudo apt-get install -y ffmpeg
+          bash tests/photos/samples.sh ffmpeg samples
+          ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
+          ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
+      - name: Only our packages
+        run: |
+          got=$(cd bundle && find . -type f | sort | tr '\n' ' ')
+          echo "the bundle: $got"
+          [[ $got =~ ^\./appimage/Commonty_[^/]+\.AppImage\ \./deb/Commonty_[^/]+\.deb\ \./rpm/Commonty-[^/]+\.rpm\ $ ]] \
+            || { echo "the bundle carries more than, or other than, the AppImage, the .deb and the .rpm" >&2; exit 1; }
+      - name: The .deb
+        run: |
+          deb=$(find bundle -name 'Commonty_*.deb')
+          [ "$(echo "$deb" | wc -l)" = 1 ] && [ -n "$deb" ] || { echo "not one .deb: $deb" >&2; exit 1; }
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
+      - name: The AppImage
+        run: |
+          img=$(find bundle -name 'Commonty_*.AppImage')
+          [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples
+
