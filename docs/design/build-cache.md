@@ -1,42 +1,41 @@
 # Our build cache in Commonty
 
-CI keeps some of its big inputs in a bucket of ours (buckets.md). **Proposed;
-nothing here is built.** GitHub's copy stays. Commonty's is tried first, for a
-short time only.
+CI keeps some of its big inputs in a bucket of ours (buckets.md). GitHub's
+copy stays. Commonty's is tried first, for a short time only.
 
-## What it can hold
+## The bucket: kept by one box
+
+`ci-cache` is a **bucket a box keeps itself**: plain files on that box's disk,
+behind S3 and limited keys. It is not in Commonty's storage.
+
+- **One copy.** These files can be made again. 4 GB takes 4 GB.
+- **Never precious:** nothing of it is in storage, so no repair, history or
+  home-loss protection ever counts it.
+- **No new storage format**, and no Large spaces.
+- Why not a bucket over storage: it keeps 1.5 times the bytes, holds about
+  5 GB in one list (the image would not fit), removes no pieces when a file
+  goes, and a box cannot yet write one (that takes a new kind of writer in the
+  accounts' rules).
+- Lost box or disk: CI takes GitHub's copy until main's next run fills it.
+
+## What goes in
 
 | What | Size | In the bucket |
 | --- | --- | --- |
 | Compiled crates (tests/prebuilt.json) | 2.2 GB | yes, first |
-| The full Ubuntu image (stored.sh) | 20 GB | after Large spaces |
+| The full Ubuntu image (stored.sh) | 20 GB | later: room for it, but the home line (below) |
 | Cargo caches | 7 GB | no |
 
-- One bucket today is one 16 MiB list, about 5 GB of files. Crates fit. The
-  image needs **Large spaces** (buckets.md), a new storage format that waits for
-  David. Nothing else here needs it.
 - Cargo caches have no hash in the repository: each is built from that day's
   sources. They fail the rule below, so they stay in GitHub's cache.
-
-## The bucket
-
-- `ci-cache`, files named `sha256/<hex>`, parts of 256 MiB.
-- Cap 4 GB, so about two sets of crates. After writing, main's job deletes
-  what is older than 14 days, then the oldest until under the cap.
-- **Copies:** storage keeps every shared file as 2 of 3 pieces, on three homes
-  where there are three. 4 GB takes 6 GB of disk. Fewer copies would be a new
-  format, so we pay it.
-- **Not precious:** home-loss protection is off, so nothing extra is kept now.
-  When it is turned on, storage needs a way to leave this bucket out. There is
-  none yet.
-- **Disk would fill today:** removing a shared file leaves its pieces and the
-  old list on the boxes. Deleting both is new code, with no format change.
+- Files are named `sha256/<hex>`, parts of 256 MiB.
+- Cap 4 GB, about two sets of crates. After writing, main's job deletes what
+  is older than 14 days, then the oldest until under the cap.
 
 ## Reading
 
-One of David's boxes holds the bucket ("S3 on your own box"), keeps a whole
-copy on its disk, and answers reads of it without a key, through its tunnel.
-The files are public: they are built from a public repository.
+The box answers reads of the bucket without a key, through its tunnel. The
+files are public: they are built from a public repository.
 
 **The home's upload line is the limit.** 20 jobs taking the crates at once
 pull 44 GB. These are sums, not measurements:
@@ -57,9 +56,10 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 
 ## Writing
 
-- Only main writes. A limited key for `ci-cache` alone (put, list, delete, at
-  most 4 GB, ends in a year), which David makes in the app and saves as a
-  GitHub secret in an environment only `main` may use.
+- Only main writes. A limited key for `ci-cache` alone (read, list, add,
+  replace, delete; at most 4 GB; ends in a year). David makes it on the box
+  (`commonty-s3-box key`), sees the secret once, and saves it as a GitHub
+  secret in an environment only `main` may use.
 - Uploads are in parts of 64 MiB, under the tunnel's limit on one request.
 
 ## Using a file
@@ -79,10 +79,10 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 | The write key leaks | one bucket, a size cap, an end date; cancel it. The worst is a slower run |
 | A pull request writes | it never gets the secret |
 | A box away, slow or lying about size | the time limits; the expected size is checked |
-| Strangers download to use up the home's line | the box's limits per address and per month |
+| Strangers download to use up the home's line | a monthly cap on bytes, and 32 downloads at once |
 
 ## To decide
 
 1. **The home box's upload speed**, to be measured.
 2. **The cache in front.** Without it this proves storage, not speed.
-3. **Large spaces**, only if the image should be here.
+3. **Which box**, and its tunnel's address.
