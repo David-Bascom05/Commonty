@@ -58,8 +58,30 @@ pub struct Box_ {
     pub budget: Arc<RelayBudget>,
 }
 
+/// What a test may set besides the boxes and their stripes
+pub struct Setting {
+    pub m: usize,
+    pub staged: u64,
+    // told of each frame that came on a box's direct way; None, no such way
+    pub direct: Option<Arc<dyn Fn(&Frame) + Send + Sync>>,
+}
+impl Default for Setting {
+    fn default() -> Setting {
+        Setting { m: 1, staged: 1 << 30, direct: None }
+    }
+}
+
 pub struct World {
     _dir: TempDir,
+    m: usize,
+    again: Vec<(BoxConfig, SigningKey)>,
+    arbiter: Arc<dyn Arbiter>,
+    ends: Arc<OnceLock<Ends>>,
+    url: String,
+    prefix: String,
+    /// whether the direct ways work now
+    pub near: Arc<AtomicBool>,
+    _run: Option<tokio::runtime::Runtime>,
     pub boxes: Vec<Box_>,
     pub listed: Arc<Listed>,
     pub stripes: Vec<Stripe>,
@@ -141,22 +163,31 @@ pub fn world_with(n: usize, stripes: u32, policy: Policy, arbiter: Arc<dyn Arbit
 
 /// piece `j` of stripe `x` on box `at(x, j)`
 pub fn laid(n: usize, stripes: u32, policy: Policy, arbiter: Arc<dyn Arbiter>, at_box: &dyn Fn(usize, usize) -> usize) -> World {
+    set(n, stripes, policy, arbiter, at_box, Setting::default())
+}
+
+pub fn set(n: usize, stripes: u32, policy: Policy, arbiter: Arc<dyn Arbiter>, at_box: &dyn Fn(usize, usize) -> usize, setting: Setting) -> World {
+    let m = setting.m;
+    let near = Arc::new(AtomicBool::new(true));
+    let run = setting.direct.is_some().then(|| tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap());
     let dir = TempDir::new().unwrap();
     let keys = Keys::from_master([7; 32]);
     let box_keys: Vec<SigningKey> = (0..n).map(|i| SigningKey::from_bytes(&[i as u8 + 1; 32])).collect();
     let public: Vec<[u8; 32]> = box_keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
-    let listed = Arc::new(Listed::new(public.iter().enumerate().map(|(i, k)| FleetBox {
-        name: format!("box{i}"), key: *k, at: 0, tpm_sig: None, addrs: vec![], relay: None,
+    let ways: Vec<_> = (0..n).map(|_| run.as_ref().map(|r| r.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap())).collect();
+    let listed = Arc::new(Listed::new(public.iter().zip(&ways).enumerate().map(|(i, (k, way))| FleetBox {
+        name: format!("box{i}"), key: *k, at: 0, tpm_sig: None, relay: None,
+        addrs: way.iter().map(|l| format!("http://{}", l.local_addr().unwrap())).collect(),
     }).collect()));
     let ends = Arc::new(OnceLock::new());
     let log: Log = Arc::default();
     let url = relay(ends.clone(), policy, log.clone());
-    let (mut boxes, mut served) = (vec![], HashMap::new());
+    let (mut boxes, mut served, mut again) = (vec![], HashMap::new(), vec![]);
     for (i, key) in box_keys.iter().enumerate() {
         let at = dir.path().join(format!("box{i}"));
         let disk = Arc::new(DirStore::create_local(&at).unwrap());
         let up = Arc::new(AtomicBool::new(true));
-        let server = PieceServer::new(disk.clone(), key.clone(), &[keys.owner()], &[], &[], 1 << 30)
+        let server = PieceServer::new(disk.clone(), key.clone(), &[keys.owner()], &[], &[], setting.staged)
             .with_arbiter(LocalArbiter::from_seed([42; 32]).key()).with_listed(listed.clone());
         served.insert(hex(&public[i]), (i, server, up.clone()));
         let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
@@ -166,38 +197,77 @@ pub fn laid(n: usize, stripes: u32, policy: Policy, arbiter: Arc<dyn Arbiter>, a
         let budget = Arc::new(RelayBudget::new(BOX));
         let mut repair = Repairer::new(&cfg, key, disk.clone()).unwrap().with_listed(listed.clone()).with_relay_budget(budget.clone());
         repair.arbiter = arbiter.clone();
+        again.push((cfg, key.clone()));
         boxes.push(Box_ { space: Scoped::new(disk.clone(), &keys.owner()), disk, up, repair, budget });
     }
     assert!(ends.set(served).is_ok());
+    for (i, way) in ways.into_iter().enumerate().filter_map(|(i, w)| Some((i, w?))) {
+        let (ends, near, seen) = (ends.clone(), near.clone(), setting.direct.clone().unwrap());
+        let key = box_keys[i].clone();
+        run.as_ref().unwrap().spawn(commonty_storage_net::noise::serve(way, key.clone(), Arc::new(move |frame: &[u8]| {
+            let ends: &Ends = ends.get().unwrap();
+            let (_, server, up) = &ends[&hex(&key.verifying_key().to_bytes())];
+            // a way that is gone: nothing a box signed comes back
+            if !near.load(Ordering::SeqCst) || !up.load(Ordering::SeqCst) {
+                return vec![0];
+            }
+            let answer = server.handle(frame);
+            let (req, _) = Request::open(frame).unwrap();
+            seen(&Frame { at: now(), from: ends[&hex(&req.from)].0, to: i, op: req.op, name: req.name });
+            answer
+        })));
+    }
     let mut made = Vec::new();
     for x in 0..stripes {
         let data: Vec<u8> = x.to_le_bytes().repeat(100);
         let bundle = *blake3::hash(&data).as_bytes();
-        let (len, pieces) = erasure::split(&data, 2, 1).unwrap();
+        let (len, pieces) = erasure::split(&data, 2, m).unwrap();
         let mut st = Stripe {
-            bundle, k: 2, m: 1, piece_len: len as u64, len: data.len() as u64,
+            bundle, k: 2, m: m as u32, piece_len: len as u64, len: data.len() as u64,
             fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
         };
         for (j, p) in pieces.iter().enumerate() {
             let at = at_box(x as usize, j);
-            let (file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
+            let (file, fp) = piece::make(&bundle, j as u32, 2, m as u32, p);
             st.fingerprints.push(fp);
             st.roots.push(fp);
             st.holders.push(Holder { piece: j as u64, place: place_id(&public[at]), gen: 0 });
-            boxes[at].space.put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
+            boxes[at].space.put(&piece_name(&bundle, 2, m as u32, j as u32), &file).unwrap();
         }
         st.sign(keys.signer());
-        for j in 0..3 {
-            boxes[at_box(x as usize, j)].space.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+        for j in 0..2 + m {
+            boxes[at_box(x as usize, j)].space.put(&stripe_name(&bundle, 2, m as u32), &st.encode()).unwrap();
         }
         made.push(st);
     }
     // a box takes nothing signed in the second it started
     skip(2);
-    World { _dir: dir, boxes, listed, stripes: made, log }
+    World { _dir: dir, m, again, arbiter, ends, url, prefix: commonty_storage::boxes::owner_prefix(&keys.owner()), near, _run: run, boxes, listed, stripes: made, log }
 }
 
 impl World {
+    /// box `from` puts `body` as the owner's `name` on box `to`, over the relay
+    pub fn send(&self, from: usize, to: usize, name: &str, body: &[u8], budget: &Arc<RelayBudget>) -> std::io::Result<()> {
+        use commonty_storage_net::remote::{RemoteStore, Route};
+        let key = |i: usize| self.again[i].1.clone();
+        RemoteStore::new(key(to).verifying_key().to_bytes(), Arc::new(key(from)), vec![Route::Relay(self.url.clone())])
+            .with_budget(budget.clone()).put(&format!("{}{name}", self.prefix), body)
+    }
+
+    /// what box `i` does with pieces that wait for a record before each round
+    pub fn expire(&self, i: usize) -> usize {
+        self.ends.get().unwrap()[&hex(&self.again[i].1.verifying_key().to_bytes())].1.expire_staged()
+    }
+
+    /// box `i` started again: its budget and what it knew of the others gone
+    pub fn restart(&mut self, i: usize) {
+        let (cfg, key) = &self.again[i];
+        let b = &mut self.boxes[i];
+        b.budget = Arc::new(RelayBudget::new(BOX));
+        b.repair = Repairer::new(cfg, key, b.disk.clone()).unwrap().with_listed(self.listed.clone()).with_relay_budget(b.budget.clone());
+        b.repair.arbiter = self.arbiter.clone();
+    }
+
     /// `days` of rounds from a day's first second on, until `done`; the
     /// boxes' reports added up, and the rounds run
     pub fn days(&self, days: u64, done: impl Fn(&World) -> bool) -> (Vec<Report>, usize) {
@@ -206,13 +276,22 @@ impl World {
 
     /// the first round `phase` seconds into the day
     pub fn days_from(&self, phase: u64, days: u64, done: impl Fn(&World) -> bool) -> (Vec<Report>, usize) {
+        self.days_every(ROUND, phase, days, done)
+    }
+
+    /// a round every `every` seconds
+    pub fn days_every(&self, every: u64, phase: u64, days: u64, done: impl Fn(&World) -> bool) -> (Vec<Report>, usize) {
         let boxes = self.listed.boxes();
         skip(DAY - now() % DAY + phase);
         self.listed.replace(boxes);
-        let end = now() + days * DAY - ROUND;
+        self.on(every, now() + days * DAY - every, done)
+    }
+
+    /// rounds from this moment until `end`, with no gap before the first
+    pub fn on(&self, every: u64, end: u64, done: impl Fn(&World) -> bool) -> (Vec<Report>, usize) {
         let (mut out, mut rounds) = (vec![Report::default(); self.boxes.len()], 0);
         while now() < end && !done(self) {
-            let next = now() + ROUND;
+            let next = now() + every;
             self.listed.replace(self.listed.boxes());
             for (b, sum) in self.boxes.iter().zip(&mut out).filter(|(b, _)| b.up.load(Ordering::SeqCst)) {
                 b.repair.peers.forget();
@@ -225,16 +304,16 @@ impl World {
     }
 
     pub fn missing(&self) -> usize {
-        self.stripes.iter().map(|st| (0..3).filter(|p| {
+        self.stripes.iter().map(|st| (0..2 + self.m as u32).filter(|p| {
             !self.boxes.iter().any(|b| b.up.load(Ordering::SeqCst) && good_piece(&b.space, st, *p).is_some())
         }).count()).sum()
     }
 
     /// pieces no box holds whole and names itself for in its own record
     pub fn unlisted(&self) -> usize {
-        self.stripes.iter().map(|st| (0..3).filter(|p| {
+        self.stripes.iter().map(|st| (0..2 + self.m as u32).filter(|p| {
             !self.boxes.iter().filter(|b| b.up.load(Ordering::SeqCst)).any(|b| {
-                let held = b.space.get(&stripe_name(&st.bundle, 2, 1)).ok().and_then(|r| Stripe::decode(&r).ok());
+                let held = b.space.get(&stripe_name(&st.bundle, 2, st.m)).ok().and_then(|r| Stripe::decode(&r).ok());
                 let me = b.repair.my_place();
                 held.is_some_and(|r| r.holders.iter().any(|h| h.piece == *p as u64 && h.place == me)) && good_piece(&b.space, st, *p).is_some()
             })
