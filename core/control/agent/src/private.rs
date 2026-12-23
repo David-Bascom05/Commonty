@@ -19,6 +19,14 @@ pub trait Executor {
 pub struct Running {
     pub notice: JobNotice,
     pub assignment: JobAssignment,
+    #[serde(default)]
+    pub started: u64,
+    /// the job's own words, from its signed input
+    #[serde(default)]
+    pub signed: Option<Signed>,
+    /// its failed step has been reported
+    #[serde(default)]
+    pub failing: bool,
 }
 
 fn attempt(exec: &mut impl Executor, a: &JobAssignment, action: &str) -> Result<serde_json::Value, String> {
@@ -61,6 +69,7 @@ pub fn start(
     attempt(exec, &a, "ensure")?;
     let prepare = hex::decode(&deliveries.prepare).map_err(|_| "delivery encoding")?;
     let staged = exec.call("secure-stage", &prepare)?;
+    let signed: Option<Signed> = serde_json::from_value(staged["public"].clone()).ok();
     let id = staged_id(staged)?;
     let source = objects::get(store, &notice.source)?;
     let mut offset = 0usize;
@@ -75,7 +84,7 @@ pub fn start(
     let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
     exec.call("secure-stage", &execute)?;
     attempt(exec, &a, "ensure")?;
-    Ok(Running { notice: notice.clone(), assignment: a })
+    Ok(Running { notice: notice.clone(), assignment: a, started: 0, signed, failing: false })
 }
 
 fn read_all(exec: &mut impl Executor, id: &str, digest: &str) -> Result<Vec<u8>, String> {
@@ -94,6 +103,20 @@ fn read_all(exec: &mut impl Executor, id: &str, digest: &str) -> Result<Vec<u8>,
             return Err("result bounds".into());
         }
     }
+}
+
+/// The report that a running job has a failed step, the first time it does
+pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport> {
+    if *told || attempt(exec, assignment, "status").ok()?["failing"] != true {
+        return None;
+    }
+    *told = true;
+    Some(JobReport { job: job.into(), state: "failing".into(), outputs: vec![], at: 0, ran_seconds: None })
+}
+
+/// Ends a job its owner stopped
+pub fn stop(assignment: &JobAssignment, exec: &mut impl Executor) -> Result<(), String> {
+    attempt(exec, assignment, "cancel").map(|_| ())
 }
 
 /// How a started job is: None while it runs; its report once it ended,
@@ -147,6 +170,9 @@ pub struct PublicRunning {
     /// (`secure-stage`): the box's check must name them
     #[serde(default)]
     pub signed: Option<Signed>,
+    /// its failed step has been reported
+    #[serde(default)]
+    pub failing: bool,
 }
 
 /// What the executor reports of a public job's signed input
@@ -155,6 +181,9 @@ pub struct Signed {
     pub revision: String,
     pub workflow: String,
     pub job_name: String,
+    /// the matrix leg's name, when not the job's id
+    #[serde(default)]
+    pub name: Option<String>,
     pub event: String,
     pub repository: Option<String>,
 }
@@ -217,7 +246,7 @@ pub fn start_public(
     let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
     exec.call("secure-stage", &execute)?;
     attempt(exec, &a, "ensure")?;
-    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now, signed })
+    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now, signed, failing: false })
 }
 
 /// How a started public job is: None while it runs; its report once it
@@ -238,47 +267,77 @@ pub fn poll_public(
             delivery: job.notice.delivery.clone(),
             source: job.notice.delivery.clone(),
             sent: job.notice.sent,
+            assignment: String::new(),
         },
         assignment: job.assignment.clone(),
+        started: job.started,
+        signed: job.signed.clone(),
+        failing: false,
     };
     let Some(mut report) = poll(&running, store, exec)? else { return Ok(None) };
-    if report.state == "candidate" {
-        let result = report.outputs.iter().find(|o| o.name == "result").ok_or("no result")?;
-        let output: commonty_ci_client::Output =
-            serde_json::from_slice(&objects::get(store, &result.object)?).map_err(|e| e.to_string())?;
-        if let Some(check) = check(job, &output, key, now) {
-            let bytes = serde_json::to_vec(&check).map_err(|e| e.to_string())?;
-            report.outputs.push(NamedObject { name: "check".into(), object: objects::put(&[store], &bytes)? });
-        }
+    // the check names the repository this box bundled
+    let bundled = serde_json::from_str::<CheckStub>(&job.notice.assignment)
+        .is_ok_and(|s| s.assignment.repository.split_once('/').is_some_and(|(_, r)| r == job.notice.repo) && s.assignment.commit == job.notice.commit);
+    if bundled {
+        add_check(&mut report, store, &job.notice.assignment, job.signed.as_ref(), job.started, key, now)?;
     }
     Ok(Some(report))
+}
+
+/// A finished private job's report with the box's check, when its owner's
+/// device sent a check assignment with the job
+pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String> {
+    add_check(&mut report, store, &job.notice.assignment, job.signed.as_ref(), job.started, key, now)?;
+    Ok(report)
+}
+
+fn add_check(
+    report: &mut JobReport,
+    store: &dyn PieceStore,
+    stub: &str,
+    signed: Option<&Signed>,
+    started: u64,
+    key: &ed25519_dalek::SigningKey,
+    now: u64,
+) -> Result<(), String> {
+    if report.state != "candidate" || stub.is_empty() {
+        return Ok(());
+    }
+    let result = report.outputs.iter().find(|o| o.name == "result").ok_or("no result")?;
+    let output: commonty_ci_client::Output =
+        serde_json::from_slice(&objects::get(store, &result.object)?).map_err(|e| e.to_string())?;
+    if let Some(check) = check(&report.job, stub, signed, &output, started, key, now) {
+        let bytes = serde_json::to_vec(&check).map_err(|e| e.to_string())?;
+        report.outputs.push(NamedObject { name: "check".into(), object: objects::put(&[store], &bytes)? });
+    }
+    Ok(())
 }
 
 /// The box's check of the run, signed with its key, carrying the
 /// submitter's assignment: only when the assignment names this box as its
 /// runner and the job's own commit
 fn check(
-    job: &PublicRunning,
+    job: &str,
+    stub: &str,
+    signed: Option<&Signed>,
     output: &commonty_ci_client::Output,
+    started: u64,
     key: &ed25519_dalek::SigningKey,
     now: u64,
 ) -> Option<commonty_ci_workflow::checks::Check> {
     use commonty_ci_workflow::checks::{Check, Conclusion};
-    let stub: CheckStub = serde_json::from_str(&job.notice.assignment).ok()?;
+    let stub: CheckStub = serde_json::from_str(stub).ok()?;
     // the check names only what this box ran: the signed input's revision,
-    // workflow, job and event, and the repository it bundled
-    let signed = job.signed.as_ref()?;
+    // workflow, job (by its id or the leg's name), event and repository
+    let signed = signed?;
     let a = &stub.assignment;
-    let bundled = a.repository.split_once('/').is_some_and(|(_, r)| r == job.notice.repo);
     if !a.valid()
         || a.commit != signed.revision
-        || a.commit != job.notice.commit
         || a.workflow != signed.workflow
-        || a.name != signed.job_name
+        || !(a.name == signed.job_name || signed.name.as_deref() == Some(a.name.as_str()))
         || stub.event != signed.event
         || signed.repository.as_deref() != Some(a.repository.as_str())
-        || !bundled
-        || output.job != job.notice.job
+        || output.job != job
     {
         return None;
     }
@@ -286,7 +345,7 @@ fn check(
         commonty_ci_client::Verdict::Verified => Conclusion::Success,
         _ => Conclusion::Failure,
     };
-    Check { assignment: stub.assignment, event: stub.event, conclusion, started: job.started, finished: now.max(job.started), sig: String::new() }
+    Check { assignment: stub.assignment, event: stub.event, conclusion, started, finished: now.max(started), sig: String::new() }
         .sign(key)
         .ok()
 }

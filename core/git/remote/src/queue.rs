@@ -45,7 +45,7 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    let settings = commonty_ci_workflow::Settings::default();
+    let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
     let signers = c.signers();
@@ -58,6 +58,7 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
         let lock = crate::actions::signed_for_job(c, &lock);
         let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
         let d = crate::dispatch::Dispatch {
+            pull: None,
             repo: &r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,
@@ -67,10 +68,16 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
             actions: Some(&lock),
         };
         let (specs, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
-        let passed = held.runs(&event.sha, None);
-        for s in specs {
-            if event.name == "push" && passed.iter().any(|r| r.passed && r.workflow == s.workflow.as_bytes() && r.name == s.job_name.as_bytes()) {
-                queue.take(&s.job)?;
+        if event.name == "push" {
+            let passed = held.runs(&event.sha, None);
+            // one run a workflow, proven by any of its legs
+            let mut runs: std::collections::BTreeMap<_, _> = Default::default();
+            runs.extend(specs.iter().map(|s| (&s.workflow, s)));
+            for (workflow, spec) in runs {
+                let names = passed.iter().filter(|r| r.passed && r.workflow == workflow.as_bytes()).map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect::<std::collections::BTreeSet<_>>();
+                if !names.is_empty() {
+                    queue.runs().prove(spec, names, &queue, repo::now())?;
+                }
             }
         }
         for (path, why) in failed.into_iter().chain(invalid) {

@@ -25,6 +25,9 @@ runs:
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
+        # passt, behind a Cloud Hypervisor VM's NIC, sandboxes itself in user
+        # namespaces, as a box (NixOS) allows; Ubuntu's AppArmor refuses them
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       with:
         extra_nix_config: |

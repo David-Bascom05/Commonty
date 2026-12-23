@@ -437,3 +437,13 @@ c-repohead .forked a { color: var(--link); }
 /* Images: a definition found, its builds, and Add to library */
 .img-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .img-add .check { display: inline-flex; align-items: center; gap: 6px; }
+
+/* CI (ci.js) */
+.git .ci-secrets form { display: flex; flex-direction: column; gap: 10px; }
+.git .ci-secrets label { display: flex; flex-direction: column; gap: 4px; }
+.git .ci-secrets textarea.secret { width: min(560px, 100%); }
+.git .ci-secrets .rrows .rrow { padding-left: 0; padding-right: 0; }
+.git .note { color: var(--ink-3); }
+.git .run-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--r); }
+.git .set .grow-row.ci-fails { flex-direction: column; align-items: flex-start; gap: 4px; }
+.git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
