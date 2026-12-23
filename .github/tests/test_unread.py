@@ -69,7 +69,6 @@ HARMLESS = {
     "app/device/src/crash.rs": 4,
     "app/device/src/feed.rs": 1,
     "app/device/src/signin.rs": 1,
-    "app/games/src/games.rs": 1,
     "app/games/src/games_covers.rs": 2,
     "app/git/src/git.rs": 2,
     "app/mail/src/fetchers.rs": 1,

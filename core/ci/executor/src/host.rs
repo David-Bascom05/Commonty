@@ -41,6 +41,39 @@ impl Drop for Machine {
     }
 }
 
+/// passt's own words are in the attempt unit's log, beside this
+const NETWORK_ENDED: &str = "the job's network (passt) ended before the guest started; see the attempt unit's log";
+
+/// The guest's connection for its result on Cloud Hypervisor. passt makes its
+/// socket before it sandboxes itself, and the VM only retries a socket
+/// nothing listens on: a passt that ended is said at once, not as a guest
+/// that never came
+fn result_stream(
+    listener: &std::os::unix::net::UnixListener,
+    machine: &Machine,
+    network: Option<&Machine>,
+    deadline: Instant,
+) -> Result<UnixStream, String> {
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+                return Ok(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => break,
+        }
+        if network.is_some_and(|n| n.exited().unwrap_or(true)) {
+            return Err(NETWORK_ENDED.into());
+        }
+        if Instant::now() >= deadline || machine.exited()? {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err("guest did not start its result channel".into())
+}
+
 /// Over its cap: the overlay is larger than its share, or the dataset it is
 /// on (its quota the job's scratch) is all but full
 fn over_cap(disk: &Path, cap: u64) -> std::io::Result<bool> {
@@ -390,7 +423,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
                 let started = Machine::new(passt.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
                 while !socket.exists() {
                     if started.exited()? || Instant::now() > deadline {
-                        return Err("the job's network did not start".into());
+                        return Err(NETWORK_ENDED.into());
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -399,17 +432,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             let mut vm = launch.vm;
             let machine = Machine::new(vm.stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?);
             let watch = Watch::start(disk.clone(), write_cap, &machine);
-            let stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        stream.set_nonblocking(false).map_err(|e| e.to_string())?;
-                        break stream;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline && !machine.exited()? => {
-                        std::thread::sleep(Duration::from_millis(20))
-                    }
-                    Err(_) => return watch.reason(Err("guest did not start its result channel".into()), write_cap),
-                }
+            let stream = match result_stream(&listener, &machine, network.as_ref(), deadline) {
+                Ok(stream) => stream,
+                Err(why) => return watch.reason(Err(why), write_cap),
             };
             (machine, (stream, watch))
         } else {
@@ -597,6 +622,28 @@ fn run_windows(
 
 #[cfg(test)]
 mod tests {
+    // a network that died is the answer at once, though the VM still runs and
+    // the job has hours left
+    #[test]
+    fn a_network_that_ended_is_said_at_once() {
+        use super::{result_stream, Machine, NETWORK_ENDED};
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.path().join("result")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let vm = Machine::new(Command::new("sleep").arg("60").spawn().unwrap());
+        let ended = Machine::new(Command::new("false").spawn().unwrap());
+        let hour = Instant::now() + Duration::from_secs(3600);
+        let start = Instant::now();
+        assert_eq!(result_stream(&listener, &vm, Some(&ended), hour).unwrap_err(), NETWORK_ENDED);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // with its network up, or none, the guest's connection is taken
+        let up = Machine::new(Command::new("sleep").arg("60").spawn().unwrap());
+        let _guest = std::os::unix::net::UnixStream::connect(dir.path().join("result")).unwrap();
+        assert!(result_stream(&listener, &vm, Some(&up), hour).is_ok());
+    }
+
     use super::*;
 
     // a job writing past its cap: its VM is stopped and the attempt says why

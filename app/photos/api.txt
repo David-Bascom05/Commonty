@@ -40,8 +40,8 @@ crate::photos: pub enum Bring :: Big(PathBuf, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
-crate::photos: pub fn forget(device: &Device)
-crate::photos: pub fn forget_keys(dir: &std::path::Path)
+crate::photos: pub fn forget(device: &Device, ended: u64)
+crate::photos: pub fn forget_keys(dir: &std::path::Path, ended: u64)
 crate::photos: pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64)
 crate::photos: pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
@@ -116,6 +116,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
+crate::photos_fit: impl Fitted :: pub fn close(&self)
 crate::photos_fit: impl Fitted :: pub fn get(&self, id: &str, size: (u32, u32), screen: impl FnOnce(Size) -> Result<Vec<u8>, String>) -> Result<Arc<Vec<u8>>, String>
 crate::photos_fit: impl Fitted :: pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted>
 crate::photos_fit: pub fn from_size((w, h): (u32, u32)) -> Size
