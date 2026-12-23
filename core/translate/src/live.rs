@@ -4,8 +4,8 @@
 //! from each other (memory, heat) is in the result, unlike in `sim`.
 
 use crate::audio::{self, RATE};
-use crate::engines::{Recogniser, Translator};
-use crate::session::{Ears, Event, Interpreter, Phrase, Settings};
+use crate::engines::Translator;
+use crate::session::{Event, Interpreter, Listen, Phrase, Settings};
 use crate::sim::Sight;
 use crate::{metrics, text};
 use std::collections::VecDeque;
@@ -88,9 +88,9 @@ struct Waiting {
 
 /// Plays `sentences` one after another, `gap_ms` apart, for `seconds` or once
 /// through. A step begins every `step_ms`, or when the last one is done.
-pub fn run<R: Recogniser, T: Translator + Send>(
+pub fn run<L: Listen, T: Translator + Send>(
     settings: Settings,
-    asr: R,
+    mut ears: L,
     mt: T,
     sentences: &[Vec<i16>],
     gap_ms: usize,
@@ -194,7 +194,6 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                 }
             }
         });
-        let mut ears = Ears::new(&settings, asr);
         let (mut fed, step) = (0, step_ms.max(20) * RATE / 1000);
         let mut had = (u64::MAX, 0);
         let mut listen = || -> Result<(), String> {
@@ -257,13 +256,14 @@ pub fn quality(said: &[Said], references: &[&str]) -> (f64, f64) {
 mod tests {
     use super::*;
     use crate::session::tests::{tone, Echo, Script};
+    use crate::session::Ears;
 
     #[test]
     fn every_word_is_placed_in_its_sentence_and_none_taken_back() {
         let mut pcm = vec![0; RATE / 10];
         pcm.extend(tone(600));
         let settings = Settings { pause_ms: 100, ..Settings::default() };
-        let live = run(settings, Script("我们明"), Echo, &[pcm.clone(), pcm], 200, 50, 0.0).unwrap();
+        let live = run(settings, Ears::new(&settings, Script("我们明")), Echo, &[pcm.clone(), pcm], 200, 50, 0.0).unwrap();
         assert_eq!(live.said.len(), 2);
         assert_eq!(live.taken_back, 0);
         for s in &live.said {
@@ -282,7 +282,7 @@ mod tests {
                 Err("broken".into())
             }
         }
-        assert_eq!(run(Settings::default(), Script("我们明天"), Broken, &[tone(500)], 100, 50, 0.0).unwrap_err(), "broken");
+        assert_eq!(run(Settings::default(), Ears::new(&Settings::default(), Script("我们明天")), Broken, &[tone(500)], 100, 50, 0.0).unwrap_err(), "broken");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 use commonty_translate::engines::checked::{Checked, Pace};
 use commonty_translate::engines::{llama, process::Process, Heard, Recogniser, Speaker, Translation, Translator};
 use commonty_translate::policy::Policy;
-use commonty_translate::session::{Session, Settings};
+use commonty_translate::session::{Ears, Follower, Listen, Phrase, Session, Settings};
 use commonty_translate::sim::{self, Assumed, Run};
 use commonty_translate::{audio, live, metrics, text, Lang};
 use serde::Deserialize;
@@ -20,7 +20,7 @@ use std::time::Instant;
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
   [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600]
   [--limit N] [--out report.json] [--free]
-  [--live SECONDS [--gap-ms 800] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]]]: in real time, listening and translating at once; 0 for once through
+  [--live SECONDS [--gap-ms 800] [--stream] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]]]: in real time, listening and translating at once; 0 for once through
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
 --asr oracle: the reference's words at an even rate, to time translation alone";
 
@@ -124,11 +124,15 @@ impl<E: Recogniser> Recogniser for Timed<E> {
     }
 }
 
-struct Either(Box<dyn Recogniser>);
+struct Either(Box<dyn Listen>);
 
-impl Recogniser for Either {
-    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
-        self.0.recognise(segment, pcm, last)
+impl Listen for Either {
+    fn push(&mut self, pcm: &[i16]) {
+        self.0.push(pcm);
+    }
+
+    fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String> {
+        self.0.hear(end)
     }
 }
 
@@ -179,15 +183,17 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>, check: Option<(&str, Pace)>) -> Result<(), String> {
+fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>, check: Option<(&str, Pace)>, stream: bool) -> Result<(), String> {
     let dir = data.parent().map(PathBuf::from).unwrap_or_default();
     let sentences = items.iter().map(|i| samples(&std::fs::read(dir.join(&i.audio)).map_err(|e| format!("{}: {e}", i.id))?)).collect::<Result<Vec<_>, String>>()?;
     let program = |e: &str| Process::start(e.strip_prefix("cmd:").ok_or("--live needs cmd: engines")?);
     let settings = Settings { mine: items.first().ok_or("no sentences")?.to, voice: false, ..settings };
     // --check: a larger recogniser that corrects the first one, on a chip of its own
-    let ears: Box<dyn Recogniser> = match check {
-        Some((large, pace)) => Box::new(Checked::new(program(asr)?, program(large)?, pace)),
-        None => Box::new(program(asr)?),
+    // --stream: a recogniser that writes as it hears, never cut
+    let ears: Box<dyn Listen> = match check {
+        _ if stream => Box::new(Follower::new(&settings, program(asr)?)),
+        Some((large, pace)) => Box::new(Ears::new(&settings, Checked::new(program(asr)?, program(large)?, pace))),
+        None => Box::new(Ears::new(&settings, program(asr)?)),
     };
     let l = live::run(settings, Either(ears), program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
     let round = |v: Option<f64>| v.map(f64::round);
@@ -254,7 +260,7 @@ fn bench(args: &[String]) -> Result<(), String> {
         let pace = Pace { every_ms: number("--check-every", 2500)?, ahead_ms: number("--check-ahead", 600)? };
         let check = value("--check");
         let check = check.as_deref().map(|c| (c, pace));
-        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check);
+        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check, args.iter().any(|a| a == "--stream"));
     }
     let mut voice: Box<dyn Speaker> = match value("--tts") {
         Some(t) => Box::new(Process::start(t.strip_prefix("cmd:").ok_or(HELP)?)?),

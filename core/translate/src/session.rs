@@ -2,7 +2,7 @@
 //! earbuds and the phone's speaker out, while the speaker is still talking.
 
 use crate::audio::{self, RATE};
-use crate::engines::{Heard, Later, Recogniser, Translator};
+use crate::engines::{Heard, Later, Recogniser, Streaming, Translator};
 use crate::policy::{Committer, Policy};
 use crate::{text, Lang};
 use std::time::Duration;
@@ -177,6 +177,108 @@ impl<R: Recogniser> Ears<R> {
             self.pcm[len - n..].zeroize();
             self.pcm.truncate(len - n);
         }
+    }
+}
+
+/// The listening half, whichever recogniser it has
+pub trait Listen {
+    fn push(&mut self, pcm: &[i16]);
+    /// What is new of what was heard, if anything. `end`: no more audio is coming.
+    fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String>;
+}
+
+impl<R: Recogniser> Listen for Ears<R> {
+    fn push(&mut self, pcm: &[i16]) {
+        Ears::push(self, pcm);
+    }
+
+    fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String> {
+        Ears::hear(self, end)
+    }
+}
+
+/// Listens with one stream that is never cut: a streaming recogniser hears a
+/// word better for all that came before it, and worst at a beginning. Only
+/// its words are cut into segments, for the translator.
+pub struct Follower<S> {
+    pub asr: S,
+    pause_ms: usize,
+    pcm: Vec<i16>,
+    noise: audio::Noise,
+    /// silence since the last sound, in samples
+    quiet: usize,
+    text: String,
+    segment: u64,
+}
+
+/// Words after which a segment ends at the next mark or breath, and at any word
+const LONG: usize = 24;
+const LONGEST: usize = 48;
+
+impl<S: Streaming> Follower<S> {
+    /// `settings.settle_ms`: the silence with which the recogniser has
+    /// written all it heard; a pause is never shorter
+    pub fn new(settings: &Settings, asr: S) -> Self {
+        Follower { asr, pause_ms: settings.pause_ms.max(settings.settle_ms), pcm: Vec::with_capacity(RATE), noise: audio::Noise::default(), quiet: 0, text: String::new(), segment: 0 }
+    }
+
+    /// Where the words so far end a segment, in bytes, if they do
+    fn cut(&self, end: bool) -> Option<usize> {
+        let quiet = self.quiet * 1000 / RATE;
+        if end || quiet >= self.pause_ms {
+            return Some(self.text.len());
+        }
+        let units = text::units(&self.text);
+        if units.len() < LONG {
+            return None;
+        }
+        // the last mark that leaves a segment worth having before it
+        let mut at = 0;
+        let mark = units.iter().map(|u| (at += u.len(), at, text::ends_clause(u))).enumerate().filter(|(i, (_, _, ends))| *ends && *i + 1 >= LONG / 2).last();
+        let spare = self.text.len() - self.text.trim_start().len();
+        match mark {
+            Some((_, (_, at, _))) => Some(spare + at),
+            None if units.len() >= LONGEST => Some(self.text.len()),
+            None => None,
+        }
+    }
+}
+
+impl<S: Streaming> Listen for Follower<S> {
+    fn push(&mut self, pcm: &[i16]) {
+        self.noise.hear(pcm);
+        self.pcm.extend_from_slice(pcm);
+    }
+
+    fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String> {
+        let had = self.text.len();
+        if !self.pcm.is_empty() {
+            match audio::speech_end(&self.pcm, self.noise.threshold()) {
+                Some(at) => self.quiet = self.pcm.len() - at,
+                None => self.quiet += self.pcm.len(),
+            }
+            let new = self.asr.hear(&self.pcm);
+            self.pcm.zeroize();
+            self.text += &new?;
+        }
+        if end {
+            self.text += &self.asr.finish()?;
+        }
+        if self.text.trim().is_empty() {
+            return Ok(None);
+        }
+        let cut = self.cut(end);
+        if cut.is_none() && self.text.len() == had {
+            return Ok(None);
+        }
+        let rest = cut.map(|at| self.text.split_off(at.min(self.text.len())));
+        let text = self.text.trim().to_string();
+        let phrase = Phrase { segment: self.segment, from: text::detect(&text), text, last: rest.is_some(), later: None };
+        if let Some(rest) = rest {
+            self.text = rest;
+            self.segment += 1;
+        }
+        Ok(Some(phrase))
     }
 }
 
@@ -393,6 +495,46 @@ pub(crate) mod tests {
         };
         assert!(!ends_after(2000), "400 ms is no pause early on");
         assert!(ends_after(6000));
+    }
+
+    /// Writes a unit of a script for each 200 ms of sound, wherever it lies
+    struct Writer(Vec<String>, usize, usize);
+    impl Streaming for Writer {
+        fn hear(&mut self, pcm: &[i16]) -> Result<String, String> {
+            self.1 += pcm.iter().filter(|s| **s != 0).count();
+            let upto = (self.1 / (RATE / 5)).min(self.0.len());
+            let new = self.0[self.2.min(upto)..upto].concat();
+            self.2 = self.2.max(upto);
+            Ok(new)
+        }
+
+        fn finish(&mut self) -> Result<String, String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn a_stream_is_cut_in_its_words_and_loses_none() {
+        let script = "我们明天早上九点见面好吗，如果你来不了就先给我打一个电话，然后我们再说别的事情。那就这样吧";
+        let mut f = Follower::new(&Settings::default(), Writer(text::units(script), 0, 0));
+        let (mut done, mut segments, mut last) = (String::new(), 0, String::new());
+        let mut sound = tone(9_000);
+        sound.extend(vec![0; RATE]);
+        for chunk in sound.chunks(RATE / 4) {
+            f.push(chunk);
+            if let Some(p) = f.hear(false).unwrap() {
+                assert!(p.last || p.text.starts_with(&last), "words are only added");
+                last = if p.last { String::new() } else { p.text.clone() };
+                if p.last {
+                    done += &p.text;
+                    segments += 1;
+                }
+            }
+        }
+        assert_eq!(done, script);
+        assert!(segments >= 2, "long talk is cut at a mark");
+        assert!(f.hear(true).unwrap().is_none());
+        assert!(f.pcm.is_empty());
     }
 
     fn sinks(events: &[Event]) -> Vec<Sink> {

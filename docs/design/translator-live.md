@@ -1,0 +1,94 @@
+# The translator on the phone: delay, conversation, speech
+
+Status: measured on David's Pixel 9 (Tensor G4, Android 16) on 2026-12-22,
+from a shell, without an app. Nothing here ships yet. The small recogniser and
+its runtime (X-ASR and sherpa-onnx, both Apache-2.0) are outside the
+repository; taking either in is David's decision. Part of the live translator
+(translator.md).
+
+## What runs where
+
+```
+ microphone ─► X-ASR, one stream, never cut ─► its words, cut ─► translator ─► screen
+               one A720 core                    into segments     GPU
+```
+
+- **The sound is never cut.** A streaming recogniser is worst at a beginning.
+  Starting it afresh at every pause gave 35.3% errors on half an hour of real
+  conversation; one unbroken stream over the same sound gives 18.7%
+  (`session::Follower`). Live on the phone, ten minutes: 18.3%, a word's
+  translation solid 0.99 s after the word was written (90th percentile 1.5 s,
+  at most 2.5 s).
+- **Only its words are cut**, at a pause, at a mark once a segment is long, or
+  at 48 words (or characters).
+- **Solid words are never taken back.** Words still open are not shown: with
+  only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
+
+## People talking over each other
+
+Half an hour of a two-person conversation, a microphone on the table
+(AliMeeting, CC BY-SA 4.0). Each character of the transcript is matched with
+what one unbroken stream of the small recogniser heard:
+
+| Said | Share of the characters | Wrong | Share of all errors |
+| --- | --- | --- | --- |
+| alone | 53% | 7.7% | 22% |
+| alone, under 1.5 s | 12% | 12.1% | 8% |
+| talked over in part | 17% | 15.7% | 15% |
+| talked over for more than half | 18% | 59.0% | 56% |
+
+Where people talk over each other, words are mostly missing (54.8 of the
+59.0%), not wrong: the recogniser writes down one of the two. So it needs to
+be told whom to write down, twice.
+
+Three ways, from the least to the most work:
+
+| | What it is | For | Against |
+| --- | --- | --- | --- |
+| A filter in front | A small network that keeps one voice, given its print; the recogniser runs once for each voice that speaks | The recogniser stays as it is. Google's VoiceFilter-Lite does this in 2.2 MB on a phone (arXiv 2009.04323) | It distorts; a recogniser not trained on its output can get worse where nobody overlaps |
+| A recogniser told whom to follow | The voice print, or who speaks when, goes into the recogniser's encoder | One model, no distortion, works in a stream (arXiv 2506.22646) | Our recogniser has to be trained for it |
+| One recogniser that writes two lines | Trained to write both voices at once | One pass for two people | The most training; more than two people do not fit |
+
+- **The voice print is the key to the first two**, so B's model should be the
+  one they are given: CAM++ (Apache-2.0, 28 MB), or whichever print a ready
+  filter was trained with.
+- **It only has to run while two people speak**, about a third of the
+  conversation above, so its cost is paid for that part only. The second pass
+  of the recogniser costs 0.15 s of one core for a second of speech.
+- **Data that may be used.** Mandarin conversation: AliMeeting, AISHELL-4 (both
+  CC BY-SA 4.0). Voices to mix ourselves: AISHELL-3 (Apache-2.0), CN-Celeb
+  (CC BY-SA 4.0), LibriSpeech (CC BY 4.0); noise: MUSAN (CC BY 4.0). Not
+  usable: MagicData-RAMC (non-commercial, no derivatives).
+- **Order.** First what perfect separation would win: the same recogniser on
+  each person's headset. Then a ready filter on the overlapped moments, on the
+  laptop. Only then training.
+
+## The spoken output
+
+Goal: from a word being said to its translation being heard, 2.0 s median.
+
+- **Whose voice.** The phone's own text-to-speech, only a voice that needs no
+  network, until ours is fast enough (translator-voice.md: 3.7 times too slow
+  on this phone's GPU so far). Ours needs about 15 GB/s of reading before its
+  sound decoder, half of what the GPU reads at best.
+- **What is said at once.** A clause: up to a mark, or 9 words, or the
+  segment's end. Fewer sounds broken; more waits.
+- **Catching up.** What waits is said together, up to 1.3 times as fast.
+  Nothing is dropped in silence: if the voice is more than 8 s behind, it says
+  so on the screen and the text goes on alone.
+- **Not hearing itself.** Earbuds first. On the speaker: Android's echo
+  canceller, and English words we have just said are left out of what was
+  heard. Untested.
+- **Bluetooth** is not measured on this phone. Guides give 120 to 250 ms for
+  AAC and SBC and 20 to 40 ms for LE Audio, so LE Audio earbuds are worth more
+  than any 100 ms won in the models. The app reads the true figure from
+  `AudioTrack.getTimestamp`.
+
+| Mouth to ear, today | Median |
+| --- | --- |
+| Microphone and steps | 0.1 to 0.2 s, estimated |
+| The recogniser writes the word | 0.44 s (160 ms pieces: 0.28 s) |
+| Waiting to be sure, and translating | 0.94 s |
+| A clause worth saying | not measured |
+| The voice's first sound | 0.1 to 0.2 s, a guess |
+| Bluetooth | 0.02 to 0.25 s, published guides |

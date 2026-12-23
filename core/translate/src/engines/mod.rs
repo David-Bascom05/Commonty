@@ -44,6 +44,14 @@ impl Later {
     }
 }
 
+/// A recogniser that writes as it hears, and never changes what it wrote
+pub trait Streaming {
+    /// The words that this new sound, right after the last, brought out
+    fn hear(&mut self, pcm: &[i16]) -> Result<String, String>;
+    /// Nothing more is coming: what is held back to hear more comes out
+    fn finish(&mut self) -> Result<String, String>;
+}
+
 pub trait Recogniser {
     /// The words of the current segment's audio so far. Called again with
     /// more of the same segment; `segment` changes when a new one starts, so

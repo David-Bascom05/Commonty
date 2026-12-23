@@ -6,6 +6,9 @@
 //! - recognise: `{"segment": 3, "from": 0, "pcm": "<base64 s16le>"}` gives
 //!   `{"text": "...", "lang": "zh"}`; `pcm` is what is new since `from`,
 //!   and with `"last": true` the segment is over
+//! - stream: `{"stream": "<base64 s16le>"}`, sound right after the last, gives
+//!   `{"new": "..."}`, the words it brought out; with `"last": true` also what
+//!   was held back
 //! - translate: `{"from": "zh", "to": "en", "source": "...", "committed": "...",
 //!   "last": false}` gives `{"text": "...", "sure": 12}`, starting with `committed`, and the bytes of it
 //!   it is sure of, if it can tell; unless
@@ -13,7 +16,7 @@
 //! - speak: `{"lang": "en", "text": "..."}` gives `{"first_ms": 80.0, "audio_ms": 900.0,
 //!   "total_ms": 700.0, "stall_ms": 0.0}` (`Spoken`)
 
-use super::{Heard, Recogniser, Speaker, Spoken, Translation, Translator};
+use super::{Heard, Recogniser, Speaker, Spoken, Streaming, Translation, Translator};
 use crate::Lang;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
@@ -88,6 +91,19 @@ impl Recogniser for Process {
         self.sent = pcm.len();
         let text = v["text"].as_str().ok_or("no text")?.to_string();
         Ok(Heard { text, lang: serde_json::from_value(v["lang"].clone()).ok(), later: None })
+    }
+}
+
+impl Streaming for Process {
+    fn hear(&mut self, pcm: &[i16]) -> Result<String, String> {
+        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let v = self.ask(json!({"stream": B64.encode(bytes)}))?;
+        v["new"].as_str().map(str::to_string).ok_or_else(|| "no words".into())
+    }
+
+    fn finish(&mut self) -> Result<String, String> {
+        let v = self.ask(json!({"stream": "", "last": true}))?;
+        v["new"].as_str().map(str::to_string).ok_or_else(|| "no words".into())
     }
 }
 
