@@ -25,12 +25,58 @@ repository; taking either in is David's decision. Part of the live translator
   41 C and reached 41.5 C.
 - **Without a charger it draws 764 mA**, measured over 12 minutes with the
   screen on: about 17% an hour of this phone's battery (4,393 mAh when full).
-- **Memory is the narrow place.** Free memory fell to 269 MB once in that half
-  hour, below the 300 MB we want to leave to the rest of the phone.
+- **Memory is the narrow place** (below). Free memory fell to 269 MB once in
+  that half hour, under the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
+
+## Memory
+
+What each takes from the rest of the phone, loaded and waiting: translator
+1,601 MB, listener 226 MB, speaker model 49 MB. Android's own AICore (Gemini
+Nano) may hold about 3 GB beside them, and on David's phone it did.
+
+The translator's part, from the engine's own list of its buffers (read on a
+laptop GPU with the same layout):
+
+| | MB |
+| --- | --- |
+| Weights, 1,076 in the file | 1,290 |
+| KV cache, 1,024 tokens | 64 |
+| Working buffer | 32 |
+| Scores of a batch, copied to the CPU | 32 |
+
+- About 180 MB of the phone's 1,601 are not in that list and not explained
+  yet.
+- **The fast layout costs 214 MB.** It keeps 6-bit weights in 9 bits (364 to
+  499 MB) and 4-bit ones in 5 (711 to 790 MB).
+- **So all weights in 4 bits would save about 222 MB**, not only the 120 MB by
+  which its file is smaller. What it costs in quality is not measured yet.
+- There is no draft model to leave out: the draft is the last translation. A
+  context of 256 tokens saves 48 MB.
+- Weights read from the mapped file instead of a copy: the phone's driver
+  offers it (VK_EXT_external_memory_host) and the engine has the code, switched
+  off. The file would have to be stored in our layout. Whether the driver then
+  lets Android take those pages back is not tested.
+
+## What the app has to do
+
+- **Hold the phone awake itself.** With the screen off Android froze our
+  programs again and again, so a run from a shell stops being live.
+- **A foreground service of type `microphone`**, with the permissions
+  FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE and RECORD_AUDIO, the last
+  granted by the person, and its notification while it runs.
+- **Started from the front.** The microphone may only be used while the app is
+  in use, so Android 14 and later refuse to create this service from the
+  background; starting it from a notification or a widget is allowed. It cannot
+  start with the phone.
+- For Google Play the type has to be declared in the Play Console.
+
+Source: developer.android.com, "Foreground service types" and "Restrictions on
+starting a foreground service from the background", read on 2026-12-23. Not
+tried: a shell cannot start such a service.
 
 ## People talking over each other
 
