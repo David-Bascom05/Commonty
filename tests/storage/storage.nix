@@ -13,6 +13,18 @@
   # retention's signed time from three test authorities on each box, which the
   # test moves on by the seconds in /run/roughtime-offset (tests/storage/expiry.nix)
   signedTime ? false,
+  # boxes that start on the released 0.46, its modules and its programs
+  # (tests/storage/mixed.nix); each becomes this release in place by
+  # /etc/next/bin/switch-to-configuration
+  older ? [ ],
+  # all boxes in the first home, finding each other only by what the storage
+  # Worker and the boxes say, on a network as a house's is: they reach each
+  # other directly. The Worker's caps on the relay are the real ones; a box's
+  # own (relay_budget.rs) are not in this test, whose relay is plain http
+  flat ? false,
+  # seconds between reads of the signed boxes list, an hour as on a box when
+  # null (transport.md); 60 is the least either release takes
+  listEvery ? null,
 }:
 { pkgs, lib, ... }:
 let
@@ -22,7 +34,13 @@ let
   # core/storage/net/src/config.rs (places_are_what_the_worker_computes)
   boxes = lib.mapAttrs (
     n: b:
-    if lib.elem n thirdHome then
+    if flat then
+      b
+      // {
+        home = 1;
+        ip = "10.1.0.1${lib.last (lib.stringToCharacters b.seed)}";
+      }
+    else if lib.elem n thirdHome then
       b
       // {
         home = 3;
@@ -112,13 +130,18 @@ let
       address = "192.0.2.3";
     };
   };
-  service = pkgs.runCommand "storage-service" { } ''
+  # one Worker's code behind this tree's stand-in for Cloudflare
+  serviceOf = workers: pkgs.runCommand "storage-service" { } ''
     mkdir -p $out/storage $out/unlock
-    cp ${../../workers/storage/worker.js} $out/storage/worker.js
+    cp ${workers + "/storage/worker.js"} $out/storage/worker.js
     cp ${../../workers/storage/local.mjs} $out/storage/local.mjs
     cp ${../../workers/storage/serve.mjs} $out/storage/serve.mjs
-    cp ${../../workers/unlock/worker.js} $out/unlock/worker.js
+    cp ${../../workers/storage/socket.mjs} $out/storage/socket.mjs
+    cp ${workers + "/unlock/worker.js"} $out/unlock/worker.js
   '';
+  service = serviceOf ../../workers;
+  released = inputs.released;
+  releasedPackage = pkgs.callPackage "${released}/core/storage/package.nix" { };
   # what enrolment makes on a real box (os/base/disks/unlock/enrol.sh): the TPM's
   # signing key under this boot's Secure Boot state, and its public half
   tpmKey = pkgs.writeShellApplication {
@@ -202,16 +225,53 @@ let
     ];
     networking.firewall.enable = true;
   };
-  box =
+  box = boxOf { };
+  boxOf =
+    {
+      old ? false,
+    }:
     name: b:
-    { pkgs, config, ... }:
+    { pkgs, config, nodes, ... }:
     {
       imports = [
-        ../../os/services/storage
-        ../../os/base/disks/release.nix
+        (if old then "${released}/os/services/storage" else ../../os/services/storage)
+        (if old then "${released}/os/base/disks/release.nix" else ../../os/base/disks/release.nix)
         (address b.ip b.home)
         {
-          config = lib.mkIf signedTime {
+          # flat, a network as a house's is: a box names its address on the way
+          # out (service.rs, lan_addrs), here the network the boxes share. Else
+          # it names the emulator's own card, 10.0.2.15 on every machine: each
+          # that dials it reaches itself, and everything goes by the relay. Nor
+          # an IPv6 address of the documentation range, which the test network
+          # gives and no house has: 0.46 refuses a box's whole list for one
+          config.networking.interfaces.eth1.ipv6.addresses = lib.mkIf flat (lib.mkForce [ ]);
+          config.networking.interfaces.eth1.ipv4.routes = lib.mkIf flat [
+            {
+              address = "192.0.2.0";
+              prefixLength = 24;
+              options.scope = "link";
+            }
+          ];
+        }
+        {
+          # one name for the box in both its releases
+          config.networking.hostName = lib.mkIf (older != [ ]) (lib.mkOverride 40 name);
+          # the test framework leaves switch-to-configuration out of a machine
+          config.system.switch.enable = lib.mkIf (older != [ ]) true;
+        }
+        (lib.optionalAttrs old {
+          environment.etc.next.source = nodes."${name}next".system.build.toplevel;
+        })
+        (lib.optionalAttrs (!old) {
+          # the authorities start once the pools are there, as a box imports its
+          # pools at boot before any service
+          systemd.services.commonty-retention-custodian.after = [ "test-pool.service" ];
+          systemd.services.commonty-retention-custodian.wants = [ "test-pool.service" ];
+          systemd.services.commonty-retention.after = [ "test-pool.service" ];
+          systemd.services.commonty-retention.wants = [ "test-pool.service" ];
+        })
+        {
+          config = lib.optionalAttrs signedTime {
           systemd.services = lib.listToAttrs (
             map (
               i:
@@ -269,7 +329,8 @@ let
       };
       commonty.storage = {
         enable = true;
-        inherit package;
+        package = if old then releasedPackage else package;
+        publicRelay.checkEvery = lib.mkIf (listEvery != null) listEvery;
         region = region b.home;
         home = homeName b.home;
         inherit name;
@@ -288,25 +349,19 @@ let
         removedGrace = 60;
         # every read reaches the log: the test removes members and expects it at once
         usersEvery = 0;
-        peers = lib.mapAttrsToList (n: p: {
+        peers = lib.optionals (!flat) (lib.mapAttrsToList (n: p: {
           inherit (p) key;
           name = n;
           region = region p.home;
           home = homeName p.home;
           addrs = lib.optional (p.home == b.home) "http://${p.ip}:7480";
-        }) (lib.filterAttrs (n: _: n != name) boxes);
+        }) (lib.filterAttrs (n: _: n != name) boxes));
       };
       # restarted sooner than on a box, as the test kills it
       commonty.shed.commonty-storage = {
         restartSec = "1s";
         maxDelay = "4s";
       };
-      # the authorities start once the pools are there, as a box imports its
-      # pools at boot before any service
-      systemd.services.commonty-retention-custodian.after = [ "test-pool.service" ];
-      systemd.services.commonty-retention-custodian.wants = [ "test-pool.service" ];
-      systemd.services.commonty-retention.after = [ "test-pool.service" ];
-      systemd.services.commonty-retention.wants = [ "test-pool.service" ];
       # started by the test, once the Worker knows the boxes' TPM keys
       systemd.services.commonty-storage = {
         wantedBy = lib.mkForce [ ];
@@ -327,7 +382,9 @@ let
     };
 in
 {
-  nodes = lib.mapAttrs box boxes // {
+  nodes = lib.mapAttrs (n: boxOf { old = lib.elem n older; } n) boxes
+  // lib.listToAttrs (map (n: lib.nameValuePair "${n}next" (box n boxes.${n})) older)
+  // {
     cloud = {
       virtualisation.memorySize = 2048;
       virtualisation.vlans = [
@@ -389,12 +446,20 @@ in
           REMOVED_GRACE = "60";
           # this relay bills nobody, and the test sends whole files and
           # repairs every five seconds through it (the caps: worker.js RELAY_BOX)
-          RELAY_SCALE = "1000";
+          RELAY_SCALE = if flat then "1" else "1000";
           FAKE_CF = builtins.toJSON (
             lib.mapAttrs' (_: b: lib.nameValuePair b.ip seenAs.${toString b.home}) boxes
           );
         };
         serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/storage/serve.mjs";
+      }
+      // lib.optionalAttrs (older != [ ]) {
+        # which Worker runs is the test's to say, with the rows of the last
+        script = ''exec ${pkgs.nodejs}/bin/node "$(cat /run/storage-worker.version)"/storage/serve.mjs'';
+        serviceConfig = {
+          EnvironmentFile = "/run/storage-worker.env";
+          Environment = "ROWS=/var/lib/storage-worker.rows";
+        };
       };
     };
     laptop = {
@@ -404,6 +469,8 @@ in
         package
         pkgs.curl
       ];
+      # the device's program of 0.46
+      environment.etc.older = lib.mkIf (older != [ ]) { source = releasedPackage; };
     };
   };
   passthru.scriptEnv = {
@@ -416,5 +483,12 @@ in
     }) boxes;
     relay = worker 1;
     workerKey = fixture.receipt.key;
+  }
+  // lib.optionalAttrs (older != [ ]) {
+    inherit older;
+    workers = {
+      old = "${serviceOf "${released}/workers"}";
+      new = "${service}";
+    };
   };
 }

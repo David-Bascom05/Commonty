@@ -3,6 +3,9 @@
 { inputs, self }:
 { lib, ... }:
 {
+  # the image sets nixpkgs.config (unfree, the Android licence), which a
+  # test's read-only nixpkgs refuses
+  node.pkgsReadOnly = false;
   nodes.guest = {
     imports = [ ../../core/ci/images/ubuntu.nix ];
     # driven by the test, not by a job request

@@ -1,0 +1,11 @@
+[package]
+name = "commonty-monty-api"
+description = "What an app publishes to Monty: manifest, state, index shapes, validators, a mock app and the contract-test kit (docs/design/monty.md, W2). No model, no network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

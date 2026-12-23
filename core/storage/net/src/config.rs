@@ -151,6 +151,10 @@ pub struct BoxConfig {
     pub compute_wake: Option<PathBuf>,
     #[serde(default)]
     pub compute_game: Option<PathBuf>,
+    // copies across homes (copies.rs): the fleet services this box can run,
+    // its room, its front door. None: it places and holds no copies
+    #[serde(default)]
+    pub copies: Option<crate::copies::CopiesConfig>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]
@@ -305,7 +309,7 @@ impl BoxConfig {
                         "a box reading the users service needs admin_keys, to check its log".into(),
                     ));
                 }
-                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every)))
+                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every).clock_kept_in(self.state().join("clock-seen"))))
             }
             _ => Err(Error::Refused(
                 "users and users_owner come together: the service and the fleet's key there".into(),

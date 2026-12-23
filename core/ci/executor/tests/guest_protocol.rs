@@ -35,6 +35,8 @@ fn input() -> Input {
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: Some(serde_json::from_value(json!({"needs": {"a": {"result": "success"}}, "matrix": {"os": "x"}, "inputs": {"b": "c"}})).unwrap()),
+        cache: Some(serde_json::from_value(json!({"repo": "r", "write": true})).unwrap()),
     }
 }
 

@@ -1,5 +1,13 @@
-{ lib, fetchzip, rustPlatform, pkg-config, openssl }:
-rustPlatform.buildRustPackage rec {
+{
+  lib,
+  fetchzip,
+  rustPlatform,
+  pkg-config,
+  openssl,
+  # set in a VM test's package set (core/test-build)
+  commontyTestBuild ? null,
+}:
+rustPlatform.buildRustPackage (rec {
   pname = "commonty-wrkflw";
   version = "0.9.0-7234f173";
   src = fetchzip {
@@ -21,3 +29,10 @@ rustPlatform.buildRustPackage rec {
     mainProgram = "wrkflw";
   };
 }
+# upstream's profile is fat LTO in one codegen unit: ten minutes of a test's
+# build for an engine that runs one small job
+// lib.optionalAttrs (commontyTestBuild != null) {
+  CARGO_PROFILE_RELEASE_LTO = "false";
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+  CARGO_PROFILE_RELEASE_OPT_LEVEL = "1";
+})

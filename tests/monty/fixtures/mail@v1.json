@@ -1,0 +1,183 @@
+{
+ "name": "mail@v1",
+ "places": [
+  {
+   "id": "mail.inbox",
+   "title": "Inbox",
+   "description": "The inbox: mail received, newest first, with filters for unread, from members, an address or a label",
+   "say": [
+    "inbox",
+    "mail",
+    "email"
+   ]
+  },
+  {
+   "id": "mail.sent",
+   "title": "Sent",
+   "description": "Mail this account sent, with whom it went to",
+   "say": [
+    "sent",
+    "sent mail"
+   ]
+  },
+  {
+   "id": "mail.spam",
+   "title": "Spam",
+   "description": "Mail marked or filtered as spam, which the member can mark as not spam",
+   "say": [
+    "spam",
+    "junk"
+   ]
+  },
+  {
+   "id": "mail.compose",
+   "title": "Write mail",
+   "description": "Write a new mail to a member or an address, with attachments",
+   "say": [
+    "compose",
+    "new mail",
+    "write an email"
+   ]
+  },
+  {
+   "id": "mail.aliases",
+   "title": "Aliases",
+   "description": "The mail addresses that reach this account, and turning each on or off",
+   "say": [
+    "aliases",
+    "addresses"
+   ]
+  },
+  {
+   "id": "mail.message",
+   "title": "A message",
+   "description": "One message, opened",
+   "say": [],
+   "params": [
+    {
+     "name": "message",
+     "type": "item",
+     "kind": "mail"
+    }
+   ]
+  }
+ ],
+ "routines": [
+  {
+   "id": "mail.tour",
+   "title": "Tour of Mail",
+   "description": "A short tour of the inbox, the filters and writing mail"
+  },
+  {
+   "id": "mail.where-compose",
+   "title": "Where to write mail",
+   "description": "Point at the button that starts a new mail"
+  }
+ ],
+ "actions": [
+  {
+   "id": "mail.list",
+   "title": "List mail",
+   "description": "List messages: unread, sent, spam, a label, or text to search for",
+   "effect": "read",
+   "params": [
+    {
+     "name": "text",
+     "type": "text",
+     "max": 200
+    },
+    {
+     "name": "limit",
+     "type": "int",
+     "lo": 1,
+     "hi": 50
+    },
+    {
+     "name": "unread",
+     "type": "bool"
+    }
+   ]
+  },
+  {
+   "id": "mail.read",
+   "title": "Read a message",
+   "description": "Read one message the member named or selected",
+   "effect": "read",
+   "params": [
+    {
+     "name": "id",
+     "type": "item",
+     "kind": "mail"
+    }
+   ]
+  },
+  {
+   "id": "mail.send",
+   "title": "Send mail",
+   "description": "Send a mail to a member or an address, with a subject and text",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "to",
+     "type": "text",
+     "max": 320
+    },
+    {
+     "name": "subject",
+     "type": "text",
+     "max": 200
+    },
+    {
+     "name": "body",
+     "type": "text",
+     "max": 4000
+    }
+   ]
+  }
+ ],
+ "items": [
+  {
+   "id": "mail:Taxes 2026",
+   "kind": "mail",
+   "title": "Taxes 2026",
+   "description": "From Anna, Mon",
+   "origin": "foreign"
+  },
+  {
+   "id": "mail:Invoice 114",
+   "kind": "mail",
+   "title": "Invoice 114",
+   "description": "From Billing, Tue",
+   "origin": "foreign"
+  },
+  {
+   "id": "mail:Lunch Thursday",
+   "kind": "mail",
+   "title": "Lunch Thursday",
+   "description": "From Sam, Wed",
+   "origin": "foreign"
+  }
+ ],
+ "screens": {
+  "inbox": {
+   "app": "mail",
+   "place": "mail.inbox",
+   "title": "Mail",
+   "summary": "Mail, 12 messages shown, 4 unread, 1 selected",
+   "selection": [
+    {
+     "id": "mail:Taxes 2026",
+     "kind": "mail",
+     "title": "Taxes 2026",
+     "origin": "foreign"
+    }
+   ]
+  },
+  "sent": {
+   "app": "mail",
+   "place": "mail.sent",
+   "title": "Mail",
+   "summary": "Mail, 5 messages shown, 0 unread, 0 selected"
+  }
+ }
+}

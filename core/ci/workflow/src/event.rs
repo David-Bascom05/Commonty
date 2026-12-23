@@ -196,6 +196,33 @@ impl Event {
         }
     }
 
+    /// A merge queue candidate (git.md, Merge queue): the merge that lands
+    /// if its checks pass, on `queue/<n>`.
+    pub fn merge_group(repo: &Repo, git_ref: &str, sha: &str, base: &str, base_sha: &str, actor: &str, changed: Option<Vec<String>>) -> Event {
+        Event {
+            name: "merge_group".into(),
+            action: Some("checks_requested".into()),
+            git_ref: git_ref.into(),
+            sha: sha.into(),
+            base_ref: Some(base.into()),
+            head_ref: branch_of(git_ref).map(str::to_string),
+            fork: false,
+            changed,
+            cron: None,
+            after_workflow: None,
+            actor: actor.into(),
+            payload: json!({
+                "action": "checks_requested",
+                "merge_group": {
+                    "head_sha": sha, "head_ref": git_ref,
+                    "base_sha": base_sha, "base_ref": format!("refs/heads/{base}"),
+                },
+                "repository": repo.json(),
+                "sender": sender(actor),
+            }),
+        }
+    }
+
     /// Another workflow's run requested, in progress or completed.
     #[allow(clippy::too_many_arguments)]
     pub fn workflow_run(repo: &Repo, action: &str, workflow: &str, run_id: u64, head_branch: &str, head_sha: &str, conclusion: Option<&str>, actor: &str) -> Event {

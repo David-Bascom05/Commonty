@@ -5,6 +5,8 @@
 { pkgs, lib, ... }:
 let
   agent = self.packages.${pkgs.stdenv.hostPlatform.system}.control-agent;
+  # the agent of the released 0.46, which a box may boot back into
+  older = pkgs.callPackage "${inputs.released}/core/control/package.nix" { };
 in
 {
   imports = [ (import ../git/git-vm.nix { inherit inputs self; }) ];
@@ -14,6 +16,7 @@ in
       agent
       pkgs.python3
     ];
+    environment.etc.older-agent.source = lib.getExe older;
     systemd.services.commonty-control = {
       path = [ pkgs.systemd ];
       serviceConfig = {

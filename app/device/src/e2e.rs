@@ -389,3 +389,65 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     kiosk.save_locked("recovery-upload.txt", b"local only").unwrap();
     assert!(kiosk.view("recovery-upload.txt").is_err());
 }
+
+// A brand-new member, with real waits: the box read the accounts log just
+// before the sign-up (its worst moment), and the first file is still on a
+// second device within half a minute of signing up, with nobody doing anything
+#[test]
+fn a_new_members_first_file_is_on_a_second_device_within_half_a_minute() {
+    use commonty_storage::boxes::DirStore;
+    use commonty_storage_net::removed::{RootGate, UsersLog, LOG_EVERY};
+    use commonty_storage_net::server::PieceServer;
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+
+    // a box of the fleet's: it serves who the accounts log names
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+    let gate = Arc::new(RootGate::new(Box::new(UsersLog::new(&url, owner, vec![admin_public.clone()])), LOG_EVERY));
+    let disk = Arc::new(DirStore::create(&tmp.path().join("box")).unwrap());
+    let server = Arc::new(PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate.clone()));
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    let public = key.verifying_key().to_bytes();
+    let spec = commonty_storage_net::remote::spec(&public, &[commonty_storage_net::remote::Route::Direct(at)]);
+    let boxes = vec![BoxRec { place: commonty_storage_net::config::place_id(&public), path: spec, region: "r".into(), home: "h".into(), name: "box".into() }];
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes,
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = Arc::new(w.device("laptop"));
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    // the box's copy of the log: read now, without the account
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    gate.refresh(now());
+    let began = std::time::Instant::now();
+    let recovery = laptop.test_sign_up(pin()).unwrap().recovery.unwrap();
+    let signed_up = began.elapsed();
+    let sending = laptop.clone();
+    std::thread::spawn(move || sending.upload_loop());
+    laptop.save_file("first.txt", b"the first file").unwrap();
+    while laptop.send_now(std::time::Duration::from_secs(1)).is_err() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(30), "not stored: {:?}", laptop.status().uploads);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let stored = began.elapsed();
+    let phone = w.device("phone");
+    phone.sign_in(&SignIn::Recovery { name: "david".into(), key: Zeroizing::new(recovery), pin: pin() }).unwrap();
+    assert_eq!(phone.view("first.txt").unwrap().text.as_deref(), Some("the first file"));
+    let readable = began.elapsed();
+    eprintln!("sign-up {signed_up:?}, stored {stored:?}, readable on the second device {readable:?}");
+    assert!(readable < std::time::Duration::from_secs(30), "{readable:?}");
+    phone.lock(Why::Asked);
+    laptop.lock(Why::Asked);
+    rt.shutdown_background();
+}

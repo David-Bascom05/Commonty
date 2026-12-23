@@ -110,20 +110,25 @@ fn secret_fields_are_only_taken() {
     let text = all_scripts();
     assert_eq!(text.matches("function take(").count(), 1, "one take()");
     for id in [
-        "pin", "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
+        "pin", "create-pin", "signin-pin", "older-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
     ] {
         assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
         assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
         assert!(!text.contains(&format!("querySelector(\"#{id}\")")), "{id} read directly");
-        assert!(text.contains(&format!("take(\"{id}\")")), "{id} never taken");
+        // the PIN fields of the lock card are taken inside lockCard(), by the
+        // id each caller gives it (the lock screen's "pin")
+        let taken = text.contains(&format!("take(\"{id}\")")) || (id == "pin" && text.contains("id: \"pin\"") && text.contains("take(id)"));
+        assert!(taken, "{id} never taken");
     }
     // a taken value goes into an object literal of a call, never into a name
     for line in text.lines().filter(|l| l.contains("take(\"")) {
         assert!(!line.trim_start().starts_with("const ") || line.contains("invoke("), "{line}");
         assert!(!line.contains("let "), "{line}");
     }
-    // the unlock call takes the PIN in the call itself
-    assert!(text.contains("invoke(\"unlock\", { pin: status.needsPin ? take(\"pin\") : null })"));
+    // the lock card takes the PIN in the call to its caller's unlock itself,
+    // and the lock screen sends what it is given
+    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
 // the vendored mp4box.js is the pinned copy its VENDOR file names, with only
@@ -179,4 +184,133 @@ fn the_editors_font_is_the_one_the_export_unpacks() {
     use sha2::{Digest, Sha256};
     let font = place("COMMONTY_APP_WEB", "../web").join("fonts/PublicSans.woff2");
     assert_eq!(hex::encode(Sha256::digest(fs::read(font).unwrap())), "5b51cd397718e82956721fa3da846367c4bfdf2ed502ed1fd03d07a4e74b9cb3");
+}
+
+// no screen's css can reach another screen's elements: every rule of a
+// screen's stylesheets begins (its first compound selector, before any
+// space or combinator) with a class or id that no other screen's css names,
+// so the rule can only match the screen's own elements. Pages' `.slash`
+// styled Git's "/" and its Name box through a rule of this kind. What is
+// listed below does reach further today; the list may only shrink
+#[test]
+fn no_screens_css_reaches_outside_its_screen() {
+    // (screen, the rule's first compound selector) that reach outside, as of today
+    const REACHES: &[(&str, &str)] = &[
+        ("git", ".git"),
+        ("git", "c-repohead"),
+        ("mail", ".files"),
+        ("mail", ".quiet"),
+        ("movies", ".wide"),
+        ("movies", ".grow"),
+        ("photos", ".grow"),
+        // came in with main since: Settings' `.adding` is also a Movies shelf state, and Sign-in's
+        // `.check-number` is also under Settings' `.adding`
+        ("settings", ".adding"),
+        ("signin", ".check-number"),
+    ];
+    // the selectors of a stylesheet, its comments and at-rules' bodies left out
+    fn selectors(css: &str) -> Vec<String> {
+        let mut text = String::new();
+        let mut rest = css;
+        while let Some(i) = rest.find("/*") {
+            text.push_str(&rest[..i]);
+            rest = &rest[i + 2..];
+            rest = rest.split_once("*/").map_or("", |(_, r)| r);
+        }
+        text.push_str(rest);
+        let (mut out, mut prelude, mut chars) = (vec![], String::new(), text.chars().peekable());
+        while let Some(c) = chars.next() {
+            match c {
+                '{' => {
+                    let p = prelude.trim().to_string();
+                    prelude.clear();
+                    if p.starts_with("@media") || p.starts_with("@supports") {
+                        continue;
+                    }
+                    // a rule's own body (no nesting in these sheets), or an at-rule's block
+                    let mut depth = 1;
+                    for d in chars.by_ref() {
+                        depth += i32::from(d == '{') - i32::from(d == '}');
+                        if depth == 0 { break; }
+                    }
+                    if !p.starts_with('@') {
+                        out.extend(p.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+                    }
+                }
+                '}' => prelude.clear(),
+                c => prelude.push(c),
+            }
+        }
+        out
+    }
+    // the first compound selector: up to a space or a combinator outside brackets
+    fn lead(sel: &str) -> &str {
+        let (mut depth, mut end) = (0, sel.len());
+        for (i, c) in sel.char_indices() {
+            match c {
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth -= 1,
+                c if depth == 0 && (c.is_whitespace() || "> +~".contains(c)) => { end = i; break; }
+                _ => {}
+            }
+        }
+        &sel[..end]
+    }
+    fn names(sel: &str) -> Vec<String> {
+        let b = sel.as_bytes();
+        let mut out = vec![];
+        let mut i = 0;
+        while i < b.len() {
+            if (b[i] == b'.' || b[i] == b'#') && b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+                let mut j = i + 1;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'-') { j += 1; }
+                out.push(sel[i..j].to_string());
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+    let web = place("COMMONTY_APP_WEB", "../web").join("screens");
+    // screen -> its rules' selectors; a sheet directly in screens/ is Home's
+    let mut screens: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    fn sheets(dir: &PathBuf, screen: &str, top: bool, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
+        for p in fs::read_dir(dir).expect("screens").flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                sheets(&p, &name, false, out);
+            } else if p.extension().is_some_and(|e| e == "css") {
+                let css = fs::read_to_string(&p).unwrap();
+                let key = if top { "home".to_string() } else { screen.to_string() };
+                out.entry(key).or_default().extend(selectors(&css));
+            }
+        }
+    }
+    sheets(&web, "", true, &mut screens);
+    assert!(screens.len() > 8 && screens["pages"].len() > 100, "the screens' sheets were not found: {:?}", screens.keys().collect::<Vec<_>>());
+    let mut users: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> = Default::default();
+    for (screen, sels) in &screens {
+        for s in sels {
+            for n in names(s) { users.entry(n).or_default().insert(screen.as_str()); }
+        }
+    }
+    let mut reaching: Vec<(String, String)> = vec![];
+    for (screen, sels) in &screens {
+        for s in sels {
+            let first = lead(s);
+            // a name only this screen's css mentions makes the rule this screen's own
+            if !names(first).iter().any(|n| users[n].len() == 1) {
+                let key = (screen.clone(), first.to_string());
+                if !reaching.contains(&key) { reaching.push(key); }
+            }
+        }
+    }
+    let mut allowed: Vec<(String, String)> = REACHES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    reaching.sort();
+    allowed.sort();
+    let new: Vec<&(String, String)> = reaching.iter().filter(|r| !allowed.contains(r)).collect();
+    assert!(new.is_empty(), "these rules can reach other screens' elements (scope them under the screen's own class): {new:?}");
+    let gone: Vec<&(String, String)> = allowed.iter().filter(|a| !reaching.contains(a)).collect();
+    assert!(gone.is_empty(), "no longer reaching, take them off the list: {gone:?}");
 }

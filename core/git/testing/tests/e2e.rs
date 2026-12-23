@@ -22,7 +22,9 @@ struct World {
     agents: std::cell::RefCell<std::collections::BTreeMap<String, TestAgent>>,
 }
 
-// the target folder, where cargo builds git-remote-commonty beside this
+// the target folder, where cargo builds git-remote-commonty beside this: on
+// PATH here as well, or the agent, which knows git's helpers by where they
+// are, takes it for a program of its own and asks about it
 fn bin_dir() -> Option<PathBuf> {
     option_env!("CARGO_BIN_EXE_commonty-test-agent").map(|p| Path::new(p).parent().unwrap().to_path_buf())
 }
@@ -397,7 +399,7 @@ fn stock_git_end_to_end() {
     // tried by a device that has seen a newer record than the purge's: it
     // waits, written down, and box2 keeps the copy
     let mut c = Client::open(&w.p("laptop")).unwrap();
-    commonty_git::repo::retry_purges(&mut c, &|_| 1 << 40);
+    commonty_git::repo::retry_purges(&mut c, &|_| Ok(1 << 40));
     drop(c);
     assert!(box_holds(&w, "box2", &secret[1000..1064]));
     assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().any(|e| e.path().is_file()));

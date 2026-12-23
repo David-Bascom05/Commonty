@@ -158,6 +158,19 @@ pub fn attest_bytes(owner: &Key, record: &Key, index: u64, hash: &[u8; 32], prev
     b
 }
 
+/// Whether a change carries the users Worker's word on its place after
+/// `prev`: its hash and the names key's signature over it. Needs no names
+/// log, so a change that reaches a node before the log it counts on can be
+/// held as the Worker's; nothing else about it is checked
+pub fn placed_by(owner: &Key, record: &Key, prev: &[u8; 32], s: &Stored, names: &Key) -> bool {
+    let head = stored_hash(prev, &s.change, s.names_at);
+    let mut sig = [0u8; 64];
+    hex::encode(head) == s.hash
+        && hex::decode_to_slice(&s.attest, &mut sig).is_ok()
+        && VerifyingKey::from_bytes(names)
+            .is_ok_and(|k| k.verify_strict(&attest_bytes(owner, record, s.change.index, &head, prev), &Signature::from_bytes(&sig)).is_ok())
+}
+
 // where in the names log a signer stood: its length, and the hash there
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {

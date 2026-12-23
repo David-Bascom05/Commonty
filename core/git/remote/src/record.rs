@@ -592,7 +592,7 @@ impl RunRecord {
             && (self.commit.is_empty() || oid_ok(&self.commit))
             && text(&self.workflow)
             && text(&self.job)
-            && matches!(self.conclusion.as_str(), "success" | "failure" | "cancelled" | "unknown")
+            && matches!(self.conclusion.as_str(), "success" | "failure" | "cancelled" | "stopped" | "unknown")
             && (!self.deleted || self.outputs.is_empty())
             && self.outputs.iter().all(|o| {
                 output_name_ok(&o.name)

@@ -23,7 +23,7 @@ struct Music;
 
 impl Service for Music {
     // locked: the library is let go, a queue kept whole plays on, any other stops
-    fn forget(&self, device: &Device) {
+    fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);
     }
 }

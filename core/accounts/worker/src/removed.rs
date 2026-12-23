@@ -6,7 +6,7 @@
 // signed with the names key (NAMES_SEED, as the mail Worker's names table).
 
 use crate::service::{Reply, Service, State};
-use commonty_accounts_core::log::{is_removed, Key};
+use commonty_accounts_core::log::{account_of, is_guest_account, is_removed, Key};
 use commonty_accounts_core::signin;
 use ed25519_dalek::Signer;
 use serde_json::json;
@@ -18,11 +18,14 @@ pub const POLICY_CONTEXT: &str = "commonty users storage policy v1\n";
 // Each registered account's root in force, by its storage name (its first
 // root): boxes and the storage Worker take a storage chain only when its root
 // in force is this one (docs/design/storage.md, Replacing the recovery key).
-// A removed account's is all zeros, which no chain has.
+// A removed account's is all zeros, which no chain has. A guest's is left
+// out: a guest has no storage (games.md, Guests), and this table is who is
+// served.
 pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key> {
     st.signin
         .accounts
         .iter()
+        .filter(|w| !account_of(&st.names.accounts, &w.account).is_some_and(|i| is_guest_account(&st.names.accounts[i])))
         // a removed account's root is no key at all: nothing is taken for it
         .map(|w| (w.storage, if is_removed(&st.names, &w.account) { [0; 32] } else { w.root }))
         .collect()

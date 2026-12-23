@@ -174,3 +174,52 @@ fn a_pull_request_cache_never_writes_the_default_branch_and_saves_never_replace(
     assert!(save(&mut entries, Entry { created: 2, ..entry.clone() }).is_err());
     assert!(save(&mut entries, Entry { key: "a,b".into(), ..entry }).is_err());
 }
+
+#[test]
+fn a_job_starts_only_once_every_job_it_needs_has_finished() {
+    let graph = commonty_ci_workflow::graph::Graph::parse(b"jobs: {a: {runs-on: x}, b: {needs: a, runs-on: x}}").unwrap();
+    let mut progress = graph.start().unwrap();
+    let mut context = commonty_ci_workflow::expr::Contexts::default();
+    context.set("github", serde_json::json!({}));
+    let first = graph.advance(&mut progress, &context).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].job, "a");
+    assert!(graph.advance(&mut progress, &context).unwrap().is_empty());
+    progress.report("a", 0, commonty_ci_workflow::graph::Conclusion::Success, Default::default()).unwrap();
+    assert_eq!(graph.advance(&mut progress, &context).unwrap()[0].job, "b");
+}
+
+#[test]
+fn a_value_filled_into_a_job_never_becomes_an_expression() {
+    let mut document: yaml_serde::Value = yaml_serde::from_str("jobs: {a: {needs: b, env: {V: '${{ needs.b.outputs.x }}'}}}").unwrap();
+    let resolved = commonty_ci_workflow::graph::Resolved {
+        artifacts: None,
+        needs: serde_json::json!({"b": {"outputs": {"x": "${{ secrets.KEY }}"}}}).as_object().unwrap().clone(),
+        ..Default::default()
+    };
+    assert!(commonty_ci_workflow::resolve::job_document(&mut document, "a", Some(&resolved), &["KEY"]).is_err());
+}
+
+#[test]
+fn a_job_never_asks_for_more_than_the_boxs_owner_gives_one() {
+    use commonty_ci_workflow::images::{builtin, size, Size};
+    let most = Size { cpu_millis: 2000, memory_bytes: 4 << 30, scratch_bytes: 8 << 30 };
+    let asked = vec!["nixos".to_string(), "cpu-64".to_string(), "memory-512gb".to_string()];
+    let image = &builtin()[0];
+    assert_eq!(size(image, &asked, Size { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 40 }, Some(most)), most);
+}
+
+#[test]
+fn a_job_is_offered_only_the_secrets_it_names() {
+    let yaml = b"jobs: {a: {steps: [{run: 'echo ${{ secrets.ONE }}'}]}, b: {steps: []}}";
+    let names = commonty_ci_workflow::secrets::referenced(yaml, "a").unwrap();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["ONE"]);
+    assert!(commonty_ci_workflow::secrets::referenced(yaml, "b").unwrap().is_empty());
+}
+
+#[test]
+fn a_job_that_names_kvm_needs_virtualization() {
+    let yaml = b"jobs: {vm: {runs-on: ubuntu-24.04, steps: [{run: 'ls -l /dev/kvm'}]}, plain: {steps: [{run: make}]}}";
+    assert!(commonty_ci_workflow::images::needs_kvm(yaml, "vm"));
+    assert!(!commonty_ci_workflow::images::needs_kvm(yaml, "plain"));
+}

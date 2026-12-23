@@ -7,8 +7,10 @@ members = [
     "core/ci/executor",
   "core/ci/testing",
     "core/control/core",
+    "core/held",
     "core/compute/core",
     "core/compute/box",
+    "core/vmm",
     "core/control/worker",
     "core/control/agent",
     "core/storage/core",
@@ -17,8 +19,21 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/monty/api",
+    "core/monty/all",
+
+    "core/monty/docs",
+
+
+    "core/git/monty",
+    "core/projects/monty",
+    "core/pages/monty",
+
+    "core/monty/w8",
+
     "core/network",
     "core/network/testing",
+    "core/monty/w9",
     "core/accounts/core",
     "core/accounts/guests",
     "core/accounts/worker",
@@ -39,6 +54,8 @@ members = [
     "core/music/store",
     "core/music/subsonic",
     "core/music/cast",
+    "core/monty/w5",
+
     "core/pages/core",
     "core/pages/engine",
     "core/games/core",
@@ -53,6 +70,9 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/loopback",
+    "core/monty",
+
+    "core/passwords",
     "core/updates/core",
     "core/updates/provenance",
     "app/core",
@@ -63,13 +83,17 @@ members = [
     "app/photos",
     "app/movies",
     "app/music",
+    "app/pages",
     "app/mail",
     "app/git",
     "app/computers",
+    "app/passwords",
     "app/games",
     "app/updater",
     "app/tauri",
     "app/agent",
+    "tests/monty",
+    "tests/monty/bench",
 ]
 # the proofs' toy crates, each its own workspace
 exclude = ["proofs/code/example", "proofs/code/probe"]

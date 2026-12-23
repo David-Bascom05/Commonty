@@ -51,6 +51,12 @@ fn fleet(args: &[String]) -> Result<(), String> {
         println!("{key}");
         return Ok(());
     }
+    // a member's always-on service placed from this device (copies.rs):
+    // the book from a box, the choice signed here, handed to each box named
+    // off the Cloudflare relay; no Worker hears of it
+    if what == "place" {
+        return place(&c, args);
+    }
     let w = Worker::new(&worker.ok_or("--worker <url>")?, c.device_key());
     w.account(&c.account().encode())?;
     let out = match what.as_str() {
@@ -63,14 +69,43 @@ fn fleet(args: &[String]) -> Result<(), String> {
             "mine-clear",
             serde_json::json!({ "since": since.ok_or("--since <seconds since 1970>")? }),
         )?,
+        // the owner names a box's home itself: signed by this device, given
+        // to the boxes (they keep it in the reach book), never the Worker
         "home" => {
-            let k = box_key
+            let k: [u8; 32] = box_key
                 .as_deref()
                 .and_then(commonty_storage::stripe::unhex)
                 .ok_or("--box <the box's key, 64 hex digits>")?;
-            w.name_home(&k, &home.ok_or("--home <name>")?)?
+            // the name stays on this device: the boxes get an opaque label of
+            // it, the same on every device of the owner's that names it
+            let label = home.ok_or("--home <name>")?;
+            // an empty name hands the box back to the home the boxes saw
+            let home = if label.is_empty() { String::new() } else { c.home_label(&label) };
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let signer = c.device_key();
+            let named = commonty_storage::locate::Named {
+                box_key: k,
+                home: home.clone(),
+                at,
+                signer: signer.public(),
+                sig: signer.sign(commonty_storage::locate::home_message(&k, &home, at).as_bytes()),
+            };
+            let body = serde_json::to_vec(&commonty_storage_net::reach::named_json(&named)).unwrap_or_default();
+            let mut told = 0;
+            for (key, routes) in c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)) {
+                let store = commonty_storage_net::remote::RemoteStore::new(key, signer.clone(), routes);
+                match store.call(commonty_storage_net::wire::Op::Home, "", 0, 0, body.clone()) {
+                    Ok(a) if a.status == commonty_storage_net::wire::Status::Ok => told += 1,
+                    Ok(a) => eprintln!("a box refused the name: {:?}", a.status),
+                    Err(e) => eprintln!("a box not reached: {e}"),
+                }
+            }
+            if told == 0 {
+                return Err("no box took the name".into());
+            }
+            serde_json::json!({ "told": told })
         }
-        _ => return Err("fleet owner | fleet status|check|where|home|mine-clear --worker <url>".into()),
+        _ => return Err("fleet owner | fleet place --service <hex> [--want n] [--cpu m] [--memory b] [--mine] | fleet status|check|where|home|mine-clear --worker <url>".into()),
     };
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
@@ -103,6 +138,59 @@ fn fleet(args: &[String]) -> Result<(), String> {
 //       (public_fetch.rs): the planet's record, read straight from Protomaps
 //       and checked against its build list, the glyph pack and its record,
 //       and the index naming them, each signed with the admin key
+fn place(c: &Client, args: &[String]) -> Result<(), String> {
+    use commonty_storage_net::copies::{place_member, Ask, Reached};
+    let (mut service, mut want, mut cpu, mut memory, mut mine_only, mut gen) = (None, 2usize, 100u64, 64u64 << 20, false, None);
+    let mut it = args.iter().skip(2);
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--service" => service = Some(value()?),
+            "--want" => want = value()?.parse().map_err(|_| "--want is a number")?,
+            "--cpu" => cpu = value()?.parse().map_err(|_| "--cpu is millicores")?,
+            "--memory" => memory = value()?.parse().map_err(|_| "--memory is bytes")?,
+            "--mine" => mine_only = true,
+            "--gen" => gen = Some(value()?.parse::<u64>().map_err(|_| "--gen is a number")?),
+            "--dir" | "--worker" => {
+                value()?;
+            }
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let service: [u8; 32] = service
+        .as_deref()
+        .and_then(commonty_storage::stripe::unhex)
+        .ok_or("--service <the service's id, 64 hex digits>")?;
+    let worker_key = c.worker_key.ok_or("this device does not know the storage Worker's key yet")?;
+    let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+    let signer = c.device_key();
+    let mut book = None;
+    for r in &reached {
+        let store = RemoteStore::new(r.key, signer.clone(), r.routes.clone());
+        match commonty_storage_net::reach::ask(&store, &worker_key) {
+            Ok(b) => {
+                book = Some(b);
+                break;
+            }
+            Err(e) => eprintln!("the reach book, not from a box: {e}"),
+        }
+    }
+    let book = book.ok_or("no box handed this device the reach book")?;
+    let keys: Vec<[u8; 32]> = reached.iter().map(|r| r.key).collect();
+    let mine: std::collections::BTreeSet<[u8; 32]> = keys.iter().copied().collect();
+    let ask = Ask { service, want, cpu_millis: cpu, memory, mine_only };
+    let gen = gen.unwrap_or_else(commonty_storage_net::wire::now);
+    let p = place_member(signer, c.owner(), &ask, gen, &book, &reached, &keys, &mine, &[], None, &mut |_, _| Vec::new())?;
+    let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
+    let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
+    println!("{}", serde_json::json!({
+        "copies": p.boxes.iter().map(|k| commonty_storage_net::wire::hex(k)).collect::<Vec<_>>(),
+        "homes": used,
+        "reduced": (want >= 2 && used < 2).then_some("reduced redundancy: every copy in one home"),
+    }));
+    Ok(())
+}
+
 fn public(args: &[String]) -> Result<(), String> {
     use commonty_storage::public as p;
     let (mut name, mut version, mut key, mut fleet_file, mut into, mut full) = (None, None, None, None, None, false);
@@ -554,13 +642,33 @@ fn main() -> ExitCode {
                     Route::Relay(base) => Some(base),
                     _ => None,
                 })?;
-            match Worker::new(&base, c.device_key()).where_now() {
-                Ok(found) => Some(found),
+            let seen = match Worker::new(&base, c.device_key()).where_now() {
+                Ok((seen, _)) => seen,
                 Err(e) => {
                     eprintln!("commonty-storage: where the boxes are, not heard: {e}");
-                    None
+                    Vec::new()
                 }
-            }
+            };
+            // homes and the owners' names from the boxes' reach book, asked of
+            // the first box that answers (docs/design/addresses.md, Homes)
+            let worker = c.worker_key?;
+            let boxes: Vec<_> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).collect();
+            let keys: Vec<[u8; 32]> = boxes.iter().map(|(k, _)| *k).collect();
+            let book = boxes.iter().find_map(|(k, routes)| {
+                let store = commonty_storage_net::remote::RemoteStore::new(*k, c.device_key(), routes.clone());
+                commonty_storage_net::reach::ask(&store, &worker).ok()
+            });
+            let (homes, named) = match book {
+                Some(mut b) => {
+                    b.keep_only(&keys);
+                    (b.homes_of(&keys, &keys, commonty_storage_net::wire::now()), b.named)
+                }
+                None => {
+                    eprintln!("commonty-storage: the reach book, not heard from any box");
+                    (Default::default(), Vec::new())
+                }
+            };
+            Some((seen, named, homes))
         }),
         Some(&|c: &Client| {
             // the relay's account, asked as this device asks boxes (with the

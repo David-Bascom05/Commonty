@@ -194,18 +194,29 @@ pub fn create(config: &Config, id: &str, scratch: u64) -> Result<(), String> {
         Ok((s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize))
     };
     admit(disks, 0, id, scratch, space, |dir| {
-        let status = Command::new(zfs(config)?)
+        // its own encryption root, under a key made here and handed to ZFS
+        // on a pipe, never written: gone with the dataset or the box's next
+        // start, so nothing the job wrote is readable after. The job's disk
+        // on Cloud Hypervisor is a plain overlay that relies on it; on QEMU
+        // it is encrypted again by QEMU (vm.rs, create_disk)
+        let mut key = zeroize::Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(&mut *key).map_err(|e| e.to_string())?;
+        let mut child = Command::new(zfs(config)?)
             .env_clear()
             .arg("create")
             .args(["-o", "compression=off", "-o", "atime=off", "-o", "setuid=off", "-o", "devices=off"])
+            .args(["-o", "encryption=aes-256-gcm", "-o", "keyformat=raw", "-o", "keylocation=prompt"])
             .arg("-o")
             .arg(format!("quota={scratch}"))
             .arg("-o")
             .arg(format!("mountpoint={}", dir.display()))
             .arg(&name)
-            .status()
+            .stdin(std::process::Stdio::piped())
+            .spawn()
             .map_err(|e| e.to_string())?;
-        if !status.success() {
+        let fed = child.stdin.take().ok_or("no pipe to zfs")?.write_all(&*key);
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if fed.is_err() || !status.success() {
             return Err("the attempt's dataset was not made".into());
         }
         hand_over(dir, user.uid(), user.gid())

@@ -32,6 +32,16 @@ impl PieceStore for Asked {
         }
         Ok(self.takes)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    commonty_storage::no_retention!();
 }
 
 fn setup(fails: usize, takes: bool) -> (TempDir, Client, Keys) {

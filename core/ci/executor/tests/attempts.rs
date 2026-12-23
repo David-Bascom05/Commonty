@@ -55,6 +55,7 @@ fn fixture_data(
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: None, cache: None,
     };
     let signed = sign_input(&input, &key).unwrap();
     let bytes = serde_json::to_vec(&signed).unwrap();
@@ -261,19 +262,33 @@ fn genuine_failure_is_terminal_without_becoming_a_pass() {
 }
 
 #[cfg(unix)]
+// A script to run, written by a child process: were this process to hold it open
+// for writing, another test's spawn could inherit that for a moment, and running
+// the script then fails ("Text file busy").
+#[cfg(unix)]
+fn program(path: &std::path::Path, body: &str) {
+    use std::{io::Write, process::{Command, Stdio}};
+    let mut sh = Command::new("/bin/sh")
+        .args(["-c", "cat >\"$1\" && chmod 700 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success());
+}
+
 #[test]
 fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
     use commonty_ci_executor::{adapter, vm};
-    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    use std::collections::BTreeMap;
     let dir = tempfile::tempdir().unwrap();
     let (input, _) = fixture();
     let script = dir.path().join("systemctl");
-    fs::write(
+    program(
         &script,
         "#!/bin/sh\ncase \"$1\" in show) echo inactive;; stop) exit 5;; *) exit 99;; esac\n",
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let config = adapter::Config {
         spool: dir.path().join("spool"),
         private_dir: dir.path().join("private"),
@@ -291,16 +306,16 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
             images: BTreeMap::new(),
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
-            apple_hardware: false,
+            apple_hardware: false, nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
-            maximum_scratch_bytes: 1 << 30, windows: None,
+            maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/nonexistent".into(),
         systemctl: script,
         executable: "/nonexistent".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None, jobs_at_once: None,
     };
     let mut store = AttemptStore::open(&config.spool, &input).unwrap();
     store.start(&input, &"55".repeat(32), 115).unwrap();
@@ -366,20 +381,21 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
                     virtual_size: 512,
                     name: None,
                     previous: false,
+                    engines: commonty_vmm::qemu_only(),
                 },
             )]),
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
-            apple_hardware: false,
+            apple_hardware: false, nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
-            maximum_scratch_bytes: 1 << 30, windows: None,
+            maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/not-invoked".into(),
         systemctl: "/not-invoked".into(),
         executable: "/not-invoked".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None, jobs_at_once: None,
     };
     transport::initialize(&config).unwrap();
     let info = transport::info(&config).unwrap();
@@ -493,16 +509,14 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
 #[test]
 fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
     use commonty_ci_executor::{adapter, vm};
-    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    use std::{collections::BTreeMap, fs};
     let (_, _, _, a, pins, _) = fixture_data("22".repeat(32));
     let dir = tempfile::tempdir().unwrap();
     let ctl = dir.path().join("systemctl");
-    fs::write(
+    program(
         &ctl,
         "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-transport.service loaded active exited identity'\n",
-    )
-    .unwrap();
-    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let config = adapter::Config {
         spool: dir.path().join("spool"),
         private_dir: dir.path().join("private"),
@@ -515,16 +529,16 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
             images: BTreeMap::new(),
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
-            apple_hardware: false,
+            apple_hardware: false, nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
-            maximum_scratch_bytes: 1 << 30, windows: None,
+            maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/must-not-run".into(),
         systemctl: ctl.clone(),
         executable: "/not-run".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None, jobs_at_once: None,
     };
     assert!(
         !adapter::busy(&config, None).unwrap().busy,
@@ -551,24 +565,23 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
     let restored: adapter::Config =
         serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
     assert!(adapter::busy(&restored, None).unwrap().draining);
-    fs::write(
+    program(
         &ctl,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-{id}.service loaded active running attempt'\n"
         ),
-    )
-    .unwrap();
+    );
     assert!(adapter::busy(&restored, None).unwrap().busy);
     assert!(
         adapter::busy(&restored, Some(true)).unwrap().busy,
         "drain never stops an existing job"
     );
-    fs::write(&ctl, "#!/bin/sh\nexit 1\n").unwrap();
+    program(&ctl, "#!/bin/sh\nexit 1\n");
     assert!(
         adapter::busy(&restored, None).is_err(),
         "failed observation cannot permit an update"
     );
-    fs::write(&ctl, "#!/bin/sh\nexit 0\n").unwrap();
+    program(&ctl, "#!/bin/sh\nexit 0\n");
     assert!(!adapter::busy(&restored, Some(false)).unwrap().draining);
 }
 
@@ -597,16 +610,16 @@ fn an_owner_permit_is_taken_once_and_only_while_the_box_has_that_owner() {
             images: std::collections::BTreeMap::new(),
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
-            apple_hardware: false,
+            apple_hardware: false, nested_virtualization: true,
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
-            maximum_scratch_bytes: 1 << 30, windows: None,
+            maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/nonexistent".into(),
         systemctl: "/nonexistent".into(),
         executable: "/nonexistent".into(),
         user: "ci".into(),
-        installed_dir: None, zfs: None, disks: None,
+        installed_dir: None, zfs: None, disks: None, caches: None, jobs_at_once: None,
     };
     std::fs::create_dir_all(&config.private_dir).unwrap();
     // no owner: the box has not joined, or has left

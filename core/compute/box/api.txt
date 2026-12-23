@@ -59,7 +59,7 @@ crate::games: #[derive(Debug, Deserialize)] pub enum Verb
 crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, offset: u64 }
 crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
 crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings }
+crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
 crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
 crate::games: #[derive(Debug, Deserialize)] pub struct Ask
 crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String
