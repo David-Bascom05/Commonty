@@ -232,6 +232,7 @@ function drawDrafts() {
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
+      d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     return row;
   }));
@@ -609,6 +610,8 @@ export const compose = {
         if (keeper.waiting || stamp) return;
         show(d);
         drawOthers(d.others ?? []);
+        // sent with no answer heard: the person decides, nothing is lost
+        if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
         const at = p.at?.id === id ? p.at : null;
         const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
         field.focus();

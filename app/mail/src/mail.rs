@@ -22,7 +22,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage};
+use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
@@ -220,6 +220,7 @@ pub trait MailExt {
         body: &str,
         confirm: Option<&str>,
         files: &[Attached],
+        draft: Option<&DraftRef>,
     ) -> Result<Sent, String>;
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
@@ -557,13 +558,7 @@ impl MailExt for Device {
             }
             Mail::Send { to, subject, body, confirm, files, draft } => {
                 let attached = crate::drafts::attached(self, files)?;
-                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached)?;
-                if let (Sent::Done(_), Some(draft)) = (&sent, draft) {
-                    // sent is sent: a draft not let go is told in the log
-                    if let Err(e) = crate::drafts::remove(self, &draft.id, &draft.stamp) {
-                        eprintln!("mail: sent, its draft not let go: {e}");
-                    }
-                }
+                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached, draft.as_ref())?;
                 match sent {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
@@ -595,7 +590,7 @@ impl MailExt for Device {
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[])? {
+        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[], None)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
             Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
@@ -637,6 +632,7 @@ impl MailExt for Device {
         body: &str,
         confirm: Option<&str>,
         files: &[Attached],
+        draft: Option<&DraftRef>,
     ) -> Result<Sent, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
@@ -715,6 +711,9 @@ impl MailExt for Device {
         )?;
         let url = self.cfg.mail_url.as_deref().unwrap_or_default();
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        if let Some(draft) = draft {
+            crate::drafts::sending(self, draft)?;
+        }
         let mut a = agent
             .post(&format!("{}/mail/deliver", url.trim_end_matches('/')))
             .header("x-commonty-signed", &request)
@@ -722,10 +721,18 @@ impl MailExt for Device {
             .send(&bytes[..])
             .map_err(|e| format!("the mail service: {e}"))?;
         if a.status().as_u16() != 200 {
+            // refused: it did not arrive. A server's own failure may be
+            // after it took the message
+            if let Some(draft) = draft.filter(|_| a.status().is_client_error()) {
+                crate::drafts::not_sent(self, &draft.id);
+            }
             return Err(format!(
                 "the mail service refused it: {}",
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
+        }
+        if let Some(draft) = draft {
+            crate::drafts::delivered(self, draft);
         }
         // the sender's copy: sent is sent, so a copy not kept is told, not an error
         let copy = Summary { to: me.clone(), sent_to: address, ..summary };

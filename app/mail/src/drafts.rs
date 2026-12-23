@@ -4,7 +4,7 @@
 //! (commonty_app_device::saves). Each attached file is kept once in storage,
 //! by the hash of its bytes. A draft changed on two devices holds both texts
 //! until the person removes one.
-use commonty_app_core::commands::{DraftFile, DraftText};
+use commonty_app_core::commands::{DraftFile, DraftRef, DraftText};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_device::device::Device;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp};
@@ -19,6 +19,8 @@ const NAMES: &str = "mail/drafts/";
 const STORED: &str = "mail/drafts-files/";
 // the draft the window has open, in the app's folder
 const OPEN: &str = "mail-open.json";
+// a file a draft being sent, by its id
+const SENDING: &str = "mail-sending";
 
 /// A draft as it is saved
 #[derive(Serialize, Deserialize)]
@@ -102,6 +104,7 @@ fn texts(s: &Saves, name: &str) -> Vec<(Draft, Stamp, u64)> {
 
 /// Every draft, the newest first
 pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
+    finish_sends(d);
     let s = saves(d);
     let mut rows = Vec::new();
     for name in names(d)? {
@@ -113,6 +116,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
         rows.push((t.at, json!({
             "id": name.strip_prefix(NAMES).unwrap_or_default(),
             "to": t.text.to, "subject": t.text.subject, "at": t.at, "files": t.text.files.len(), "versions": all.len(),
+            "maybeSent": maybe_sent(d, name.strip_prefix(NAMES).unwrap_or_default()),
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -128,11 +132,21 @@ fn shown(t: &DraftText, stamp: Stamp) -> Value {
 /// once it was sent or discarded
 pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     let name = name_of(id)?;
+    finish_sends(d);
     let s = saves(d);
+    // its files back where a removal that did not see this draft took them
+    for hash in texts(&s, &name).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash) {
+        if hex_of(&hash, 64).is_ok() && !d.file_exists(&format!("{STORED}{hash}"))? {
+            if let Err(e) = bring_back(d, &hash) {
+                eprintln!("mail: an attached file not brought back: {e}");
+            }
+        }
+    }
     let Some(read) = s.read(&name)? else { return Ok(Value::Null) };
     let unread = || "this draft cannot be read by this version".to_string();
     let mut out = shown(&decode(&read.bytes).ok_or_else(unread)?.text, read.stamp);
     out["id"] = id.into();
+    out["maybeSent"] = maybe_sent(d, id).into();
     out["others"] = read
         .others
         .iter()
@@ -154,6 +168,10 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     let files = |n: &str| texts(&s, n).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash);
     let had: BTreeSet<String> = files(&name).collect();
     s.remove(&name, stamp_of(stamp)?).map_err(|e| e.to_string())?;
+    // nothing is left of a send of it to finish
+    if s.read(&name).is_ok_and(|r| r.is_none()) {
+        not_sent(d, id);
+    }
     if had.is_empty() {
         return Ok(());
     }
@@ -188,11 +206,90 @@ pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFil
 /// An attached file's bytes
 fn bytes_of(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
     let hash = hex_of(hash, 64)?;
-    let bytes = d.get_file(&format!("{STORED}{hash}")).map_err(|e| {
+    let bytes = d.get_file(&format!("{STORED}{hash}")).or_else(|_| bring_back(d, hash)).map_err(|e| {
         eprintln!("mail: an attached file is not here: {e}");
         "an attached file has not reached this device yet".to_string()
     })?;
     (blake3::hash(&bytes).to_hex().as_str() == hash).then_some(bytes).ok_or_else(|| "an attached file was changed".to_string())
+}
+
+// A removal elsewhere could not see a draft this device had not sent yet, so
+// its file may be gone though a draft names it. Storage keeps deleted files
+// (90 days, storage.md): read from there and put back
+fn bring_back(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
+    let stored = format!("{STORED}{hash}");
+    let c = d.read_copy()?;
+    let version = c.versions_of(&stored).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| v.time).ok_or("it was never here")?;
+    let bytes = c.read_version(&version).map_err(|e| e.to_string())?;
+    d.with_client_mut(|c| {
+        c.put(&stored, &bytes).map_err(|e| e.to_string())?;
+        c.save().map_err(|e| e.to_string())
+    })?;
+    Ok(bytes)
+}
+
+// A send is written down before the message goes and again once the mail
+// service has it, so that a draft of a message delivered is not left behind
+#[derive(Serialize, Deserialize)]
+struct Sending {
+    stamp: String,
+    delivered: bool,
+}
+
+fn sending_file(id: &str) -> Result<String, String> {
+    Ok(format!("{SENDING}/{}", hex_of(id, 32)?))
+}
+
+fn sending_of(d: &Device, id: &str) -> Option<Sending> {
+    serde_json::from_slice(&std::fs::read(d.dir.join(sending_file(id).ok()?)).ok()?).ok()
+}
+
+fn note(d: &Device, draft: &DraftRef, delivered: bool) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&Sending { stamp: draft.stamp.clone(), delivered }).map_err(|e| e.to_string())?;
+    atomic_write(&d.dir, &sending_file(&draft.id)?, &bytes, None).map_err(|e| e.to_string())
+}
+
+/// The message of this draft is about to go
+pub(crate) fn sending(d: &Device, draft: &DraftRef) -> Result<(), String> {
+    note(d, draft, false)
+}
+
+/// The mail service did not take it
+pub(crate) fn not_sent(d: &Device, id: &str) {
+    if let Ok(file) = sending_file(id) {
+        let _ = std::fs::remove_file(d.dir.join(file));
+    }
+}
+
+/// The mail service has it: the draft is let go. Cut off here, the next look
+/// at the drafts does it
+pub(crate) fn delivered(d: &Device, draft: &DraftRef) {
+    if let Err(e) = note(d, draft, true) {
+        eprintln!("mail: sent, not written down: {e}");
+    }
+    finish(d, &draft.id, &draft.stamp);
+}
+
+// sent is sent: a draft not let go is told in the log and tried again
+fn finish(d: &Device, id: &str, stamp: &str) {
+    match remove(d, id, stamp) {
+        Ok(()) => not_sent(d, id),
+        Err(e) => eprintln!("mail: sent, its draft not let go: {e}"),
+    }
+}
+
+fn finish_sends(d: &Device) {
+    let Ok(all) = std::fs::read_dir(d.dir.join(SENDING)) else { return };
+    for id in all.flatten().filter_map(|e| e.file_name().into_string().ok()) {
+        if let Some(s) = sending_of(d, &id).filter(|s| s.delivered) {
+            finish(d, &id, &s.stamp);
+        }
+    }
+}
+
+// sent, and no answer heard: it may have arrived
+fn maybe_sent(d: &Device, id: &str) -> bool {
+    sending_of(d, id).is_some_and(|s| !s.delivered)
 }
 
 /// A draft's files as they go into a message
