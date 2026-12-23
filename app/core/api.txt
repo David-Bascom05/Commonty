@@ -605,6 +605,7 @@ crate::pages::sync_: impl Pages :: pub fn problems(&self) -> &[String]
 crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
 crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
 crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
+crate::pages::sync_: impl Pages :: pub fn remote(&self) -> u64
 crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String>
 crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
 crate::pages::sync_: impl Record for Chain
