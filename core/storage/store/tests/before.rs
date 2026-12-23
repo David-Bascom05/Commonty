@@ -170,7 +170,9 @@ fn what_another_box_has_is_the_same_version_not_a_second_one() {
     assert!(new.take_unsent(&old).unwrap().unread.is_empty());
     at_far(&mut new);
     let texts = |c: &Client, n: &str| c.heads_of(n).iter().map(|v| c.read_version(v).unwrap()).collect::<Vec<_>>();
-    for c in [&new, &w.client("later")] {
+    let mut later = w.client("later");
+    at_far(&mut later);
+    for c in [&new, &later] {
         assert_eq!(texts(c, "deleted there"), Vec::<Vec<u8>>::new());
         assert_eq!(texts(c, "replaced there"), [b"y".to_vec()]);
         assert_eq!(texts(c, "both"), [b"three".to_vec()]);
