@@ -161,27 +161,16 @@ fn telling(steps: usize) -> impl Strategy<Value = Telling> {
     prop::collection::vec((any::<prop::sample::Index>(), any::<bool>(), any::<bool>()), steps).prop_map(|turns| Telling { turns })
 }
 
-// What a source may not speak before every box has: the orders that lose a
-// record today. Each has its own test below, which fails once it is fixed
-// and says to take its line out of here
-const AFTER: &[(&str, &str)] = &[("acme's access record", "users log"), ("alice's invite list", "users log"), ("alice's invite list", "alice's chain")];
-
 // every source in order, interleaved as the telling says
 fn interleave<'a>(h: &'a History, t: &Telling) -> Vec<(&'static str, &'a Step, bool, bool)> {
     let mut next = vec![0usize; h.sources.len()];
-    let needed = |name: &str| AFTER.iter().any(|(_, n)| *n == name);
     t.turns
         .iter()
         .map(|(pick, second_box, settle)| {
-            let spoke = |name: &str| h.sources.iter().zip(&next).any(|(s, n)| s.0 == name && *n > 0);
-            let left: Vec<usize> = (0..h.sources.len())
-                .filter(|&s| next[s] < h.sources[s].1.len())
-                .filter(|&s| AFTER.iter().all(|(who, first)| *who != h.sources[s].0 || spoke(first)))
-                .collect();
+            let left: Vec<usize> = (0..h.sources.len()).filter(|&s| next[s] < h.sources[s].1.len()).collect();
             let s = left[pick.index(left.len())];
             next[s] += 1;
-            let name = h.sources[s].0;
-            (name, &h.sources[s].1[next[s] - 1], *second_box, *settle || needed(name))
+            (h.sources[s].0, &h.sources[s].1[next[s] - 1], *second_box, *settle)
         })
         .collect()
 }
@@ -321,28 +310,22 @@ fn a_chain_under_a_replaced_key_waits_for_the_log() {
     check(&h, &h.truth(), &order).unwrap();
 }
 
-// Known faults, each a record lost for good while the links stay up. When one
-// is fixed its test fails: assert the order converges, and take its line out
-// of AFTER
-fn still_lost(h: &History, turns: &[(&str, bool, bool)], what: &str) {
-    let lost = check(h, &h.truth(), &told_as(h, turns)).expect_err("fixed: make this a promise");
-    assert!(lost.contains(&format!("lacks [{what:?}]")), "{lost}");
-}
-
 // an access page before the log it counts on, told to a box by a device or a
-// program: not held, and no box has it to be asked again
+// program: held until the log comes
 #[test]
-fn known_fault_an_access_page_before_its_log_is_lost() {
+fn an_access_page_before_its_log_waits_for_it() {
     let h = History::new();
-    still_lost(&h, &[("acme's access record", false, true), ("users log", false, true), ("users log", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("guests ledger", false, true)], "access");
+    let order = told_as(&h, &[("acme's access record", false, true), ("users log", false, true), ("users log", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("guests ledger", false, true)]);
+    check(&h, &h.truth(), &order).unwrap();
 }
 
-// an invite list before the chain of the device that signed it: taken for
-// forged
+// an invite list before the chain of the device that signed it: held until the
+// chain says whose it is
 #[test]
-fn known_fault_an_invite_list_before_its_signers_chain_is_lost() {
+fn an_invite_list_before_its_signers_chain_waits_for_it() {
     let h = History::new();
-    still_lost(&h, &[("users log", false, true), ("users log", false, true), ("alice's invite list", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("controller", false, true), ("controller", false, true), ("guests ledger", false, true)], "invites");
+    let order = told_as(&h, &[("users log", false, true), ("users log", false, true), ("controller", false, true), ("controller", false, true), ("alice's invite list", false, true), ("alice's chain", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("guests ledger", false, true)]);
+    check(&h, &h.truth(), &order).unwrap();
 }
 
 // What a box sends another is in the order a keeper takes it, however the
@@ -361,4 +344,19 @@ fn what_a_box_sends_is_taken_a_record_at_a_time() {
             assert!(refused.is_empty(), "{} {refused:?}", name(r));
         }
     }
+}
+
+// Held before its log only as the users Worker placed it: a page changed on
+// the way takes no room and is forged at once
+#[test]
+fn a_changed_access_page_is_never_held() {
+    let h = History::new();
+    let k = Keeper::new(h.signers.clone(), None);
+    let page = &h.sources[3].1[0][0];
+    let Some(Rec::Access { id, from, mut changes }) = Rec::decode(page) else { panic!("an access page") };
+    changes[0].change.op.push(' ');
+    let (_, refused) = k.take(&[Rec::Access { id, from, changes }.encode()], now());
+    assert_eq!((refused, k.early_held()), (vec![kept::Refused::Forged], 0));
+    let (_, refused) = k.take(std::slice::from_ref(page), now());
+    assert_eq!((refused, k.early_held()), (vec![kept::Refused::Early], 1));
 }
