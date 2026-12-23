@@ -8,6 +8,7 @@
 // those of decoding one token at a time (proofs/model/Translate/Draft.lean).
 //
 //   mt MODEL.gguf [--threads 4] [--gpu-layers 0] [--plain] [--ahead 8] [--sure 0]
+//      [--piecewise]
 //
 // --plain: no draft, to compare. --ahead: tokens made past the checked draft
 // while the person still talks; 0 for no bound. --sure P: also says how many
@@ -74,6 +75,17 @@ static Choice best(const float * l, int n, bool with_p) {
     return {(llama_token) at, (float) (1.0 / sum)};
 }
 
+// A model taught to translate while the words still come (--piecewise): one
+// conversation, a turn for each new piece of the source, answered with what
+// can now be said for good. Nothing is read twice, and nothing is a guess to
+// be agreed on: all it writes is solid.
+struct Pieces {
+    static constexpr llama_token OVER = 120008; // after the sentence's last piece
+    tokens said;        // the whole conversation so far
+    std::string source; // what it was given
+    std::string text;   // what it answered
+};
+
 struct Engine {
     llama_context * ctx;
     const llama_vocab * vocab;
@@ -116,9 +128,10 @@ struct Engine {
 int main(int argc, char ** argv) {
     int threads = 4, gpu = 0, ahead = 8;
     float sure = 0;
-    bool plain = false;
+    bool plain = false, piecewise = false;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--plain")) plain = true;
+        else if (!strcmp(argv[i], "--piecewise")) piecewise = true;
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--gpu-layers") && i + 1 < argc) gpu = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--sure") && i + 1 < argc) sure = (float) atof(argv[++i]);
@@ -128,8 +141,9 @@ int main(int argc, char ** argv) {
     ggml_backend_load_all();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = gpu;
-    // the GPU has its own copy: the file is not to stay in memory beside it
-    if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_DIRECT_IO;
+    // the GPU has its own copy; what stays on the CPU (the words' rows) is read
+    // from the file as it is needed, and can be let go of
+    if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_MMAP, mp.no_host = true;
     llama_model * model = argc > 1 ? llama_model_load_from_file(argv[1], mp) : nullptr;
     if (!model) { fprintf(stderr, "mt: no model\n"); return 1; }
     auto cp = llama_context_default_params();
@@ -159,11 +173,47 @@ int main(int argc, char ** argv) {
     std::cout << json{{"ready", true}}.dump() << std::endl;
 
     std::string line, before;
+    Pieces pieces;
     while (std::getline(std::cin, line)) {
         try {
             json q = json::parse(line);
             const std::string source = q.at("source"), committed = q.at("committed");
             const bool last = q.value("last", true);
+            if (piecewise) {
+                const bool goes_on = !pieces.said.empty() && source.compare(0, pieces.source.size(), pieces.source) == 0 && committed == pieces.text;
+                if (!goes_on) {
+                    // a new sentence, or its words were corrected: from the
+                    // start, in one piece, with what has been said already
+                    pieces = {};
+                    pieces.said = cut(e.vocab, std::string("<｜hy_begin▁of▁sentence｜><｜hy_User｜>") + (q.at("to") == "en"
+                        ? "将以下陆续说出的话同步翻译为英语，每次只输出已能确定的新译文：\n\n"
+                        : "将以下陆续说出的话同步翻译为中文，每次只输出已能确定的新译文：\n\n"), true);
+                } else {
+                    for (llama_token t : cut(e.vocab, "<｜hy_User｜>", true)) pieces.said.push_back(t);
+                }
+                for (llama_token t : cut(e.vocab, source.substr(pieces.source.size()), false)) pieces.said.push_back(t);
+                if (last) pieces.said.push_back(Pieces::OVER);
+                for (llama_token t : cut(e.vocab, "<｜hy_Assistant｜>", true)) pieces.said.push_back(t);
+                if (!goes_on) for (llama_token t : cut(e.vocab, committed, false)) pieces.said.push_back(t);
+                if (pieces.said.size() + 64 > CONTEXT) throw std::runtime_error("longer than the context");
+                pieces.source = source;
+                std::string text = committed;
+                int made = 0;
+                const size_t most = 24 + 3 * source.size();
+                Choice next = e.eval(pieces.said, pieces.said.size() - 1).back();
+                while (!llama_vocab_is_eog(e.vocab, next.token) && made < (int) most && pieces.said.size() + 1 < CONTEXT) {
+                    text += piece(e.vocab, next.token);
+                    pieces.said.push_back(next.token);
+                    made++;
+                    next = e.eval(pieces.said, pieces.said.size() - 1).back();
+                }
+                pieces.said.push_back(llama_vocab_eos(e.vocab)); // the end of its turn, read with the next piece
+                text.resize(whole(text));
+                pieces.text = text;
+                if (last) pieces = {};
+                std::cout << json{{"text", text}, {"checked", 0}, {"made", made}, {"sure", text.size()}}.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
+                continue;
+            }
             // Hy-MT2's template and its model card's request
             const char * ask = q.at("to") == "en"
                 ? "将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n"

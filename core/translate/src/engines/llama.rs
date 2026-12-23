@@ -74,7 +74,7 @@ pub fn parse_asr(answer: &str) -> Heard {
         Some("English") => Some(Lang::En),
         _ => None,
     };
-    Heard { text: text.trim().to_string(), lang }
+    Heard { text: text.trim().to_string(), lang, later: None }
 }
 
 /// A 16 kHz mono 16-bit WAV of `pcm`
@@ -136,9 +136,9 @@ mod tests {
 
     #[test]
     fn reads_the_recognisers_answer() {
-        assert_eq!(parse_asr("language Chinese<asr_text>你好。"), Heard { text: "你好。".into(), lang: Some(Lang::Zh) });
-        assert_eq!(parse_asr("language None<asr_text>"), Heard { text: String::new(), lang: None });
-        assert_eq!(parse_asr(" plain words "), Heard { text: "plain words".into(), lang: None });
+        assert_eq!(parse_asr("language Chinese<asr_text>你好。"), Heard { text: "你好。".into(), lang: Some(Lang::Zh), later: None });
+        assert_eq!(parse_asr("language None<asr_text>"), Heard { text: String::new(), ..Heard::default() });
+        assert_eq!(parse_asr(" plain words "), Heard { text: "plain words".into(), ..Heard::default() });
     }
 
     #[test]

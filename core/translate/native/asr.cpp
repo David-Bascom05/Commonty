@@ -724,8 +724,9 @@ int main(int argc, char ** argv) {
     try {
         auto mp = llama_model_default_params();
         mp.n_gpu_layers = gpu;
-        // the GPU has its own copy: the file is not to stay in memory beside it
-        if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_DIRECT_IO;
+        // the GPU has its own copy; what stays on the CPU (the words' rows) is read
+        // from the file as it is needed, and can be let go of
+        if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_MMAP, mp.no_host = true;
         e.model = llama_model_load_from_file(argv[1], mp);
         if (!e.model) throw std::runtime_error("no model");
         auto cp = llama_context_default_params();

@@ -1,8 +1,8 @@
 Commonty: weights in a layout of their own for Mali (GGML_VK_COMMONTY=3).
 Rows are interleaved so that a subgroup reads one run of memory; Q4_K, Q6_K
 and Q8_0. A type of buffer beside the usual one converts them at loading.
+Compiled programs can be kept in a file between runs (GGML_VK_PIPELINE_CACHE).
 
-diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
 diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
 index d8fa6ef..32599f4 100644
 --- a/ggml/src/ggml-vulkan/CMakeLists.txt
@@ -16,10 +16,10 @@ index d8fa6ef..32599f4 100644
                               ggml-vulkan-debug.cpp
                              )
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-common.h b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
-index ea3b3b4..95e5721 100644
+index ea3b3b4..b027a32 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan-common.h
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
-@@ -224,6 +224,11 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+@@ -224,6 +224,13 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
  
  // backend
  bool ggml_backend_buffer_is_vk(ggml_backend_buffer_t buffer);
@@ -27,16 +27,18 @@ index ea3b3b4..95e5721 100644
 +extern ggml_backend_buffer_type_i ggml_backend_vk_commonty_buffer_type_interface;
 +bool ggml_vk_commonty_wide(const ggml_tensor * weights);
 +bool ggml_vk_commonty_wide_op(const ggml_tensor * op);
++void ggml_vk_commonty_cache_open(vk_device& device);
++void ggml_vk_commonty_cache_save(vk_device& device); // once nothing has been compiled for a second
 +void ggml_vk_commonty_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
  void ggml_backend_vk_buffer_free_buffer(ggml_backend_buffer_t buffer);
  void * ggml_backend_vk_buffer_get_base(ggml_backend_buffer_t buffer);
  enum ggml_status ggml_backend_vk_buffer_init_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor);
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
 new file mode 100644
-index 0000000..6f6a7b6
+index 0000000..83955ab
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,226 @@
 +// Commonty: weights in a layout of our own for Mali (vulkan-shaders/
 +// commonty_wide.glsl says which), as a type of buffer beside the usual one.
 +// The numbers are the file's: only where they lie changes, and each scale is
@@ -45,6 +47,8 @@ index 0000000..6f6a7b6
 +
 +#include <algorithm>
 +#include <atomic>
++#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
 +#include <thread>
 +#include <vector>
@@ -219,11 +223,53 @@ index 0000000..6f6a7b6
 +        pc, { (m + 63) / 64 * 64, n, 1 });
 +    ctx->prealloc_y_need_sync = true;
 +}
++
++void ggml_vk_commonty_cache_open(vk_device& device) {
++    const char * path = getenv("GGML_VK_PIPELINE_CACHE");
++    if (!path) return;
++    std::vector<char> data;
++    if (FILE * f = fopen(path, "rb")) {
++        char part[65536];
++        for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0;) data.insert(data.end(), part, part + n);
++        fclose(f);
++    }
++    // the driver takes only what it wrote itself, by the header's ids; here
++    // the length is checked too, as it may trust that
++    vk::PhysicalDeviceProperties p = device->physical_device.getProperties();
++    vk::PipelineCacheHeaderVersionOne h{};
++    const bool ours = data.size() > sizeof h && (memcpy(&h, data.data(), sizeof h), h.vendorID == p.vendorID && h.deviceID == p.deviceID) &&
++                      memcmp(h.pipelineCacheUUID.data(), p.pipelineCacheUUID.data(), VK_UUID_SIZE) == 0;
++    vk::PipelineCacheCreateInfo info;
++    if (ours) info.setInitialDataSize(data.size()).setPInitialData(data.data());
++    try {
++        device->commonty_cache = device->device.createPipelineCache(info);
++    } catch (const vk::SystemError &) {
++        device->commonty_cache = nullptr; // then every program is compiled, as ever
++    }
++}
++
++void ggml_vk_commonty_cache_save(vk_device& device) {
++    const char * path = getenv("GGML_VK_PIPELINE_CACHE");
++    const int64_t last = device->commonty_compiled_us;
++    if (!path || !device->commonty_cache || !last || ggml_time_us() - last < 1000000) return;
++    device->commonty_compiled_us = 0;
++    try {
++        const std::vector<uint8_t> data = device->device.getPipelineCacheData(device->commonty_cache);
++        // whole or not at all
++        const std::string part = std::string(path) + ".part";
++        FILE * f = fopen(part.c_str(), "wb");
++        if (!f) return;
++        const bool written = fwrite(data.data(), 1, data.size(), f) == data.size();
++        if (fclose(f) == 0 && written) rename(part.c_str(), path);
++        else remove(part.c_str());
++    } catch (const vk::SystemError &) {
++    }
++}
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-index eb253bf..664296e 100644
+index eb253bf..e6c5a4d 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-@@ -776,6 +776,12 @@ struct vk_device_struct {
+@@ -776,6 +776,15 @@ struct vk_device_struct {
      // matrices (the default on Arm), 2 and our Q4_K and Q6_K kernels
      uint32_t commonty {};
      bool commonty_kernels {};
@@ -233,14 +279,27 @@ index eb253bf..664296e 100644
 +    vk_pipeline pipeline_commonty_wide_y;
 +    uint32_t commonty_threads {}; // to have in flight, at least
 +    ggml_backend_buffer_type commonty_buffer_type;
++    // compiled programs kept in a file between runs (GGML_VK_PIPELINE_CACHE)
++    vk::PipelineCache commonty_cache {};
++    std::atomic<int64_t> commonty_compiled_us {}; // the last not yet in the file
      bool integer_dot_unsigned {};
      // 0: default, 1: force mmvq, -1: disable mmvq
      int32_t mmvq_mode;
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index c765f97..2dc9e67 100644
+index c765f97..2f397dd 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -2477,7 +2477,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -771,7 +771,8 @@ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipelin
+ #endif
+ 
+     try {
+-        pipeline->pipeline = device->device.createComputePipeline(VK_NULL_HANDLE, compute_pipeline_create_info).value;
++        pipeline->pipeline = device->device.createComputePipeline(device->commonty_cache, compute_pipeline_create_info).value;
++        device->commonty_compiled_us = ggml_time_us();
+     } catch (const vk::SystemError& e) {
+         std::cerr << "ggml_vulkan: compute pipeline creation failed for " << pipeline->name << ": " << e.what() << std::endl;
+         throw;
+@@ -2477,7 +2478,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
  
      // Commonty (core/translate/native/ggml): our Q4_K and Q6_K x Q8_1 shaders
  #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
@@ -249,7 +308,7 @@ index c765f97..2dc9e67 100644
                                    device->integer_dot_product && device->integer_dot_signed;
  #else
      const bool commonty_kernels = false;
-@@ -3198,6 +3198,23 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -3198,6 +3199,23 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
  #undef FOR_EACH_LUT_TYPE_NONFP4
  #undef FOR_EACH_LUT_FP4_TYPE
  #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
@@ -273,7 +332,7 @@ index c765f97..2dc9e67 100644
      // Commonty: Q4_K and Q6_K batches without shared memory
      if (commonty_kernels) {
          // each invocation multiplies tm rows by tn columns;
-@@ -4917,7 +4934,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -4917,7 +4935,7 @@ vk_device ggml_vk_get_device(size_t idx) {
          {
              const char * set = getenv("GGML_VK_COMMONTY");
              const uint32_t arm = 0x13b5;
@@ -282,7 +341,15 @@ index c765f97..2dc9e67 100644
                                     : (device->vendor_id == arm ? 1u : 0u);
              // asked for by name: use the dot product even where the driver
              // does not call it accelerated (a software driver, to test)
-@@ -5641,6 +5658,12 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -5613,6 +5631,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+                                  (device->subgroup_size == 32 && device->coopmat_support_16x16x16_f32acc && (getenv("GGML_VK_FORCE_XE_FA") != nullptr)));
+ #endif
+ 
++        ggml_vk_commonty_cache_open(device);
+         ggml_vk_load_shaders(device);
+ 
+         // Prefer a dedicated transfer queue on AMD dGPUs (non-GCN) when graphics queue use is disabled.
+@@ -5641,6 +5660,12 @@ vk_device ggml_vk_get_device(size_t idx) {
              /* .context  = */ new ggml_backend_vk_buffer_type_context{ device->name, device },
          };
  
@@ -295,7 +362,7 @@ index c765f97..2dc9e67 100644
          device->idx = idx;
  
          device->serialize_submissions = getenv("GGML_VK_SERIALIZE_SUBMISSIONS") != nullptr;
-@@ -8267,6 +8290,10 @@ void ggml_vk_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const st
+@@ -8267,6 +8292,10 @@ void ggml_vk_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const st
      ggml_tensor * src0 = dst->src[0];
      ggml_tensor * src1 = dst->src[1];
      VK_LOG_DEBUG("ggml_vk_mul_mat(" << src0 << ", " << src1 << ", " << dst << ")");
@@ -306,7 +373,7 @@ index c765f97..2dc9e67 100644
  
      // Handle huge A matrix by splitting the M dimensions. This works well for convolution use cases
      // where the M dimension is very large.
-@@ -14822,6 +14849,10 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
+@@ -14822,6 +14851,10 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
          return false;
      }
  
@@ -317,7 +384,15 @@ index c765f97..2dc9e67 100644
      if ((ops.size() == 2 || ops.size() == 3 || ops.size() == 4) &&
          ops.begin()[0] == GGML_OP_RMS_NORM && ops.begin()[1] == GGML_OP_MUL) {
          // additional constraints specific to this fusion
-@@ -16698,6 +16729,11 @@ static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const
+@@ -15979,6 +16012,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     }
+ 
+     ctx->last_total_flops = total_flops;
++    ggml_vk_commonty_cache_save(ctx->device);
+ 
+     if (vk_perf_logger_enabled) {
+         // End the command buffer and submit/wait
+@@ -16698,6 +16732,11 @@ static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const
  static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
      ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
      const vk_device& device = ggml_vk_get_device(ctx->device);
@@ -329,7 +404,7 @@ index c765f97..2dc9e67 100644
  
      const bool uses_bda = (op->op == GGML_OP_IM2COL || op->op == GGML_OP_IM2COL_3D) &&
                            device->shader_int64 && device->buffer_device_address;
-@@ -17548,6 +17584,14 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+@@ -17548,6 +17587,14 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
      return devices[device];
  }
  
@@ -344,7 +419,7 @@ index c765f97..2dc9e67 100644
  static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
      UNUSED(reg);
  #if !defined(_WIN32)
-@@ -17561,6 +17605,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
+@@ -17561,6 +17608,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
          return (void *) ggml_backend_vk_comm_allreduce_tensor;
      }
  #endif
@@ -354,6 +429,14 @@ index c765f97..2dc9e67 100644
      if (strcmp(name, "ggml_backend_fusion_get") == 0) {
          return (void *) ggml_backend_vk_fusion_get;
      }
+@@ -17803,6 +17853,7 @@ vk_device_struct::~vk_device_struct() {
+     VK_LOG_DEBUG("destroy device " << name);
+ 
+     device.destroyFence(fence);
++    if (commonty_cache) device.destroyPipelineCache(commonty_cache);
+ 
+     ggml_vk_destroy_buffer(sync_staging);
+ 
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp
 new file mode 100644
 index 0000000..bc61c0c

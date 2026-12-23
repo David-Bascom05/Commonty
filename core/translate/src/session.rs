@@ -2,9 +2,10 @@
 //! earbuds and the phone's speaker out, while the speaker is still talking.
 
 use crate::audio::{self, RATE};
-use crate::engines::{Heard, Recogniser, Translator};
+use crate::engines::{Heard, Later, Recogniser, Translator};
 use crate::policy::{Committer, Policy};
 use crate::{text, Lang};
+use std::time::Duration;
 use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,11 +43,13 @@ pub struct Settings {
     /// silence after the last sound with which the recogniser has heard it
     /// for good; until then it is asked again
     pub settle_ms: usize,
+    /// how long a segment's last translation waits for better words
+    pub later_ms: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mine: Lang::En, mode: Mode::Conversation, voice: true, screen: true, policy: Policy::Agree, source_hold: 1, steady: false, pause_ms: 600, most_ms: 10_000, settle_ms: 200 }
+        Settings { mine: Lang::En, mode: Mode::Conversation, voice: true, screen: true, policy: Policy::Agree, source_hold: 1, steady: false, pause_ms: 600, most_ms: 10_000, settle_ms: 200, later_ms: 1500 }
     }
 }
 
@@ -76,6 +79,8 @@ pub struct Phrase {
     pub text: String,
     /// the segment is over: nothing more of it is coming
     pub last: bool,
+    /// then: better words for all of it, which may still come
+    pub later: Option<Later>,
 }
 
 /// The listening half: audio in, what was heard out. It shares nothing with
@@ -145,7 +150,7 @@ impl<R: Recogniser> Ears<R> {
             _ => self.asr.recognise(self.segment, &self.pcm[..upto], last)?,
         };
         let from = heard.lang.unwrap_or_else(|| text::detect(&heard.text));
-        let phrase = Phrase { segment: self.segment, from, text: heard.text.clone(), last };
+        let phrase = Phrase { segment: self.segment, from, text: heard.text.clone(), last, later: heard.later.clone() };
         if last {
             self.forget(upto);
             self.forget_silence(threshold);
@@ -196,10 +201,13 @@ impl<T: Translator> Interpreter<T> {
     pub fn take(&mut self, phrase: &Phrase) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
         let Phrase { from, last, .. } = *phrase;
-        if !phrase.text.is_empty() {
-            events.push(Event::Heard { lang: from, text: phrase.text.clone(), last });
+        // only what is not yet solid can still follow them
+        let better = phrase.later.as_ref().and_then(|l| l.wait(Duration::from_millis(self.settings.later_ms)));
+        let heard = better.as_ref().unwrap_or(&phrase.text);
+        if !heard.is_empty() {
+            events.push(Event::Heard { lang: from, text: heard.clone(), last });
             if !(self.settings.mode == Mode::Listen && from == self.settings.mine) {
-                self.translate(from, &phrase.text, last, &mut events)?;
+                self.translate(from, heard, last, &mut events)?;
             }
         }
         if last {
@@ -309,7 +317,7 @@ pub(crate) mod tests {
             let end = audio::speech_end(pcm, 0.001_f32.max(threshold)).unwrap_or(0);
             let start = audio::speech_start(pcm, 0.001_f32.max(threshold)).unwrap_or(0);
             let n = (end - start) / (RATE / 5);
-            Ok(Heard { text: text::units(self.0).into_iter().take(n).collect(), lang: None })
+            Ok(Heard { text: text::units(self.0).into_iter().take(n).collect(), ..Heard::default() })
         }
     }
 
@@ -348,7 +356,7 @@ pub(crate) mod tests {
         impl Recogniser for Counting {
             fn recognise(&mut self, _: u64, _: &[i16], _: bool) -> Result<Heard, String> {
                 self.0 += 1;
-                Ok(Heard { text: "hello".into(), lang: Some(Lang::En) })
+                Ok(Heard { text: "hello".into(), lang: Some(Lang::En), later: None })
             }
         }
         let mut s = Session::new(Settings { mine: Lang::Zh, pause_ms: 1000, ..Settings::default() }, Counting(0), Echo);
@@ -452,7 +460,7 @@ pub(crate) mod tests {
                 assert!(pcm.starts_with(&self.1), "the front of the segment moved");
                 self.1 = pcm.to_vec();
                 self.2 += 1;
-                Ok(Heard { text: "words".into(), lang: None })
+                Ok(Heard { text: "words".into(), ..Heard::default() })
             }
         }
         // quiet speech, then a fan loud enough that its start no longer counts

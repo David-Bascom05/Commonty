@@ -6,12 +6,42 @@ pub mod llama;
 pub mod process;
 
 use crate::Lang;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Heard {
     pub text: String,
     /// the language, where the recogniser says
     pub lang: Option<Lang>,
+    /// better words for the same sound, which may still come
+    pub later: Option<Later>,
+}
+
+/// Words on their way. Whoever needs them waits, and nobody else does.
+#[derive(Debug, Clone, Default)]
+pub struct Later(Arc<(Mutex<Option<Option<String>>>, Condvar)>);
+
+impl PartialEq for Later {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Later {}
+
+impl Later {
+    /// `None`: they will not come
+    pub fn give(&self, text: Option<String>) {
+        *self.0 .0.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+        self.0 .1.notify_all();
+    }
+
+    pub fn wait(&self, most: Duration) -> Option<String> {
+        let slot = self.0 .0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (slot, _) = self.0 .1.wait_timeout_while(slot, most, |s| s.is_none()).unwrap_or_else(PoisonError::into_inner);
+        slot.clone().flatten()
+    }
 }
 
 pub trait Recogniser {

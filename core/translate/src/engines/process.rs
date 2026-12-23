@@ -87,7 +87,7 @@ impl Recogniser for Process {
         let v = self.ask(json!({"segment": segment, "from": from, "pcm": B64.encode(bytes), "last": last}))?;
         self.sent = pcm.len();
         let text = v["text"].as_str().ok_or("no text")?.to_string();
-        Ok(Heard { text, lang: serde_json::from_value(v["lang"].clone()).ok() })
+        Ok(Heard { text, lang: serde_json::from_value(v["lang"].clone()).ok(), later: None })
     }
 }
 

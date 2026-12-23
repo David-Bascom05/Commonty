@@ -78,7 +78,7 @@ impl Recogniser for Oracle {
         let end = audio::speech_end(pcm, self.threshold).unwrap_or(0);
         let left = &self.units[self.before..];
         self.shown = (self.units.len() * (end - start)).div_ceil(self.speech.max(1)).min(left.len());
-        Ok(Heard { text: left[..self.shown].concat().trim_start().to_string(), lang: None })
+        Ok(Heard { text: left[..self.shown].concat().trim_start().to_string(), ..Heard::default() })
     }
 }
 
@@ -192,12 +192,14 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
     let l = live::run(settings, Either(ears), program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
     let round = |v: Option<f64>| v.map(f64::round);
     let units = |s: &live::Said| text::units(&items[s.item].reference).len();
-    let delays: Vec<f64> = l.said.iter().flat_map(|s| s.delays(units(s))).collect();
-    let first: Vec<f64> = l.said.iter().filter_map(live::Said::first).collect();
-    let seen: Vec<f64> = l.said.iter().flat_map(|s| s.seen(units(s))).collect();
-    let first_seen: Vec<f64> = l.said.iter().filter_map(|s| s.seen.first().map(|at| at - s.start)).collect();
+    // a word's place is reckoned evenly over its sentence: over a whole talk that means nothing
+    let short = |s: &&live::Said| s.end - s.start <= 30_000.0;
+    let delays: Vec<f64> = l.said.iter().filter(short).flat_map(|s| s.delays(units(s))).collect();
+    let first: Vec<f64> = l.said.iter().filter(short).filter_map(live::Said::first).collect();
+    let seen: Vec<f64> = l.said.iter().filter(short).flat_map(|s| s.seen(units(s))).collect();
+    let first_seen: Vec<f64> = l.said.iter().filter(short).filter_map(|s| s.seen.first().map(|at| at - s.start)).collect();
     let mut minutes: Vec<Vec<f64>> = Vec::new();
-    for s in &l.said {
+    for s in l.said.iter().filter(short) {
         let m = (s.start / 60_000.0) as usize;
         minutes.resize(minutes.len().max(m + 1), Vec::new());
         minutes[m].extend(s.delays(units(s)));
@@ -221,6 +223,7 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
         "first_text_median_ms": round(live::quantile(&first, 0.5)), "first_text_p90_ms": round(live::quantile(&first, 0.9)),
         "delay_by_minute_ms": minutes.iter().map(|m| round(live::quantile(m, 0.5))).collect::<Vec<_>>(),
         "behind_median_ms": round(live::quantile(&behind, 0.5)), "behind_p90_ms": round(live::quantile(&behind, 0.9)),
+        "behind_most_ms": round(live::quantile(&behind, 1.0)), "longest_wait_ms": l.longest_wait.round(),
         "behind_by_minute_ms": by_minute.iter().map(|m| [round(live::quantile(m, 0.5)), round(live::quantile(m, 0.9))]).collect::<Vec<_>>(),
         "busy": {"recognise": (l.recognise.iter().sum::<f64>() / whole).max(0.0), "translate": (l.translate.iter().sum::<f64>() / whole).max(0.0)},
         "recognise": times(&l.recognise), "translate": times(&l.translate), "skipped": l.skipped, "taken_back": l.taken_back,
@@ -229,7 +232,7 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
     println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     if let Some(out) = out {
         let said: Vec<_> = l.said.iter().map(|s| json!({"id": items[s.item].id, "src": items[s.item].source, "heard": s.heard, "mt": s.translation, "ref": items[s.item].reference, "start": s.start, "end": s.end, "at": s.at})).collect();
-        std::fs::write(&out, json!({"live": report, "said": said}).to_string()).map_err(|e| format!("{out}: {e}"))?;
+        std::fs::write(&out, json!({"live": report, "said": said, "behind": l.behind, "heard": l.heard, "solid": l.solid}).to_string()).map_err(|e| format!("{out}: {e}"))?;
     }
     Ok(())
 }
@@ -243,12 +246,12 @@ fn bench(args: &[String]) -> Result<(), String> {
     let policy = Policy::parse(&value("--policy").unwrap_or_else(|| "agree".into())).ok_or(HELP)?;
     let chunk_ms = number("--chunk-ms", 500)?;
     let limit = number("--limit", usize::MAX)?;
-    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, settle_ms: number("--settle-ms", 200)?, steady: args.iter().any(|a| a == "--steady"), pause_ms: number("--pause-ms", 600)?, ..Settings::default() };
+    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, settle_ms: number("--settle-ms", 200)?, later_ms: number("--check-wait", 1500)? as u64, steady: args.iter().any(|a| a == "--steady"), pause_ms: number("--pause-ms", 600)?, ..Settings::default() };
     let lines = std::fs::read_to_string(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     if let Some(seconds) = value("--live") {
         let seconds = seconds.parse().map_err(|_| "--live: not a number")?;
-        let pace = Pace { every_ms: number("--check-every", 2500)?, ahead_ms: number("--check-ahead", 600)?, wait_ms: number("--check-wait", 1500)? as u64 };
+        let pace = Pace { every_ms: number("--check-every", 2500)?, ahead_ms: number("--check-ahead", 600)? };
         let check = value("--check");
         let check = check.as_deref().map(|c| (c, pace));
         return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check);

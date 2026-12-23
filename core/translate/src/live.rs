@@ -64,10 +64,21 @@ pub struct Live {
     /// the speaker's they answer to was first heard. It needs no transcript,
     /// and leaves out how long the recogniser took to write that word
     pub behind: Vec<(f64, f64)>,
+    /// every hearing that brought something new: when in the sound, how many
+    /// words stood in its segment, and when it was ready
+    pub heard: Vec<(f64, usize, f64)>,
+    /// when words turned solid, and how many
+    pub solid: Vec<(f64, usize)>,
+    /// the longest that words already heard waited with nothing of ours
+    /// coming, from the first of them on
+    pub longest_wait: f64,
     /// words shown while still open, and how many of those were then changed
     pub open: usize,
     pub changed: usize,
 }
+
+/// `Live`'s `behind`, `solid` and `longest_wait`
+type Behind = (Vec<(f64, f64)>, Vec<(f64, usize)>, f64);
 
 struct Waiting {
     phrases: VecDeque<(Phrase, usize)>,
@@ -111,13 +122,14 @@ pub fn run<R: Recogniser, T: Translator + Send>(
     let mut out = Live::default();
     let poisoned = "a thread of the session failed";
     std::thread::scope(|scope| -> Result<(), String> {
-        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, Vec<(f64, f64)>, usize, usize), String> {
+        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, Behind, usize, usize), String> {
             let mut interpreter = Interpreter::new(Settings { voice: false, ..settings }, mt);
             let (mut times, mut taken_back) = (Vec::new(), 0);
             let (mut segment, mut place, mut shown) = (u64::MAX, 0, String::new());
             let mut sight = Sight::default();
             // where in the sound each of their words was first heard, and how many of ours answer to them
             let (mut places, mut solid, mut behind): (Vec<f64>, usize, Vec<(f64, f64)>) = Default::default();
+            let (mut answered, mut longest_wait, mut waiting_since): (Vec<(f64, usize)>, f64, Option<f64>) = Default::default();
             loop {
                 let (phrase, upto) = {
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
@@ -126,7 +138,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             break next;
                         }
                         if w.over {
-                            return Ok((said, times, taken_back, behind, sight.open, sight.changed));
+                            return Ok((said, times, taken_back, (behind, answered, longest_wait), sight.open, sight.changed));
                         }
                         w = more.wait(w).map_err(|_| poisoned)?;
                     }
@@ -139,7 +151,11 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                     places.clear();
                     solid = 0;
                 }
-                places.resize(places.len().max(text::units(&phrase.text).len()), ms(upto));
+                let words = text::units(&phrase.text).len();
+                if words > places.len() {
+                    waiting_since.get_or_insert(ms(upto));
+                }
+                places.resize(places.len().max(words), ms(upto));
                 let from = now();
                 let events = interpreter.take(&phrase)?;
                 let at = now();
@@ -170,11 +186,17 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                 if solid > had && !places.is_empty() {
                     let place = (solid * places.len()).div_ceil(all.max(solid)).clamp(1, places.len()) - 1;
                     behind.push((at, at - places[place]));
+                    answered.push((at, solid - had));
+                }
+                if solid > had || phrase.last {
+                    // answered, or over with nothing to say to it
+                    longest_wait = longest_wait.max(waiting_since.take().map_or(0.0, |since| at - since));
                 }
             }
         });
         let mut ears = Ears::new(&settings, asr);
         let (mut fed, step) = (0, step_ms.max(20) * RATE / 1000);
+        let mut had = (u64::MAX, 0);
         let mut listen = || -> Result<(), String> {
             while fed < stream.len() {
                 let due = ms((fed + step).min(stream.len()));
@@ -187,6 +209,11 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                 let from = now();
                 if let Some(phrase) = ears.hear(fed == stream.len())? {
                     out.recognise.push(now() - from);
+                    let words = (phrase.segment, text::units(&phrase.text).len());
+                    if words != had {
+                        out.heard.push((ms(fed), words.1, now()));
+                        had = words;
+                    }
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
                     // only the newest words of a segment are worth translating
                     if w.phrases.back().is_some_and(|(p, _)| p.segment == phrase.segment && !p.last) {
@@ -206,7 +233,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
         more.notify_one();
         let done = translating.join().map_err(|_| poisoned)??;
         heard?;
-        (out.said, out.translate, out.taken_back, out.behind, out.open, out.changed) = done;
+        (out.said, out.translate, out.taken_back, (out.behind, out.solid, out.longest_wait), out.open, out.changed) = done;
         Ok(())
     })?;
     out.skipped = waiting.into_inner().map_err(|_| poisoned)?.skipped;
