@@ -3760,6 +3760,22 @@ impl Client {
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {
         let v = self.resolve(name)?.clone();
+        self.delete_this(v)
+    }
+
+    /// This very version of `path` deleted, if it is one of the path's current
+    /// ones: false, and nothing done, if it was replaced or deleted already.
+    /// For whoever holds a version from an earlier listing: a conflict copy's
+    /// name can pass to another copy once one is gone
+    pub fn delete_version(&mut self, path: &str, version: VersionId) -> Result<bool, Error> {
+        let path = clean_path(path)?;
+        let Some(v) = self.heads_of(&path).into_iter().find(|v| v.id == version) else {
+            return Ok(false);
+        };
+        self.delete_this(v).map(|()| true)
+    }
+
+    fn delete_this(&mut self, v: Version) -> Result<(), Error> {
         let refs = vec![];
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
@@ -3812,9 +3828,14 @@ impl Client {
         self.list_in(&seen)
     }
 
+    // every row under a name of its own: a second conflict copy from the same
+    // device (or from another of the same name) has its version's number too,
+    // else only the first could be opened or deleted
     fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
-        listing(idx)
-            .into_iter()
+        let rows = listing(idx);
+        let mut taken: HashSet<String> =
+            rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
+        rows.into_iter()
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -3825,7 +3846,13 @@ impl Client {
                         .get(&v.id.device)
                         .cloned()
                         .unwrap_or_else(|| format!("{:x}", v.id.device));
-                    String::from_utf8_lossy(&conflict_name(&v.path, device.as_bytes())).into_owned()
+                    let named = |from: String| String::from_utf8_lossy(&conflict_name(&v.path, from.as_bytes())).into_owned();
+                    let numbered = format!("{device} {}", v.id.seq);
+                    [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
+                        .into_iter()
+                        .map(named)
+                        .find(|n| taken.insert(n.clone()))
+                        .unwrap_or_else(|| named(numbered))
                 } else {
                     path.clone()
                 };
