@@ -177,20 +177,38 @@ impl World {
     }
 
     // `n` more bundles of one small file each, sealed one by one and uploaded
-    // in one flush (building them save by save is what is too dear)
+    // by one sync (building them save by save is what is too dear)
     fn grow(&self, c: &mut Client, from: usize, n: usize) {
-        for at in (from..from + n).step_by(256) {
-            c.upload_elsewhere = true;
-            for i in at..(at + 256).min(from + n) {
-                c.put(&format!("Documents/{:02}/note_{i:06}.txt", i % 50), format!("note {i}").as_bytes()).unwrap();
-                c.flush().unwrap();
-            }
-            c.upload_elsewhere = false;
-            self.forget_nonces();
-            self.sync(c);
+        c.upload_elsewhere = true;
+        for i in from..from + n {
+            c.put(&format!("Documents/{:02}/note_{i:06}.txt", i % 50), format!("note {i}").as_bytes()).unwrap();
+            c.flush().unwrap();
         }
+        c.upload_elsewhere = false;
+        self.building(|| self.sync(c));
+        self.building(|| self.sync(c));
+    }
+
+    // runs `work`, the boxes' nonces forgotten as it goes: a whole library's
+    // upload is days of a member's requests
+    fn building(&self, work: impl FnOnce()) {
         self.forget_nonces();
-        self.sync(c);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut last = 0;
+                while !done.load(SeqCst) {
+                    let now: u64 = self.boxes.iter().map(|b| b.count.requests.load(SeqCst)).max().unwrap();
+                    if now - last > 20_000 {
+                        self.forget_nonces();
+                        last = now;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            });
+            work();
+            done.store(true, SeqCst);
+        });
     }
 
     // `n` small files, as one import
@@ -198,8 +216,7 @@ impl World {
         for i in 0..n {
             c.put(&format!("Documents/{:02}/note_{i:06}.txt", i % 50), format!("note {i}").as_bytes()).unwrap();
         }
-        self.forget_nonces();
-        self.sync(c);
+        self.building(|| self.sync(c));
     }
 
     fn save(&self, c: &mut Client, name: &str) -> Cost {
@@ -316,6 +333,7 @@ fn ten(bundles: usize) {
     for (m, k) in keys.iter().enumerate() {
         let (at, mut c) = w.device(m, k);
         w.grow(&mut c, 0, bundles);
+        println!("member {m} built");
         members.push(c);
         homes.push(at);
     }
@@ -330,10 +348,16 @@ fn ten(bundles: usize) {
     // within the four minutes a box keeps a request's nonce
     let at: Vec<u64> = w.boxes.iter().map(|b| b.totals()[0]).collect();
     let started = std::time::Instant::now();
-    for (m, c) in members.iter_mut().enumerate() {
-        c.put("today.txt", format!("member {m}").as_bytes()).unwrap();
-        w.sync(c);
-    }
+    // all at once, as apps do when a household's morning starts
+    std::thread::scope(|scope| {
+        for (m, c) in members.iter_mut().enumerate() {
+            let w = &w;
+            scope.spawn(move || {
+                c.put("today.txt", format!("member {m}").as_bytes()).unwrap();
+                w.sync(c);
+            });
+        }
+    });
     let asked: Vec<u64> = w.boxes.iter().zip(at).map(|(b, a)| b.totals()[0] - a).collect();
     let refused = w.refused.lock().unwrap().clone();
     println!(
