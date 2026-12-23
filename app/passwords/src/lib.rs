@@ -31,7 +31,7 @@ impl Service for Passwords {
         passwords::locked(&device.dir);
     }
     // a sync or a change of the member's own space: the open index reads its records again
-    fn synced(&self, device: &Device) {
+    fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
     }
 }
