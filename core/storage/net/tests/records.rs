@@ -359,3 +359,61 @@ fn logs_stay_short_without_anyone_asking() {
     b.sync(&w.all()).unwrap();
     assert_eq!(read(&a), read(&b));
 }
+
+#[test]
+fn a_member_who_leaves_a_shared_space_stops_counting_by_itself() {
+    let w = world(1);
+    let mut ring = Ring::default();
+    ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+    let old = ring.clone();
+    ring.gens.insert(1, GenKeys::from_secret([5; 32], &[7; 32]));
+    let new = ring;
+    let keys = |ring: &Ring, n: u8| Keys::new(Arc::new(ring.clone()), Arc::new(key(n)), "space-1");
+    let mut a = w.open("a", keys(&old, 11), &[]);
+    let mut b = w.open("b", keys(&old, 12), &[]);
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    b.write(title("from the member"), 1).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+
+    // b is taken off the space and the key moves on; no app says more
+    drop(a);
+    let mut a = w.open("a", keys(&new, 11), &[12]);
+    a.sync(&w.all()).unwrap();
+    let gone = b.log();
+    assert!(a.chain().access.cut(&gone).is_some(), "still a writer");
+    assert_eq!(read(&a).as_deref(), Some("from the member"));
+    b.write(title("after leaving"), 2).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+    assert_eq!(read(&a).as_deref(), Some("from the member"));
+    a.write(title("secret from b"), 3).unwrap();
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    assert_ne!(read(&b).as_deref(), Some("secret from b"));
+
+    // someone new, with every generation, reads what the space holds
+    let mut c = w.open("c", keys(&new, 13), &[12]);
+    c.sync(&w.all()).unwrap();
+    assert_eq!(read(&c).as_deref(), Some("secret from b"));
+}
+
+#[test]
+fn a_change_nobody_read_from_one_since_removed_does_not_block_the_next() {
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    let mut c = w.device("c", 13);
+    a.sync(&w.all()).unwrap();
+    c.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+    // b joins and is removed before either has read that it joined
+    let mut b = w.device("b", 12);
+    b.sync(&w.all()).unwrap();
+    drop(a);
+    let mut a = w.open("a", World::keys(11), &[12]);
+    let other = c.log();
+    a.remove(&w.all(), other).unwrap();
+    assert!(a.chain().access.cut(&other).is_some());
+    assert!(a.chain().access.cut(&b.log()).is_some());
+}

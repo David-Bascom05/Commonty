@@ -223,12 +223,41 @@ impl Store {
         let sealed = self.keys.seal_as(&name, &plain).ok_or(Error::Keys)?;
         if let Err(e) = b.put(&name, &sealed) {
             return match get(b, &name)? {
-                Some(there) if there != sealed => Ok(false),
+                Some(there) if there != sealed => {
+                    self.read_chain(b)?;
+                    if self.chain.length == link.number {
+                        self.build_on_departed(b)?;
+                    }
+                    Ok(false)
+                }
                 _ => Err(e.into()),
             };
         }
         self.take_link(plain)?;
         Ok(true)
+    }
+
+    /// A writer since removed may have left a link nobody here had read: the
+    /// box takes each number once, so the next change has to follow it or
+    /// there is never another. Followed only if it can hurt no one: its own
+    /// joining, the removal of one no longer listed, or a setting aside,
+    /// which is undone by joining again
+    fn build_on_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        loop {
+            let name = self.keys.link_name(self.chain.length);
+            let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
+            let harmless = match crate::chain::Link::decode(&plain).map(|l| l.change) {
+                Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
+                Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
+                Some(Change::SetAside { .. }) => true,
+                None => false,
+            };
+            if (self.accepts)(&signer) != Standing::Before || !harmless || !self.chain.clone().take(&plain) {
+                break;
+            }
+            self.take_link(plain)?;
+        }
+        Ok(())
     }
 
     /// Admits this device's log, or a new one's: from what this device has
@@ -246,6 +275,27 @@ impl Store {
             }
         }
         Err(Error::Chain)
+    }
+
+    /// Cuts the logs of writers no longer listed (a member who left, a device
+    /// taken off the account), at what this device has of them
+    fn drop_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        if !self.admitted() || (self.accepts)(&self.keys.device.public()) != Standing::Now {
+            return Ok(());
+        }
+        let gone: Vec<LogId> = self
+            .chain
+            .access
+            .open()
+            .filter(|l| **l != self.replica.log && self.chain.signers.get(*l).is_some_and(|s| (self.accepts)(s) == Standing::Before))
+            .copied()
+            .collect();
+        for log in gone {
+            let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+            // another change first: the next sync tries again
+            self.append(b, Change::Remove { log, count: head.count, last: head.last })?;
+        }
+        Ok(())
     }
 
     /// Removes `log`: what this device has seen of it stays. Syncs first.
@@ -299,6 +349,8 @@ impl Store {
         for b in &able {
             self.pull(*b)?;
         }
+        // after the pull, so that all they did that is here stays
+        self.drop_departed(*first)?;
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
         if self.replica.stuck() {

@@ -247,6 +247,14 @@ never sees stamps, logs, keys or files. `position(after, before)` gives a place
 in an ordered list. A table declared with a higher version takes it over:
 older apps show it read-only.
 
+**A shared space** is a store of its own, under the space's keys and name.
+A sync cuts the log of a member or device no longer listed, at what the
+syncing device has of it; rotating the key (storage.md, Keys) keeps what comes
+after from them. A link a removed writer left unread is followed only if it
+can hurt no one; one that removes a writer still listed, read by nobody else
+before its author was removed, still blocks the chain (open). Limits on what
+a member may write are not built.
+
 **Apps that merge whole files today** (`commonty_storage::merged::update`,
 PR #483: Movies and Photos) move here, and their calls to it go: a record is
 never kept both ways. The import reads every version with that merge, and the
