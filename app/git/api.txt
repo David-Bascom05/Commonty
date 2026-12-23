@@ -23,6 +23,7 @@ crate::git: pub trait GitExt :: fn git_in(&self, space: Option<&str>, action: Ac
 crate::git: pub trait GitExt :: fn order_git(&self)
 crate::git: pub trait GitExt :: fn order_ready(&self)
 crate::git: pub use commonty_app_device::gitlocal::
+crate::gitworld: #[derive(Default)] pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool)
 crate::gitworld: impl Counter
 crate::gitworld: impl Far
 crate::gitworld: impl PieceStore for Far
@@ -36,6 +37,7 @@ crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str,
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
+crate::gitworld: impl commonty_git::order::Order for MemoryOrder
 crate::gitworld: impl commonty_git::talk::Counter for Counter
 crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
