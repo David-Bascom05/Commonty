@@ -103,9 +103,21 @@ fn a_box_started_again_with_the_users_service_away_serves_its_members_for_a_day(
     let other = format!("{}index/y", owner_prefix(&Speaker::public(&key(2))));
     let note = dir.join("state/clock-seen");
     let line = || kept::read_twice(&note, |b| String::from_utf8(b.to_vec()).ok()).unwrap().unwrap_or_default();
+    // the log copied as the box does it on its transport (network.rs), which
+    // is off here: it takes one port of the machine
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let log = commonty_storage_net::network::log_from(&agent, &users, 0).unwrap();
+    let signers = commonty_network::kept::Signers {
+        owner: fleet,
+        admins: vec![public.clone()],
+        names: Speaker::public(&key(77)),
+        controller: Speaker::public(&key(78)),
+    };
+    let (_, refused) = commonty_network::kept::Keeper::new(signers, Some(dir.join("network-records.json"))).take(&log, now());
+    assert!(refused.is_empty(), "{refused:?}");
     let running = start(dir, &users, &public);
     running.1.put(&file, b"kept").unwrap();
-    // the log copied by the box, and the answer noted
+    // the answer noted
     let began = Instant::now();
     while line().split(' ').count() < 4 {
         assert!(began.elapsed() < Duration::from_secs(60), "not noted: {}", std::fs::read_to_string(dir.join("log")).unwrap());
