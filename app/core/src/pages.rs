@@ -683,7 +683,7 @@ mod db;
 mod comments;
 #[path = "pages_sync.rs"]
 mod sync_;
-pub use sync_::{Chain, Objects};
+pub use sync_::{Chain, KeptError, Objects};
 use sync_::Syncing;
 
 /// The block kinds the window draws
@@ -843,7 +843,7 @@ pub(crate) mod tests {
         fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
         fn chain(&self) -> Chain { Chain { start: 0, links: self.links.clone() } }
         fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
-        fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { Ok(self.disk.borrow().get(name).cloned()) }
+        fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> { Ok(self.disk.borrow().get(name).cloned()) }
         fn set_aside(&mut self, name: &str) -> Result<String, String> {
             let mut d = self.disk.borrow_mut();
             let bytes = d.remove(name).ok_or("nothing to set aside")?;
@@ -1229,6 +1229,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_read_that_fails_for_now_is_not_a_damaged_file() {
+        // too many open files, a scanner holding the file, a disk answering late: the file is not moved,
+        // Pages stays closed and says why, and the next try may read it
+        struct Busy(std::cell::Cell<bool>);
+        impl Objects for Busy {
+            fn list(&self, _: &str) -> Vec<String> { vec![] }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
+            fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+            fn device(&self) -> DeviceKey { [1; 32] }
+            fn chain(&self) -> Chain { Chain::default() }
+            fn keep(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
+            fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, KeptError> { Err(KeptError::Passing("Too many open files".into())) }
+            fn set_aside(&mut self, _: &str) -> Result<String, String> { self.0.set(true); Ok("moved".into()) }
+        }
+        let mut o = Busy(std::cell::Cell::new(false));
+        let mut p = Pages::new([1; 32]);
+        let err = p.restore(&mut o).unwrap_err();
+        assert!(err.contains("just now") && err.contains("Too many open files") && err.contains("left where it is"), "{err}");
+        assert!(!o.0.get(), "nothing was moved");
+        assert!(p.unreadable().is_empty());
+    }
+
+    #[test]
     fn a_kept_file_that_will_not_open_is_not_taken_for_nothing_kept() {
         // a file there that the device's key does not open (the store says so): not "nothing kept"
         struct Locked(Vec<String>);
@@ -1240,7 +1264,7 @@ pub(crate) mod tests {
             fn device(&self) -> DeviceKey { [1; 32] }
             fn chain(&self) -> Chain { Chain::default() }
             fn keep(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
-            fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { if self.0.iter().any(|n| n == name) { Err("it does not open with this device's key".into()) } else { Ok(None) } }
+            fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> { if self.0.iter().any(|n| n == name) { Err(KeptError::Damaged("it does not open with this device's key".into())) } else { Ok(None) } }
             fn set_aside(&mut self, name: &str) -> Result<String, String> { self.0.retain(|n| n != name); Ok(format!("{name}.unreadable-1")) }
         }
         let mut o = Locked(vec!["state".into()]);
@@ -1258,7 +1282,7 @@ pub(crate) mod tests {
             fn device(&self) -> DeviceKey { [1; 32] }
             fn chain(&self) -> Chain { Chain::default() }
             fn keep(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
-            fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Err("unreadable".into()) }
+            fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, KeptError> { Err(KeptError::Damaged("unreadable".into())) }
         }
         let err = Pages::new([1; 32]).restore(&mut Stuck).unwrap_err();
         assert!(err.contains("Pages stays closed"), "{err}");

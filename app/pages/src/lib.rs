@@ -336,4 +336,21 @@ mod tests {
         assert!(reopened.pages.unreadable().is_empty(), "{:?}", reopened.pages.unreadable());
         assert_eq!(reopened.pages.problems().len(), 0);
     }
+
+    // a read that fails and does not pass (here a directory where the file should be) is not a damaged file:
+    // Pages stays closed with a message, and the file is left exactly where it is
+    #[test]
+    fn a_read_that_does_not_pass_keeps_pages_closed_and_leaves_the_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let dir = tmp.path().join("laptop-app").join("pages");
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let err = open_with(dir.clone(), &mut a).err().expect("closed");
+        assert!(err.contains("just now") && err.contains("left where it is"), "{err}");
+        assert!(dir.join("state").is_dir(), "not moved");
+        assert!(!dir.join("state.unreadable-1").exists());
+        // and once it reads again, Pages opens
+        std::fs::remove_dir(dir.join("state")).unwrap();
+        assert!(open_with(dir, &mut a).is_ok());
+    }
 }

@@ -569,6 +569,7 @@ crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: pub fn aside(dir: &Path, name: &str) -> Result<String, String>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages_boxes: pub fn read_retrying(path: &Path, total: std::time::Duration) -> Result<Option<Vec<u8>>, KeptError>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path

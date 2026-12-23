@@ -3,7 +3,7 @@
 //! chain of devices) and a sealed folder on this device for what must
 //! survive a failed save, a lock and a crash. The window's command
 //! (commonty-app-pages) and the tests with two real clients share it
-use crate::pages::{Chain, Objects};
+use crate::pages::{Chain, KeptError, Objects};
 use commonty_storage::keys::{seal_to, Key};
 use commonty_storage::Client;
 use std::path::Path;
@@ -17,6 +17,24 @@ pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(),
     let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
     f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
+}
+
+/// How long a read that fails is tried again before it is given up as not passing
+const READ_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A file read; None when it is not there. Any other error (too many open files, a scanner holding the
+/// file on Windows, a disk that answers late) may pass: the read is tried again for `total`, then it is
+/// `Passing`, and the file is not touched. Only a file whose bytes were read can be damaged
+pub fn read_retrying(path: &Path, total: std::time::Duration) -> Result<Option<Vec<u8>>, KeptError> {
+    let began = std::time::Instant::now();
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if began.elapsed() >= total => return Err(KeptError::Passing(e.to_string())),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
 }
 
 /// A kept file moved to a name of its own (`<name>.unreadable-<n>`, the first not taken), never
@@ -71,14 +89,10 @@ impl Objects for Boxes<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes)
     }
-    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        let sealed = match std::fs::read(self.dir.join(name)) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-        };
-        // there, and not opened by this device's key: an error, never "nothing kept"
-        self.client.device_key().unseal(&sealed).map(Some).map_err(|_| "it does not open with this device's key".to_string())
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> {
+        let Some(sealed) = read_retrying(&self.dir.join(name), READ_FOR)? else { return Ok(None) };
+        // its bytes were read and do not open with this device's key: damaged, never "nothing kept"
+        self.client.device_key().unseal(&sealed).map(Some).map_err(|_| KeptError::Damaged("it does not open with this device's key".to_string()))
     }
     fn set_aside(&mut self, name: &str) -> Result<String, String> {
         aside(self.dir, name)
@@ -114,10 +128,37 @@ impl Objects for Disk<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes)
     }
-    fn kept(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+    fn kept(&self, _name: &str) -> Result<Option<Vec<u8>>, KeptError> {
         Ok(None)
     }
     fn set_aside(&mut self, name: &str) -> Result<String, String> {
         aside(self.dir, name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_read_is_none_when_absent_and_bytes_when_there() {
+        let d = tempfile::TempDir::new().unwrap();
+        assert_eq!(read_retrying(&d.path().join("none"), Duration::from_millis(500)), Ok(None));
+        std::fs::write(d.path().join("f"), b"bytes").unwrap();
+        assert_eq!(read_retrying(&d.path().join("f"), Duration::from_millis(500)), Ok(Some(b"bytes".to_vec())));
+    }
+
+    #[test]
+    fn a_read_that_keeps_failing_is_tried_for_a_moment_then_passing_and_the_file_stays() {
+        // a directory where the file should be: every read of it fails
+        let d = tempfile::TempDir::new().unwrap();
+        let path = d.path().join("state");
+        std::fs::create_dir(&path).unwrap();
+        let t = Instant::now();
+        let r = read_retrying(&path, Duration::from_millis(300));
+        assert!(matches!(r, Err(KeptError::Passing(_))), "{r:?}");
+        assert!(t.elapsed() >= Duration::from_millis(300), "tried again for the time asked");
+        assert!(path.is_dir(), "left exactly where it was");
     }
 }

@@ -70,6 +70,16 @@ impl Record for Chain {
     }
 }
 
+/// Why a kept file could not be read
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptError {
+    /// The read itself failed (too many open files, a scanner holding the file, a disk that answers late):
+    /// it may pass, and the file is left exactly where it is
+    Passing(String),
+    /// Its bytes were read and do not open with this device's key: damaged, and set aside
+    Damaged(String),
+}
+
 /// What Pages needs of storage and of this device (the app's client and key
 /// store; a map in the tests)
 pub trait Objects {
@@ -92,8 +102,9 @@ pub trait Objects {
     /// A file of this device's own, sealed to its key and on disk before this
     /// returns; what is kept so an edit survives a failed save, a lock and a crash
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
-    /// What `keep` kept: None when nothing was, an error when something is there that cannot be read
-    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    /// What `keep` kept: None when nothing was; an error when something is there that cannot be read,
+    /// which says whether that may pass or the file is damaged
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError>;
     /// A kept file this device cannot read, moved to a name of its own so nothing is written over
     /// it; the name it now has
     fn set_aside(&mut self, _name: &str) -> Result<String, String> {
@@ -561,7 +572,10 @@ impl Pages {
     fn read_kept(&mut self, o: &mut dyn Objects, name: &str) -> Result<Option<Vec<u8>>, String> {
         match o.kept(name) {
             Ok(b) => Ok(b),
-            Err(e) => {
+            // an error that may pass is not a damaged file: nothing is moved, Pages stays closed and says why,
+            // and the next try may read it
+            Err(KeptError::Passing(e)) => Err(format!("what this device kept ({name}) cannot be read just now ({e}): Pages stays closed, the file is left where it is, try again in a moment")),
+            Err(KeptError::Damaged(e)) => {
                 self.set_aside(o, name, &e)?;
                 Ok(None)
             }
