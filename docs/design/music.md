@@ -1029,3 +1029,26 @@ Not yet, and what each waits for:
 
 None open: David answered the five questions on 2026-12-20 (Decided). New
 ones found while building go here.
+
+## Part 3 as it stands (2026-12-23)
+
+Built and tested: casting to UPnP and Sonos renderers (core/music/cast: SSDP,
+descriptions, SOAP, DIDL-Lite, the one-session audio address; the app's
+`music_cast.rs` and `music_cast_serve.rs`), the speaker picker in the bar,
+and the bar following the speaker (controls, place, the next song). Tested
+against renderers written for the tests on loopback; not yet against a real
+speaker.
+
+Not yet, and what each waits for:
+
+- **Google Cast** reuses Movies' verified path (`movies_cast.rs`: discovery,
+  `device_auth`, `cast_play`, the pinned roots). Those live in the Movies
+  crate; Music reaching into it would make Music depend on Movies, against
+  the unit rules. The way is to move the Cast protocol (discovery, framing,
+  the device check, `cast_play`) into a crate of its own that both use. That
+  moves Movies' code and is Movies' owner's call, so it is not done here.
+- **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
+  last two need David's OK on libraries.
+- **Media controls** need a library each way (MPRIS over D-Bus, SMTC,
+  Now Playing, Media3): David's OK first.
+- **CD ripping**: its library needs David's OK first.

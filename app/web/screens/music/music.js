@@ -79,7 +79,7 @@ function startPolling() {
       // casting: the bar shows the speaker's place, and the next song follows the one that ended
       if (castTo && s) {
         const k = await ask({ do: "castStatus" }).catch(() => null);
-        if (!k) { castTo = ""; } else {
+        if (!k) { outputError = `Lost ${castTo}: it stopped answering, so the music is back on this device.`; castTo = ""; ask({ do: "castStop" }).catch(() => {}); } else {
           const ended = castWas === "PLAYING" && (k.state === "STOPPED" || k.state === "NO_MEDIA_PRESENT") && k.length && k.ms >= k.length - 3000;
           castWas = k.state;
           s = { ...s, playing: k.state === "PLAYING" || k.state === "TRANSITIONING", ms: k.ms ?? s.ms, length: k.length ?? s.length };
