@@ -174,6 +174,8 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     while app.state::<Device>().status().unlocked {
         tokio_sleep(Duration::from_secs(60)).await;
     }
+    // the next copy takes the app's folder as it starts (device's instance.rs)
+    commonty_app_device::instance::release();
     app.restart()
 }
 

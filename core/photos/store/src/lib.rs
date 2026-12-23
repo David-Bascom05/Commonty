@@ -14,6 +14,7 @@
 //! A shared album is a namespace of its own (album.rs).
 pub mod album;
 pub mod cache;
+pub mod joined;
 pub mod library;
 pub mod pmtiles;
 

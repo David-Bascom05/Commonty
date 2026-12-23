@@ -49,9 +49,19 @@ impl Sender {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// What the storage just opened said of its newest saves
+    pub(crate) fn opened(&self, damaged_at: Option<u64>, now: u64) {
+        self.set(|s| s.damaged = damaged_at.is_some_and(|at| now.saturating_sub(at) < 7 * 86_400));
+    }
+
     fn set(&self, f: impl FnOnce(&mut Uploads)) {
         f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
+}
+
+struct Look {
+    at: Option<commonty_storage::client::Look>,
+    not_before: Instant,
 }
 
 struct Off<'a>(&'a AtomicBool);
@@ -83,12 +93,16 @@ impl Device {
         // cached bundles found not whole on the boxes, and when: asked again later
         let mut unsure: std::collections::HashMap<[u8; 32], Instant> = Default::default();
         let mut not_before = Instant::now();
+        // the look for pieces missing on the boxes, under way
+        let mut look = Look { at: None, not_before: Instant::now() };
         // since when something waits with nothing at all on the boxes
         let mut unstored: Option<Instant> = None;
         loop {
             if crate::hooks::stopping() {
                 return;
             }
+            // the apps' saves that are due go into storage first (saves.rs)
+            self.give_saves();
             let Ok((writes, count, unsent, waiting, stored)) = self.with_client_mut_bg(|c| {
                 c.upload_elsewhere = true;
                 let writes = c.writes();
@@ -107,6 +121,7 @@ impl Device {
             if !unsent {
                 wait = 0;
                 self.reclaim_cache(&mut unsure);
+                self.look_a_while(&mut look, !unsure.is_empty(), || writes.now().count != count);
                 writes.wait(count, Duration::from_secs(5));
                 continue;
             }
@@ -158,6 +173,63 @@ impl Device {
                     }
                 }
             }
+        }
+    }
+
+    // App 0.13 and before could record a save as stored whose pieces a sync
+    // had just deleted (storage's missing.rs). Asked of the boxes for up to a
+    // second each time the uploader has nothing to send, and no longer once
+    // something was saved, so it is never beside a person's own upload
+    fn look_a_while(&self, look: &mut Look, unsure: bool, saved: impl Fn() -> bool) {
+        const AGAIN: Duration = Duration::from_secs(3600);
+        if look.at.is_none() {
+            if Instant::now() < look.not_before {
+                return;
+            }
+            look.at = self.with_client(|c| Ok(if c.look_due(unsure) { c.look_for_pieces() } else { None })).unwrap_or(None);
+        }
+        let Some(at) = look.at.as_mut() else {
+            look.not_before = Instant::now() + AGAIN;
+            return;
+        };
+        let began = Instant::now();
+        let more = loop {
+            match commonty_storage_net::relay_budget::background(|| at.step()) {
+                Ok(true) if began.elapsed() < Duration::from_secs(1) && !saved() && !crate::hooks::stopping() => {}
+                r => break r,
+            }
+        };
+        match more {
+            Ok(true) => return,
+            Ok(false) => {}
+            // a box away: from the start later, nothing is said of anything
+            Err(_) => {
+                *look = Look { at: None, not_before: Instant::now() + AGAIN };
+                return;
+            }
+        }
+        let done = look.at.take();
+        look.not_before = Instant::now() + AGAIN;
+        let Ok(short) = self.with_client(|c| Ok(done.as_ref().map(|l| c.short_of(l)).unwrap_or_default())) else { return };
+        let mut short = short;
+        let mut all_sent = true;
+        for s in &mut short {
+            if crate::hooks::stopping() || self.session().is_none() {
+                return;
+            }
+            let Ok(Some(r)) = self.with_client(|c| Ok(c.resend(s))) else { continue };
+            match r.send() {
+                Ok(()) => {}
+                // the copy here is damaged too: the file is to be named
+                Err(commonty_storage::Error::Tampered(_)) => s.cached = false,
+                Err(e) => {
+                    self.upload_log(&format!("pieces missing on the boxes, not sent again yet: {e}"));
+                    all_sent = false;
+                }
+            }
+        }
+        if let Err(e) = self.with_client_home(|c| c.note_look(&short, all_sent).map_err(|e| e.to_string())) {
+            eprintln!("pieces missing on the boxes, not noted: {e}");
         }
     }
 

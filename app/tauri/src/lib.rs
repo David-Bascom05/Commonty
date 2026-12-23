@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod doortest;
 mod frametest;
 mod headless;
 mod livecheck;
@@ -140,6 +141,10 @@ fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 // one arm on most systems, two on phones other than Android
 #[allow(clippy::single_match)]
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    // a second start that only says the first does not answer has no device
+    if window.try_state::<Device>().is_none() {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -242,6 +247,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    doortest::start();
     livecheck::start();
     frametest::start();
     walk::start();
@@ -341,14 +347,31 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
+            // one copy of the app at a time: a second start brings the first
+            // one's window up and ends, before it opens anything
+            #[cfg(desktop)]
+            {
+                use commonty_app_device::instance::{first, Start};
+                let handle = app.handle().clone();
+                let quiet = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                match first(&dir, quiet, move || background::came_up(&handle)) {
+                    Start::First => {}
+                    Start::Shown => std::process::exit(0),
+                    // nothing is opened: the dialog, then this process ends
+                    Start::Silent(running) => {
+                        background::unanswered(app.handle(), running);
+                        return Ok(());
+                    }
+                }
+            }
+            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
-            if !walk::on() && !agenttest::on() && !frametest::on() {
+            if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
@@ -360,7 +383,7 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() && !livecheck::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -394,10 +417,11 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            doortest::run(app.handle().clone());
             livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
-            if !walk::on() {
+            if !walk::on() && !doortest::on() {
                 updater::start(app.handle().clone());
             }
             // a push through this app: the window's pages of it read again
@@ -499,9 +523,9 @@ pub fn run() {
                 // game servers' new backups into the owner's storage (games_worlds.rs)
                 if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
                     let g = games::live();
-                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
-                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
-                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(&device));
+                    if g.load_for(&src).is_ok() && g.worlds_due(&*src) {
+                        device.behind("games", move |_| g.worlds_pass(&src, None));
                     }
                 }
                 if synced {

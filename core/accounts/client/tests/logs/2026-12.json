@@ -1,0 +1,410 @@
+{
+  "accounts": [
+    {
+      "member": false,
+      "name": "person-2",
+      "root": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "storage": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "ways": []
+    },
+    {
+      "member": false,
+      "name": "person-4",
+      "root": "aba4e86f431a85ce007987456a0338435f8a5b2dd5508432043061ee10504057",
+      "storage": "aba4e86f431a85ce007987456a0338435f8a5b2dd5508432043061ee10504057",
+      "ways": []
+    },
+    {
+      "member": false,
+      "name": "person-5",
+      "root": "d4a14671af50fba310129bf4e173d23b892bd37d5465f4c46e8be914c0173cb8",
+      "storage": "d4a14671af50fba310129bf4e173d23b892bd37d5465f4c46e8be914c0173cb8",
+      "ways": [
+        "d3f14d6e777d51ef63cc0a16e9c229a701c1fd825002c207b7eff6ad72006530"
+      ]
+    },
+    {
+      "member": true,
+      "name": "person-1",
+      "root": "ee3fb993283722e73630d527b9eab9e9cef014ed12f687f7061ec3a297ae91ed",
+      "storage": "ac5b6320d6767e1a936e5dd2d53aeb0f98fe2d686431f6af6bec1abc6a8649be",
+      "ways": [
+        "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+        "a7222fdb972b0a9a7c81c0d949eb266e8d1587d0c03cdcfabd5aa4feff65d7a8",
+        "43e144467ade3415fdd42417f9754d07f421df1d47bba27ae3055c0115c5b0bc"
+      ]
+    },
+    {
+      "member": true,
+      "name": "person-3",
+      "root": "b55048429f06ba010975d23d3a4af74ab66fddff7e862c71f90a6be9bda53166",
+      "storage": "5318ba0b5d324a20dd3dd3f40607f20ae722669c91dc77006e402a3cffe14039",
+      "ways": [
+        "09faeb3e4f6efbd17fbcb6c08734731ba38e0dc575736f19d575468c2570287b",
+        "f25c5f525fe235c93e1d2b7ac72c9b2ee800ddad81ab1e69a5e5d2dae9d15a67"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "action": "invite",
+      "at": 1798007423,
+      "hash": "2fe91455589f9144334af0894adaff732e6f62cfe2351de377946619d23ca7b2",
+      "index": 0,
+      "key": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201",
+      "seq": 1,
+      "signature": "",
+      "signer": "0465f62dc72d596546e74c6c17814c18c0b467c56544953fcccb17bc91496fdb",
+      "ssh": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgGX9rI+FshTLGq8g4+s1ep4m+DH\naykgM0A5v6iz02jWEAAAAOY29tbW9udHktdXNlcnMAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAvr5UkEvqrqzTi3RA6HPXb7fFiSLDm+4dA1i4G8bThGK4w58OmN\nii42DlAEg4zEl/84U+TM++KSPK7t6VBNsyCQ==\n-----END SSH SIGNATURE-----\n"
+    },
+    {
+      "action": "claim",
+      "at": 1798007423,
+      "hash": "6fbdaa86aa9c520dcff02489e3f0309d7a26daddaa8d18c97273eeedf7f5120e",
+      "index": 1,
+      "name": "person-1",
+      "seq": 1,
+      "signature": "4e35cb74293b50cf7921aaa37ec82f6ba29ea1d58276379d8e2ece6c5378cb2a18a74f0ca62f1a30ef526e7f5a6253faf2b40be053b37b385a45c34922f8d808",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "register",
+      "at": 1798007423,
+      "hash": "748aaa89f701181739f7f3b8094db30a06c3a90ee84540be23ec1eb664e391b5",
+      "index": 2,
+      "key": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "proof": "d0da459de8404b61229d9ba5f5b1eeffbf35eb8caff430d329f508991000339a870f9b7372191a1180c413c9cc1b434d8674d18069512182e49c4d5ef5136c0b",
+      "root": "ac5b6320d6767e1a936e5dd2d53aeb0f98fe2d686431f6af6bec1abc6a8649be",
+      "root_proof": "7dd8c60c81f348dc9608544cbd8219d5a38ecbbd0ac2409e1b0bfc0be9a5bc3e551c84c93a692e941e4e09eb0a1bdcecf4d7d88c873f1d16252fda477709ff0f",
+      "seq": 1,
+      "signature": "eadef7cc05265352a3473024ba59c0a2318dfed3a49d1de7a41bee3c9a810289998bd0575374a48c066f6aa16cc2b96ed54d43a6afc663c8cec6e67832750909",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201",
+      "way": 0
+    },
+    {
+      "action": "invite",
+      "at": 1798007423,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "b01ee1dd0378b134f95cfaa30326d116672c8f44a8f2ec545eb610f58f5c7a75",
+      "index": 3,
+      "key": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1",
+      "seq": 2,
+      "signature": "57c64c4c04d3365724d72af712e5befb4488614a4e726b691ecc1ccf64d872e7c0f0acef76e5bc82cfb3743cbecfd4e2bb2f6a082477649a3ad70b2c538a9e08",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "claim",
+      "at": 1798007423,
+      "hash": "6f032222f96f24486e6a414e6ceb0bc5cb778d322ea76a2190c37b2e7b63691a",
+      "index": 4,
+      "name": "person-2",
+      "seq": 1,
+      "signature": "7673db5e8044ceae2380c9adb0a433aa89ce2a63b1ce8feab185d76fa073b300fb0964670ae2402541850bdfe1caa4ef0e0457d4bb869603a72b7a86e1f08d05",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "register",
+      "at": 1798007423,
+      "hash": "3191c6517eb7116445941180b08be0593d79da8ae1d8689a9281b7c7e9de6f18",
+      "index": 5,
+      "key": "de73a637efaa03b18e101b148408bea5529ff8075fb0588dc878cdc075b1cfbd",
+      "proof": "c4e0bd67734b8e2f4ea5c8d6afaaff1e3d3438e567240a99ebbe257835f17e42df2c44fc28f363568bec565f44bad27d36894bb76cf2b31011d632b3a11af901",
+      "root": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "root_proof": "e818642c1b408332cb2f3ae80755737ec437c6735f721d6f6f5de8bbe73ad5f9fce43b72a745edca765a28f22b36e7e6a2c0ca5b187b1868f3fa570d65bb460c",
+      "seq": 1,
+      "signature": "4cbedcfbe5f308fc08b52b815229c9bf666f01edd5f194836d18aa19f536908f36dc1503483982a2aa4caa8e908f13a194ce36bfd6c84f851fc9c8d2a927d502",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1",
+      "way": 0
+    },
+    {
+      "action": "invite",
+      "at": 1798007423,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "71387e24e9dbaba07163f0aaf65f9c645c3e82e5c09dc8a957ced96c8a51b6db",
+      "index": 6,
+      "key": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6",
+      "seq": 3,
+      "signature": "c5121888b6d17d8868982fcc0f7ca93023f9bbecef5aa51d1b9a0fccf0cd8333a6d076a865c6db4f912dcbdde604b19d86bdf0d825c3b09d7141637c5864f602",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "claim",
+      "at": 1798007423,
+      "hash": "afe963b848d89de269ef6e9d2196db2e5e41c2f42ed8b30b33216b375e5789ae",
+      "index": 7,
+      "name": "person-3",
+      "seq": 1,
+      "signature": "4692d9af287a6795549d43629cac42311a12c1b955d94e2ca0040afec60b488a6995b7f7d2f95fea8d6c7739b7a5ce47edc79867270eb53fa01d1c64166b850a",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6"
+    },
+    {
+      "action": "register",
+      "at": 1798007423,
+      "hash": "c51d2fa35df2ed5878168041c83fbfcc23f8eeb46b4f18071520aeaa92937325",
+      "index": 8,
+      "key": "09faeb3e4f6efbd17fbcb6c08734731ba38e0dc575736f19d575468c2570287b",
+      "proof": "fe0d65e370bdf789bec2c7f19927221ac88eb766975aec9b62410f6974776bbf7b39825b9339eb70b0a3041f1a381bf8a2de756e401243ed41f6f5c69a5b3d01",
+      "root": "5318ba0b5d324a20dd3dd3f40607f20ae722669c91dc77006e402a3cffe14039",
+      "root_proof": "58335c64319c2288dc6394cf6579eed2aac2883ebc492a947f990331dd7179f213321a0060e2fa935c9c4241c1059876d3bdbbaacde1e5dacf88f4b3e83e6105",
+      "seq": 1,
+      "signature": "d89fe8004236a2cd73783950a4f6afda710f563133d11950fc5857e8a51de96811e3bce0d274f6083a899e264bc332dc62f88653b9b16db4de588de7afaa1e05",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6",
+      "way": 0
+    },
+    {
+      "action": "invite",
+      "at": 1798007423,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "9ef679e6df6f51e92a2b4a248477eb733d75809abd60b4b87bf1c06d9bac2b2c",
+      "index": 9,
+      "key": "95a5d7e8703aa20f21ac7cd27ab1fea2ee07d0e1762fbf9c2d16996be9b1dff8",
+      "seq": 4,
+      "signature": "acdb20f0a2c60e0dfa6461fc3399bdb72bd92a276a73c246175be97154822533f9ff2e2ef9ca98413d3368419e2f4ece22272cf00199af16d15fb5d5bfa9460c",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "claim",
+      "at": 1798007423,
+      "hash": "d6ed03026087baf4aac7e178f104c5598a637d5aade5f589b929268920aab603",
+      "index": 10,
+      "name": "person-4",
+      "seq": 1,
+      "signature": "c4e882c136e0468b080d3fe3cd41e3c1d47bd478ee5a4ac9d72f32229c140f23f85a76db06ce2d7e9dc46ae57e2e77f38509574f3c4002b95d45b1f3a613d204",
+      "signer": "95a5d7e8703aa20f21ac7cd27ab1fea2ee07d0e1762fbf9c2d16996be9b1dff8"
+    },
+    {
+      "action": "register",
+      "at": 1798007423,
+      "hash": "552ea602ba54e2a4fa9c4bf2525b9798f85fcd7d890ca15fd5cc0919ee5afe68",
+      "index": 11,
+      "key": "37e1991fccc8fb3c595f0a36ed25ed6583f8395bcdf80c0b9b37afddd57a9594",
+      "proof": "c2cbd98c709138bb31c24cb8a754d0515d1320cfd9152a505717c868920dbfaae10b583f7df6abffd06096ff96074d08c6f137c98d917538d8b5664da7c63c00",
+      "root": "aba4e86f431a85ce007987456a0338435f8a5b2dd5508432043061ee10504057",
+      "root_proof": "9a330ccd3f1ad6774e3af418cb85c4d1029eacb8607ce75d9b6207d389de85df48c54c110caa76e884f6be69091ced6bffb489e7ebb6df99f7b429888bb37305",
+      "seq": 1,
+      "signature": "3492be5d930902ef7a9b2932ab4c1f5132ddab42c2fe7af86a7af18dedaf7b57bb07c251d188875de9de8fea6a888b8d0921a7ff8962e46f1873f1e61069c00c",
+      "signer": "95a5d7e8703aa20f21ac7cd27ab1fea2ee07d0e1762fbf9c2d16996be9b1dff8",
+      "way": 0
+    },
+    {
+      "action": "add-way",
+      "at": 1798007423,
+      "by": "de73a637efaa03b18e101b148408bea5529ff8075fb0588dc878cdc075b1cfbd",
+      "hash": "3f758628785d74d3544e860d609a109099230b9c125d1aecf47b05796988dfc0",
+      "index": 12,
+      "key": "078ca2b69ce2a9200b4a700b75772963d0cc048c7c7a9cb02b391c0e852496e0",
+      "proof": "56c9d3885f161f7727ae26346ce3e574f128255e9a52c493311cfa1ea2b6cf5edc1fcbbf7ed3f4a28615ad82aa03f19241a28c7c4d0498134595bb137a59fd09",
+      "seq": 2,
+      "signature": "8f967e33db6e76ff48f0c6b804fd5218527748f4ee4d06e754ef9e7a97f188dd2966bc1d321211e40b1f90ce850211301e4cb1c9c11bde0338d8c2065c5ecb05",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1",
+      "way": 0
+    },
+    {
+      "action": "add-way",
+      "at": 1798007423,
+      "by": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "hash": "13e22057707950e8fb002c993879105a2e7433280e6ef2e24fde793b4a294e0f",
+      "index": 13,
+      "key": "030710616d00ccd2d5df6eaa90cf4d7618b119e00f3f472811a874dd80aac02d",
+      "proof": "d7c4895202d957eaf244c91cddf719ba8fa3dcbb10c716b3eea7c8d808dc8cac363bace0d8b52a39ff17861888b41e9ed7f95c06847a5e2fc8b9ebf12c02a90d",
+      "seq": 3,
+      "signature": "87c9b184bc2c97d4b87f4ed5ac85e10f9612fd31f6a49a1905bf46ebc5baed533fcb694fa0f2da416de3b4246833c92945b6fa7288f0cb734ca570a2e0b34f0e",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1",
+      "way": 0
+    },
+    {
+      "action": "remove-way",
+      "at": 1798007423,
+      "by": "de73a637efaa03b18e101b148408bea5529ff8075fb0588dc878cdc075b1cfbd",
+      "hash": "8af735c5557c6eb11d5f7963b2b52a996adf7e532b55b3fb7e40f010c049aaab",
+      "index": 14,
+      "key": "078ca2b69ce2a9200b4a700b75772963d0cc048c7c7a9cb02b391c0e852496e0",
+      "seq": 4,
+      "signature": "942cd1ed7cda3d8965bd7236f4951ab094612357c998a159abd19757215678a714f77c42e8a68024d8dcad9bf50a1d2baa6d4c4e8f3561e0ee6990085e158105",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "remove-way",
+      "at": 1798007423,
+      "by": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "hash": "485ba3754f8ac3d3ba69b74c5448335973051a4878bd90fa11407ca872de6151",
+      "index": 15,
+      "key": "de73a637efaa03b18e101b148408bea5529ff8075fb0588dc878cdc075b1cfbd",
+      "seq": 5,
+      "signature": "2ab7a849c3a94855d868ce373814fb52fc7d99ee97add720291f09b84636bd7673d52ef94f230942dcaf2c73eadd8723ee1aabf94c10caff8918ea84d3234202",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "contest",
+      "at": 1798007423,
+      "by": "078ca2b69ce2a9200b4a700b75772963d0cc048c7c7a9cb02b391c0e852496e0",
+      "hash": "c6b93a269f6f728e20c2556356e85c7ba430a735e87d93af616870aa1ede919c",
+      "index": 16,
+      "seq": 6,
+      "signature": "2f18b65ff2bcca6907342aab9512c747e3b4e8367e1e1ea9c77a714383010e14ffefda60e9b4ece298d15bb6fe951c8ef85d8d3640b7eb16ca729366a8b2840e",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "add-way",
+      "at": 1798007423,
+      "by": "09faeb3e4f6efbd17fbcb6c08734731ba38e0dc575736f19d575468c2570287b",
+      "hash": "e66fb702740ca56396b6b597c95e2fed71146065ce463178b05eaaaaf831e988",
+      "index": 17,
+      "key": "f25c5f525fe235c93e1d2b7ac72c9b2ee800ddad81ab1e69a5e5d2dae9d15a67",
+      "proof": "7951f8a112183590c055e02b483f56c4409cfcf6d61180884610d68ceb1494f0738cb5e02c03bb35fe5716da5670330c563ac65e0aa47023ce58f57fba06fa04",
+      "seq": 2,
+      "signature": "e04fb5871484de3889b7bc458427c20ec3ee7f573b878c1adad17071fd715746776ba848ec53c8e2d098defcdf54f9ad7001b9e398f75921fe1c3e5eb6ed8106",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6",
+      "way": 0
+    },
+    {
+      "action": "rotate-root",
+      "at": 1798007423,
+      "by": "5318ba0b5d324a20dd3dd3f40607f20ae722669c91dc77006e402a3cffe14039",
+      "hash": "0e870b9af8471c9a5551a46ade0ed30835c2a8b7e3f3ff309244fe2f2f24897b",
+      "index": 18,
+      "key": "09faeb3e4f6efbd17fbcb6c08734731ba38e0dc575736f19d575468c2570287b",
+      "proof": "c07af0ae8501b08e95e47abfa3ea8eeb64364d136158dc661091eb0cce4d96c5782e63ac59dd8802b93fefeabc8970e7cda78110f73466327d65a7b2fe4c8504",
+      "root": "b55048429f06ba010975d23d3a4af74ab66fddff7e862c71f90a6be9bda53166",
+      "root_proof": "58aea974d2f1f375a18c1f51e148ea683a553d63e6dedb0503154f638a1a00b4706ef5e58842d971a27eddb8991c545d37acdc56b4fac43b6de147d832d4ee08",
+      "seq": 1798093823,
+      "signature": "8e79ebb81703fd27f7dae879991101e86b96d2e53cb3c7800591aa7b2410a75895eb51e24a433e5d4ad49e5272c4299b166d41e9c6b3251bc15d4f582649be0a",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6"
+    },
+    {
+      "action": "ask-root",
+      "at": 1798007423,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "49d6ea49ea0a326c70c87c3fc8a2bb98bad6fdf23c678801f507b79d82db1021",
+      "index": 19,
+      "root": "ee3fb993283722e73630d527b9eab9e9cef014ed12f687f7061ec3a297ae91ed",
+      "root_proof": "ac1b1871e72e73f3140206e5c2f27eab575c37a46fffdb21b1796bffd9da4f0afe38c37be6d8c96fccc3391af27f3cffcf393f025b5589a0a6e9c6c2400e810b",
+      "seq": 2,
+      "signature": "c8138eb3eedceeb7eb93e528d11e5388a2c06e98a92264ea9d881386117a639ed75e6b4484cb3ea86632514a00e142673acdfa1c10f14c7210f9c07fb588b909",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "add-way",
+      "at": 1798698623,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "5d1a863d46cb6531ff252049ac1870c2a1adb30d4f8ac3986af6f0db5723fa6d",
+      "index": 20,
+      "key": "a7222fdb972b0a9a7c81c0d949eb266e8d1587d0c03cdcfabd5aa4feff65d7a8",
+      "proof": "00bd440beaf1d39616e8984117deb7ace9c914c33a790586ce564ace61b8c71daf1896dc450fe375bd38ada012eb6b023f9803141261f60a73f996ef30726500",
+      "seq": 3,
+      "signature": "b47301807dd1efcae29034af449d31e4e51c732eaaca018aaa6d701d6317daf9936218fff68707fd0b7defad204183c9f5f95c496736b8c6cc7eea150b7b0008",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201",
+      "way": 0
+    },
+    {
+      "action": "rotate-root-by-device",
+      "at": 1798698623,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "0bf7a58f8ab81b7463595f8084ba3f08710e7d8ac8bc529994fe5ecc205c870a",
+      "index": 21,
+      "root": "ee3fb993283722e73630d527b9eab9e9cef014ed12f687f7061ec3a297ae91ed",
+      "root_proof": "f2a268da446f6c950b11baa0203a06f09a06f80f14b5e37636f490ff105ffc70cf15b75a9e1f3f8bd904ca56b61e63a71130e6e420463ffa2808d87fd17e870d",
+      "seq": 1798785023,
+      "signature": "17f984a8571e89f54f9be29089fc8d2ead5f4304dd74d46c0568883894299f662388cd947d6689f8f9b741703deabd999c5f3b813a27b738cbd64749d4a72309",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "invite-guest",
+      "at": 1798698623,
+      "by": "de73a637efaa03b18e101b148408bea5529ff8075fb0588dc878cdc075b1cfbd",
+      "hash": "aa1202560dd039bac64782d5c85a0ff4ad87fc9d67e9e2fa3d25aa77b506962e",
+      "index": 22,
+      "key": "53d76741c5f3c74e67d764f5d46e190fa85daad66c5a8967c2a2015598e4570f",
+      "seq": 2,
+      "signature": "1bac2e1bfc5e68be4f8b466806644047251d4538f96945f7e134c1509819287f4887de8f59a68a695421bd6c232b4f1b7dc5376cbf0123de9f8e4ec82db1cc0c",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "claim",
+      "at": 1798698623,
+      "hash": "afe44932e9fa1d2c2bdd2ee68c422879305805dc951ca997948dfafd3b9f1e8c",
+      "index": 23,
+      "name": "person-5",
+      "seq": 1,
+      "signature": "a52ffdf810a632c0941cf17e21231916baf6d9aae902ffe46112a7716a9f79c1a5480d11744aedcef5d4003fbca8f277211c22d9a1e3bfb2b89103fa09c47d04",
+      "signer": "53d76741c5f3c74e67d764f5d46e190fa85daad66c5a8967c2a2015598e4570f"
+    },
+    {
+      "action": "register",
+      "at": 1798698623,
+      "hash": "0f79c05abc29b64ff754c81bc5c9d8b74ee7d9a9d97e411706afe06dad4d1078",
+      "index": 24,
+      "key": "d3f14d6e777d51ef63cc0a16e9c229a701c1fd825002c207b7eff6ad72006530",
+      "proof": "227c27783ce78a02779bbb4c4cc6bd5b6e68515ac308afe8afc83a3c9cfae6f5d73f863405ca79cf5bd6fb2f68c1d8b4ea0cf0449d12ebe6f8a835211deb200a",
+      "root": "d4a14671af50fba310129bf4e173d23b892bd37d5465f4c46e8be914c0173cb8",
+      "root_proof": "fa393f1a126f7bc017517b790c6db9236e7ba399ba09202b6a804073ad2dcd24702c9f3706de8a07de6e25d51a4e67003f2c44ad8a4e89a8a18bda9601695004",
+      "seq": 1,
+      "signature": "1146097855fe165f52dcc92273fcb7c4fa8639d93f7ffbc4628893043c7c09e2418a7ed1e0870922c23072ccd81d65a4289509e45ae456ace7bc9bd4e26ed505",
+      "signer": "53d76741c5f3c74e67d764f5d46e190fa85daad66c5a8967c2a2015598e4570f",
+      "way": 0
+    },
+    {
+      "action": "remove-member",
+      "at": 1798698623,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "9677b9c664575423d117662343ad947b3a0d0cb3a3c0a8594c45ad4a2471494b",
+      "index": 25,
+      "key": "95a5d7e8703aa20f21ac7cd27ab1fea2ee07d0e1762fbf9c2d16996be9b1dff8",
+      "seq": 5,
+      "signature": "20492bb4d89c2043f9c2ace0a77cb760ddd2b5a4142125ba30f04ab4490584ad5023b7377acce2e63531217905f4dd03b8836137492a19acc6b21aaf4ae68106",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201"
+    },
+    {
+      "action": "close-account",
+      "at": 1798698623,
+      "by": "b55048429f06ba010975d23d3a4af74ab66fddff7e862c71f90a6be9bda53166",
+      "hash": "211c455fefa597fb22b3468e39c0718fbc06625013aaf1a67ae39ca62b34b2ee",
+      "index": 26,
+      "seq": 1,
+      "signature": "44dee6c8d53252d976980960afd9bc767681af8c81893caa69f5cc2f45990f3c345f90cb06c9851e622c82ead391dc5b72c989d82fa72188001db40a888f990b",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6"
+    },
+    {
+      "action": "restore-account",
+      "at": 1798698623,
+      "by": "b55048429f06ba010975d23d3a4af74ab66fddff7e862c71f90a6be9bda53166",
+      "hash": "206ac0d9cc4a4bc7549d53db5535dacaf0f33182ac9ad3a79c0593e18163ae14",
+      "index": 27,
+      "seq": 2,
+      "signature": "e802ea9f1096252390cf35a5a71b1145c172e67e9db3bb435b64a18a02b3a02772aca7c0fd193bdd23e9ddd585ef9099f56bd97aefd2f7285197b93dcbbb9d00",
+      "signer": "a91d7737c3ea01d6c06cb74dccceb33a366e233e7e6dae8538cebb7226f294a6"
+    },
+    {
+      "action": "close-account",
+      "at": 1798698623,
+      "by": "48baf58047720cbf61acc1fe1e6829cbb3a0ad08c46750b20184159567c2ddd7",
+      "hash": "18d03a5cd4795ea0202002442e1e695cbe23ce620f45450d5e2fc2d288ac8b91",
+      "index": 28,
+      "seq": 1,
+      "signature": "e7d8e9238a908d42b321c4bb2114ffa045c2facde685d0a78f5ae4b7782fa0e89664544fdd269e00899754873398184d3578e8e4637e84efe1be4411f5330f03",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "expire-account",
+      "at": 1806906623,
+      "hash": "5a2456ba069edd28eed3942f08732c1122652dd54291571c4b06de306caca92e",
+      "index": 29,
+      "seq": 2,
+      "signature": "",
+      "signer": "0066c327cff1a09cbc076932c120f551b33026fb3a025ac8aa8b5652cde343b1"
+    },
+    {
+      "action": "add-way",
+      "at": 1806906623,
+      "by": "4ddc60acff231aba70272c89476fc5f1756f6a9d2c2ef98c9bc80a5a5f0747d3",
+      "hash": "3a0f3708ccb2576fafa4bc499b3ab5b8fd0ea6031e8372ea7827e4455f1ce795",
+      "index": 30,
+      "key": "43e144467ade3415fdd42417f9754d07f421df1d47bba27ae3055c0115c5b0bc",
+      "proof": "09d8b37d60365b46548564e7591e199e4126a50e1e6e801c4e0c3270327917445848bcca7f77a8446a85984570c8ffa2f3299b28b84003857953bee0507a980a",
+      "seq": 4,
+      "signature": "f94bd422a3b2125f9441a9b1da6bd8d04425d77cb424fbfb212ab8256b2c44cfa1176d54b4fb0cc3cf59c5cd8f47d0fa0763753ca08e608bc3769006049aaa0a",
+      "signer": "1f64c5f8d4eb86b5547022b222634536190792f5ef5b26fe44d85fe31de11201",
+      "way": 0
+    }
+  ]
+}

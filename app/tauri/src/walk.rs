@@ -984,7 +984,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         // the app started again: nothing of Git's kept in memory
         if value["gitCold"].as_bool() == Some(true) {
-            commonty_git::app::forget_all();
+            commonty_git::app::forget_all(u64::MAX);
         }
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;

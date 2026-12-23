@@ -827,6 +827,7 @@ crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Che
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Peer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Stranger
+crate::server: impl Party
 crate::server: impl PieceServer
 crate::server: impl PieceServer :: pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8>
 crate::server: impl PieceServer :: pub fn answer_opened_seen(&self, req: &Request, id: &[u8; 32]) -> (Vec<u8>, Option<Key>)
@@ -858,6 +859,7 @@ crate::server: impl PieceServer :: pub fn with_binding(mut self, name: &str, at:
 crate::server: impl PieceServer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_public(mut self, admins: Vec<String>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<crate::removed::Removed>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
 crate::server: impl ReplayCache
