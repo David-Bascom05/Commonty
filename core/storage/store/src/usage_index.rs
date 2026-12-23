@@ -505,6 +505,7 @@ mod tests {
         assert!(spent<=single*3+16,"16 waiters spent {spent} ticks; one alone spent {single}");
     }
     // audit-retention-hardware P1: write admission rescanned the whole store for every write
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn admission_after_a_small_write_does_not_rescan_history(){
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
@@ -519,6 +520,7 @@ mod tests {
         assert_eq!(accounted(&settled(&store)),actual_bytes(dir.path()));
         assert!(row.payload_bytes>0);
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal(){
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();

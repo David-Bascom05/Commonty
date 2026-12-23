@@ -450,7 +450,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        "git" => git(args["action"].clone(), args["space"].as_str()),
+        "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+            *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
+        }),
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -929,8 +931,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if name == "walk-step" {
+        // a step's: its name and whether it held; a layout's: a string
+        if let Some(held) = value["held"].as_bool() {
+            STEP_HELD.store(held, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
-        *seen = value.as_str().map(String::from);
+        *seen = value.as_str().or(value["step"].as_str()).map(String::from);
         STEP.1.notify_all();
         return Ok(json!({}));
     }
@@ -984,7 +990,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         // the app started again: nothing of Git's kept in memory
         if value["gitCold"].as_bool() == Some(true) {
-            commonty_git::app::forget_all();
+            commonty_git::app::forget_all(u64::MAX);
         }
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
@@ -1041,6 +1047,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 const STEP_MOST: Duration = Duration::from_secs(30);
 // the step the page last reported, and a wakeup when it does
 static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
+// whether the step last reported held
+static STEP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+// the last error Git gave the walk's page, for a step that did not hold
+static GIT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+// steps in a row that did not hold, and the first of them: at FAILED_MOST
+// the walk stops, a broken section costing minutes, not the whole timeout
+const FAILED_MOST: usize = 5;
 
 fn step_seen(name: &str, most: Duration) -> bool {
     let start = std::time::Instant::now();
@@ -1714,6 +1727,8 @@ fn desktop() -> Vec<Step> {
         s("PagesBoldOff", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); const r = document.createRange(); r.selectNodeContents(t); const g = getSelection(); g.removeAllRanges(); g.addRange(r); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })); })()", "=!document.querySelector('.pages-screen .blk .txt b') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line')"),
         // what the window sent: every batch of edits names its page
         s("PagesSent", "setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent = r; }), 300)", "=window.__sent?.length > 0 && window.__sent.every((b) => b.page && b.edits > 0) && window.__sent.some((b) => b.kinds.includes('mark')) && window.__sent.some((b) => b.kinds.includes('split'))"),
+        // the page's actions are reachable at every size: beside the title, or in the menu a phone has
+        s("PagesActions", "(() => { const m = document.querySelector('.pages-screen .crumb-more'); if (m && m.getBoundingClientRect().width) m.click(); })()", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
         // a database: a table, a cell edit, and its other views
         s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 2 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Status'"),
         s("PagesCellEdit", "(() => { const i = document.querySelector('.dbtable tbody tr input[aria-label=Cost]'); i.value = '350'; i.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent2 = r; }), 400); })()", "=window.__sent2?.some((b) => b.kinds.includes('set_cell'))"),
@@ -2043,11 +2058,13 @@ pub fn run(app: tauri::AppHandle) {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
+            let mut failed: Vec<&str> = Vec::new();
             for st in steps {
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(on_page(st.act));
                 }
@@ -2060,14 +2077,27 @@ pub fn run(app: tauri::AppHandle) {
                 // STEP_MOST has gone by, by the page's own clock; the page says
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
-                    "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : ''); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
                 ));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
+                    STEP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                if STEP_HELD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    failed.clear();
+                } else {
+                    if let Some(e) = GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        eprintln!("walk:   Git said: {e}");
+                    }
+                    failed.push(st.name);
+                    if failed.len() >= FAILED_MOST {
+                        eprintln!("walk: stopped: {} steps in a row did not hold, from {} on", failed.len(), failed[0]);
+                        crate::testexit::end(1);
+                    }
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);

@@ -139,7 +139,8 @@ fn settle(ds: &mut [&mut Device], record: &Key) {
 
 fn retaining_store(w: &World, capacity:u64) -> Arc<commonty_storage::boxes::MemStore> {
     let store=Arc::new(commonty_storage::boxes::MemStore::retaining(capacity));
-    store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();store
+    if commonty_storage::protection::ON { store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap(); }
+    store
 }
 
 fn world() -> World {
@@ -1766,7 +1767,9 @@ fn an_interrupted_reseal_keeps_the_old_head_and_waits_for_restored_home() {
     let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { home:None,region:None,disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
     {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
-        assert!(c.reencrypt().is_err(), "protected replacement waits for an independent home");
+        if commonty_storage::protection::ON {
+            assert!(c.reencrypt().is_err(), "protected replacement waits for an independent home");
+        }
         assert_eq!(c.get("album/big.raw").unwrap(), big);
     }
     let next = {
@@ -2060,34 +2063,40 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
             Arc::new(move |e| { let _ = tx.send(e); }));
         (f, rx, spaces)
     };
-    // the next change or refusal, past connections
-    let next = |rx: &mpsc::Receiver<Event>, within: Duration| loop {
-        match rx.recv_timeout(within) {
+    // What a follower is told next, past its connections coming and going.
+    // Everything asked for here does come, so the bound only ends a hung test:
+    // nothing passes by hearing nothing in time. A refused follower's box
+    // closes its link and it dials again, to be told `Refused` each time, so
+    // silence is never what a removed member gets.
+    let next = |rx: &mpsc::Receiver<Event>| loop {
+        match rx.recv_timeout(Duration::from_secs(60)) {
             Ok(Event::Connected(_)) | Ok(Event::Lost) | Ok(Event::Records(_)) => continue,
-            Ok(e) => return Some(e),
-            Err(_) => return None,
+            Ok(e) => break e,
+            Err(e) => panic!("told nothing: {e}"),
         }
     };
-    let connected = |f: &Follower| {
-        for _ in 0..200 {
-            if f.connected().is_some() { std::thread::sleep(Duration::from_millis(50)); return; }
+    // the box's yes has come: the follow is in place, and what is stored from
+    // here on is signalled to it
+    let followed = |f: &Follower| {
+        for _ in 0..6000 {
+            if f.cursor(&album).is_some() { return; }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("never connected");
+        panic!("never followed");
     };
     let (mf, mrx, mspaces) = follow(&key(12), member_seed);
-    connected(&mf);
+    followed(&mf);
     hub.stored(&format!("{album}head"), b"h1");
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a member hears of a change");
+    assert!(matches!(next(&mrx), Event::Changed { .. }), "a member hears of a change");
 
     // taken out: the key set's epoch moves, the Worker names no reader yet
     w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
     gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
     hub.stored(&format!("{album}head"), b"h2");
-    assert_eq!(next(&mrx, Duration::from_millis(500)), None, "nothing more for a removed member");
+    assert!(matches!(next(&mrx), Event::Refused { .. }), "a removed member is told no, and not of the change");
     // nor following again with the old reader key
     mf.follow_again(mspaces.clone());
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+    assert!(matches!(next(&mrx), Event::Refused { .. }));
 
     // the owner takes the new key and names the new reader; the guest, still
     // in, follows with it and hears of the next change; the member does not
@@ -2099,17 +2108,20 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     assert_ne!(guest_seed, member_seed);
     gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
     let (gf, grx, _) = follow(&gw, guest_seed);
-    connected(&gf);
+    followed(&gf);
     hub.stored(&format!("{album}head"), b"h3");
-    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a reader still in hears");
+    assert!(matches!(next(&grx), Event::Changed { .. }), "a reader still in hears");
     mf.follow_again(mspaces);
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+    assert!(matches!(next(&mrx), Event::Refused { .. }));
+    // the box holds the guest alone: there is nobody else to signal
+    assert_eq!(hub.followers(), 1);
     hub.stored(&format!("{album}head"), b"h4");
-    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })));
-    assert_eq!(next(&mrx, Duration::from_millis(300)), None);
+    assert!(matches!(next(&grx), Event::Changed { .. }));
+    assert!(mrx.try_iter().all(|e| !matches!(e, Event::Changed { .. } | Event::Gap { .. })));
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;
@@ -2181,6 +2193,7 @@ fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_ser
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade() {
     use commonty_accounts_keys::content::{BoxStore,Content,Creation};
     use commonty_storage::boxes::PieceStore;
@@ -2214,6 +2227,7 @@ fn shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
     use commonty_accounts_keys::content::{BoxStore,Content,Creation};
     use commonty_storage::boxes::PieceStore;
@@ -2244,6 +2258,7 @@ fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_maintenance_and_range_reads_have_bounded_io() {
  use commonty_accounts_keys::content::{BoxStore,Content};
  use commonty_accounts_worker::content::Namespace;
@@ -2284,6 +2299,7 @@ fn shared_maintenance_and_range_reads_have_bounded_io() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
     use commonty_accounts_keys::content::{BoxStore,Content,PlainProgress,ScrubProgress};
     use commonty_accounts_worker::content::Namespace;
@@ -2332,6 +2348,7 @@ fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;
@@ -2413,6 +2430,7 @@ fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_remembered_roots_survive_omitted_inventory_and_reject_tampering() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;

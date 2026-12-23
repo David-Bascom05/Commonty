@@ -439,8 +439,6 @@ const OTHER_REFUSALS: &[&str] = &[
     "type the code the box shows",
     "pause, resume or retire",
     "no camera to read the code with",
-    // a fixed public web page opened in the browser: nothing to open it here
-    "openstreetmap.org/copyright",
 ];
 
 fn open(command: &str, args: &Value) -> bool {
@@ -589,7 +587,11 @@ mod tests {
     #[test]
     fn every_command_has_a_call() {
         let called: BTreeSet<&str> = calls().iter().map(|c| c.0).collect();
-        assert_eq!(called, COMMANDS.iter().copied().collect());
+        let commands: BTreeSet<&str> = COMMANDS.iter().copied().collect();
+        let missing: Vec<&&str> = commands.difference(&called).collect();
+        assert!(missing.is_empty(), "no door-test row for the command(s) {missing:?}: add how the page calls each to `calls()` in doortest.rs, and have it refuse a locked app (`Device::unlocked_here`)");
+        let gone: Vec<&&str> = called.difference(&commands).collect();
+        assert!(gone.is_empty(), "door-test rows for {gone:?}, which app/core's COMMANDS does not have");
     }
 
     #[test]

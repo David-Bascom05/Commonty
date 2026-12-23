@@ -59,6 +59,7 @@ fn measure_with(history:usize,files:usize)->Peaks {
     Peaks{commit,offline,ciphertext,plaintext,envelope}
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn recovery_paths_hold_bounded_heap_independent_of_history() {
     let short=measure(2);let long=measure(24);

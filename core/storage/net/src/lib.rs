@@ -32,6 +32,7 @@ pub mod reach;
 pub mod replica;
 pub mod front;
 pub mod removed;
+pub mod roots;
 pub mod remote;
 pub mod resource;
 pub mod server;

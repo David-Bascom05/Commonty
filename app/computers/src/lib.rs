@@ -10,21 +10,19 @@ pub mod prelude {
 }
 
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
-use std::path::Path;
 
 struct Computers;
 
 impl Service for Computers {
     // the device key for the controller, kept for this sitting
-    fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
-        computers::keep_key(dir, client, epoch);
+    fn keep_keys(&self, sitting: &Sitting, client: &Client) {
+        computers::keep_key(sitting, client);
     }
-    fn forget_keys(&self, dir: &Path) {
-        computers::forget_key(dir);
-    }
-    fn forget(&self, device: &commonty_app_device::device::Device) {
-        computers::forget_key(&device.dir);
+    fn forget(&self, _: &commonty_app_device::device::Device, ended: u64) {
+        computers::forget(ended);
+        images::forget(ended);
     }
 }
 

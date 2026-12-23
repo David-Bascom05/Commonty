@@ -99,6 +99,9 @@ struct Local {
     lib: Library,
     details: BTreeMap<String, Details>,
     records: Records,
+    // titles whose place was kept here and not yet sent to the person's own storage
+    #[serde(default)]
+    unsent: std::collections::BTreeSet<String>,
     // each object's stamp when last read
     stamps: BTreeMap<String, String>,
     // keyed fingerprints of originals, for adding the same bytes once
@@ -283,6 +286,7 @@ impl Movies {
     pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
         let f = Self::fetch(self.snapshot(), b, mine)?;
         self.apply(f)?;
+        self.send_unsent(mine)?;
         Ok(())
     }
 
@@ -766,17 +770,46 @@ impl Movies {
     /// Where the person stopped, kept here at once and in their own storage
     /// when `store` (pause, close, every two minutes).
     pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String> {
-        let title = self.place_here(video, p)?;
-        if store { self.store_record(mine, &title)?; }
+        let title = self.place_here(video, p, store)?;
+        if store {
+            self.store_record(mine, &title)?;
+            self.sent(&title)?;
+        }
         Ok(())
     }
 
+    /// Titles whose place was kept here and not yet sent to the person's own storage.
+    pub fn unsent(&self) -> Vec<String> { self.local.unsent.iter().cloned().collect() }
+
     /// Where the person stopped, kept on this device; the title it is of.
-    pub fn place_here(&mut self, video: &str, p: Place) -> Result<String, String> {
+    /// With `store`, the title is marked not sent until `sent` says it was:
+    /// the mark is kept with the library, so a save that fails is sent at
+    /// the next sync (`send_unsent`) and not only when the title is played again.
+    pub fn place_here(&mut self, video: &str, p: Place, store: bool) -> Result<String, String> {
         let title = self.local.lib.videos.get(video).ok_or("no such video")?.title.clone();
         self.local.records.entry(title.clone()).or_default().set_place(video, p);
+        if store { self.local.unsent.insert(title.clone()); }
         self.save()?;
         Ok(title)
+    }
+
+    /// The title's record reached the person's own storage.
+    pub fn sent(&mut self, title: &str) -> Result<(), String> {
+        if self.local.unsent.remove(title) { self.save()?; }
+        Ok(())
+    }
+
+    /// Send every title marked not sent; how many were sent. One that fails
+    /// stays marked, and the others are still tried.
+    pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String> {
+        let mut sent = 0;
+        for title in self.unsent() {
+            match self.store_record(mine, &title) {
+                Ok(()) => { self.sent(&title)?; sent += 1; }
+                Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+            }
+        }
+        Ok(sent)
     }
 
     /// A title's record as it goes to the person's own storage, to store

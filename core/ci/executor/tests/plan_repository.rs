@@ -31,6 +31,8 @@ fn input(job: &str) -> Input {
 fn outputs_of(name: &str) -> String {
     match name {
         "bundles" => r#"[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-latest","platform":"windows-x86_64"}]"#.into(),
+        // the walk's machines, as .github/walk-shards.py prints them
+        "walk_shards" => r#"[{"shard":1,"sections":"settings,org,mail,files","agent":true},{"shard":2,"sections":"git,pages","agent":false}]"#.into(),
         "checks" | "early" | "candidates" => r#"["ci-vm","storage"]"#.into(),
         "rest" => r#"[{"check":"ci-vm","drv":"/nix/store/x.drv"}]"#.into(),
         "skipped" | "drvs" => "{}".into(),

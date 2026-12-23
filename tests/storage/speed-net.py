@@ -159,9 +159,14 @@ with subtest("a device back after a week away catches up within seconds, files a
     # the phone took the owner's home pins from the boxes, and the house's
     # recovery commits are admitted (best effort: one home). The phone,
     # recovered from the key, needs protected admission, which one home
-    # cannot give: its saves wait, by design (storage-retention-protocol.md)
+    # cannot give: its saves wait, by design (storage-retention-protocol.md).
+    # A build without home-loss protection (src/protection.rs) keeps no
+    # retention on the boxes and makes no recovery commit at all
     laptop.succeed("test -e /tmp/phone/recovery-homes")
-    laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
+    if a1.execute("test -d /data/storage/.retained-v1")[0] == 0:
+        laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
+    else:
+        laptop.succeed("test ! -e /tmp/house/recovery-flush-seq")
     for week in range(3):
         # a week of the house device's changes: new files, new versions, deletions
         laptop.succeed(
@@ -170,8 +175,10 @@ with subtest("a device back after a week away catches up within seconds, files a
             f"  if [ $((i % 10)) -eq 0 ]; then {house} commonty-storage rm notes/w{week}-$(((i - 1) % 300)) >/dev/null; "
             f"  else {house} commonty-storage put --no-upload /tmp/change notes/w{week}-$((i % 300)) >/dev/null; fi; "
             "done",
-            f"{house} commonty-storage sync",
         )
+        # timed, not limited: a person who worked offline waits for this one
+        note("the sync after a week of one's own changes, s",
+             laptop_time(f"{house} commonty-storage sync"))
         note("a device back after a week away catches up, s",
              laptop_time(f"{phone} commonty-storage sync"))
         mine = laptop.succeed(f"{phone} commonty-storage ls | wc -l").strip()
