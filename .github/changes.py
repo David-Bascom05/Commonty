@@ -100,7 +100,8 @@ JOBS = {
     "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix", "core/rust.nix",
                            ".github/workflows/os.yml"],
     "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
-                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
+                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/full-image.py",
+              ".github/workflows/os.yml"],
 }
 
 # Notes, never read by the app's builds or tests: no app job for them
