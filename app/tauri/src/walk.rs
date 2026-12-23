@@ -843,6 +843,7 @@ fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
     if b.is_empty() {
         b.push(json!({ "id": "box-7f3a", "name": "home1", "added": 1_796_000_000, "up": true }));
         b.push(json!({ "id": "box-c21e", "name": "cabin", "added": 1_796_100_000, "up": false }));
+        b.push(json!({ "id": "box-90bd", "name": "attic", "added": 1_796_200_000, "up": true, "leaving": true }));
     }
     b
 }
@@ -1570,7 +1571,7 @@ fn desktop() -> Vec<Step> {
         s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
-        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter')"),
+        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
         s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),

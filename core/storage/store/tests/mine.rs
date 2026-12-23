@@ -889,6 +889,43 @@ fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
     }
 }
 
+// A piece whose other copy is on a box with another piece of the stripe is
+// moved off a removed box like an only copy, or waits there for a box with room
+#[test]
+fn removing_a_box_never_leaves_two_pieces_on_one() {
+    use commonty_storage::stripe::{piece_name, stripe_name};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
+    let (gone, lost) = (st.holders[0], st.holders[1]);
+    // the free box holds both, and the second's own box is off
+    for h in [gone, lost] {
+        let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+        w.boxes[free].put(&name, &w.boxes[(h.place - 100) as usize].get(&name).unwrap()).unwrap();
+        st.holders.push(Holder { piece: h.piece, place: 100 + free as u64, gen: 1 });
+    }
+    st.rev += 1;
+    st.sign(w.c.device_key().as_ref());
+    for b in &w.boxes {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+    }
+    w.boxes[(lost.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    w.c.set_drained(BTreeMap::from([(gone.place, 0)])).unwrap();
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!((d.moved, d.no_room), (0, 1), "{d:?}");
+    assert_eq!(pieces(&w.boxes[(gone.place - 100) as usize]), 1);
+    let more = Arc::new(MemStore::new(1 << 40));
+    w.c.attach(104, "region1", "home4", "box4", more.clone());
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!((d.moved, d.no_room), (1, 0), "{d:?}");
+    assert_eq!((pieces(&more), pieces(&w.boxes[(gone.place - 100) as usize])), (1, 0));
+    assert_eq!(w.c.held_at(gone.place), 0);
+}
+
 // The owner's keep record keeps a piece on a box of its own when one has a
 // whole copy, not on a higher box already keeping another piece of the
 // stripe: two pieces there is no spread, and the recovery commit put the

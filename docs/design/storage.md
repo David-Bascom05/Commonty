@@ -963,7 +963,9 @@ Existing history behavior (subject to the retention requirement above):
   copy that does not check out, or no room elsewhere (three boxes at 2+1,
   say) leaves the piece where it is; repair throws away a bad copy and
   rebuilds it as before, and the next sync tries again. What the member
-  uses does not change: the same pieces, elsewhere.
+  uses does not change: the same pieces, elsewhere. Nor is a copy deleted
+  whose going would leave two pieces of a stripe on one box alone: it moves
+  too. While a removed box keeps pieces, the Hardware tab says to leave it on.
 - It stops storing that member's pieces only. Other members' pieces stay:
   only their owners decide where their copies go, and their devices are not
   told the box was removed, which would say whose it was. If the box then
@@ -1134,6 +1136,12 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   silent from its last answer like any other.
 - A box that holds only doubles of a stripe counts as one that holds nothing:
   when no other has room, it takes the next lost piece, and its doubles stay.
+  After twice the wait any holder does the rebuild. If the room is on that
+  holder itself (no box gets a lease for its own disk), it counts its own
+  double as the piece and puts the lost one where the other copy is.
+- That can leave a box with two pieces, one of them also elsewhere. No copy is
+  let go for a box that holds another piece of the stripe, and two pieces that
+  are on one box alone are spread again once a box has room.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it

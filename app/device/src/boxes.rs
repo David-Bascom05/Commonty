@@ -29,12 +29,18 @@ impl Device {
             id: b.id,
             name: b.name,
             added: b.added,
+            leaving: false,
         }
     }
 
     pub fn my_boxes(&self) -> Result<Vec<BoxView>, String> {
-        let boxes = self.with_client(|c| mine::list_boxes(c, &slots(c)?))?;
-        Ok(boxes.into_iter().map(|b| self.shown(b)).collect())
+        let (boxes, leaving) = self.with_client(|c| {
+            let s = slots(c)?;
+            Ok((mine::list_boxes(c, &s)?, mine::leaving(c, &s)?))
+        })?;
+        let leaving = leaving.into_iter().map(|b| BoxView { leaving: true, ..self.shown(b) });
+        // one that is off cannot hand its files on: repair rebuilds them
+        Ok(boxes.into_iter().map(|b| self.shown(b)).chain(leaving.filter(|b| b.up)).collect())
     }
 
     /// A box onto this account by the name its screen shows (`box-7f3a`),

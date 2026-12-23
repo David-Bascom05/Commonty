@@ -3170,7 +3170,10 @@ impl Client {
                             repair::good_piece(s.as_ref(), &st, i as u32).is_some()
                         })
                 });
-                if elsewhere {
+                // and what can be reached still sits on a box for each piece
+                // without this one: a box may hold two (repair::run_box_names),
+                // its second only until this copy moves
+                if elsewhere && self.apart_without(&st, &added, place) {
                     continue;
                 }
                 let name = piece_name(&st.bundle, st.k, st.m, i as u32);
@@ -3239,7 +3242,7 @@ impl Client {
                 if !added.is_empty() {
                     st.holders.extend(added);
                     st.rev += 1;
-                    self.put_stripe_records(&st)?;
+                    self.put_records_reached(&st)?;
                     self.set_stripe(&id, st);
                 }
                 continue;
@@ -3247,7 +3250,7 @@ impl Client {
             st.holders.extend(added);
             st.holders.retain(|h| h.place != place);
             st.rev += 1;
-            self.put_stripe_records(&st)?;
+            self.put_records_reached(&st)?;
             let (last, top) = self.last_keep(&st);
             let seen = last
                 .map(|k| k.seen)
@@ -3264,6 +3267,36 @@ impl Client {
         self.drop_strays(place, from.as_ref());
         self.save()?;
         Ok(out)
+    }
+
+    // The stripe's record on every box it lists that answers: one that is off
+    // hears of it from the others when it is back (repair), and one that is
+    // gone for good does not keep the rest from moving
+    fn put_records_reached(&self, st: &Stripe) -> Result<(), Error> {
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        for s in places.iter().filter_map(|p| self.stores.get(p)) {
+            match s.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()) {
+                Err(e) if s.free().is_ok() => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    // whether the pieces of `st` that answer sit on different disks, `place`
+    // left out
+    fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
+        let mut choices = vec![Vec::new(); st.n() as usize];
+        for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
+            let there = self.stores.get(&h.place).is_some_and(|s| {
+                s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)).unwrap_or(false)
+            });
+            if let Some(c) = choices.get_mut(h.piece as usize).filter(|_| there) {
+                c.push(h.place);
+            }
+        }
+        choices.retain(|c| !c.is_empty());
+        repair::distinct_places(&choices)
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
