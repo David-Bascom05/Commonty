@@ -23,7 +23,7 @@ let
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
         commonty-accounts-limited = crate ./limited [ ./limited/tests ];
-        commonty-accounts-guests = crate ./guests [ ];
+        commonty-accounts-guests = crate ./guests [ ./guests/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
         commonty-accounts = crate ./client [ ./client/tests ];
         commonty-accounts-keys = crate ./keys [ ./keys/tests ];
