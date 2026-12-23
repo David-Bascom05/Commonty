@@ -58,6 +58,11 @@ class Refused(Exception):
 #   reports them; not a result, and a later green attempt stands
 # - failed: anything else; a job that got a machine and failed, was cancelled
 #   or timed out is a result, and no later attempt makes it green
+# A job with continue-on-error fails without failing its run, and GitHub's
+# job data does not say which those are: none is in a floor workflow (the
+# only one, vm.yml's vm-windows, is in queue.py's ADVISORY and vm is not in
+# FLOOR; .github/tests/test_workflows.py holds both), so here every failure
+# counts.
 GREEN = ("success", "skipped", "neutral")
 
 
