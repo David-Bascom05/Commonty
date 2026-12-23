@@ -1322,12 +1322,6 @@ mod tests {
         assert!(hours[0] >= 2, "it does ask again: {hours:?}");
     }
 
-    struct Table(std::sync::Arc<Mutex<Option<BTreeMap<Key, Key>>>>);
-    impl RootSource for Table {
-        fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
-            self.0.lock().unwrap().clone().ok_or_else(|| "away".into())
-        }
-    }
     // an account whose root the log moved on from, its roots, and another account
     const MOVED: Key = [1; 32];
     const SECOND: Key = [2; 32];
