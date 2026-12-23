@@ -61,9 +61,11 @@ case $program in
   tpm2_nvwrite) cat >"$SIM/nv" ;;
   tpm2_nvread) cat "$SIM/nv" ;;
   # ZFS: each pool has a key on disk, and is loaded until the box restarts
-  zpool) ;;
+  zpool) for a; do [ ! -e "$SIM/absent/$a" ] || exit 1; done ;;
   zfs)
     for a; do dataset=$a; done
+    name=${dataset%/enc}
+    [ ! -e "$SIM/absent/$name" ] || exit 1
     pool=$SIM/pools/${dataset%/enc}
     case $1 in
       get) if [ -e "$SIM/loaded/${dataset%/enc}" ]; then echo available; else echo unavailable; fi ;;
@@ -125,7 +127,7 @@ case $program in
     cp -a /boot/. "$to"
     ;;
   umount) rm -rf "${1:?}"/* ;;
-  udevadm | ip | ping) ;;
+  udevadm | ip | ping | systemctl) ;;
   # nobody is at the box
   systemd-ask-password)
     : >"$SIM/stuck"

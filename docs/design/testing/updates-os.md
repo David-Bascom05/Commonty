@@ -71,9 +71,11 @@ All reproduced by the simulators on the code as it was; all fixed here.
    gone, and `boot.sh` loaded the key from that name: both halves and the
    typed disk key were refused.
 
-Found and not fixed: a data disk that is not there while the box enrols stays
-under the install's key, which is then erased. The box has no data yet, so
-the disk can be wiped and added again, but nothing says so.
+5. **A disk nobody could open again.** A data disk that was not there while the
+   box enrolled stayed under the install's key, which was then erased. The box
+   now names it, keeps a way in ([os.md](../os.md), Unlock) and moves it once
+   it sees it. The simulator takes the disk away, cuts the power at every step,
+   brings it back and cuts again while it is moved.
 
 ## How others test this
 
@@ -113,7 +115,7 @@ Ranked by faults caught for the work and the seconds. Times are from a
 | # | What | Catches | Runs | State |
 |---|---|---|---|---|
 | 1 | The real updater with a fault at every command it runs: fail, die, power cut (650 faults) | New faults 1 to 3 | queue, about 50 s | built |
-| 2 | The same for enrolment: the real scripts, a fake TPM, ZFS and unlock service, unsynced writes lost (174 faults) | New fault 4 | queue, about 35 s | built |
+| 2 | The same for enrolment: the real scripts, a fake TPM, ZFS and unlock service, unsynced writes lost (248 faults) | New faults 4 and 5 | queue, about 65 s | built |
 | 3 | Signed files as deployed boxes read them: no new field in the index or a rollback order | A release that stops every box updating for good | queue, under 1 s | built |
 | 4 | The boot settings real hardware needed, asserted by evaluation | The AMD boot failures coming back | queue, seconds | built |
 | 5 | Old agent, then new, a power cut at every step (`sim.py --from`) | Versions side by side over one state | on demand, 12 s after building the old agent | built |
