@@ -733,10 +733,20 @@ impl Device {
     }
 
     // what status() says of files not on the boxes, read where it changes
-    // (a sync, the missing check, an unlock): a disk read here, none there
+    // (a sync, the missing check, an unlock, a bundle set apart, a send while
+    // there are any): a disk read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
         let of = self.sitting();
-        let lost = match c.files_not_on_boxes_read() {
+        let names = c.files_not_on_boxes_read();
+        // not known counts too. Locked in between: only more than were known;
+        // another sitting has its own
+        let n = names.as_ref().map_or(1, |n| n.len());
+        match self.sitting() {
+            now if now.is_some() && now == of => self.sender.missing(n),
+            None => self.sender.missing(n.max(self.sender.status().missing)),
+            _ => {}
+        }
+        let lost = match names {
             Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
             Err(e) => {
                 eprintln!("which files are not on the boxes is not known: {e}");
@@ -1248,21 +1258,26 @@ impl Device {
 
     // Bundles Stored on the boxes leave this device's cache once every piece
     // is checked there (storage's direct.rs, `Cached`): the client held only
-    // to list them and to let each go, never while a box is asked. Never
-    // one that is not Stored. A few at a time, so uploads go on
-    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
+    // to list them and to let each go, never while a box is asked or a copy
+    // is read. Never one that is not Stored. One that does not read here
+    // stays (`kept`, for the sitting). A few at a time, so uploads go on
+    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>, kept: &mut std::collections::HashSet<[u8; 32]>) {
         const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
         let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
         // dropped by the client itself: a copy may be older than it
         unsure.retain(|_, at| at.elapsed() < AGAIN);
-        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle)).take(32).collect();
+        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle) && !kept.contains(&c.bundle)).take(32).collect();
         for c in todo {
             if crate::hooks::stopping() || self.session().is_none() { return; }
             if !c.stored_safely() {
                 unsure.insert(c.bundle, std::time::Instant::now());
                 continue;
             }
-            let _ = self.with_client_home(|cl| Ok(cl.drop_cached(&c)));
+            match self.with_client(|cl| Ok(cl.reads_here(&c.bundle))) {
+                Ok(true) => drop(self.with_client_home(|cl| Ok(cl.drop_cached(&c)))),
+                Ok(false) => drop(kept.insert(c.bundle)),
+                Err(_) => return,
+            }
         }
     }
 

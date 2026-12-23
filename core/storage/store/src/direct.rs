@@ -100,12 +100,16 @@ impl Client {
     }
 
     // a chunk as it goes into its new bundle, opened here before
-    fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
+    pub(super) fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
         let (sealed, key) = match loc.key {
             Some(k) if !fresh => {
-                let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-                crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut vec![0; loc.plain as usize])?;
+                let opens = |s: &[u8]| crypto::open_chunk(&k, self.ring.naming(), id, &mut s.to_vec(), &mut vec![0; loc.plain as usize]);
+                let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+                if opens(&sealed).is_err() && self.cat.bundles.get(&loc.bundle).is_some_and(|b| b.stripe.is_some()) {
+                    sealed = self.sealed_from_boxes(&loc)?;
+                }
+                opens(&sealed)?;
                 (sealed, k)
             }
             _ => {
@@ -280,6 +284,7 @@ impl Client {
         Upload {
             large,
             source: upload::Source::Memory(Arc::new(bytes)),
+            opens: self.opens_at(gen, chunks.iter().copied()),
             target,
             rec,
             device: self.device.clone(),
@@ -330,8 +335,8 @@ impl Client {
 /// cache, and what checking it there needs: nothing of the client.
 pub struct Cached {
     pub bundle: Hash,
-    stripe: Stripe,
-    stores: HashMap<u64, Arc<dyn PieceStore>>,
+    pub(super) stripe: Stripe,
+    pub(super) stores: HashMap<u64, Arc<dyn PieceStore>>,
 }
 
 impl Cached {
@@ -381,6 +386,6 @@ impl Client {
     /// with the client held throughout (the command line, tests); the app
     /// checks with no client (its uploader). How many went.
     pub fn reclaim_cache(&mut self) -> usize {
-        self.cached_stored().iter().filter(|c| c.stored_safely() && self.drop_cached(c)).count()
+        self.cached_stored().iter().filter(|c| c.stored_safely() && self.reads_here(&c.bundle) && self.drop_cached(c)).count()
     }
 }
