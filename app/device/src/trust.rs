@@ -2,7 +2,8 @@
 //! which record is each organisation's, how far each record went, the
 //! members' newest mail keys. Kept twice (`kept::read_twice`). Damaged in
 //! both, the action that needs it is refused, never taken for a first look;
-//! signing in again on this device begins it anew (`begin_again`).
+//! signing in again on this device begins it anew (`begin_again`). The rule
+//! these follow: docs/design/core-data.md, Marks.
 use commonty_storage::kept;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
