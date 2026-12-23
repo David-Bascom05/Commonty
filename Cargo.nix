@@ -4586,6 +4586,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-backup";
+            packageId = "commonty-backup";
+          }
+          {
             name = "commonty-provenance";
             packageId = "commonty-provenance";
           }

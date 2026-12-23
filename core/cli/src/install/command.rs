@@ -388,13 +388,31 @@ fn confirm(
         })
         .map(String::as_str)
         .collect();
-    if let Some(line) = data_gate(
+    let said = args.backed_up.is_some() || args.nothing_to_keep;
+    let gate = data_gate(
         &holding,
         args.backed_up.as_deref(),
         args.restore_tested,
         args.nothing_to_keep,
-    )? {
-        println!("{line}");
+    );
+    match gate {
+        Ok(Some(line)) => println!("{line}"),
+        Ok(None) => {}
+        // nothing said about a backup: the member may still skip it, once
+        // warned and each disk's size typed (device-backups.md, the
+        // installer); a script without a terminal cannot
+        Err(refusal) if !said && !args.yes => {
+            let held: Vec<(&str, u64)> = machine
+                .disks
+                .iter()
+                .filter(|d| holding.contains(&d.id.as_str()))
+                .map(|d| (d.id.as_str(), d.bytes))
+                .collect();
+            let typed = ask_sizes(&held).map_err(|_| refusal)?;
+            skip_confirmed(&held, &typed)?;
+            println!("You skipped the backup of {}: it cannot be brought back.", holding.join(", "));
+        }
+        Err(refusal) => return Err(refusal),
     }
     if let Some(found) = &machine.firmware {
         println!("firmware {found}");
@@ -415,6 +433,42 @@ fn confirm(
         bail!("nothing was erased");
     }
     Ok(())
+}
+
+/// The skip: one typed answer per disk holding data, each the size shown for
+/// that disk ("512 GB"); anything else erases nothing
+fn skip_confirmed(disks: &[(&str, u64)], typed: &[String]) -> Result<()> {
+    if disks.is_empty() || typed.len() != disks.len() {
+        bail!("nothing was erased: type the size of every disk that holds something");
+    }
+    let norm = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_uppercase();
+    for ((id, bytes), t) in disks.iter().zip(typed) {
+        let shown = commonty_backup::permit::shown_size(*bytes);
+        if norm(t) != norm(&shown) {
+            bail!("nothing was erased: the size typed for {id} is not {shown}");
+        }
+    }
+    Ok(())
+}
+
+fn ask_sizes(disks: &[(&str, u64)]) -> Result<Vec<String>> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        bail!("no terminal to ask on");
+    }
+    println!("There is no backup of what these disks hold. Erasing them cannot be undone.");
+    let mut typed = Vec::new();
+    for (id, bytes) in disks {
+        print!(
+            "To erase {id} without a backup, type its size ({}): ",
+            commonty_backup::permit::shown_size(*bytes)
+        );
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        typed.push(line.trim().to_string());
+    }
+    Ok(typed)
 }
 
 /// A machine holding data is installed over only once the admin says where it
@@ -721,6 +775,18 @@ mod tests {
             .unwrap()
             .unwrap()
             .contains("nothing"));
+    }
+
+    #[test]
+    fn a_skipped_backup_needs_every_disks_size_typed() {
+        let disks = [("/dev/disk/by-id/a", 512_110_190_592), ("/dev/disk/by-id/b", 2_000_398_934_016)];
+        let ok = |t: &[&str]| skip_confirmed(&disks, &t.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(ok(&["512 GB", "2 TB"]).is_ok());
+        assert!(ok(&["512gb", " 2 tb "]).is_ok(), "case and spaces do not matter");
+        assert!(ok(&["512 GB"]).is_err(), "every disk");
+        assert!(ok(&["512 GB", "1 TB"]).is_err(), "the right size for the right disk");
+        assert!(ok(&["yes", "yes"]).is_err());
+        assert!(skip_confirmed(&[], &[]).is_err(), "nothing to skip is not a skip");
     }
 
     #[test]

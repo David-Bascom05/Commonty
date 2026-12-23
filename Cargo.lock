@@ -1255,6 +1255,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-backup",
  "commonty-provenance",
  "commonty-updates-core",
  "ed25519-dalek 2.2.0",
