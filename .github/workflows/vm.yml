@@ -211,7 +211,7 @@ jobs:
     name: vm (${{ matrix.check }})
     needs: [changes, list]
     # main does not test again what the merge queue proved on this very tree
-    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.early != '[]'
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.early != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -238,7 +238,7 @@ jobs:
   # code: read only, no token
   eval:
     needs: [changes, list]
-    if: needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]'
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -333,7 +333,7 @@ jobs:
     # hung Windows guest would hold it for hours. Nor on the nightly run,
     # which must end before the release window: every push to main runs them,
     # and nothing ever leaves them out on a baseline
-    if: ${{ !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
