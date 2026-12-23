@@ -142,7 +142,7 @@ project of its own.
 
 `commonty-app --door-test` (`app/tauri/src/doortest.rs`), under Xvfb: the
 real page, isolation frame, permissions, commands and device, on an account
-made for the run with one marked file and no network. 585 calls, before any
+made for the run with one marked file and no network. 817 calls, before any
 unlock of the page and again after a lock. A locked app must refuse each with
 `locked`, never carry the mark, and answer each. What may answer, and what
 may refuse for another reason, is listed in the file with why. Unit tests

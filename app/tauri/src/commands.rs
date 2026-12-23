@@ -179,6 +179,8 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.account_key()?;
     device.activity();
+    // unlocked only
+    device.unlocked_here()?;
     crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
 }
 
@@ -759,6 +761,8 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
 #[tauri::command(async)]
 pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // unlocked only
+    device.unlocked_here()?;
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         use tauri_plugin_opener::OpenerExt;
