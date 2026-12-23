@@ -644,7 +644,11 @@ function blockEl(b, mirror, index, focusAt) {
       : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
         onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
         : null;
-  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text);
+  // where there is no keyboard shortcut (a touch screen), two buttons move the block
+  const moves = el("span", { className: "bmv" },
+    ...[[-1, "Move block up", "↑"], [1, "Move block down", "↓"]].map(([dir, label, glyph]) => el("button", { type: "button", className: "bmvb", ariaLabel: label, title: label, text: glyph,
+      onmousedown: (e) => e.preventDefault(), onclick: () => moveBlock(mirror, b, dir, selection(text)) })));
+  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text, moves);
   text.addEventListener("input", () => onInput(b, text, mirror, row));
   text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
   return row;
@@ -742,8 +746,24 @@ function caret(text) {
   return r.toString().length;
 }
 
+// a block one place up or down: the page here and in the command, the caret where it was
+function moveBlock(mirror, b, dir, sel) {
+  const i = mirror.blocks.indexOf(b);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= mirror.blocks.length) return;
+  mirror.blocks.splice(i, 1);
+  mirror.blocks.splice(j, 0, b);
+  send({ do: "move_block", block: b.id, after: mirror.blocks[j - 1]?.id ?? null });
+  redrawBlocks(mirror, b.id, sel ?? 0);
+}
+
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    e.preventDefault();
+    moveBlock(mirror, b, e.key === "ArrowUp" ? -1 : 1, selection(text));
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

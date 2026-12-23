@@ -661,6 +661,23 @@ impl Pages {
                 d.splice(&into, end, 0, &text).map_err(err)?;
                 d.delete_block(&b).map_err(err)?;
             }
+            Some("move_block") => {
+                // the block goes right after `after` (the top when there is none): where the person put it
+                let b = self.real(id, s("block")?);
+                let after = e["after"].as_str().map(|x| self.real(id, x));
+                let d = self.page_doc(page)?;
+                let cur = d.position_of(&b).ok_or("no such block")?;
+                let to = match after {
+                    None => 0,
+                    Some(a) => {
+                        if a == b { return Ok(()); }
+                        let ap = d.position_of(&a).ok_or("no such block")?;
+                        // counted without the block itself: moving down passes one place less
+                        if cur < ap { ap } else { ap + 1 }
+                    }
+                };
+                d.move_block(&b, None, to).map_err(err)?;
+            }
             Some("delete_block") => {
                 let b = self.real(id, s("block")?);
                 self.page_doc(page)?.delete_block(&b).map_err(err)?;
@@ -1193,6 +1210,33 @@ pub(crate) mod tests {
         let mut other = Pages::new(mb.device());
         other.pull(&mb).unwrap();
         assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
+    }
+
+    #[test]
+    fn a_block_moves_to_right_after_another_or_to_the_top() {
+        let mut p = pages();
+        let (page, b0) = first(&mut p);
+        let mk = |p: &mut Pages, after: &str, new: &str, text: &str| edit(p, &page, json!([{ "do": "add_block", "after": after, "new": new, "type": "text" }, { "do": "set_text", "block": new, "text": text }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b0, "text": "one" }]));
+        mk(&mut p, &b0, "b1", "two");
+        mk(&mut p, "b1", "b2", "three");
+        mk(&mut p, "b2", "b3", "four");
+        let order = |p: &mut Pages| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",");
+        assert_eq!(order(&mut p), "one,two,three,four");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b1", "after": "b3" }]));
+        assert_eq!(order(&mut p), "one,three,four,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b3", "after": null }]));
+        assert_eq!(order(&mut p), "four,one,three,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b3", "after": b0 }]));
+        assert_eq!(order(&mut p), "one,four,three,two");
+        // already right after it, or after itself: nothing moves
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b2", "after": "b3" }, { "do": "move_block", "block": "b2", "after": "b2" }]));
+        assert_eq!(order(&mut p), "one,four,three,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": b0, "after": "b2" }]));
+        assert_eq!(order(&mut p), "four,three,one,two");
+        for bad in [json!({ "do": "move_block", "block": "nope" }), json!({ "do": "move_block", "block": b0, "after": "nope" })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad] })).is_err());
+        }
     }
 
     #[test]

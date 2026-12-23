@@ -254,3 +254,10 @@
 .pages-pop .mvlist .hitem { flex-direction: row; align-items: center; gap: 8px; padding-left: calc(10px + var(--depth, 0) * 16px); }
 .pages-pop .mvlist .hitem b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .pages-pop .mvlist .hitem:disabled { opacity: .55; cursor: default; }
+.pages-screen .bmv { display: none; flex-shrink: 0; gap: 2px; align-self: center; }
+.pages-screen .bmvb { width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); font: 16px var(--sans); cursor: pointer; }
+.pages-screen .bmvb:hover { background: var(--panel); color: var(--navy); }
+/* on a touch screen (no hover, no Alt) the buttons are always there for the block the caret is in */
+@media (hover: none) {
+  .pages-screen .blk:focus-within .bmv { display: flex; }
+}
