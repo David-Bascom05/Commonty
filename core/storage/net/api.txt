@@ -746,7 +746,6 @@ crate::removed: impl RootGate :: pub fn refresh(&self, now: u64)
 crate::removed: impl RootGate :: pub fn refresh_due(&self, now: u64) -> bool
 crate::removed: impl RootGate :: pub fn refuses(&self, storage: &Key, root: &Key, now: u64) -> bool
 crate::removed: impl RootGate :: pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool
-crate::removed: impl RootGate :: pub fn with_accounts(mut self, store: std::sync::Arc<dyn commonty_storage::boxes::PieceStore>) -> RootGate
 crate::removed: impl RootSource for UsersLog
 crate::removed: impl RootSource for std::sync::Arc<UsersLog>
 crate::removed: impl UsersLog
@@ -764,7 +763,6 @@ crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn co
 crate::removed: pub const FILE: &str
 crate::removed: pub const GRACE: u64
 crate::removed: pub const LOG_EVERY: u64
-crate::removed: pub const PROVISIONAL: u64
 crate::removed: pub const RETRY: u64
 crate::removed: pub const ROOTS_FROM_COPY: u64
 crate::removed: pub struct PurgeDecision
@@ -839,15 +837,14 @@ crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub gon
 crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub held: Vec<u8>
 crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub ours: Vec<u8>
 crate::roots: impl Book
-crate::roots: impl Book :: pub fn after_update(&self) -> bool
 crate::roots: impl Book :: pub fn gone(&self, name: &Key, root: &Key) -> bool
 crate::roots: impl Book :: pub fn heard(&mut self, table: BTreeMap<Key, Key>, files: impl FnOnce() -> Files) -> Option<Lists>
 crate::roots: impl Book :: pub fn kept(&mut self)
-crate::roots: impl Book :: pub fn member(&self, name: &Key) -> Option<bool>
+crate::roots: impl Book :: pub fn member(&self, name: &Key) -> bool
 crate::roots: impl Book :: pub fn members(&self) -> Vec<Key>
 crate::roots: impl Book :: pub fn owed(&self) -> bool
 crate::roots: impl Book :: pub fn read_since_start(&self) -> bool
-crate::roots: impl Book :: pub fn refuses(&self, name: &Key, root: &Key, chain: impl FnOnce() -> Option<Key>) -> bool
+crate::roots: impl Book :: pub fn refuses(&self, name: &Key, root: &Key) -> bool
 crate::roots: impl Book :: pub fn root(&self, name: &Key) -> Word
 crate::roots: impl Book :: pub fn start(files: &Files) -> Book
 crate::roots: impl Files

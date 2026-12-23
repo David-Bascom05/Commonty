@@ -1,6 +1,6 @@
 //! Which root an account signs with, as a box knows it. One rule: a root the
 //! users log moved on from is never taken again; while a box does not know,
-//! it refuses, and asks the log.
+//! it refuses, and asks the log. Who is a member is only ever a table's word.
 //!
 //! Everything here is decided from what is passed in: the lists on the disk,
 //! a table read from the log or none, and what is asked. `RootGate`
@@ -29,10 +29,9 @@ pub enum Word {
 }
 
 impl Known {
-    // A table was read, and has this for the name. When it does not go on
+    // A table was read, and has this for the name. One that does not go on
     // from what is known (its root is one the log moved on from, or the name
-    // is gone from it), no key stands beside what was held: without a table
-    // the name is then nobody's, until one goes on again
+    // is not in it) changes nothing
     fn heard(&mut self, name: &Key, now: Option<&Key>) {
         match now {
             Some(r) if !self.gone.contains(r) => {
@@ -44,14 +43,12 @@ impl Known {
                 self.gone.append(&mut self.held);
                 self.held.insert(*r);
             }
-            None if self.held.is_empty() => {}
-            _ => {
-                self.held.insert(NO_KEY);
-            }
+            _ => {}
         }
     }
 
-    // `owed`: there may be more on the disk than is known here
+    // `owed`: there may be more on the disk than is known here. With no table
+    // read an account's first root alone signs, for keeping its own chain
     fn refuses(&self, owed: bool, word: Word, name: &Key, root: &Key) -> bool {
         if self.gone.contains(root) {
             return true;
@@ -65,15 +62,8 @@ impl Known {
         }
     }
 
-    // whether the name is a member's; none: not known
-    fn member(&self, owed: bool, word: Word) -> Option<bool> {
-        let stands = |r: &Key| *r != NO_KEY && !self.gone.contains(r);
-        match word {
-            Word::Root(r) => Some(stands(&r)),
-            Word::Absent => Some(false),
-            Word::Unread if owed || self.held.len() != 1 => None,
-            Word::Unread => self.held.first().map(stands),
-        }
+    fn member(&self, word: Word) -> bool {
+        matches!(word, Word::Root(r) if r != NO_KEY && !self.gone.contains(&r))
     }
 }
 
@@ -131,10 +121,6 @@ pub struct Book {
     owed: bool,
     /// what is known here is not all on the disk
     unkept: bool,
-    /// at the first start after a release up to 0.46: the root that release
-    /// last held for each owner it served. Until a table is read the box goes
-    /// on for these and nobody else, as that release did
-    before: BTreeMap<Key, Key>,
 }
 
 impl Book {
@@ -144,39 +130,7 @@ impl Book {
     pub fn start(files: &Files) -> Book {
         let mut b = Book::default();
         b.owed = b.take(files);
-        if b.owed {
-            b.before = b.served_before(files);
-        }
         b
-    }
-
-    // The older lists alone, or changed since ours were written, and both
-    // whole as far as can be told: whom that release served, at which root.
-    // None of it when ours are damaged: then nothing tells what is missing
-    fn served_before(&self, files: &Files) -> BTreeMap<Key, Key> {
-        let pairs = |list: &Disk| match list {
-            Disk::Bytes(b) if b.len() % 64 == 0 => Some(b.chunks_exact(64).filter_map(|p| Some((p[..32].try_into().ok()?, p[32..].try_into().ok()?))).collect::<Vec<(Key, Key)>>()),
-            _ => None,
-        };
-        let ours = match &files.ours {
-            Disk::Bytes(b) => rows(b).is_some(),
-            other => *other == Disk::Nothing,
-        };
-        let (true, Some(_), Some(held)) = (ours, pairs(&files.gone), pairs(&files.held)) else { return BTreeMap::new() };
-        let mut before = BTreeMap::new();
-        let mut twice = BTreeSet::new();
-        for (name, root) in held {
-            if before.insert(name, root).is_some() {
-                twice.insert(name);
-            }
-        }
-        before.retain(|name, root| *root != NO_KEY && !twice.contains(name) && !self.gone(name, root));
-        before
-    }
-
-    /// Whether this start goes by an older release's lists
-    pub fn after_update(&self) -> bool {
-        self.table.is_none() && !self.before.is_empty()
     }
 
     // the lists taken in; whether there may be more than they gave
@@ -260,28 +214,19 @@ impl Book {
         self.names.get(name).is_some_and(|k| k.gone.contains(root))
     }
 
-    /// Whether a request signed by `root` for `name` is refused. `chain`: the
-    /// root in the owner's account as this box keeps it, asked for only at the
-    /// first start after an update
-    pub fn refuses(&self, name: &Key, root: &Key, chain: impl FnOnce() -> Option<Key>) -> bool {
-        if self.after_update() {
-            return self.before.get(name) != Some(root) || chain() != Some(*root);
-        }
+    /// Whether a request signed by `root` for `name` is refused
+    pub fn refuses(&self, name: &Key, root: &Key) -> bool {
         let none = Known::default();
         self.names.get(name).unwrap_or(&none).refuses(self.owed, self.word(name), name, root)
     }
 
-    /// Whether `name` is a current member; none: not known
-    pub fn member(&self, name: &Key) -> Option<bool> {
-        if self.after_update() {
-            return self.before.contains_key(name).then_some(true);
-        }
-        let none = Known::default();
-        self.names.get(name).unwrap_or(&none).member(self.owed, self.word(name))
+    /// Whether `name` is a current member, by the last table read
+    pub fn member(&self, name: &Key) -> bool {
+        self.names.get(name).is_some_and(|k| k.member(self.word(name)))
     }
 
     pub fn members(&self) -> Vec<Key> {
-        self.names.keys().filter(|n| self.member(n) == Some(true)).copied().collect()
+        self.names.keys().filter(|n| self.member(n)).copied().collect()
     }
 
     pub fn root(&self, name: &Key) -> Word {
@@ -303,8 +248,6 @@ mod tests {
     #[derive(Clone, Default)]
     struct Folder {
         ours: [Option<Vec<u8>>; 2],
-        // the root in each account as the box keeps it: which of its roots
-        chain: [usize; 2],
         gone: Option<Vec<u8>>,
         held: Option<Vec<u8>>,
         unreadable: bool,
@@ -320,7 +263,11 @@ mod tests {
             if let Some(b) = whole.as_ref().filter(|_| !self.unreadable) {
                 self.ours = [Some(b.clone()), Some(b.clone())];
             }
-            let list = |l: &Option<Vec<u8>>| l.clone().map_or(Disk::Nothing, Disk::Bytes);
+            let list = |l: &Option<Vec<u8>>| match l {
+                None => Disk::Nothing,
+                Some(_) if self.unreadable => Disk::Unreadable,
+                Some(b) => Disk::Bytes(b.clone()),
+            };
             let ours = match whole {
                 _ if self.unreadable => Disk::Unreadable,
                 Some(b) => Disk::Bytes(b),
@@ -353,9 +300,6 @@ mod tests {
     enum Do {
         /// the log moves on to the name's next root
         Move(usize),
-        /// the account at that root reaches the box: taken only at the root
-        /// the box knows the log to hold
-        HandOver,
         /// the box reads the log; it stops after so many of the four writes,
         /// or not at all
         Read(Option<usize>),
@@ -366,7 +310,7 @@ mod tests {
         Restart,
         OneCopyBad(usize),
         BothBad,
-        /// our list cannot be read at the start, and can again later
+        /// the lists cannot be read at the start, and can again later
         Unreadable,
         Readable,
         OldListsCut,
@@ -385,10 +329,6 @@ mod tests {
         // the log went backwards once: roots it then took back stay refused
         backwards: bool,
         fooled: bool,
-        // names the last log read did not list
-        dropped: bool,
-        // the lists on the disk are whole and what the last read said
-        settled: bool,
     }
 
     impl World {
@@ -401,17 +341,6 @@ mod tests {
             self.replaced.extend((0..2).flat_map(|n| (0..self.at[n]).map(move |r| (n, r))).filter(|x| x.1 == 0 || shown.contains(x)));
         }
         fn step(&mut self, what: Do) {
-            match what {
-                Do::Read(_) | Do::ReadOld | Do::OlderRelease => self.dropped = false,
-                Do::ReadWithout => self.dropped = true,
-                _ => {}
-            }
-            self.settled = match what {
-                Do::Read(None) => !self.folder.unreadable,
-                Do::Restart | Do::Move(_) | Do::HandOver | Do::Readable => self.settled,
-                Do::OneCopyBad(_) => self.settled && self.folder.ours.iter().flatten().all(|b| b != BAD),
-                _ => false,
-            };
             match what {
                 Do::Move(n) => self.at[n] = (self.at[n] + 1).min(2),
                 Do::Read(stops) => {
@@ -428,20 +357,13 @@ mod tests {
                             }
                             self.learnt();
                             for n in 0..2 {
-                                assert!(self.backwards || !self.book.refuses(&NAMES[n], &root(n, self.at[n]), || None), "the root in force is taken");
-                                assert!(self.backwards || self.book.member(&NAMES[n]) == Some(true));
+                                assert!(self.backwards || !self.book.refuses(&NAMES[n], &root(n, self.at[n])), "the root in force is taken");
+                                assert!(self.backwards || self.book.member(&NAMES[n]));
                             }
                         }
                     }
                 }
                 Do::Readable => self.folder.unreadable = false,
-                Do::HandOver => {
-                    for n in 0..2 {
-                        if self.book.root(&NAMES[n]) == Word::Root(root(n, self.at[n])) {
-                            self.folder.chain[n] = self.at[n];
-                        }
-                    }
-                }
                 Do::ReadOld | Do::ReadWithout => {
                     self.backwards = true;
                     let mut table: BTreeMap<Key, Key> = (0..2).map(|n| (NAMES[n], root(n, self.at[n].saturating_sub(1)))).collect();
@@ -457,6 +379,10 @@ mod tests {
                     // the one thing no box can know: its lists lost, and then
                     // an old log for an answer
                     self.fooled |= owed;
+                    for n in 0..2 {
+                        let old = root(n, self.at[n].saturating_sub(1));
+                        assert!(self.book.root(&NAMES[n]) != Word::Root(old) || !self.book.gone(&NAMES[n], &old) || !self.book.member(&NAMES[n]), "a replaced root makes no member");
+                    }
                 }
                 _ => {
                     match what {
@@ -468,7 +394,6 @@ mod tests {
                         Do::OursGone => self.folder.ours = [None, None],
                         Do::OlderRelease => {
                             self.folder.older_release(&self.table());
-                            self.folder.chain = self.at;
                             self.learnt();
                         }
                         _ => {}
@@ -486,7 +411,6 @@ mod tests {
         let all = [
             Do::Move(0),
             Do::Move(1),
-            Do::HandOver,
             Do::Read(None),
             Do::Read(Some(0)),
             Do::Read(Some(1)),
@@ -509,24 +433,19 @@ mod tests {
         for first in [&[Do::Read(None)][..], &[Do::Read(None), Do::Move(0), Do::Read(None)], &[Do::OlderRelease, Do::Move(0), Do::OlderRelease]] {
             for n in 0..all.len().pow(depth) {
                 let order: Vec<Do> = (0..depth).map(|i| all[n / all.len().pow(i) % all.len()]).collect();
-                let mut w = World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false, dropped: false, settled: false };
+                let mut w = World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false };
                 for (i, what) in first.iter().chain(&order).enumerate() {
                     w.step(*what);
                     if w.fooled {
                         break;
                     }
-                    // who is a member, after a start with the log away
-                    if !w.book.read_since_start() && !w.backwards {
-                        for n in NAMES {
-                            assert!(!w.settled || w.book.member(&n) == Some(true), "a member after {:?}", first.iter().chain(&order).take(i + 1).collect::<Vec<_>>());
-                        }
-                    }
-                    if !w.book.read_since_start() && w.dropped {
-                        assert!(w.book.member(&NAMES[0]) != Some(true), "no member after {:?}", first.iter().chain(&order).take(i + 1).collect::<Vec<_>>());
-                    }
+                    // members only on a table's word, and none it leaves out
+                    let members = w.book.members().len();
+                    assert!(w.book.read_since_start() || members == 0);
+                    assert!(*what != Do::ReadWithout || !w.book.member(&NAMES[0]));
                     for name in 0..2 {
                         for r in 0..3 {
-                            let refused = w.book.refuses(&NAMES[name], &root(name, r), || Some(root(name, w.folder.chain[name])));
+                            let refused = w.book.refuses(&NAMES[name], &root(name, r));
                             assert!(refused || !w.replaced.contains(&(name, r)), "root {r} of {name} after {:?}", first.iter().chain(&order).take(i + 1).collect::<Vec<_>>());
                             // nobody's root stands in for another's
                             assert!(refused || r <= w.at[name]);
@@ -544,57 +463,20 @@ mod tests {
     // comes back after a table was, with a root the log moved on from in it
     #[test]
     fn a_list_read_late_is_judged_by_the_table() {
-        let mut w = World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false, dropped: false, settled: false };
-        for what in [Do::Read(None), Do::Unreadable, Do::Move(0), Do::Read(None), Do::Readable, Do::Read(None), Do::Restart] {
+        let mut w = World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false };
+        for what in [Do::Read(None), Do::Move(0), Do::Read(None), Do::Unreadable, Do::Move(0), Do::Read(None), Do::Readable, Do::Read(None), Do::Restart, Do::ReadOld, Do::Restart] {
             w.step(what);
+            for old in w.replaced.iter().filter(|r| r.0 == 0) {
+                assert!(w.book.refuses(&NAMES[0], &root(0, old.1)), "root {} after {what:?}", old.1);
+            }
         }
-        assert!(w.book.refuses(&NAMES[0], &root(0, 0), || None) && !w.book.owed());
-        assert!(!w.book.refuses(&NAMES[1], &root(1, 0), || None));
+        assert!(w.book.refuses(&NAMES[0], &root(0, 0)) && !w.book.owed());
+        assert!(!w.book.refuses(&NAMES[1], &root(1, 0)));
         // a name the log stopped listing for a while keeps what it held
-        for what in [Do::ReadWithout, Do::Move(0), Do::Read(None), Do::ReadOld] {
-            w.step(what);
-            assert!(w.book.refuses(&NAMES[0], &root(0, 0), || None) && (what == Do::ReadWithout || w.book.refuses(&NAMES[0], &root(0, 1), || None)));
-        }
-    }
-
-    // A box updates by itself with the users service away for a day: whom it
-    // served it serves, at the root its own copy of the account has; nobody
-    // new, no other root; and one read of the log ends it for good
-    #[test]
-    fn an_update_with_the_log_away_goes_on_for_whom_it_served() {
-        let start = || World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false, dropped: false, settled: false };
-        let mut w = start();
-        for what in [Do::OlderRelease, Do::Move(0), Do::OlderRelease, Do::Restart, Do::Move(1), Do::HandOver] {
+        let mut w = World { at: [0, 0], folder: Folder::default(), book: Book::default(), replaced: BTreeSet::new(), shown: BTreeSet::new(), backwards: false, fooled: false };
+        for what in [Do::Move(0), Do::Read(None), Do::ReadWithout, Do::Move(0), Do::Read(None), Do::ReadOld] {
             w.step(what);
         }
-        let chain = |n: usize, r: usize| move || Some(root(n, r));
-        assert!(w.book.after_update() && NAMES.iter().all(|n| w.book.member(n) == Some(true)));
-        assert!(!w.book.refuses(&NAMES[0], &root(0, 1), chain(0, 1)) && w.book.refuses(&NAMES[0], &root(0, 0), chain(0, 0)));
-        // moved on meanwhile: not known, so the root it had stands, and the new one waits
-        assert!(!w.book.refuses(&NAMES[1], &root(1, 0), chain(1, 0)) && w.book.refuses(&NAMES[1], &root(1, 1), chain(1, 1)));
-        // the list and the box's own copy of the account must agree
-        assert!(w.book.refuses(&NAMES[0], &root(0, 1), chain(0, 0)) && w.book.refuses(&NAMES[0], &root(0, 1), || None));
-        assert!(w.book.member(&[7; 32]) != Some(true) && w.book.refuses(&[7; 32], &[7; 32], || Some([7; 32])));
-        w.step(Do::Read(None));
-        w.step(Do::Restart);
-        assert!(!w.book.after_update() && w.book.refuses(&NAMES[1], &root(1, 0), chain(1, 0)));
-
-        // a list that is damaged, or empty, serves nobody
-        let mut w = start();
-        w.step(Do::OlderRelease);
-        let (gone, held) = (w.folder.gone.clone().unwrap(), w.folder.held.clone().unwrap());
-        for (gone, held) in [(Some(gone.clone()), Some(held[..100].to_vec())), (Some(vec![1]), Some(held.clone())), (Some(gone.clone()), Some(vec![])), (Some(gone.clone()), None), (None, Some(held.clone()))] {
-            let files = Folder { gone, held, ..Folder::default() }.files();
-            let b = Book::start(&files);
-            assert!(b.owed() && b.members().is_empty() && b.refuses(&NAMES[0], &NAMES[0], || Some(NAMES[0])));
-        }
-        // that release stopped between its two lists: a root in both is replaced
-        let files = Folder { gone: Some([NAMES[0], NAMES[0]].concat()), held: Some(held.clone()), ..Folder::default() }.files();
-        assert_eq!(Book::start(&files).members(), vec![NAMES[1]]);
-        assert!(Book::start(&files).refuses(&NAMES[0], &NAMES[0], || Some(NAMES[0])));
-        // nor do whole older lists stand in for ours when ours are damaged
-        w.step(Do::Read(None));
-        w.step(Do::BothBad);
-        assert!(!w.book.after_update() && w.book.members().is_empty() && w.book.refuses(&NAMES[0], &NAMES[0], || Some(NAMES[0])));
+        assert!(w.book.refuses(&NAMES[0], &root(0, 0)) && w.book.refuses(&NAMES[0], &root(0, 1)));
     }
 }

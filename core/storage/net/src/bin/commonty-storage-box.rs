@@ -261,11 +261,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 // chains only at the root the users log holds, when the box reads it
                 // one users log for both: the removals and the roots
-                let accounts: Arc<dyn PieceStore> = s.store.clone();
                 let s = match &repairer.users {
                     Some(log) => s.with_roots(Arc::new(
                         commonty_storage_net::removed::RootGate::new(Box::new(log.clone()), 10)
-                            .with_accounts(accounts)
                             .kept_in(dcfg.state().join("roots-gone")),
                     )),
                     None => s,
