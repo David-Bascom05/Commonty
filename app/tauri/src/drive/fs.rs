@@ -204,6 +204,16 @@ struct Handle {
     program: String,
 }
 
+// a save staged before a restart, read back at the unlock: where it goes,
+// the version it was based on, its bytes, and whether the person was told it
+// cannot go there (a space now view only)
+struct Restored {
+    at: Spot,
+    base: Option<VersionId>,
+    scratch: Arc<Scratch>,
+    told: bool,
+}
+
 pub(crate) struct Fs {
     snap: Mutex<Arc<Snap>>,
     unlocked: Condvar,
@@ -228,8 +238,7 @@ pub(crate) struct Fs {
     freeing: Mutex<std::collections::HashSet<Id>>,
     // a space's saves staged before a restart, read back at the unlock:
     // recorded once the space is in the tree again
-    // (and whether the person was told it cannot go where it was)
-    restored: Mutex<Vec<(Spot, Option<VersionId>, Arc<Scratch>, bool)>>,
+    restored: Mutex<Vec<Restored>>,
     // a tree read unlocked since the app started: until then (locked after a
     // restart) a folder's names are not known, and none is listed as empty
     known: AtomicBool,
@@ -1189,7 +1198,7 @@ impl Fs {
             return Err(e);
         }
         s.set_durable(Some((item, super::linux::staged_path(&at))));
-        lock(&self.restored).push((at, base, s.clone(), false));
+        lock(&self.restored).push(Restored { at, base, scratch: s.clone(), told: false });
         s.writing(false);
         Ok(())
     }
@@ -1197,7 +1206,7 @@ impl Fs {
     // a staging item already back in the folder, or waiting to be
     fn restored_or_staged(&self, item: &str) -> bool {
         let named = |s: &Scratch| s.durable().is_some_and(|(n, _)| n == item);
-        lock(&self.restored).iter().any(|(_, _, s, _)| named(s)) || lock(&self.scratches).values().any(|s| named(s))
+        lock(&self.restored).iter().any(|r| named(&r.scratch)) || lock(&self.scratches).values().any(|s| named(s))
     }
 
     /// The saves read back since the restart recorded where their root is in
@@ -1208,7 +1217,7 @@ impl Fs {
         let before = waiting.len();
         let mut stage = lock(&self.stage);
         let mut refused = Vec::new();
-        waiting.retain_mut(|(at, base, s, told)| {
+        waiting.retain_mut(|Restored { at, base, scratch: s, told }| {
             let tree_has = match &at.root {
                 Root::Own => true,
                 Root::Space(r) => snap.tree.get(&Id::space(r, b"", true)).is_some(),
@@ -1275,10 +1284,6 @@ impl Fs {
     }
 
     /// Every staged file's bytes still waited on or written now; the rest go
-    pub fn drop_unused_scratches(&self) {
-        self.take_unused();
-    }
-
     /// The scratches no change needs any more, out of the map and back: the
     /// ones in use taken and the rest removed under one hold of the locks
     /// (what was read back, the stage, the scratches), so nothing registered
@@ -1287,7 +1292,7 @@ impl Fs {
         let restored = lock(&self.restored);
         let stage = lock(&self.stage);
         let mut used = stage.stage_ids();
-        used.extend(restored.iter().map(|(_, _, s, _)| s.id));
+        used.extend(restored.iter().map(|r| r.scratch.id));
         let mut scratches = lock(&self.scratches);
         let going: Vec<StageId> = scratches.iter().filter(|(id, s)| !used.contains(id) && s.writers() == 0).map(|(id, _)| *id).collect();
         going.iter().filter_map(|id| scratches.remove(id)).collect()
@@ -1300,7 +1305,7 @@ impl Fs {
     pub fn ids_in_use(&self) -> std::collections::HashSet<StageId> {
         let restored = lock(&self.restored);
         let mut used = lock(&self.stage).stage_ids();
-        used.extend(restored.iter().map(|(_, _, s, _)| s.id));
+        used.extend(restored.iter().map(|r| r.scratch.id));
         used
     }
 

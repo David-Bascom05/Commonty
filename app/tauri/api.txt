@@ -124,7 +124,6 @@ crate::drive::fs: impl Fs :: pub fn backend(&self) -> &Arc<dyn Backend>
 crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
 crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
 crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
-crate::drive::fs: impl Fs :: pub fn drop_unused_scratches(&self)
 crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
 crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>

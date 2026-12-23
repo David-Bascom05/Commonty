@@ -1747,3 +1747,35 @@ fn threat_a_file_being_written_is_never_taken_by_a_cleanup_meanwhile() {
         c.join().unwrap();
     }
 }
+
+// A day of saves (a file written every few minutes, some written over, the
+// worker's turns between, commits as they settle): once all are committed
+// nothing is left of them on the disk, neither scratches nor staged copies
+// (the clean-up on every turn takes what no change needs, drop_staged)
+#[test]
+fn a_day_of_saves_leaves_nothing_behind() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let dev = w.dir.path().join("dev");
+    let files = |dir: &std::path::Path| std::fs::read_dir(dir).map_or(0, |d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).count());
+    for i in 0..288 {
+        // every five minutes, ten names written in turn
+        let name = format!("note {}.txt", i % 10);
+        let bytes = format!("save {i}");
+        let (_, fh) = w.fs.create(w.ino(&["Files"]), OsStr::new(&format!("tmp {i}")), 0).unwrap();
+        w.fs.write(fh, 0, bytes.as_bytes()).unwrap();
+        w.fs.release(fh).unwrap();
+        w.fs.rename(w.ino(&["Files"]), OsStr::new(&format!("tmp {i}")), w.ino(&["Files"]), OsStr::new(&name), false, false, 0).unwrap();
+        keep_staged(&w.fs, &dev, T0 + i * 300);
+        drop_staged(&w.fs, &dev);
+        if i % 12 == 11 {
+            w.commit(SETTLE_DELETE + 1);
+        }
+    }
+    w.commit(SETTLE_DELETE + 1);
+    keep_staged(&w.fs, &dev, T0 + 288 * 300);
+    drop_staged(&w.fs, &dev);
+    assert_eq!(w.stored("note 7.txt").unwrap(), b"save 287");
+    assert_eq!(files(&dev.join("drive").join("scratch")), 0, "no scratch left");
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no staged copy left");
+}
