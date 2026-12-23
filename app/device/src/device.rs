@@ -2007,8 +2007,18 @@ mod tests {
                     crate::hooks::client_synced(&b);
                 }),
             ];
-            pause();
-            pause();
+            // every tenth lock comes after something was given, however busy
+            // the machine is; the others race the calls
+            if round % 10 == 0 {
+                let by = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !HELD.lock().unwrap().contains_key(&d.dir) {
+                    assert!(std::time::Instant::now() < by, "round {round}: nothing was given");
+                    std::thread::sleep(std::time::Duration::from_micros(50));
+                }
+            } else {
+                pause();
+                pause();
+            }
             held += HELD.lock().unwrap().contains_key(&d.dir) as usize;
             d.lock(Why::Asked);
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: held after the lock");
@@ -2017,7 +2027,7 @@ mod tests {
             }
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: installed after the lock");
         }
-        assert!(held > 100, "locked before anything was given, {held} of 3000: nothing tested");
+        assert!(held >= 300, "locked before anything was given, {held} of 3000: nothing tested");
         assert!(!UNCLEAN.lock().unwrap().contains(&d.dir));
     }
 
