@@ -1,0 +1,18 @@
+# commonty-sdk: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] impl Client<std::os::unix::net::UnixStream>
+crate: #[derive(Debug)] pub enum Error
+crate: #[derive(Debug)] pub enum Error :: App(String)
+crate: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate: #[derive(Debug)] pub enum Error :: Protocol(&'static str)
+crate: impl Client<std::os::unix::net::UnixStream> :: pub fn connect() -> Result<Self, Error>
+crate: impl From<io::Error> for Error
+crate: impl<S: Read + Write> Client<S>
+crate: impl<S: Read + Write> Client<S> :: pub fn chat(&mut self, messages: Value, each: impl FnMut(&Value)) -> Result<(), Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn context_search(&mut self, query: &str, services: &[&str], limit: usize) -> Result<Value, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn embed(&mut self, texts: &[&str]) -> Result<Value, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn models(&mut self, task: Option<&str>) -> Result<Value, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn over(stream: S, interactive: bool) -> Result<Self, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn session_events(&mut self, session: &str, each: impl FnMut(&Value)) -> Result<(), Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn session_stop(&mut self, session: &str) -> Result<Value, Error>
+crate: pub const VERSION: u64
+crate: pub struct Client<S: Read + Write>

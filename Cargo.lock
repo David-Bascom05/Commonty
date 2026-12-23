@@ -2416,6 +2416,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [

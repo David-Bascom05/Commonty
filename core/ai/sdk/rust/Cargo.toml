@@ -1,0 +1,10 @@
+[package]
+name = "commonty-sdk"
+description = "The Commonty SDK for Rust: models, chat, embeddings, context and agent sessions over the agent socket's frames (docs/design/ai.md, Commonty SDK)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = "1"

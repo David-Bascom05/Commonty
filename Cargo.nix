@@ -653,6 +653,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sdk" = rec {
+      packageId = "commonty-sdk";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sdk";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -9054,6 +9064,20 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-sdk" = rec {
+        crateName = "commonty-sdk";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/sdk/rust; };
+        libName = "commonty_sdk";
+        dependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 
