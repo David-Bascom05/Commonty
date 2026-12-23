@@ -29,6 +29,15 @@ repository; taking either in is David's decision. Part of the live translator
   that half hour, under the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
+- **A pause is silence in which no words come either.** By loudness alone a
+  quiet voice across the table counted as silence, and each new word was cut
+  off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
+  118, those under 5 characters 69 became 5, and the translation went from
+  COMET 66.8 to 70.6 (+3.8, 95% range +1.9 to +6.1) and BLEU 19.2 to 23.5, for
+  20 ms more delay. Before this, half the hearing errors had not made the
+  translation any better (COMET 66.0 with the sound cut and uncut). The
+  yardstick is the same translator's work on whole sentences of the true
+  transcript, not a person's.
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
 
@@ -53,7 +62,10 @@ laptop GPU with the same layout):
 - **The fast layout costs 214 MB.** It keeps 6-bit weights in 9 bits (364 to
   499 MB) and 4-bit ones in 5 (711 to 790 MB).
 - **So all weights in 4 bits would save about 222 MB**, not only the 120 MB by
-  which its file is smaller. What it costs in quality is not measured yet.
+  which its file is smaller. On 60 sentences each way it costs little or
+  nothing (whole sentences: COMET 86.7 against 86.5 into English, 90.2 against
+  90.3 into Mandarin; MetricX, lower is better, 1.49 against 1.46 and 1.30
+  against 1.27; live, 1.97 against 1.84 and 2.50 against 2.22).
 - There is no draft model to leave out: the draft is the last translation. A
   context of 256 tokens saves 48 MB.
 - Weights read from the mapped file instead of a copy: the phone's driver
