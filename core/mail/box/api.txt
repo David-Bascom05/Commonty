@@ -1,0 +1,28 @@
+# commonty-mail-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round
+crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round :: pub acked: usize
+crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round :: pub over: usize
+crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round :: pub refused: usize
+crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round :: pub stored: usize
+crate: impl Hold for HttpHold
+crate: impl HttpHold
+crate: impl HttpHold :: pub fn new(base: &str, key: Box<dyn KeySigner>) -> HttpHold
+crate: pub const CONTEXT: &str
+crate: pub const MOST_ACK: u64
+crate: pub const MOST_BODY: u64
+crate: pub const MOST_HEAD: u64
+crate: pub const MOST_LIST: u64
+crate: pub const MOST_PART: u64
+crate: pub const PING: u64
+crate: pub enum Answer
+crate: pub enum Answer :: Bytes(Vec<u8>)
+crate: pub enum Answer :: Json(Value)
+crate: pub fn admit(store: &dyn PieceStore, used: u64, size: u64, budget: Option<u64>) -> Result<bool, String>
+crate: pub fn blob_name(space: &str, id: &str, len: u64) -> String
+crate: pub fn mail_prefix(space: &str) -> String
+crate: pub fn round(hold: &dyn Hold, account: &str, space: &str, store: &dyn PieceStore, budget: Option<u64>) -> Result<Round, String>
+crate: pub fn signed(key: &dyn KeySigner, op: &str, mut fields: Value) -> Result<String, String>
+crate: pub fn watch(base: &str, key: &dyn KeySigner, account: &str, wake: &std::sync::mpsc::Sender<()>) -> Result<(), String>
+crate: pub struct HttpHold
+crate: pub trait Hold
+crate: pub trait Hold :: fn call(&self, op: &str, fields: Value, most: u64) -> Result<Answer, String>

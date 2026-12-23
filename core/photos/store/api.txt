@@ -1,0 +1,245 @@
+# commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod album
+crate: pub mod cache
+crate: pub mod library
+crate: pub mod pmtiles
+crate: pub use library::
+crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which
+crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Half
+crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Original
+crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Screen
+crate::album: #[derive(Clone, Debug)] pub struct Video
+crate::album: #[derive(Clone, Debug)] pub struct Video :: pub total: u64
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub by: [u8; 32]
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub duration_ms: u32
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub height: u32
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub id: [u8; 32]
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub kind: String
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub media: u8
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub offset_minutes: i16
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub storage: [u8; 32]
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub taken: i64
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub tile: Option<String>
+crate::album: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shared :: pub width: u32
+crate::album: impl Video
+crate::album: impl Video :: pub fn range(&self, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String>
+crate::album: pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String>
+crate::album: pub fn entries(space: &dyn Space) -> Vec<Shared>
+crate::album: pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32])
+crate::album: pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String>
+crate::album: pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String>
+crate::album: pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, String>
+crate::album: pub fn refresh(space: &mut dyn Space, library: Library, shared_of: SharedOf) -> Result<(), String>
+crate::album: pub fn remove(space: &mut dyn Space, library: Library, ids: &[[u8; 32]], shared_of: SharedOf) -> Result<(), String>
+crate::album: pub fn tile(space: &dyn Space, e: &Shared) -> Option<Vec<u8>>
+crate::album: pub fn video(e: &Shared, reader: &RefReader) -> Result<Video, String>
+crate::album: pub trait Space
+crate::album: pub trait Space :: fn author(&self, name: &str) -> Option<[u8; 32]>
+crate::album: pub trait Space :: fn commit(&mut self) -> Result<(), String>
+crate::album: pub trait Space :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::album: pub trait Space :: fn grant(&self, bundles: &[[u8; 32]]) -> Result<[u8; 32], String>
+crate::album: pub trait Space :: fn me(&self) -> [u8; 32]
+crate::album: pub trait Space :: fn names(&self) -> Vec<String>
+crate::album: pub trait Space :: fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::album: pub trait Space :: fn remove(&mut self, name: &str) -> Result<(), String>
+crate::album: pub type Library<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Item>
+crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFile, String>
+crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
+crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
+crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
+crate::cache: impl Disk
+crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
+crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Disk :: pub fn new(dir: &Path, key: [u8; 32]) -> Result<Disk, String>
+crate::cache: impl Disk :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::cache: impl Disk :: pub fn remove(&self, name: &str)
+crate::cache: impl Drop for Recent
+crate::cache: impl Held
+crate::cache: impl Held :: pub fn bytes(&self) -> u64
+crate::cache: impl Held :: pub fn cap(&self) -> u64
+crate::cache: impl Held :: pub fn forget(&self, name: &str)
+crate::cache: impl Held :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
+crate::cache: impl Held :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Held :: pub fn put(&self, name: &str, bytes: &[u8])
+crate::cache: impl Held :: pub fn set_cap(&self, cap: u64)
+crate::cache: impl Held :: pub fn set_safe(&self, safe: Safe)
+crate::cache: impl Held :: pub fn settle(&self)
+crate::cache: impl Held :: pub fn settled(&self) -> bool
+crate::cache: impl Memory
+crate::cache: impl Memory :: pub fn forget(&self, name: &str)
+crate::cache: impl Memory :: pub fn get(&self, name: &str) -> Option<Arc<Vec<u8>>>
+crate::cache: impl Memory :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Memory :: pub fn new(most: usize) -> Memory
+crate::cache: impl Memory :: pub fn put(&self, name: &str, bytes: Arc<Vec<u8>>)
+crate::cache: impl Recent
+crate::cache: impl Recent :: pub fn flush(&self)
+crate::cache: impl Recent :: pub fn forget(&self, name: &str)
+crate::cache: impl Recent :: pub fn keep(&self, name: &str, bytes: Vec<u8>)
+crate::cache: impl Recent :: pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String>
+crate::cache: impl Recent :: pub fn put(&self, name: &str, bytes: &[u8])
+crate::cache: impl WriteState
+crate::cache: impl std::ops::Deref for Recent
+crate::cache: pub const MOVIES: &[&str]
+crate::cache: pub const PHOTOS: &[&str]
+crate::cache: pub struct Disk
+crate::cache: pub struct Held
+crate::cache: pub struct Memory
+crate::cache: pub struct Recent
+crate::cache: pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub place: Option<(f64, f64)>
+crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub taken: Option<i64>
+crate::library: #[derive(Debug, Default)] pub struct Aborts
+crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed
+crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub left_trash: usize
+crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub originals: usize
+crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added
+crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added :: Entry { id: [u8; 32], shared: bool }
+crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added :: Failed(String)
+crate::library: impl Aborts
+crate::library: impl Aborts :: pub fn aborted(&self)
+crate::library: impl Aborts :: pub fn clean(&self) -> bool
+crate::library: impl Made<'_>
+crate::library: impl Made<'_> :: pub fn hash(&self) -> [u8; 32]
+crate::library: impl Made<'_> :: pub fn name(&self) -> &str
+crate::library: impl Photos
+crate::library: impl Photos :: pub fn add(&mut self, b: &dyn Blobs, files: Vec<Upload>, now: i64) -> Result<Vec<Added>, String>
+crate::library: impl Photos :: pub fn add_big(&mut self, b: &dyn Blobs, open: Opener, up: Upload, now: i64) -> Result<Added, String>
+crate::library: impl Photos :: pub fn add_frame(&mut self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String>
+crate::library: impl Photos :: pub fn add_raw(&mut self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
+crate::library: impl Photos :: pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name: &str, now: i64) -> Result<String, String>
+crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
+crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
+crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String>
+crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
+crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
+crate::library: impl Photos :: pub fn flush_kept(&self)
+crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
+crate::library: impl Photos :: pub fn frame_source(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<(Vec<u8>, u64), String>
+crate::library: impl Photos :: pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
+crate::library: impl Photos :: pub fn get(&self, id: &[u8; 32], open: bool) -> Option<&Item>
+crate::library: impl Photos :: pub fn has_tile(&self, id: &[u8; 32]) -> bool
+crate::library: impl Photos :: pub fn held(&self, size: Size, id: &[u8; 32]) -> bool
+crate::library: impl Photos :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
+crate::library: impl Photos :: pub fn is_empty(&self) -> bool
+crate::library: impl Photos :: pub fn library(&self) -> &Library
+crate::library: impl Photos :: pub fn local(&self, name: &str) -> Option<Vec<u8>>
+crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry>
+crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
+crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String>
+crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
+crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn pictureless(&self) -> Vec<[u8; 32]>
+crate::library: impl Photos :: pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String>
+crate::library: impl Photos :: pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)>
+crate::library: impl Photos :: pub fn prefetch(&self, b: &dyn Blobs, size: Size, month: u32)
+crate::library: impl Photos :: pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String>
+crate::library: impl Photos :: pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::library: impl Photos :: pub fn raw_picture(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<RawPicture>, String>
+crate::library: impl Photos :: pub fn rawless(&self) -> Vec<[u8; 32]>
+crate::library: impl Photos :: pub fn recent_bytes(&self) -> u64
+crate::library: impl Photos :: pub fn recent_get(&self, name: &str) -> Option<Vec<u8>>
+crate::library: impl Photos :: pub fn recent_put(&self, name: &str, bytes: &[u8])
+crate::library: impl Photos :: pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String>
+crate::library: impl Photos :: pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String>
+crate::library: impl Photos :: pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>>
+crate::library: impl Photos :: pub fn set_recent(&self, bytes: u64)
+crate::library: impl Photos :: pub fn set_safe(&self, safe: crate::cache::Safe)
+crate::library: impl Photos :: pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String>
+crate::library: impl Photos :: pub fn settle(&self)
+crate::library: impl Photos :: pub fn settled(&self) -> bool
+crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
+crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
+crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
+crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
+crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
+crate::library: impl Ready
+crate::library: impl Ready :: pub fn may_match(&self, m: &Made) -> bool
+crate::library: impl Ready :: pub fn name(&self) -> &str
+crate::library: impl<R: std::io::Read> std::io::Read for Checked<R>
+crate::library: impl<R: std::io::Read> std::io::Read for Watched<R>
+crate::library: impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T
+crate::library: pub const BIG: u64
+crate::library: pub const CLOCK_DOUBT: i64
+crate::library: pub const GRACE: i64
+crate::library: pub const LAG: i64
+crate::library: pub const MOST_READ: u64
+crate::library: pub const OPENING_MS: u64
+crate::library: pub const RECENT: u64
+crate::library: pub const WEEK: i64
+crate::library: pub fn head_len(total: u64, duration_ms: u64) -> u64
+crate::library: pub fn import_pool() -> &'static rayon::ThreadPool
+crate::library: pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static>
+crate::library: pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<Made<'a>, String>
+crate::library: pub fn screen_name(id: &[u8; 32]) -> String
+crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
+crate::library: pub struct Made<'a>
+crate::library: pub struct Photos
+crate::library: pub struct Placed
+crate::library: pub struct Placed :: pub content: String
+crate::library: pub struct Placed :: pub id: [u8; 32]
+crate::library: pub struct Placed :: pub shared: bool
+crate::library: pub struct RawPicture
+crate::library: pub struct RawPicture :: pub details: exif::Details
+crate::library: pub struct RawPicture :: pub jpeg: Vec<u8>
+crate::library: pub struct RawPicture :: pub kind: Kind
+crate::library: pub struct Ready
+crate::library: pub struct Upload
+crate::library: pub struct Upload :: pub bytes: Vec<u8>
+crate::library: pub struct Upload :: pub from: Option<String>
+crate::library: pub struct Upload :: pub given: Given
+crate::library: pub struct Upload :: pub modified: i64
+crate::library: pub struct Upload :: pub name: String
+crate::library: pub trait Blobs: Sync
+crate::library: pub trait Blobs: Sync :: fn age(&self) -> Option<i64>
+crate::library: pub trait Blobs: Sync :: fn delete(&self, name: &str) -> Result<(), String>
+crate::library: pub trait Blobs: Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::library: pub trait Blobs: Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
+crate::library: pub trait Blobs: Sync :: fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>
+crate::library: pub trait Blobs: Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::library: pub trait Blobs: Sync :: fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String>
+crate::library: pub trait Blobs: Sync :: fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String>
+crate::library: pub trait Blobs: Sync :: fn sources_done(&self) -> Result<(), String>
+crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
+crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub length: u32
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub offset: u64
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub run_length: u32
+crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub tile_id: u64
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub bounds: [f64; 4]
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub center: (u8, f64, f64)
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub data: (u64, u64)
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub internal: Compression
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub leaves: (u64, u64)
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub max_zoom: u8
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub metadata: (u64, u64)
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub min_zoom: u8
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub root: (u64, u64)
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub tile_type: u8
+crate::pmtiles: #[derive(Clone, Debug, PartialEq)] pub struct Header :: pub tiles: Compression
+crate::pmtiles: impl Header
+crate::pmtiles: impl Header :: pub fn parse(b: &[u8]) -> Result<Header, String>
+crate::pmtiles: impl Source for Vec<u8>
+crate::pmtiles: impl<S: Source> PmTiles<S>
+crate::pmtiles: impl<S: Source> PmTiles<S> :: pub fn metadata(&self) -> Result<serde_json::Value, String>
+crate::pmtiles: impl<S: Source> PmTiles<S> :: pub fn open(src: S) -> Result<PmTiles<S>, String>
+crate::pmtiles: impl<S: Source> PmTiles<S> :: pub fn tile(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, String>
+crate::pmtiles: pub const HEADER: u64
+crate::pmtiles: pub const MOST_ENTRIES: u64
+crate::pmtiles: pub fn find(entries: &[Entry], id: u64) -> Option<Entry>
+crate::pmtiles: pub fn parse_directory(b: &[u8]) -> Result<Vec<Entry>, String>
+crate::pmtiles: pub fn tile_id(z: u8, x: u32, y: u32) -> Option<u64>
+crate::pmtiles: pub struct PmTiles<S: Source>
+crate::pmtiles: pub struct PmTiles<S: Source> :: pub header: Header
+crate::pmtiles: pub trait Source: Send + Sync
+crate::pmtiles: pub trait Source: Send + Sync :: fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String>

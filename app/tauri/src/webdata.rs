@@ -4,6 +4,8 @@
 //! the app's own capped caches hold them), and data of origins that are not
 //! the app's (the old system's pages, from before) is let go. Checked at
 //! every start, only by the one copy of the app that holds the lock.
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::path::{Path, PathBuf};
 
 /// The most WebKit's disk cache keeps between starts.

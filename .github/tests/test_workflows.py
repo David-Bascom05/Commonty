@@ -139,5 +139,148 @@ class Workflows(unittest.TestCase):
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
 
 
+class Advisory(unittest.TestCase):
+    """Jobs with continue-on-error fail without failing their run; GitHub's
+    job data does not say which, so queue.py lists them (ADVISORY) and the
+    merge queue never takes a pull request out for one"""
+
+    def constant(self, path, name):
+        import ast
+        for node in ast.parse((GITHUB / path).read_text()).body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == name:
+                return ast.literal_eval(node.value)
+        raise AssertionError(f"{path} has no {name}")
+
+    def test_the_queue_knows_every_job_level_continue_on_error(self):
+        found = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for job, lines in jobs(path.read_text()).items():
+                if re.search(r"^    continue-on-error:\s*(true|\$\{\{)", lines, re.M):
+                    found.setdefault(path.name, []).append(job)
+        listed = self.constant("queue.py", "ADVISORY")
+        self.assertEqual({k: sorted(v) for k, v in found.items()}, {k: sorted(v) for k, v in listed.items()})
+
+    def test_no_advisory_job_is_in_a_release_floor_workflow(self):
+        floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
+        self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
+                         "the release gates count every failed job of the floor's runs")
+
+
+class Skipped(unittest.TestCase):
+    """GitHub skips a job whose condition names no status function when any job
+    before it was skipped, however far back. linux-clean (needs bundle, needs
+    platforms, needs the skipped mac-window) never ran that way, and the gate
+    was red with every test passed (#350, 2026-12-23)."""
+
+    def jobs(self, text):
+        body = text[text.index("\njobs:\n") + 7:]
+        parts = re.split(r"(?m)^  ([\w-]+):\n", body)[1:]
+        out = {}
+        for name, job in zip(parts[::2], parts[1::2]):
+            needs = re.search(r"(?m)^    needs: *(.+)$", job)
+            cond = re.search(r"(?m)^    if: *((?:.|\n)*?)(?=\n    [\w-]+:|\n      -|\Z)", job)
+            out[name] = (re.findall(r"[\w-]+", needs.group(1)) if needs else [], cond.group(1) if cond else None)
+        return out
+
+    def silent(self, jobs):
+        def before(name, seen):
+            for n in jobs[name][0]:
+                if n not in seen:
+                    seen.add(n)
+                    before(n, seen)
+            return seen
+        for name, (needs, cond) in jobs.items():
+            if needs and not re.search(r"(always|cancelled|failure|success)\(\)", cond or ""):
+                yield from ((name, far) for far in sorted(before(name, set()) - set(needs)) if jobs[far][1])
+
+    def test_no_job_is_skipped_for_one_further_back_than_it_names(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertEqual(list(self.silent(self.jobs(path.read_text()))), [], path.name)
+
+    def test_the_rule_sees_the_case_it_is_for(self):
+        text = """
+jobs:
+  window:
+    if: false
+    steps: []
+  platforms:
+    needs: [window]
+    if: ${{ !cancelled() }}
+    steps: []
+  clean:
+    needs: [platforms]
+    steps: []
+"""
+        self.assertEqual(list(self.silent(self.jobs(text))), [("clean", "window")])
+
+
+class Macs(unittest.TestCase):
+    """The Macs are scarce (docs/design/ci.md): main asks for none on a tree
+    the queue proved, and the daily run refreshes them"""
+
+    def setUp(self):
+        self.text = (WORKFLOWS / "app.yml").read_text()
+        self.jobs = jobs(self.text)
+
+    def systems(self, **env):
+        import os
+        import subprocess
+        import tempfile
+        step = self.jobs["changes"]
+        body = step[step.index("      - id: bundles"):]
+        body = body[body.index("        run: |\n") + len("        run: |\n"):]
+        body = body[:body.index("\n      #")]
+        script = "\n".join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "output")
+            open(out, "w").close()
+            subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": out, **env},
+                           check=True, capture_output=True)
+            with open(out) as f:
+                return dict(line.split("=", 1) for line in f.read().split())
+
+    def test_a_proven_tree_on_main_asks_for_no_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="true")
+        self.assertNotIn("macos", got["bundles"] + got["platform_os"])
+        self.assertIn("windows-latest", got["platform_os"])
+        self.assertIn("linux-x86_64", got["bundles"])
+
+    def test_a_push_to_main_of_an_unproven_tree_keeps_both_macs(self):
+        # a merge the queue did not test (by hand, past it) runs its Macs on main
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        self.assertIn('"os":"macos-latest","platform":"darwin-aarch64"', got["bundles"])
+        self.assertIn('"os":"macos-15-intel","platform":"darwin-x86_64"', got["bundles"])
+        self.assertEqual(got["platform_os"], '["windows-latest","macos-latest","macos-15-intel"]')
+
+    def test_everything_else_keeps_every_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        for mac in ("macos-latest", "macos-15-intel"):
+            self.assertIn(mac, got["bundles"])
+            self.assertIn(mac, got["platform_os"])
+        got = self.systems(ALL="false", MAIN_PROVEN="false")
+        self.assertEqual(got["bundles"], '[{"os":"ubuntu-24.04","platform":"linux-x86_64"}]')
+        self.assertIn("macos-latest", got["platform_os"])
+
+    def test_only_a_push_to_main_of_a_proven_tree_skips_them(self):
+        self.assertIn("MAIN_PROVEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                      "steps.proven.outputs.platforms_proven == 'true' }}", self.text)
+
+    def test_the_daily_refresh_is_outside_the_release_window_and_waits_for_the_queue(self):
+        cron = re.search(r'schedule:\n\s+- cron: "(\d+) (\d+) \* \* \*"', self.text)
+        minute = int(cron.group(2)) * 60 + int(cron.group(1))
+        self.assertFalse(4 * 60 + 15 <= minute <= 7 * 60 + 15, "inside the 04:15 to 07:15 release window")
+        for job in ("platforms", "bundle"):
+            self.assertRegex(self.jobs[job], r"needs: \[[^\]]*mac-window")
+            self.assertIn("needs.mac-window.result != 'failure'", self.jobs[job])
+        self.assertIn('startswith("queue/")', self.jobs["mac-window"])
+
+    def test_a_failed_daily_refresh_says_so_at_once(self):
+        job = self.jobs["refresh-failed"]
+        self.assertIn("github.event_name == 'schedule'", job)
+        self.assertIn("needs.app-required.result != 'success'", job)
+        self.assertIn("issues: write", job)
+        self.assertIn("gh issue create", job)
+
+
 if __name__ == "__main__":
     unittest.main()

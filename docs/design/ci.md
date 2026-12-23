@@ -715,9 +715,10 @@ runner for nothing.
   branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
   `platforms`, `android`; `.github/proven.py` checks the run behind it).
   Main's run of a tree proven for a job builds that job's tests without
-  running them (cache mode); other runs off main skip it. A queue run that
-  ran Linux alone proves Linux alone: main runs Windows and the Macs in
-  full.
+  running them (cache mode), except the Macs, which main skips on a tree
+  proven for `platforms` (Macs are the scarce machines, below); other runs
+  off main skip it. A queue run that ran Linux alone proves Linux alone:
+  main runs Windows and the Macs in full.
 - `app-required` is the run's result. A job counts when it passed, or when
   it was skipped and the changes job's plan (`run_<job>=false`) said it was
   not needed. A needed job that was skipped, a failed or cancelled one, or a
@@ -946,6 +947,19 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A combination fails the moment one of its jobs that got a machine fails
+  or times out, whether its run is over or not (2026-12-22: #350's Linux
+  job failed and its other runs went on using ten machines). The driver
+  reads the jobs of each run going, one call a run a pass: about 360 calls
+  an hour, at most 600 while stopping runs, under GITHUB_TOKEN's 1,000. It
+  cancels every run of the combination (a cancel reaches queued matrix jobs
+  too; one still going five minutes on is force-cancelled), takes the pull
+  request out with the job, its failed step and its link, the other jobs
+  failed by then and the runs it stopped, and starts the next combination
+  only once the stopped runs are over. A job GitHub gave no machine is no
+  failure (its retry comes when the run is over), the gate job only
+  reports, and a job the queue cancelled is no result. Main's own push runs
+  always finish: the release needs them.
 - A job GitHub never gave a machine is no result (#363, 2026-12-22: its
   `platforms (macos-latest)` job was cancelled after 15 minutes with no
   runner and no step run, "not acquired by Runner ... capacity
@@ -954,9 +968,10 @@ How it works:
   runner name, no step started, cancelled or failed) and the gate job that
   reports them, the queue asks GitHub to run that run's failed jobs again
   (`rerun-failed-jobs`): the same run, the other workflows' runs and
-  results kept. Each try is logged; the n-th comes 5n minutes after the
-  last attempt ended, and after four attempts in all the pull request goes
-  out with a comment that GitHub had no machine, not that it failed. A job
+  results kept. Each try is logged and comes at once, on the next pass:
+  GitHub already waits 15 minutes before it gives up on a job, and a gap
+  only loses our place in line. After six attempts in all the pull request
+  goes out with a comment that it was GitHub's capacity, not a failure. A job
   that got a machine and failed, was cancelled or timed out is a result and
   is never run again. The run still counts only as `genuine` says: an
   attempt someone else asked for has their name as its triggering actor
@@ -966,6 +981,31 @@ How it works:
   both `macos-latest` jobs went without a machine while both
   `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
   not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- Macs are the scarce machines (decided 2026-12-22, from the last ten days'
+  1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
+  of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
+  minutes, with four or fewer 10 to 16% and under 2 minutes). So:
+  - main asks for no Mac on a tree the queue proved: its Mac tests and
+    bundles there would only refresh the caches. A merge the queue did not
+    test runs them on main as before. The skip rests on `.github/proven.py`
+    and is exactly as strong as it: its trust in a `proven-app-<tree>-<job>`
+    artifact found by name is what #440 replaces with GitHub's own record of
+    the run and its gate job's steps.
+  - the caches and the Mac bundles are refreshed once a day instead, by
+    app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
+    window): every system's tests in cache mode and every bundle, after
+    waiting until no queue run wants a Mac. It is then the only place Mac
+    bundles are built between releases, so a failure opens (or comments on)
+    an issue at once rather than waiting for release night.
+- A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
+  against one Xcode's SDK is never restored into another when a label moves
+  to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,
+  whose binaries were linked against SDK 26.5). The oldest macOS the app
+  runs on is said, not left to the SDK: Tauri's `minimumSystemVersion` 10.13
+  in Info.plist, `MACOSX_DEPLOYMENT_TARGET` 11.0 for the arm64 build
+  (arm64's own floor), as the released 0.12 has; the bundle job checks the
+  built app (`.github/macos/minimum.py`): Info.plist 10.13 and no binary
+  asking for a newer macOS than 11.0 (arm64) or 10.13 (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
@@ -1131,6 +1171,77 @@ runners, one job a test, and pass or fail like any check
 ([repository-ci.md](repository-ci.md), VM tests, which also has what makes
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
+
+## Units and their promises
+
+Decided by David 2026-12-20: "Things get split properly and only evaluated
+when promises change and we test them to make sure they are upheld. We then
+cache the build of each OS and thing that is currently on main, and update
+when PRs merge to main so that they always build against most recent."
+
+- A unit is a crate of the workspace. The app is split the same way: the
+  window's crate (`app/tauri`, `commonty-app`) only wires together the
+  device (`app/device`, `commonty-app-device`: the key store, signing in,
+  the storage client, the lock, settings, boxes, the feed) and one crate a
+  service (`app/photos`, `app/movies`, `app/mail`, `app/git`,
+  `app/computers`, `app/games`, `app/org`, `app/updater`). A service adds
+  to the device through an extension trait (`PhotosExt`, ...); the device
+  names no service and calls them through `commonty_app_device::hooks`,
+  which the window registers before it starts (`services.rs`).
+- A unit's promises are its public API and its contract tests:
+  - `api.txt` beside its `Cargo.toml`: every public item, one a line,
+    sorted, written from the source by `.github/api.py` (no build, no
+    library). Bodies, private items and comments are not part of it. The
+    changes job runs `api.py --check`: a change to a unit's public API that
+    does not update its `api.txt` fails, so the file is always the code's.
+  - `tests/contract.rs`: the unit's promises as tests through its public
+    API, one promise a test, named as the promise.
+  - its `Cargo.toml` and `build.rs`, which decide what dependents get.
+- What a pull request runs (`.github/units.py`, tests in
+  `.github/tests/test_units.py`):
+  - the tests of every unit it touches (a file inside the crate's folder,
+    or a file the crate reads from outside it: `fleet/fleet.json`,
+    `workers/mail`, `app/tauri/tauri.conf.json`);
+  - when it changes a unit's promises, the tests of every unit that depends
+    on it, all the way up the cargo graph (dev-dependencies included);
+    otherwise those dependents are skipped;
+  - the walk's sections of what it touches (below);
+  - everything, when it changes the workspace's `Cargo.toml` or
+    `Cargo.lock`, or CI's own rules.
+- Main runs everything on every push, and the release gate keeps requiring
+  every system green on the released commit. A pull request that ran less
+  than everything proves nothing for the merge: only a full run leaves a
+  `proven-app-<tree>-<job>` artifact.
+- An internal change that breaks a dependent anyway is a promise that was
+  never written down: main catches it, and the fix is a contract test.
+
+```
+change                                      runs
+a unit's src, not its api.txt               that unit's tests (+ its walk sections)
+a unit's api.txt, tests/contract*.rs,       that unit and every unit above it
+  Cargo.toml or build.rs
+app/web/screens/<service>/                  the walk's <service> section
+other app/web, app/isolation, walk.rs,      the whole walk
+  app/tauri outside the walk's fixtures
+app/tauri/src/walk_<service>.rs             the walk's <service> section
+Cargo.toml, Cargo.lock, .github/            everything
+docs, *.md                                  nothing
+```
+
+### The walk in sections
+
+The walk (`app/tauri/src/walk.rs`, `--walk`) is split into sections: a
+short shell (signing up, Home, the offline banner, locking and unlocking,
+the empty states) and one section a service: `mail`, `photos`, `movies`,
+`files`, `git`, `settings`, `games`, `computers`, `org`. A step belongs to
+the section of the last boundary at or before it (`DESKTOP_SECTIONS`,
+`PHONE_SECTIONS`); `WALK_SECTIONS=photos,git` walks the shell and those
+sections in the walk's order (with any section they need, `NEEDS`), unset
+the whole walk. Each section starts from Home or from a screen it opens
+itself, so it holds alone; `NEEDS` names the one that relies on another's
+steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
+`units.py`: the device is `settings` and `files`, app-core every section)
+and its pages (`SCREENS`).
 
 ## Required proofs
 
