@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, tasks_for, Report as Seen, LOST};
+use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,7 +194,7 @@ pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)> {
 //
 // The arbiter signs only what it decided itself: the target is bound when the
 // lease is granted (never the claimant's own place: a repairer holds a
-// sibling, and a place holding a sibling is never a target), and the
+// sibling, and a place that is the only holder of one is never a target), and the
 // generation is the last committed one plus one, whatever the claimant says.
 pub trait Arbiter: Send + Sync {
     fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool;
@@ -1065,12 +1065,36 @@ fn run_box_names(
         let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
             continue;
         };
+        // A box that came back still holds what was rebuilt elsewhere while it
+        // was away: a double, which stays until an owner's device lets it go,
+        // and for good when the rebuilt copy is at a higher place
+        // (give_way_to). It counts as a holder, so with as many boxes as
+        // pieces and doubles there was no room for the next lost piece. No
+        // room is therefore asked again without the doubles (`remove`: every
+        // copy but the newest one): a box with nothing else of the stripe may
+        // take the piece. The double itself is not touched: should the newest
+        // copy die, it is the piece
+        let crowded = p.no_room > 0 && !p.remove.is_empty();
+        let p = if crowded {
+            let single: Vec<Seen> = seen.iter().copied().filter(|r| !p.remove.contains(&r.holder)).collect();
+            plan(st.k as u64, st.m as u64, &single, &fleet.places, size, &[]).unwrap_or(p)
+        } else {
+            p
+        };
         report.waiting += p.waiting.len();
         report.no_room += p.no_room as usize;
         if p.stuck {
             report.stuck += 1;
         }
-        let tasks = tasks_for(&p, my_place);
+        let mut tasks = tasks_for(&p, my_place);
+        if crowded {
+            // the box whose turn it is may be of 0.46, which finds no room and
+            // does nothing: after twice the wait any other holder does it, one
+            // at a time by the lease
+            let since = |piece: u64| seen.iter().filter(|r| r.holder.piece == piece).map(|r| r.silent_for).min().unwrap_or(LOST);
+            let late = threshold(p.spare).saturating_mul(2);
+            tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
+        }
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep
             // one reconstruction for the admitted tasks in this stripe.

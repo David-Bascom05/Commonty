@@ -335,8 +335,15 @@ engines).
   owner (`os/services/ci`) holds unchanged. As QEMU's: IPv4 only, the guest
   at 10.0.2.15 behind 10.0.2.2, nothing forwarded in. Tighter: the gateway
   is not the box's loopback (`--no-map-gw`; QEMU's is, refused by the
-  firewall), and no DNS relay (guests use public resolvers). The
-  `ci-egress` tests check it on both engines: the internet is reached, the
+  firewall), and no DNS relay (guests use public resolvers). passt
+  sandboxes itself in namespaces of its own, which needs a host that lets an
+  unprivileged user make one: a box does (NixOS restricts none, and the
+  attempt's unit sets only `NoNewPrivileges` and `ProtectHome`); Ubuntu's
+  AppArmor does not, so GitHub's runners lift that before the tests
+  (repository-ci.md, VM tests). Its sandbox is never turned off. A passt that
+  ends before the guest connects fails the attempt at once, saying so
+  (`a_network_that_ended_is_said_at_once`). The
+  `ci-egress` tests check the network on both engines: the internet is reached, the
   box's own addresses, its LAN, the gateway and the metadata address are
   not.
 - Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
