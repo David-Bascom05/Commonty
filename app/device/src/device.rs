@@ -60,6 +60,13 @@ pub struct Inner {
 /// shown, and the groups of it to type back
 pub type Replacing = (Keys, Keys, u64, Vec<u8>);
 
+// what status() says of the saves kept here, as last read; None: could
+// not be read. A count and a time, no secret: said while locked too
+#[derive(Clone, Default)]
+struct StatusFiles {
+    unread: Option<Option<(usize, u64)>>,
+}
+
 /// The device: a handle, so what runs beside it (a service's own thread,
 /// hooks.rs) keeps it while it needs it
 #[derive(Clone)]
@@ -125,6 +132,14 @@ pub struct Parts {
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
+    // Status's files not on the boxes and saves not read, refreshed where
+    // they change (note_lost, note_unread): status() answers from memory,
+    // never from the disk. None for a file that could not be read: unknown,
+    // never "none"
+    status_files: Mutex<StatusFiles>,
+    // the names of files not on the boxes: the person's, so held for the
+    // sitting only. None: not noted in it; Some(None): could not be read
+    lost: crate::sitting::Held<Option<Option<Vec<String>>>>,
     /// the client's read copies, what reads run on (reads.rs)
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
@@ -258,7 +273,7 @@ impl Device {
         let settings = settings.ok().flatten().map_or_else(Settings::default, |s| s.0);
         let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
         let settings_copy = settings.clone();
-        Device(Arc::new(Parts {
+        let d = Device(Arc::new(Parts {
             dir: dir.to_path_buf(),
             store,
             net: Net::default(),
@@ -298,6 +313,8 @@ impl Device {
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
+            status_files: Mutex::new(StatusFiles { unread: Some(None) }),
+            lost: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
@@ -308,7 +325,10 @@ impl Device {
             before_client_lock: Mutex::new(None),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
-        }))
+        }));
+        // saves kept from before this start, for status() to say from memory
+        d.note_unread();
+        d
     }
 
     pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -361,6 +381,8 @@ impl Device {
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
+        let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -388,10 +410,11 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
-            not_on_boxes: self.with_client(|c| Ok(c.files_not_on_boxes())).unwrap_or_default().into_iter().filter(|n| !n.starts_with('.')).collect(),
+            not_on_boxes_unknown: lost == Some(None),
+            not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
-            unread_saves: commonty_storage::inbox::unread(&self.storage_dir())
-                .map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
+            unread_saves_unknown: files.unread.is_none(),
+            unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
         }
     }
@@ -551,7 +574,9 @@ impl Device {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
             }
+            self.note_lost(client);
         });
+        self.note_unread();
         if reached.is_none() {
             return;
         }
@@ -658,6 +683,7 @@ impl Device {
                 Ok(_) => self.views.taken_in(),
                 Err(e) => eprintln!("saved while syncing, not taken in yet: {e}"),
             }
+            self.note_unread();
         }
         self.views.changed(client, epoch);
     }
@@ -701,6 +727,39 @@ impl Device {
         Lent::to(self, client, f)
     }
 
+    // what status() says of files not on the boxes, read where it changes
+    // (a sync, the missing check, an unlock): a disk read here, none there
+    pub(crate) fn note_lost(&self, c: &Client) {
+        let of = self.sitting();
+        let lost = match c.files_not_on_boxes_read() {
+            Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
+            Err(e) => {
+                eprintln!("which files are not on the boxes is not known: {e}");
+                None
+            }
+        };
+        self.put_lost(of, lost);
+    }
+
+    // kept only while sitting `of`, in which it was read, still stands: a
+    // read that ends after a lock puts nothing back
+    fn put_lost(&self, of: Option<u64>, lost: Option<Vec<String>>) {
+        let _ = self.lost.with(|| self.sitting().filter(|n| Some(*n) == of), |l| *l = Some(lost));
+    }
+
+    // what status() says of saves kept here that could not be read, read
+    // where it changes (start, a save into the inbox, the inbox taken in)
+    pub(crate) fn note_unread(&self) {
+        let unread = match commonty_storage::inbox::unread_read(&self.storage_dir()) {
+            Ok(u) => Some(u),
+            Err(e) => {
+                eprintln!("the saves kept here are not known: {e}");
+                None
+            }
+        };
+        self.status_files.lock().unwrap_or_else(|e| e.into_inner()).unread = unread;
+    }
+
     /// A sync, with the boxes tried side by side first: offline is not an
     /// error, being dropped from the account is
     /// in three steps, the client back between them (`with_client_away`):
@@ -725,6 +784,8 @@ impl Device {
     // they are kept (storage's `keep_prefixes`) and the next screen reads
     // them from here
     fn refreshed(&self, before: &Client, after: Arc<Client>) {
+        self.note_lost(&after);
+        self.note_unread();
         let old: std::collections::HashMap<String, _> =
             before.list().into_iter().map(|l| (l.name, l.version)).collect();
         let mut services = std::collections::BTreeSet::new();
@@ -1017,15 +1078,31 @@ impl Device {
         }
         inner.locked(why);
         if locked {
-            self.views.forget();
+            let epoch = inner.lock.epoch();
+            self.forget_sitting(epoch.saturating_sub(1));
             // waited for on a thread of its own: the state is held here
-            let told = crate::hooks::forget(self, inner.lock.epoch().saturating_sub(1));
+            let told = crate::hooks::forget(self, epoch.saturating_sub(1));
             std::thread::spawn(told);
-            crate::plans::forget(&self.dir);
-            self.feed.stop();
-            self.privnet.stop();
-            self.net.stop_transport(inner.lock.epoch());
+            self.stop_sitting(epoch);
         }
+    }
+
+    // What the device itself holds of sitting `ended`, gone at any lock
+    // (lock, and locked_now for idleness and the like): with the state held
+    fn forget_sitting(&self, ended: u64) {
+        self.views.forget();
+        self.lost.forget(ended);
+        // where Photos' and Movies' files are, with their keys
+        crate::plans::forget(&self.dir);
+        // the users service's way for git held this device's key
+        commonty_git::order::forget(ended);
+    }
+
+    // what runs for a sitting, stopped at any lock
+    fn stop_sitting(&self, epoch: u64) {
+        self.feed.stop();
+        self.privnet.stop();
+        self.net.stop_transport(epoch);
     }
 
     /// Locked: programs are cut off at once (`session` says locked from
@@ -1040,22 +1117,16 @@ impl Device {
         self.end_sitting();
         let why = inner.lock.lock(why);
         inner.locked(why);
-        self.views.forget();
-        // where Photos' and Movies' files are, with their keys: gone with the lock
-        crate::plans::forget(&self.dir);
         let epoch = inner.lock.epoch();
-        self.seen_session.store(0, Ordering::SeqCst);
-        drop(inner);
-        self.feed.stop();
-        self.privnet.stop();
-        self.net.stop_transport(epoch);
-        // told before an unlock can begin; back only when nothing holding
-        // this sitting's keys is left to run (hooks.rs)
         // (every lock takes the next number: the sitting it ended is before it)
         let ended = epoch.saturating_sub(1);
+        self.forget_sitting(ended);
+        self.seen_session.store(0, Ordering::SeqCst);
+        drop(inner);
+        self.stop_sitting(epoch);
+        // told before an unlock can begin; back only when nothing holding
+        // this sitting's keys is left to run (hooks.rs)
         let told = crate::hooks::forget(self, ended);
-        // the users service's way for git held this device's key
-        commonty_git::order::forget(ended);
         self.locking.fetch_sub(1, Ordering::SeqCst);
         told();
     }
@@ -1293,7 +1364,9 @@ impl Device {
                 c.save().map_err(|e| e.to_string())
             });
         }
-        inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string())?;
+        let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
+        self.note_unread();
+        saved?;
         self.views.wrote(name, bytes.to_vec());
         Ok(())
     }
@@ -1409,9 +1482,9 @@ impl Device {
                 return Ok(());
             }
         }
-        inbox::save_locked(&self.storage_dir(), path, bytes, now())
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let saved = inbox::save_locked(&self.storage_dir(), path, bytes, now()).map(|_| ()).map_err(|e| e.to_string());
+        self.note_unread();
+        saved
     }
 
     /// The sitting while unlocked (the lock's epoch), None while locked: a
@@ -2127,47 +2200,107 @@ mod tests {
         assert!(d.inner().client.is_none());
     }
 
-    // The status, read every few seconds, comes from memory: under a disk
-    // kept busy by another thread and a sync behind Home, each read is
-    // quick on any machine (2026-12-09: 144 ms on a Windows runner)
+    // status() reads nothing from the disk: what it says of files not on the
+    // boxes and of saves kept here is noted where those change, so it never
+    // waits on a busy disk (2026-12-23: 21.9 ms on an Intel Mac runner)
     #[test]
-    fn the_status_is_read_from_memory_under_load() {
-        use std::time::{Duration, Instant};
+    fn the_status_is_read_from_memory() {
         let tmp = tempfile::tempdir().unwrap();
         old_device(tmp.path());
-        let d = Arc::new(device(tmp.path()));
+        let d = device(tmp.path());
         d.unlock(Some("654321")).unwrap();
-        let _ = d.status();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let busy = {
-            let (stop, dir) = (stop.clone(), tmp.path().join("busy"));
-            std::thread::spawn(move || {
-                std::fs::create_dir_all(&dir).unwrap();
-                let block = vec![7u8; 1 << 20];
-                let mut i = 0u32;
-                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    let f = dir.join(format!("{}", i % 64));
-                    std::fs::write(&f, &block).unwrap();
-                    let _ = std::fs::File::open(&f).and_then(|f| f.sync_all());
-                    i += 1;
-                }
-            })
-        };
-        let behind = {
-            let d = d.clone();
-            std::thread::spawn(move || d.after_unlock())
-        };
-        let mut slowest = Duration::ZERO;
-        for _ in 0..50 {
-            let t = Instant::now();
-            assert!(d.status().unlocked);
-            slowest = slowest.max(t.elapsed());
-            std::thread::sleep(Duration::from_millis(5));
+        d.after_unlock();
+        let before = d.status();
+        assert!(before.unlocked && !before.not_on_boxes_unknown && !before.unread_saves_unknown);
+        // the inbox and the missing check's notes gone from under it: status
+        // says what it said, so it did not read them
+        let storage = d.storage_dir();
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        for f in std::fs::read_dir(&storage).unwrap() {
+            let f = f.unwrap();
+            std::fs::rename(f.path(), away.join(f.file_name())).unwrap();
         }
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        busy.join().unwrap();
-        behind.join().unwrap();
-        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
+        std::fs::write(storage.join(commonty_storage::inbox::INBOX), b"not a folder").unwrap();
+        let after = d.status();
+        assert_eq!(
+            (after.not_on_boxes, after.not_on_boxes_unknown, after.unread_saves, after.unread_saves_unknown),
+            (before.not_on_boxes, false, before.unread_saves, false)
+        );
+    }
+
+    // the names of files not on the boxes are held for the sitting: a lock
+    // forgets them, a read begun before it puts nothing back after it, and
+    // the next sitting notes them again
+    #[test]
+    fn files_not_on_the_boxes_are_forgotten_at_a_lock() {
+        let names = || Some(vec!["album/a.jpg".to_string()]);
+        // what is held for sitting `n` itself, asked as that sitting
+        let held = |d: &Device, n: Option<u64>| d.lost.with(|| n, |l| l.clone()).flatten();
+        for idle in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = device(tmp.path());
+            d.unlock(Some("654321")).unwrap();
+            let first = d.sitting();
+            d.put_lost(first, names());
+            assert_eq!(held(&d, first), Some(names()));
+            assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+            if idle {
+                // locked_now: the idle deadline passed, the next call locks
+                let mut inner = d.inner();
+                inner.lock.set_idle_minutes(1);
+                let ticket = inner.lock.begin_unlock();
+                assert!(inner.lock.finish_unlock(ticket, now() - 61));
+                drop(inner);
+                assert_eq!(d.with_client(|_| Ok(())), Err("locked".into()));
+            } else {
+                d.lock(commonty_app_core::lock::Why::Asked);
+            }
+            assert_eq!(d.sitting(), None);
+            assert_eq!(held(&d, first), None, "held after the lock (idle: {idle})");
+            assert!(d.status().not_on_boxes.is_empty());
+            d.put_lost(first, names());
+            assert_eq!(held(&d, first), None, "a read that ended after the lock put them back");
+            d.unlock(Some("654321")).unwrap();
+            d.put_lost(first, names());
+            assert!(d.status().not_on_boxes.is_empty(), "the last sitting's read put them into this one");
+            d.put_lost(d.sitting(), names());
+            assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+        }
+    }
+
+    // a save the inbox could not take in is said at once, with no sync after
+    #[test]
+    fn a_save_held_back_shows_in_the_status_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        // unlocked once since set up, then locked: saves go into the inbox
+        d.unlock(Some("654321")).unwrap();
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert_eq!(d.status().unread_saves, None);
+        let inbox = d.storage_dir().join(commonty_storage::inbox::INBOX);
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::write(inbox.join(format!("{:016x}-{:016x}{:016x}-held", 1_700_000_000u64, 0, 7)), b"unreadable").unwrap();
+        assert_eq!(d.status().unread_saves, None, "not read from the disk by status");
+        d.save_locked("notes/a.txt", b"one").unwrap();
+        let kept = d.status().unread_saves.expect("said at the next save, no sync between");
+        assert_eq!((kept.count, kept.oldest), (1, 1_700_000_000));
+    }
+
+    // an inbox that cannot be read at start is not "nothing kept": unknown
+    #[test]
+    fn saves_that_cannot_be_read_at_start_are_unknown() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let storage = tmp.path().join(STORAGE);
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::write(storage.join(commonty_storage::inbox::INBOX), b"not a folder").unwrap();
+        let d = device(tmp.path());
+        let s = d.status();
+        assert!(s.unread_saves_unknown);
+        assert_eq!(s.unread_saves, None);
     }
 
     #[test]

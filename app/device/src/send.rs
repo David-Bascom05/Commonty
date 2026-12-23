@@ -236,6 +236,11 @@ impl Device {
         if let Err(e) = self.with_client_home(|c| c.note_look(&short, all_sent).map_err(|e| e.to_string())) {
             eprintln!("pieces missing on the boxes, not noted: {e}");
         }
+        // what status() says of it, from here
+        let _ = self.with_client(|c| {
+            self.note_lost(c);
+            Ok(())
+        });
     }
 
     fn tell_due(&self) -> bool {

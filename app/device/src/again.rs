@@ -40,7 +40,7 @@ const EARLIER: &str = "earlier-keys";
 // whose device it was, as that account's own chain said
 const WHOSE: &str = "whose";
 /// What waits in a storage folder sealed to the account, not to the device
-const SEALED: [&str; 3] = [commonty_storage::inbox::INBOX, "saves", "staging"];
+const SEALED: [&str; 4] = [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER, "staging"];
 
 /// The earlier storages still here, the oldest first
 pub fn before(dir: &Path) -> io::Result<Vec<PathBuf>> {
@@ -337,6 +337,11 @@ mod tests {
         let mut c = client(&live, old, &keys, &boxes);
         c.put("unsent", b"never sent").unwrap();
         drop(c);
+        // one that could not be taken in when it was its turn, and one waiting
+        inbox::save_locked(&live, "held", b"held back", 4).unwrap();
+        let name = inbox::items(&live).unwrap().remove(0);
+        std::fs::create_dir_all(live.join(inbox::INBOX_HELD)).unwrap();
+        std::fs::rename(live.join(inbox::INBOX).join(&name), live.join(inbox::INBOX_HELD).join(format!("{name}-held"))).unwrap();
         inbox::save_locked(&live, "locked", b"saved while locked", 5).unwrap();
         kept::write(&live.join("saves/a1"), b"a draft").unwrap();
         clear(dir).unwrap();
@@ -375,6 +380,7 @@ mod tests {
             begin(tmp.path(), &store, Some(pin), Some(&earlier)).unwrap();
             let c = unlocked(tmp.path(), &store, pin, &boxes);
             assert_eq!(c.get("locked").unwrap(), b"saved while locked");
+            assert_eq!(c.get("held").unwrap(), b"held back");
             assert_eq!(std::fs::read(tmp.path().join(STORAGE).join("saves/a1")).unwrap(), b"a draft");
             assert_eq!(c.get("unsent").is_ok(), same_pin);
             assert_eq!((waits(tmp.path()), closed(tmp.path())), (!same_pin, !same_pin), "kept while something in it is nowhere else");
@@ -409,7 +415,7 @@ mod tests {
             assert_eq!(begun(tmp.path()), n < 5);
             let store = FileStore::with_cost(tmp.path().join("keys"), 8 * 1024, 1);
             let c = unlocked(tmp.path(), &store, OLD, &boxes);
-            for (name, text) in [("locked", &b"saved while locked"[..]), ("unsent", b"never sent")] {
+            for (name, text) in [("locked", &b"saved while locked"[..]), ("held", b"held back"), ("unsent", b"never sent")] {
                 assert_eq!(c.get(name).unwrap(), text, "stopped after {n} steps");
             }
             assert!(!waits(tmp.path()) && !begun(tmp.path()));
