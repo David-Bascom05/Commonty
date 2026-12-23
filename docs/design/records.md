@@ -345,6 +345,7 @@ their own (`core/records/rules`), translated to Lean and proved
 (`proofs/code/records-lean`): a yes to forgetting gives the model's clean-up
 theorem its hypotheses. The fold around them is only tested.
 
+A checkpoint being agreed is read once by each device, not on every sync.
 A sync offers a checkpoint by itself once 256 batches or 1 MiB sit above the
 settled one, which keeps logs short. A settled checkpoint is still copied
 whole, not page by page.

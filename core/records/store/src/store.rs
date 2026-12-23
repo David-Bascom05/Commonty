@@ -73,6 +73,9 @@ pub struct Store {
     links_file: PathBuf,
     /// where the signer of a change of who may write stands
     pub(crate) accepts: Accepts,
+    /// the last checkpoint offered that was read, and how much was applied
+    /// then: it is the whole store, so it is read once
+    examined: Option<(String, u64)>,
 }
 
 /// The writers as this device sees them: itself among them until the chain
@@ -136,7 +139,7 @@ impl Store {
         let log = new_log(dir)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts })
+        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None })
     }
 
     pub fn log(&self) -> LogId {
@@ -346,10 +349,13 @@ impl Store {
         }
         // the checkpoint being agreed, if this device has none yet to agree to
         let name = self.candidate_name();
-        if !self.replica.owes_ack() && self.admitted() {
+        let applied: u64 = self.replica.applied().values().map(|h| h.count).sum();
+        let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX));
+        if !seen && !self.replica.owes_ack() && self.admitted() {
             let cp = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)).and_then(|(plain, _)| Checkpoint::decode(&plain));
             if let Some(cp) = cp {
-                self.replica.verify(&cp);
+                let agreed = self.replica.verify(&cp);
+                self.examined = Some((name, if agreed { u64::MAX } else { applied }));
             }
         }
         Ok(())
@@ -445,7 +451,7 @@ impl Store {
             return Ok(false);
         }
         for b in able {
-            if get(*b, &name)?.is_some() {
+            if b.exists(&name)? {
                 return Ok(false);
             }
         }
@@ -454,6 +460,8 @@ impl Store {
         for b in able {
             b.put(&name, &sealed)?;
         }
+        // made here, so already agreed to
+        self.examined = Some((name, u64::MAX));
         Ok(true)
     }
 }

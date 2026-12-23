@@ -6,7 +6,9 @@ use commonty_records_store::{Error, Standing};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
+use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 const SONGS: Table = Table::new("songs", 1);
@@ -180,4 +182,68 @@ fn a_position_always_fits_between_two() {
         list.insert(at, p);
     }
     let _ = ORDER;
+}
+
+/// A box that counts the bytes of checkpoints read from it
+struct Counted(DirStore, AtomicUsize);
+
+impl PieceStore for Counted {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        let got = self.0.get(name)?;
+        if name.contains("/cp/") || name.contains("/settled/") {
+            self.1.fetch_add(got.len(), Ordering::Relaxed);
+        }
+        Ok(got)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.0.free()
+    }
+}
+
+#[test]
+fn a_checkpoint_being_agreed_is_read_once() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = Counted(DirStore::create_local(&dir.path().join("box")).unwrap(), AtomicUsize::new(0));
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = db(&dir.path().join("a"), 11);
+    let mut b = db(&dir.path().join("b"), 12);
+    a.sync(&boxes).unwrap();
+    b.sync(&boxes).unwrap();
+    for i in 0..50 {
+        a.edit(&SONGS, |e| {
+            let song = e.new_record();
+            e.put(song, TITLE, format!("song {i}"));
+        })
+        .unwrap();
+    }
+    a.sync(&boxes).unwrap();
+    // offered by a; b has not looked yet, so it stays unsettled
+    a.checkpoint(&boxes).unwrap();
+    let read = || place.1.load(Ordering::Relaxed);
+    let before = read();
+    for _ in 0..5 {
+        a.sync(&boxes).unwrap();
+    }
+    assert_eq!(read(), before, "read again with nothing changed");
+    b.sync(&boxes).unwrap();
+    let once = read();
+    for _ in 0..5 {
+        b.sync(&boxes).unwrap();
+    }
+    assert_eq!(read(), once, "read again after agreeing");
 }
