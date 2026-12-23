@@ -14,7 +14,7 @@ permissions:
 jobs:
   long:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,6 +26,11 @@ jobs:
       - name: Long histories
         env:
           RUN: ${{ github.run_number }}
-        run: SIM_SEEDS=200000 SIM_FROM=$((RUN * 1000000 + 4294967296)) cargo test --release --locked -p commonty-records-sim --test nightly -- --ignored --nocapture
+        run: SIM_SEEDS=100000 SIM_FROM=$((RUN * 1000000 + 4294967296)) cargo test --release --locked -p commonty-records-sim --test nightly -- --ignored --nocapture
+      # about an hour above, half of that here
+      - name: Histories of the store over a box
+        env:
+          RUN: ${{ github.run_number }}
+        run: STORE_SEEDS=12000 STORE_FROM=$((RUN * 1000000)) cargo test --release --locked -p commonty-records-store --test histories
       - name: Hostile bytes into every decoder
         run: RECORDS_FUZZ=5000000 cargo test --release --locked -p commonty-records --test hostile
