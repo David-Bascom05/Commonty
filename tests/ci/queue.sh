@@ -637,4 +637,114 @@ comments 84 | grep -q "GitHub's capacity" || fail "#84's comment does not say it
 fake set no_machine '{}'
 ok "no machine: asked for again at once, out after six attempts, told it was GitHub's capacity"
 
+# 22. A job that got a machine and failed decides at once, while its own
+# run and five others go on: every run of the combination is stopped, the
+# comment names the job, its step and its link and says what was stopped,
+# and the next pull request starts only once the stopped runs are over
+running='[{"name": "linux", "conclusion": "success", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+midway() {
+  local app=$1
+  fake set midway "$(jq -n --argjson app "$app" --argjson r "$running" \
+    '{"app.yml": $app, "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r, "vm.yml": $r}')"
+}
+running_of() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .status != "completed")] | length'; }
+stopped_of() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length'; }
+pr 90 ninety u90.txt
+pr 91 ninetyone u91.txt
+fake label 90 queue
+fake label 91 queue
+q
+q90=$(ref queue/90)
+q91=$(ref queue/91)
+midway '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}, {"name": "android", "conclusion": null}]'
+fake set slow_cancel true
+fake ci
+[ "$(running_of "$q90")" = 6 ] || fail "#90's six runs not all going: $(running_of "$q90")"
+q
+[ "$(labels 90)" = queue-failed ] || fail "#90 not taken out on a failed job in a run still going: $(labels 90)"
+comments 90 | grep -q 'linux in app.yml failure at step "Tests": https://github.com/owner/repo/actions/runs/[0-9]*/job/' || fail "#90's comment does not name the job, its step and its link: $(comments 90)"
+comments 90 | grep -q 'Stopped by the queue at once, not failed: ' || fail "#90's comment does not say what was stopped"
+comments 90 | grep -q 'vm.yml (' || fail "#90's comment does not name every stopped run"
+[ "$(ref queue/91)" = "$q91" ] || fail "#91 built again while #90's stopped runs were still going"
+fake set midway '{}'
+fake set slow_cancel false
+fake ci
+[ "$(stopped_of "$q90")" = 6 ] || fail "#90's runs not all stopped: $(stopped_of "$q90")"
+q
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/91^1)" = "$(ref main)" ] || fail "#91 not built again on main once #90's runs were over"
+fake ci
+q
+[ "$(state 91)" = merged ] || fail "#91 not merged after #90 went: $(state 91) $(labels 91)"
+ok "a failed job decides at once: every run stopped, the job, step and link said, the next waits for the machines"
+
+# 23. A job of a matrix, two failures at once, a job GitHub gave no machine
+# beside a real failure, and a failure in the very last job
+case_of() {
+  local n=$1 jobs=$2
+  pr "$n" "c$n" "u$n.txt"
+  fake label "$n" queue
+  q
+  midway "$jobs"
+  fake ci
+  q
+  [ "$(labels "$n")" = queue-failed ] || fail "#$n not taken out: $(labels "$n")"
+  fake set midway '{}'
+  fake ci
+  q
+}
+case_of 92 '[{"name": "platforms (macos-latest)", "conclusion": "failure", "step": "Tests"}, {"name": "platforms (windows-latest)", "conclusion": null}, {"name": "platforms (macos-15-intel)", "conclusion": null, "machine": false}]'
+comments 92 | grep -q 'platforms (macos-latest) in app.yml failure at step "Tests"' || fail "#92: the matrix job not named"
+comments 92 | grep -q 'platforms (windows-latest)' || fail "#92: the stopped matrix jobs not said"
+case_of 93 '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "android", "conclusion": "timed_out", "step": "Build"}, {"name": "walk", "conclusion": null}]'
+comments 93 | grep -q 'also failed by then: android in app.yml' || fail "#93: the second failure not listed"
+case_of 94 '[{"name": "platforms (macos-latest)", "conclusion": "cancelled", "machine": false}, {"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+comments 94 | grep -q 'linux in app.yml failure' || fail "#94: the real failure beside a no-machine job not named"
+comments 94 | grep -q 'platforms (macos-latest) in' && fail "#94: a job given no machine named as a failure"
+case_of 95 '[{"name": "linux", "conclusion": "success"}, {"name": "walk", "conclusion": "success"}, {"name": "android", "conclusion": "success"}, {"name": "bundle", "conclusion": "failure", "step": "Build"}]'
+comments 95 | grep -q 'bundle in app.yml failure at step "Build"' || fail "#95: the last job's failure not named"
+ok "a matrix job, two failures at once, no machine beside a failure, the last job: each decides at once"
+
+# 24. A job GitHub gave no machine in a run still going is no failure: the
+# run goes on, and its retry comes once it is over
+pr 96 ninetysix u96.txt
+fake label 96 queue
+q
+midway '[{"name": "platforms (macos-latest)", "conclusion": "cancelled", "machine": false}, {"name": "walk", "conclusion": null}]'
+fake ci
+q
+[ "$(labels 96)" = queue ] || fail "#96 taken out for a job GitHub gave no machine: $(labels 96)"
+fake set midway '{}'
+fake ci
+q
+[ "$(state 96)" = merged ] || fail "#96 not merged: $(state 96) $(labels 96)"
+ok "no machine in a run still going: no failure, nothing stopped"
+
+# 25. A job with continue-on-error (vm.yml's vm-windows, a matrix) fails
+# while the rest runs on: it fails no run, so it takes no pull request out
+pr 97 ninetyseven u97.txt
+fake label 97 queue
+q
+fake set midway '{"vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}]}'
+fake ci
+q
+[ "$(labels 97)" = queue ] || fail "#97 taken out for an advisory job: $(labels 97) $(comments 97)"
+fake set midway '{}'
+fake ci
+q
+[ "$(state 97)" = merged ] || fail "#97 not merged: $(state 97) $(labels 97)"
+pr 98 ninetyeight u98.txt
+fake label 98 queue
+q
+fake set midway "$(jq -n --argjson r "$running" '{"app.yml": [{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}],
+  "vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}],
+  "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r}')"
+fake ci
+q
+[ "$(labels 98)" = queue-failed ] || fail "#98 not taken out for its real failure: $(labels 98)"
+comments 98 | grep -q 'vm-windows (desktop) in' && fail "#98's comment lists an advisory job as failed"
+fake set midway '{}'
+fake ci
+q
+ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
+
 echo "$pass passed"

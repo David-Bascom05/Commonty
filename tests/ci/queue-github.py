@@ -197,10 +197,15 @@ def api(s, method, path, body):
                  triggering_actor={"login": s.get("token_actor", "github-actions[bot]")})
         s["log"].append(f"rerun {os.path.basename(r['path'])} run {r['id']} attempt {r['run_attempt']}")
         return 201, {}
-    if rest[:2] == ["actions", "runs"] and rest[3] == "cancel":
+    if rest[:2] == ["actions", "runs"] and rest[3] in ("cancel", "force-cancel"):
         r = s["runs"][int(rest[2]) - 1]
         if r["status"] != "completed":
-            r.update(status="completed", conclusion="cancelled")
+            # slow_cancel: the run ends only at the runners' next turn (ci)
+            if s.get("slow_cancel") and rest[3] == "cancel":
+                r["status"] = "stopping"
+            else:
+                r.update(status="completed", conclusion="cancelled")
+            s["log"].append(f"{rest[3]} run {r['id']}")
         return 202, {}
     if rest[0] == "commits" and rest[2] == "check-runs":
         cs = [dict(c, app={"slug": c["app"]}) for c in s["checks"] if c["head_sha"] == rest[1]
@@ -273,9 +278,30 @@ def gh(argv):
 # the runners: every run waiting finishes; a gate fails when its tree has
 # fail-<workflow> in it, and a run stays pending while its tree has a file
 # named in $s.hold
+def job_of(r, spec, n):
+    """A job as GitHub lists it, from a test's {name, conclusion, machine, step}"""
+    machine = spec.get("machine", True)
+    steps = [{"name": "Set up job", "started_at": stamp(), "conclusion": "success"}] if machine else []
+    if machine and spec.get("step"):
+        steps.append({"name": spec["step"], "started_at": stamp(), "conclusion": spec.get("conclusion")})
+    return {"id": r["id"] * 100 + n, "name": spec["name"], "conclusion": spec.get("conclusion"),
+            "status": "completed" if spec.get("conclusion") else ("in_progress" if machine else "queued"),
+            "runner_name": "GitHub Actions 7" if machine else "", "steps": steps,
+            "html_url": f"https://github.com/owner/repo/actions/runs/{r['id']}/job/{r['id'] * 100 + n}"}
+
+
 def ci(s):
     for r in s["runs"]:
         if r["status"] == "completed":
+            continue
+        # midway: wf -> the jobs of a run still going (it stays in progress)
+        wf = os.path.basename(r["path"])
+        if wf in s.get("midway", {}) and r["status"] != "stopping":
+            r["status"] = "in_progress"
+            r["attempts"][str(r["run_attempt"])] = [job_of(r, j, i) for i, j in enumerate(s["midway"][wf], 1)]
+            continue
+        if r["status"] == "stopping":
+            r.update(status="completed", conclusion="cancelled", updated_at=stamp())
             continue
         files = git("ls-tree", "--name-only", r["head_sha"]).stdout.split()
         if set(files) & set(s.get("hold", [])):
