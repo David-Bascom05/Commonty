@@ -647,6 +647,61 @@ test('numbers are written one way: a lease or a place cannot be named twice', as
   assert.equal((await call(owner, 'check', { count: 1e6 }))[0], 400);
 });
 
+test('a request waiting on a box whose socket closes is sent again if the box returns, else told at once', async () => {
+  const { env } = await service();
+  env.RELAY_HOLD = 0.05;
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  const { frame, id } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
+  const send = () => worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', body: frame }), env);
+  const until = async (seen) => {
+    while (!seen()) await new Promise((done) => setTimeout(done, 1));
+  };
+  // takes a frame and never answers it
+  const silent = async () => {
+    const socket = { sent: 0, send() { this.sent += 1; }, close() {} };
+    connects += 1;
+    assert.equal(await mailbox.accept(socket, now() + connects), true);
+    return socket;
+  };
+  const answered = async (answer) => {
+    assert.equal(answer.status, 200);
+    const a = await openAnswer(new Uint8Array(await answer.arrayBuffer()), unhex(boxA.pub), id);
+    assert.equal(new TextDecoder().decode(a.body), `o/${owner.pub}/${fixture.stripe.name}`);
+  };
+
+  // it goes and stays gone
+  let box = await silent();
+  let waiting = send();
+  await until(() => box.sent === 1);
+  box.onclose(1006);
+  let answer = await waiting;
+  assert.deepEqual([answer.status, await answer.text()], [502, 'that box is not connected']);
+  // that box alone is backed off, not the whole relay
+  assert.equal(answer.headers.get('x-commonty-away'), '1');
+
+  // it goes and comes back within the hold
+  box = await silent();
+  waiting = send();
+  await until(() => box.sent === 1);
+  box.onclose(1006);
+  fakeBox(env, boxA, honest);
+  await answered(await waiting);
+
+  // a new socket replaces one not yet seen to be dead; the old one's close,
+  // late, fails nothing
+  box = await silent();
+  waiting = send();
+  await until(() => box.sent === 1);
+  const next = await silent();
+  await until(() => next.sent === 1);
+  box.onclose(1006);
+  await new Promise((done) => setTimeout(done, 100));
+  next.onclose(1006);
+  answer = await waiting;
+  assert.equal(answer.status, 502);
+  assert.equal(box.sent, 1);
+});
+
 test('a signed connect opens the relay once', async () => {
   const { env } = await service();
   const mailbox = env.MAILBOX.get(boxA.pub);

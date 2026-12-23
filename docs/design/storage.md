@@ -1106,6 +1106,11 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   (docs/internal/cloudflare-budget.md, Per path caps). A request the budget
   holds back counts as the box not asked, never as a piece lost: repair
   leaves that stripe for a later round and rebuilds nothing for it.
+  When a box's relay socket closes, the requests waiting on it are held 5
+  seconds: sent again if the box is back, which it can take only once (the
+  next point), and otherwise answered "not connected". A deploy of the Worker
+  drops no socket of a busy box unless Cloudflare forces it, and a forced one
+  ends the waiting requests with it.
   A connection carries nothing new to trust: the peer's key is
   checked against the signed boxes list or the account, and every request
   and answer is still signed and every piece encrypted by its owner.
