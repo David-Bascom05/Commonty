@@ -1602,3 +1602,59 @@ fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
         assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
     }
 }
+
+// A device back after a week: a thousand small changes of another device's to
+// take in. It has nothing of its own to protect, so it reads catalogs and
+// records, never what is stored back: not because it learned the boxes' homes
+// for the first time, and not because its note of the last commit is old
+// (storage-speed-net: 58 seconds, against 8).
+#[test]
+fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..4).map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", if i < 2 { "house1" } else { "claimed" }, &format!("box{i}"), b.clone());
+        }
+    };
+    let cost = || -> (u64, u64) {
+        boxes.iter().fold((0, 0), |(n, b), s| (n + s.reads.load(Ordering::Relaxed), b + s.read_bytes.load(Ordering::Relaxed)))
+    };
+    let (mut house, key) = Client::init(&t.path().join("house"), "house").unwrap();
+    attach(&mut house);
+    // stored data far larger than any catalog
+    let mut film = vec![0u8; 8 << 20];
+    blake3::Hasher::new().finalize_xof().fill(&mut film);
+    house.put("film", &film).unwrap();
+    house.sync().unwrap();
+    let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+    attach(&mut phone);
+    phone.sync().unwrap();
+    let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let catch_up = |house: &mut Client, phone: &mut Client, round: u32| {
+        for i in 0..1000 {
+            house.put(&format!("notes/{}", i % 300), format!("round {round} change {i}").as_bytes()).unwrap();
+        }
+        house.sync().unwrap();
+        let before = cost();
+        phone.sync().unwrap();
+        let after = cost();
+        assert_eq!(phone.get("notes/1").unwrap(), format!("round {round} change 901").as_bytes());
+        (after.0 - before.0, after.1 - before.1)
+    };
+    let check = |what: &str, (reads, bytes): (u64, u64)| {
+        assert!(reads <= 150 && bytes < 2 << 20, "{what}: {reads} reads, {bytes} bytes");
+    };
+    check("back", catch_up(&mut house, &mut phone, 0));
+    // the boxes' homes, heard for the first time
+    let homes = |name: &str| (0..4u8).map(|i| ([i + 1; 32], format!("obs:{name}{}", i / 2))).collect();
+    phone.set_observed_homes(homes("a")).unwrap();
+    check("homes first heard", catch_up(&mut house, &mut phone, 1));
+    // homes that differ later, and a week later
+    phone.set_observed_homes(homes("b")).unwrap();
+    check("homes changed", catch_up(&mut house, &mut phone, 2));
+    phone.clock = Some(start + 8 * 86400);
+    check("a week later", catch_up(&mut house, &mut phone, 3));
+}

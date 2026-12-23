@@ -2824,10 +2824,17 @@ impl Client {
     // names override it. Kept beside the catalog.
     pub fn set_observed_homes(&mut self, homes: std::collections::BTreeMap<[u8; 32], String>) -> Result<(), Error> {
         if homes != self.observed {
+            let first = self.observed.is_empty();
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
             // what the last commit found no longer holds: the next flush
-            // commits again, though nothing of this device's own changed
+            // commits again, though nothing of this device's own changed.
+            // Not for homes heard for the first time, which is no change, nor
+            // on a device that saved nothing: that commit reads everything
+            // stored back, in the way of whoever waits for the sync
+            if first || self.cat.seq == 0 {
+                return Ok(());
+            }
             match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -4620,7 +4627,8 @@ impl Client {
         if report.uploaded + report.migrated + report.strays == 0 && same {
             match note.get(1).copied() {
                 Some("ok") if note.len() == 2 => return Ok(report),
-                Some("best-effort") if recent(note.get(2)) => {
+                // a device that saved nothing has nothing to try again for
+                Some("best-effort") if self.cat.seq == 0 || recent(note.get(2)) => {
                     report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
                     return Ok(report);
                 }
@@ -5264,16 +5272,22 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        if self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        let took_in = self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        if took_in {
             self.save()?;
         }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
-        if let Err(e)=self.verify_recovery_if_due() {
-            let warning=format!("recovery verification failed: {e}");
-            report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
+        // the checks that read stored data back wait for a sync with nothing
+        // to take in: they are all due after a week away, when someone waits
+        // for this one
+        if !took_in {
+            if let Err(e)=self.verify_recovery_if_due() {
+                let warning=format!("recovery verification failed: {e}");
+                report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
+            }
         }
         self.publish_health();
         Ok(report)
