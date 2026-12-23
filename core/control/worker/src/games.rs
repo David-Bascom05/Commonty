@@ -536,6 +536,11 @@ impl Computers {
         let mut to = Kept { box_id: on.id, box_key: on.key.clone(), ours: on.ours, running: true, unmade: false, failed: String::new(), resize_failed: false, ..k.clone() };
         let back = to.left.iter().any(|(b, _)| *b == on.id);
         to.left.retain(|(b, _)| *b != on.id);
+        // no refused clean-up of that box's disks may come after they are
+        // the server's again
+        if let Some(o) = self.boxes.get_mut(&on.id.to_string()) {
+            o.waiting.retain(|w| !(w.retry && w.order.contains(&format!("\"{id}\""))));
+        }
         if !k.unmade {
             to.left.push((k.box_id, k.box_key.clone()));
             self.push_anyway(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id }), now);
@@ -961,6 +966,50 @@ mod tests {
         assert!(c.kept.is_empty());
         c.forget(200 + crate::compute::WAIT);
         assert_eq!(did(&c, 5), [of("delete", false), of("purge", false)]);
+    }
+
+    // a box a server left that refuses a clean-up is asked again, later,
+    // until it takes it; and never once the server is back on it
+    #[test]
+    fn a_refused_clean_up_of_a_left_box_is_asked_again() {
+        use crate::compute::{Done, RETRY};
+        let p = Policy::default();
+        let (one, two) = (cand(5, true, true), cand(6, true, true));
+        let boxes = [one.clone(), two.clone()];
+        let id = "0123456789abcdef";
+        let mut c = Computers::default();
+        c.create_game(&A, "alice", &ask(id, "craft"), &one, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 101).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 102).unwrap();
+        ack(&mut c, 6);
+        let refuse = |c: &mut Computers, b, why: &str| {
+            let done: Vec<Done> = orders(c, b, 0).iter().map(|(s, _)| Done { seq: *s, error: Some(why.into()), unknown: false }).collect();
+            c.outcomes(b, &done).unwrap();
+        };
+        let first = orders(&c, 5, 0)[0].0;
+        refuse(&mut c, 5, "the box is busy");
+        c.forget(102 + RETRY - 1);
+        assert_eq!(orders(&c, 5, first).len(), 0, "not at once");
+        c.forget(102 + RETRY);
+        assert_eq!(orders(&c, 5, first).len(), 1, "numbered anew, so it is taken again");
+        // nothing there to do: not asked again
+        refuse(&mut c, 5, "no computer 0123456789abcdef on this box");
+        assert!(orders(&c, 5, 0).is_empty());
+
+        // refused, then the server comes back before the retry: dropped
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 103).unwrap();
+        ack(&mut c, 6);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 104).unwrap();
+        ack(&mut c, 5);
+        refuse(&mut c, 6, "the box is busy");
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 105).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 106).unwrap();
+        c.forget(106 + RETRY);
+        let kinds: Vec<String> = orders(&c, 6, 0).iter().map(|(_, v)| v["do"].as_str().unwrap().into()).collect();
+        assert!(!kinds.contains(&"delete".to_string()), "{kinds:?}");
     }
 
     // what each box that may run a game has free, which the app holds a

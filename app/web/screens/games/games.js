@@ -469,6 +469,7 @@ function consoleSection(s) {
 function moveOffer(s, offer, again) {
   const words = [`${offer.why[0].toUpperCase()}${offer.why.slice(1)}. Move it to another box?`,
     offer.at ? `It starts with the world backed up ${when(offer.at)}.` : "It has no backed-up world yet, so it starts with a new one.",
+    offer.at && offer.unsure ? "Its box holds no copy from its last stop: anything played since then stays behind." : "",
     offer.mods ? "Its mods stay behind: add them again after." : "",
     "Passwords are made anew."];
   const done = () => { offers.delete(s.id); again(); };

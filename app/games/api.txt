@@ -101,6 +101,7 @@ crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub game: String
+crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub moving: Option<crate::games::Move>
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub name: String
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub worlds: Vec<World>
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World

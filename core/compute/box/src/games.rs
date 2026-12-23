@@ -511,7 +511,7 @@ pub fn stop_and_copy(c: &Config, id: &str, mut fetch: impl FnMut(&Value, Duratio
 }
 
 /// The copy taken out at the last power off
-fn forget_copy(c: &Config, id: &str) {
+pub(crate) fn forget_copy(c: &Config, id: &str) {
     let dir = host::dirs(c, id).disks;
     let _ = fs::remove_file(dir.join(ASLEEP_META));
     let _ = fs::remove_file(dir.join(ASLEEP_COPY));

@@ -24,6 +24,8 @@ pub const OPERATION: &str = "compute-v1";
 pub const SIGNED_FOR: u64 = 120;
 /// an order waits for its box this long at most
 pub const WAIT: u64 = 86_400;
+/// how long a refused clean-up of a left box waits before it is sent again
+pub const RETRY: u64 = 3600;
 /// orders waiting for one box, at most
 pub const MOST_WAITING: usize = 32;
 /// orders in one answer, at most: the agent asks again past the last
@@ -259,6 +261,9 @@ pub struct Waiting {
     /// long that is, so what was revoked never runs again unseen
     #[serde(default, skip_serializing_if = "is_false")]
     pub durable: bool,
+    /// refused by a box a server left: sent again, as new, after `RETRY`
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retry: bool,
 }
 impl Waiting {
     /// whether it still waits for its box at `now`
@@ -569,7 +574,7 @@ impl Computers {
         // never below a thousand a second of the clock: a state that went
         // back (a lost update) never gives a count out twice
         orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
-        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string(), durable });
+        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string(), durable, retry: false });
         self.changed.insert(box_key.to_string());
     }
 
@@ -670,6 +675,17 @@ impl Computers {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
             let what = v["do"].as_str().unwrap_or_default();
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
+            // disks on a box the server is not on (it moved off, or it is
+            // purged) are still to go: a refusal is asked again, unless
+            // there is nothing there to do
+            if let Some(e) = &d.error {
+                let elsewhere = self.kept.get(id).is_none_or(|k| k.box_id != box_id);
+                let done_already = e.contains("no computer") || (what == "delete" && v["closing"] != true && e.contains("is in Trash"));
+                if elsewhere && matches!(what, "delete" | "purge") && !done_already {
+                    orders.waiting.push(Waiting { durable: true, retry: true, ..w.clone() });
+                    continue;
+                }
+            }
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
                 None if what == "purge" => match k.left.pop() {
@@ -823,7 +839,11 @@ impl Computers {
     // still waits for its box: one lost on the way goes after WAIT, and is
     // sent again then
     fn waiting(&self, k: &Kept, id: &str, what: &str, flag: Option<&str>) -> bool {
-        self.boxes.get(&k.box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
+        self.waiting_on(k.box_id, id, what, flag)
+    }
+
+    pub(crate) fn waiting_on(&self, box_id: u64, id: &str, what: &str, flag: Option<&str>) -> bool {
+        self.boxes.get(&box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
             serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
                 v["id"] == id && v["do"] == what && flag.is_none_or(|f| v[f] == true)
             })
@@ -928,7 +948,9 @@ impl Computers {
                 continue;
             }
             for (b, key) in &k.left {
-                self.push_anyway(*b, key, serde_json::json!({ "do": "purge", "id": id }), now);
+                if !self.waiting_on(*b, &id, "purge", None) {
+                    self.push_anyway(*b, key, serde_json::json!({ "do": "purge", "id": id }), now);
+                }
             }
             let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id }), now).is_err() {
@@ -987,6 +1009,14 @@ impl Computers {
                         })
                     })
             });
+        }
+        // a refused clean-up, numbered anew so its box takes it again
+        for o in self.boxes.values_mut() {
+            for w in o.waiting.iter_mut().filter(|w| w.retry && now >= w.at.saturating_add(RETRY)) {
+                o.seq = o.seq.saturating_add(1).max(now.saturating_mul(1000));
+                (w.seq, w.at, w.retry) = (o.seq, now, false);
+            }
+            o.waiting.sort_by_key(|w| w.seq);
         }
         self.settle_resizes(now);
         self.boxes.retain(|_, o| !o.waiting.is_empty() || o.seq != 0);

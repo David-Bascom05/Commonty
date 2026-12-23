@@ -532,6 +532,12 @@ Built:
   once the game is installed there, puts the world back. Passwords are made
   anew, and mods stay on the old box (the page says both). The move is kept
   on the device and finished by the next pass if the app was closed.
+  It is kept beside the server's worlds in storage too, so another of the
+  owner's devices finishes it and none takes the new box's empty world as
+  the newest meanwhile. A box's copy goes once its server starts again, so
+  an older one is never carried as current; with none, the offer says what
+  stays behind. A left box that refuses to trash or purge its disks is
+  asked again an hour later until it does.
   The `games-fleet` test (tests/games) takes one server through all of it:
   the app's commands, the controller, two boxes' compute code and the runner,
   with a small game in the catalogue's place and QEMU stood in for; a second

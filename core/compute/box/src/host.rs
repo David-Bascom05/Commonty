@@ -765,6 +765,10 @@ impl Job {
             self.halt();
             return Err(e);
         }
+        // the game plays on: the last power off's copy is not its world now
+        if r.settings.os == Os::Games {
+            crate::games::forget_copy(&self.config, self.id());
+        }
         r.running = true;
         r.asleep = false;
         Ok((Change::Set(r), json!({"running": self.id()})))

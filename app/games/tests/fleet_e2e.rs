@@ -49,6 +49,7 @@ mod fleet {
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -118,6 +119,18 @@ mod fleet {
         (!stat.rsplit(')').next()?.trim_start().starts_with('Z')).then_some(pid)
     }
 
+    // what runs inside a VM goes with it, as under a real QEMU: the game
+    // makes its own process group, so it is found by where it runs
+    fn kill_inside(dir: &Path) {
+        for p in std::fs::read_dir("/proc").unwrap().flatten() {
+            let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+            if std::fs::read_link(p.path().join("cwd")).is_ok_and(|c| c.starts_with(dir)) {
+                // SAFETY: a process found running inside `dir`, by its number
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+
     fn systemctl(args: &[String]) {
         let unit = args.last().unwrap();
         match args[0].as_str() {
@@ -128,6 +141,10 @@ mod fleet {
                     unsafe { libc::kill(-pid, libc::SIGKILL) };
                 }
                 let _ = std::fs::remove_file(pid_file(unit));
+                if let Some(id) = unit.strip_prefix("commonty-computer-") {
+                    let boxed = pid_file(unit).parent().unwrap().parent().unwrap().to_path_buf();
+                    kill_inside(&boxed.join("state/computers").join(id.trim_end_matches(".service")));
+                }
             }
             other => panic!("systemctl {other}"),
         }
@@ -364,6 +381,10 @@ mod fleet {
         dir: PathBuf,
         controller: Arc<Controller>,
         boxes: Vec<Arc<BoxUnderTest>>,
+        // the network drops as the controller takes a move: its answer and
+        // every ask after it are lost until this is off again
+        lose: AtomicBool,
+        deaf: AtomicBool,
         // the servers others invited them to
         invited: Mutex<Vec<(String, [u8; 32])>>,
     }
@@ -380,7 +401,14 @@ mod fleet {
             Ok((self.name.into(), self.account))
         }
         fn controller(&self, op: &str, payload: &Value) -> Result<Value, String> {
+            if self.deaf.load(SeqCst) {
+                return Err("could not reach the controller".into());
+            }
             let answer = self.controller.ask(&self.device, op, payload.to_string())?;
+            if payload["do"] == "move" && self.lose.swap(false, SeqCst) {
+                self.deaf.store(true, SeqCst);
+                return Err("the answer never came".into());
+            }
             serde_json::from_str(&answer).map_err(|e| e.to_string())
         }
         // what the box's storage service passes to the compute service
@@ -506,6 +534,7 @@ mod fleet {
                     }
                 }
             }
+            kill_inside(&self.0);
         }
     }
 
@@ -574,11 +603,12 @@ mod fleet {
         let person = |name: &'static str, account, device: u8, folder: &str, invited| {
             let dir = root.join(folder);
             std::fs::create_dir_all(&dir).unwrap();
-            let src: Arc<Person> = Arc::new(Person { name, account, device: key(device), dir, controller: controller.clone(), boxes: boxes.clone(), invited: Mutex::new(invited) });
-            (src as Arc<dyn Source>, &*Box::leak(Box::new(Games::default())))
+            let src = Arc::new(Person { name, account, device: key(device), dir, controller: controller.clone(), boxes: boxes.clone(), lose: AtomicBool::new(false), deaf: AtomicBool::new(false), invited: Mutex::new(invited) });
+            (src, &*Box::leak(Box::new(Games::default())))
         };
-        let (laptop, mine) = person("david", david, 2, "david-laptop", vec![]);
+        let (net, mine) = person("david", david, 2, "david-laptop", vec![]);
         let (phone, theirs) = person("ravi", ravi, 4, "ravi-phone", vec![("terraria".to_string(), david)]);
+        let (laptop, phone): (Arc<dyn Source>, Arc<dyn Source>) = (net.clone(), phone);
         let ask = |v: Value| mine.handle(laptop.clone(), &v);
         let guest = |v: Value| theirs.handle(phone.clone(), &v);
         let page = |id: &str| ask(json!({ "do": "server", "id": id })).unwrap();
@@ -635,16 +665,31 @@ mod fleet {
             (r["move"] == true).then_some(r.clone()).ok_or_else(|| r.to_string())
         });
         assert!(offer["at"].as_u64().is_some(), "the world it would start with was copied at the stop: {offer}");
+        assert_eq!(offer["unsure"], false, "{offer}");
+        net.lose.store(true, SeqCst);
         ask(json!({ "do": "move", "id": id })).unwrap();
-        until("moved", || {
+        until("the laptop loses the answer", || {
             let p = page(&id);
-            assert!(p["rollFailed"].is_null(), "{p}");
-            (p["moving"] == false && p["rolling"] == false).then_some(()).ok_or_else(|| p.to_string())
+            (p["rolling"] == false && !p["rollFailed"].is_null() && p["moving"] == true).then_some(()).ok_or_else(|| p.to_string())
         });
+
+        println!("the owner's other device finishes the move");
+        let (other, desk) = person("david", david, 2, "david-desktop", vec![]);
+        let other: Arc<dyn Source> = other;
+        desk.load_for(&*other).unwrap();
+        desk.worlds_pass(&other, None);
+        net.deaf.store(false, SeqCst);
+        // the laptop, back, sees it done and lets its own note of it go
+        mine.worlds_pass(&laptop, None);
+        assert_eq!(page(&id)["moving"], false, "{}", page(&id));
         is(&id, "running");
         assert_ne!(said(&id), first, "on the other box");
         assert_eq!(until("the server answers", joined), "new-world\na tower\n", "the change is there");
-        assert_eq!(page(&id)["settings"]["WORLD_NAME"], "midgard", "and its settings");
+        // as the new box says them, once the laptop has asked it
+        until("and its settings", || {
+            let p = page(&id);
+            (p["settings"]["WORLD_NAME"] == "midgard").then_some(()).ok_or_else(|| p.to_string())
+        });
 
         println!("stop and delete for good: no disk is left on either box");
         ask(json!({ "do": "stop", "id": id })).unwrap();

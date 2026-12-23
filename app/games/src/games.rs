@@ -521,11 +521,25 @@ impl Games {
         self.st().moves.keys().cloned().collect()
     }
 
-    pub(crate) fn set_move(&self, src: &dyn Source, id: &str, m: Option<Move>) {
+    // on this device and beside the server's worlds in storage
+    pub(crate) fn set_move(&self, src: &dyn Source, id: &str, m: Option<Move>) -> Result<(), String> {
+        let index = crate::games_worlds::read_index(src, id)?;
+        if m.is_some() || index.as_ref().is_some_and(|i| i.moving.is_some()) {
+            let mut index = index.unwrap_or_default();
+            index.moving = m.clone();
+            let bytes = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
+            src.store_write(&crate::games_worlds::index_path(id), &bytes)?;
+        }
         match m {
             Some(m) => self.st().moves.insert(id.to_string(), m),
             None => self.st().moves.remove(id),
         };
+        self.save(src);
+        Ok(())
+    }
+
+    pub(crate) fn heard_change(&self, src: &dyn Source, g: &Value) {
+        self.st().changed(src.now(), g);
         self.save(src);
     }
 
