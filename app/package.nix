@@ -8,6 +8,8 @@
   pkgs,
   rustPlatform,
   wrapGAppsHook3,
+  makeDesktopItem,
+  copyDesktopItems,
   pkg-config,
   openssl,
   tpm2-tss,
@@ -124,11 +126,15 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-pages"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
       "-p"
       "commonty-app-computers"
+      "-p"
+      "commonty-app-passwords"
       "-p"
       "commonty-app-games"
       "-p"
@@ -160,6 +166,7 @@ let
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
+      copyDesktopItems
     ];
     buildInputs = [
       openssl
@@ -175,7 +182,22 @@ let
       gst_all_1.gst-plugins-bad
       gst_all_1.gst-libav
     ];
+    # the launcher's entry and its icons, under the app's own name: an older
+    # package's "commonty" icons would hide ones named so
+    desktopItems = [
+      (makeDesktopItem {
+        name = "org.commonty.app";
+        desktopName = "Commonty";
+        exec = "commonty-app";
+        icon = "org.commonty.app";
+        startupWMClass = "commonty-app";
+      })
+    ];
     postInstall = ''
+      mkdir -p $out/share/icons
+      cp -r app/tauri/icons/linux/hicolor $out/share/icons/
+      # Tauri's default icon nowhere in them
+      ${pkgs.python3}/bin/python3 -B ${./logo}/scan.py --built $out/share/icons
       mkdir -p $out/lib/commonty
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/

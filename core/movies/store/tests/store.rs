@@ -74,7 +74,9 @@ fn add_play_and_progress_stays_personal() {
 
     // Trash, then purge: both entries leave, and the original nothing refers to now
     m.trash(&lib, &t, 300).unwrap();
-    assert_eq!(m.purge(&lib, &Mine(&mine), 300 + 31 * 86_400).unwrap(), 2);
+    assert_eq!(m.purge(&lib, 300 + 31 * 86_400).unwrap(), 2);
+    assert_eq!(lib.list("movies/o/").unwrap().len(), 1, "marked, not yet freed");
+    m.purge(&lib, 300 + 39 * 86_400).unwrap();
     assert!(lib.list("movies/o/").unwrap().is_empty());
 }
 
@@ -113,7 +115,7 @@ fn an_older_video_has_its_index_read_from_storage() {
 #[test]
 fn subtitles_are_kept_with_their_video() {
     let dir = tempfile::tempdir().unwrap();
-    let (lib, mine) = (Mem::default(), Mem::default());
+    let lib = Mem::default();
     let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
     let file = bytes(1 << 16, 5);
     let f2 = file.clone();
@@ -128,7 +130,9 @@ fn subtitles_are_kept_with_their_video() {
     assert!(text.contains("Hi"));
     assert!(m.subtitle(&lib, &v, 2).is_err());
     m.trash(&lib, &t, 200).unwrap();
-    m.purge(&lib, &Mine(&mine), 200 + 31 * 86400).unwrap();
+    m.purge(&lib, 200 + 31 * 86400).unwrap();
+    assert!(!lib.list("movies/s/").unwrap().is_empty(), "kept until the original goes");
+    m.purge(&lib, 200 + 39 * 86400).unwrap();
     assert!(lib.list("movies/s/").unwrap().is_empty(), "gone with the video");
 }
 

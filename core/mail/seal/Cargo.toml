@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-mail-core = { path = "../core" }
+commonty-monty-api = { path = "../../monty/api" }
 commonty-storage = { path = "../../storage/store" }
 aes-gcm = "0.10"
 blake3 = "1"
@@ -18,4 +19,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+commonty-monty = { path = "../../monty" }
 proptest = "1"

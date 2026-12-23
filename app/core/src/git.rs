@@ -240,6 +240,39 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// a comment on a line of a pull request's change, or a reply in such a
+    /// conversation (`reply`, its first comment's id; path and line unused)
+    LineComment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        start: Option<u32>,
+        #[serde(default)]
+        old: bool,
+        text: String,
+        #[serde(default)]
+        reply: Option<String>,
+    },
+    /// a pull request's change as a diff, from the member's own copy
+    PullDiff { repo: String, number: u64 },
+    /// a pull request into the merge queue or out of it
+    Queue { repo: String, number: u64, on: bool },
+    /// one pass of the repository's merge queue
+    QueuePass { repo: String },
+    /// the queue's depth; left out, the queue off
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -512,7 +545,18 @@ impl Git {
                 if matches!(verdict.as_str(), "approve" | "changes" | "comment") { Ok(()) } else { Err("a review approves, asks for changes or comments".into()) },
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
+            Git::LineComment { owner, repo: r, number, path, line, text, reply, .. } => owner_opt(owner)
+                .and(repo(r))
+                .and(number_ok(*number))
+                .and(if reply.is_some() || (*line > 0 && !path.is_empty() && path.len() <= 4096 && !path.chars().any(char::is_control)) { Ok(()) } else { Err("a file and a line".into()) })
+                .and(if !text.is_empty() && text.len() <= 65536 { Ok(()) } else { Err("a comment has up to 65536 bytes".into()) }),
+            Git::PullDiff { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Queue { repo: r, number, .. } => repo(r).and(number_ok(*number)),
+            Git::QueuePass { repo: r } => repo(r),
+            Git::QueueSetting { repo: r, depth, checks } => repo(r)
+                .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
+                .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {

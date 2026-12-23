@@ -437,6 +437,15 @@ impl PieceStore for SharedStore {
         } else { Err(denied("shared names are in the encrypted manifest")) }
     }
     fn free(&self) -> io::Result<u64> { self.reads.free() }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.reads.space()
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.reads.disks()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.reads.takes_checkpoints()
+    }
 }
 
 #[cfg(test)]

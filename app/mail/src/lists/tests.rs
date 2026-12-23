@@ -1,0 +1,314 @@
+// The list and the filter across devices, over real storage clients: an older
+// release writing beside, unreadable files, and the one-time repair.
+use super::*;
+use commonty_storage::boxes::MemStore;
+use commonty_storage::keys::Keys;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn devices(n: usize) -> (TempDir, Vec<Client>) {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(MemStore::new(1 << 40));
+    let (mut first, rk) = Client::init(&dir.path().join("0"), "d0").unwrap();
+    first.clock = Some(1_000_000);
+    first.attach(1, "r", "h", "b", store.clone());
+    first.sync().unwrap();
+    let keys = Keys::from_recovery(&rk).unwrap();
+    let mut out = vec![first];
+    for i in 1..n {
+        let mut c = Client::create(&dir.path().join(i.to_string()), &format!("d{i}"), keys.clone()).unwrap();
+        c.clock = Some(1_000_000);
+        c.attach(1, "r", "h", "b", store.clone());
+        c.sync().unwrap();
+        out.push(c);
+    }
+    (dir, out)
+}
+
+fn sync(d: &mut [Client]) {
+    for _ in 0..2 {
+        for c in d.iter_mut() {
+            c.sync().unwrap();
+        }
+    }
+}
+
+fn tick(c: &mut Client) {
+    c.clock = c.clock.map(|t| t + 1);
+}
+
+fn raw(n: u32) -> Vec<u8> {
+    format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: message {n}\r\n\r\nbody {n}\r\n").into_bytes()
+}
+
+// a message taken in: its file and its entry
+fn take(c: &mut Client, n: u32) -> Entry {
+    let body = raw(n);
+    let mut e = rebuilt(format!("{n:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(n), &body, "ann@commonty.org", &spam::Filter::default());
+    (e.read, e.unverified) = (false, false);
+    tick(c);
+    c.put(&message_file(&e), &body).unwrap();
+    let (mut index, from) = read_index(c).unwrap();
+    index.add(e.clone());
+    write_index(c, &from, &index).unwrap();
+    e
+}
+
+fn edit(c: &mut Client, id: &str, f: impl Fn(&mut Entry)) {
+    let (mut index, from) = read_index(c).unwrap();
+    f(index.get_mut(id).unwrap());
+    tick(c);
+    write_index(c, &from, &index).unwrap();
+}
+
+// as app-v0.12 and v0.46 write: the current version alone, an unreadable one as empty
+fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
+    let mut index = c.get(INDEX).ok().and_then(|b| Index::decode(&b)).unwrap_or_default();
+    f(&mut index);
+    c.clock = c.clock.map(|t| t + 100);
+    c.put(INDEX, &index.encode()).unwrap();
+}
+
+fn entry(c: &Client, id: &str) -> Entry {
+    index_at(c).unwrap().entries.into_iter().find(|e| e.id == id).expect("in the list")
+}
+
+#[test]
+fn every_pair_of_changes_on_two_devices_is_kept() {
+    type Change = (&'static str, fn(&mut Entry), fn(&Entry) -> bool);
+    let changes: [Change; 6] = [
+        ("read", |e| e.read = true, |e| e.read),
+        ("unread", |e| e.read = false, |e| !e.read),
+        ("spam", |e| e.spam = Some(true), |e| e.spam == Some(true)),
+        ("not spam", |e| e.spam = Some(false), |e| e.spam == Some(false)),
+        ("label", |e| e.labels.push("new".into()), |e| e.labels.iter().any(|l| l == "new")),
+        ("label off", |e| e.labels.retain(|l| l != "old"), |e| !e.labels.iter().any(|l| l == "old")),
+    ];
+    let (_dir, mut d) = devices(2);
+    let mut n = 0;
+    for (a_name, a, a_holds) in &changes {
+        for (b_name, b, b_holds) in &changes {
+            n += 1;
+            let id = take(&mut d[0], n).id;
+            // the state each change is made from, so each is a change
+            edit(&mut d[0], &id, |e| {
+                e.read = *a_name == "unread" || *b_name == "unread";
+                e.spam = None;
+                e.labels = vec!["old".into()];
+            });
+            sync(&mut d);
+            edit(&mut d[0], &id, a);
+            edit(&mut d[1], &id, b);
+            sync(&mut d);
+            settle(&mut d[(n % 2) as usize]).unwrap();
+            sync(&mut d);
+            let clash = [("read", "unread"), ("spam", "not spam")].iter().any(|(x, y)| (a_name, b_name) == (x, y) || (a_name, b_name) == (y, x));
+            for c in &d {
+                let e = entry(c, &id);
+                if clash {
+                    // not spam wins; read and unread cannot both be changes from one state
+                    assert!(*a_name != "spam" && *a_name != "not spam" || e.spam == Some(false), "{a_name}/{b_name}");
+                } else {
+                    assert!(a_holds(&e) && b_holds(&e), "{a_name}/{b_name}: {e:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_older_release_beside_a_new_one_loses_no_message_and_no_mark() {
+    let (_dir, mut d) = devices(3);
+    let first = take(&mut d[0], 1).id;
+    sync(&mut d);
+    // all three offline: the new ones take mail in, the old one marks
+    let second = take(&mut d[0], 2).id;
+    let third = take(&mut d[2], 3).id;
+    old_release(&mut d[1], |i| i.get_mut(&first).unwrap().read = true);
+    sync(&mut d);
+    // the old release shows one side alone, the new ones all of it
+    for c in &d {
+        assert_eq!(index_at(c).unwrap().entries.len(), 3);
+    }
+    settle(&mut d[0]).unwrap();
+    sync(&mut d);
+    old_release(&mut d[1], |i| i.get_mut(&second).unwrap().spam = Some(true));
+    sync(&mut d);
+    for c in &d {
+        assert!(entry(c, &first).read);
+        assert_eq!(entry(c, &second).spam, Some(true));
+        assert!(!entry(c, &third).read);
+        assert_eq!(Index::decode(&c.get(INDEX).unwrap()).unwrap().entries.len(), 3, "the old release has them all");
+    }
+}
+
+#[test]
+fn a_list_that_cannot_be_read_is_an_error_and_is_kept() {
+    let (_dir, mut d) = devices(1);
+    d[0].put(INDEX, b"{\"entries\":[{").unwrap();
+    assert!(index_at(&d[0]).is_err());
+    assert!(read_index(&d[0]).is_err());
+    assert!(settle(&mut d[0]).is_ok(), "one version: nothing to fold in");
+    assert!(repair(&mut d[0], "ann@commonty.org").is_err());
+    assert_eq!(d[0].get(INDEX).unwrap(), b"{\"entries\":[{");
+    d[0].put(FILTER, b"junk").unwrap();
+    assert!(filter_of(&d[0]).is_err());
+}
+
+#[test]
+fn repair_puts_lost_entries_back_as_read_and_never_a_deleted_message() {
+    let (_dir, mut d) = devices(3);
+    let a = take(&mut d[0], 1);
+    let b = take(&mut d[0], 2);
+    let gone = take(&mut d[0], 3);
+    edit(&mut d[0], &a.id, |e| e.labels.push("kept".into()));
+    // a message no list ever held: its file alone
+    let never = raw(4);
+    let never_id = format!("{:032x}", 4);
+    d[0].put(&format!("mail/{never_id}.{}.eml", blake3::hash(&never).to_hex()), &never).unwrap();
+    tick(&mut d[0]);
+    d[0].delete(&message_file(&gone)).unwrap();
+    // an earlier release took the list as empty and wrote over it
+    d[0].clock = d[0].clock.map(|t| t + 100);
+    d[0].put(INDEX, &Index::default().encode()).unwrap();
+    sync(&mut d);
+    // two devices repair at once
+    let one = repair(&mut d[0], "ann@commonty.org").unwrap();
+    let two = repair(&mut d[1], "ann@commonty.org").unwrap();
+    assert_eq!((one.restored, one.complete), (3, true));
+    assert_eq!((two.restored, two.complete), (3, true));
+    sync(&mut d);
+    settle(&mut d[2]).unwrap();
+    sync(&mut d);
+    for c in &d {
+        let index = index_at(c).unwrap();
+        assert_eq!(index.entries.len(), 3);
+        assert_eq!(index.unread(), 0, "old mail is not new");
+        assert_eq!(entry(c, &a.id).labels, ["kept"]);
+        assert_eq!(entry(c, &b.id).subject, "message 2");
+        let r = entry(c, &never_id);
+        assert!(r.unverified && !r.member && r.subject == "message 4");
+        assert!(index.entries.iter().all(|e| e.id != gone.id));
+    }
+    let again = repair(&mut d[0], "ann@commonty.org").unwrap();
+    assert_eq!((again.restored, again.complete), (0, true));
+}
+
+#[test]
+fn a_deleted_message_does_not_come_back_by_a_merge() {
+    let (_dir, mut d) = devices(2);
+    let e = take(&mut d[0], 1);
+    sync(&mut d);
+    tick(&mut d[0]);
+    d[0].delete(&message_file(&e)).unwrap();
+    edit(&mut d[1], &e.id, |e| e.read = true);
+    take(&mut d[0], 2);
+    sync(&mut d);
+    settle(&mut d[0]).unwrap();
+    sync(&mut d);
+    for c in &d {
+        assert!(index_at(c).unwrap().entries.iter().all(|x| x.id != e.id));
+    }
+}
+
+#[test]
+fn the_filter_keeps_both_devices_marks() {
+    let (_dir, mut d) = devices(2);
+    let train = |c: &mut Client, text: &str, is: bool| {
+        let (mut f, from) = read_filter(c).unwrap();
+        f.train(text, is);
+        tick(c);
+        write_filter(c, &from, &f).unwrap();
+    };
+    train(&mut d[0], "free prize", true);
+    sync(&mut d);
+    train(&mut d[0], "cheap pills", true);
+    train(&mut d[1], "garden plans", false);
+    sync(&mut d);
+    settle(&mut d[1]).unwrap();
+    sync(&mut d);
+    for c in &d {
+        let f = filter_of(c).unwrap();
+        assert_eq!((f.spam, f.ham), (2, 1));
+        assert!(f.words.contains_key("pills") && f.words.contains_key("garden"));
+    }
+}
+
+#[test]
+fn the_repair_runs_once_and_again_only_if_the_list_shrinks() {
+    let (dir, mut d) = devices(1);
+    let marker = dir.path().join("repaired");
+    let held = |d: &[Client]| index_at(&d[0]).unwrap().entries.len();
+    let run = |d: &mut [Client]| {
+        let listed = read_index(&d[0]).unwrap().0.entries.len();
+        repair_when_due(&mut d[0], &marker, "ann@commonty.org", listed)
+    };
+    take(&mut d[0], 1);
+    old_release(&mut d[0], |i| i.entries.clear());
+    assert!(run(&mut d));
+    assert_eq!(held(&d), 1);
+    // a file ahead of the list that names it is new mail, not lost mail
+    let body = raw(2);
+    d[0].put(&format!("mail/{:032x}.{}.eml", 2, blake3::hash(&body).to_hex()), &body).unwrap();
+    assert!(!run(&mut d));
+    assert_eq!(held(&d), 1);
+    old_release(&mut d[0], |i| i.entries.clear());
+    assert!(run(&mut d));
+    assert_eq!(held(&d), 2);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "2");
+}
+
+// 50,000 messages: reading the list and one mark stay within seconds
+#[test]
+fn fifty_thousand_messages_read_and_mark_quickly() {
+    let (_dir, mut d) = devices(1);
+    let mut index = Index::default();
+    let template = take(&mut d[0], 1);
+    index.entries = (0..50_000u32)
+        .rev()
+        .map(|n| Entry { id: format!("{n:032x}"), received: u64::from(n), ..template.clone() })
+        .collect();
+    let (_, from) = read_index(&d[0]).unwrap();
+    write_index(&mut d[0], &from, &index).unwrap();
+    let t = std::time::Instant::now();
+    assert_eq!(index_at(&d[0]).unwrap().entries.len(), 50_000);
+    edit(&mut d[0], &template.id, |e| e.read = true);
+    // unoptimised test builds: a release build is several times faster
+    assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+}
+
+fn index_at(c: &Client) -> Result<Index, String> {
+    let mut index = read_index(c)?.0;
+    without_deleted(c, &mut index);
+    Ok(index)
+}
+
+// the newest list not readable here (only on another device): this device's
+// last copy is shown, searchable, and new mail goes in once it can
+#[test]
+fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
+    let (dir, mut d) = devices(1);
+    let file = dir.path().join("last.sealed");
+    let first = take(&mut d[0], 1);
+    assert_eq!(shown(&d[0], &file).0.entries.len(), 1);
+    let good = d[0].get(INDEX).unwrap();
+    tick(&mut d[0]);
+    d[0].put(INDEX, b"not here yet").unwrap();
+    let (index, behind) = shown(&d[0], &file);
+    assert!(behind);
+    assert_eq!(index.entries[0].subject, "message 1");
+    let said = read_index(&d[0]).err().unwrap();
+    assert!(!said.contains("mail/") && !said.contains(&first.hash), "{said}");
+    let mut new = first.clone();
+    (new.id, new.received) = ("new".into(), 9);
+    hold(&d[0], &file, [new]);
+    assert_eq!(shown(&d[0], &file).0.entries.len(), 2);
+    assert!(caught_up(&mut d[0], &file).is_err());
+    assert_eq!(d[0].get(INDEX).unwrap(), b"not here yet", "not written over");
+    assert!(!std::fs::read(&file).unwrap().windows(9).any(|w| w == b"message 1"), "sealed");
+    tick(&mut d[0]);
+    d[0].put(INDEX, &good).unwrap();
+    assert_eq!(caught_up(&mut d[0], &file).unwrap().0.entries.len(), 2);
+    assert_eq!(index_at(&d[0]).unwrap().entries.len(), 2);
+    assert!(load_last(&d[0], &file).pending.is_empty());
+}

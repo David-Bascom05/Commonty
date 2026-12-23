@@ -46,7 +46,7 @@ function pinField(id = "signin-pin") {
 }
 
 async function signedIn(s) {
-  if (s.fingerprint) toast(`Approved. Both screens show ${s.fingerprint}`, "long");
+  if (s.fingerprint) toast("This device is signed in. It opens with its own lock from now on.", "long");
   if (s.pending) toast(s.pending, "long");
   await refresh();
 }
@@ -62,9 +62,68 @@ function named(id, p) {
 function againPin(p, id = "signin-pin") {
   return p?.again && needsPin() ? el("c-pin", { id, label: "New device PIN" }) : pinField(id);
 }
+// where getting in starts: a phone with a camera starts at scanning
+const startScreen = () => (status?.canScan ? "welcome" : "login");
 function backTo(p) {
-  return p?.again ? back("Back", "locked") : back("Back to sign in", "login");
+  return p?.again ? back("Back", "locked") : back("Back to sign in", startScreen());
 }
+
+// a new device asks to be let in: with another device's code, or (none) by
+// showing its own; no username either way
+export async function addThis(code, pin, again) {
+  await invoke("sign_in", { way: { way: "add", code, pin: pin || null } });
+  await refresh();
+  go("approve", { again });
+}
+
+// the camera, straight away; closing it without a code is not an error
+async function scanIn(problem, pin, again) {
+  problem.hidden = true;
+  try {
+    await addThis(await invoke("scan_code"), pin, again);
+  } catch (e) {
+    if (String(e).includes("nothing was scanned")) return;
+    problem.text = String(e);
+    problem.hidden = false;
+  }
+}
+
+// a phone's first screen: scanning the computer's code is the way in
+export const welcome = {
+  frame: "gate",
+  render() {
+    const problem = el("c-notice", { tone: "warn", hidden: true });
+    const c = card(
+      el("h1", { text: "Welcome to Commonty" }),
+      el("p", { className: "lead", text: "Signed in on a computer? Open Settings, Account, Add a device there, then scan its code." }),
+      pinField(),
+      el("c-button", { label: "Scan a code from your computer", icon: "camera", full: true, onclick: () => scanIn(problem, needsPin() ? take("signin-pin") : null, false) }),
+      el("c-button", { label: "I have a username and password", variant: "secondary", full: true, onclick: () => go("login") }),
+      el("c-button", { label: "Join with an invite", variant: "secondary", full: true, onclick: () => go("join") }),
+      problem);
+    return gate(c, [el("div", { className: "out" },
+      el("button", { type: "button", className: "link", text: "Type the code instead", onclick: () => go("typeCode") }),
+      el("button", { type: "button", className: "link", text: "Passkey, security key or recovery key", onclick: () => go("login") }))]);
+  },
+};
+
+export const typeCode = {
+  frame: "gate",
+  render(p = {}) {
+    const code = el("c-field", { id: "device-code", label: "Code", placeholder: "XXXX-XXXX-XXXX-XXXX", mono: true, autofocus: true });
+    const f = form(async () => {
+      const typed = $("device-code").value.trim();
+      if (!typed) throw new Error("Type the code shown on your other device.");
+      await addThis(typed, needsPin() ? take("signin-pin") : null, p.again);
+    },
+    el("h1", { text: "Type the code" }),
+    el("p", { className: "lead", text: "On a device that's signed in, open Settings, Account, Add a device. The code is under the square." }),
+    code,
+    againPin(p),
+    el("c-button", { label: "Continue", type: "submit", full: true }));
+    return gate(card(f), [el("div", { className: "out" }, backTo(p))]);
+  },
+};
 
 export const login = {
   frame: "gate",
@@ -76,19 +135,18 @@ export const login = {
       if (!n) { f.problem("Type your username first."); $("name").focus(); }
       return n;
     };
-    // a way that runs in the app (a passkey) or on another device (approval)
-    const other = (way) => async () => {
+    // a way that runs in the app (a passkey)
+    const passkey = async () => {
       const n = typed();
       if (!n) return;
       try {
-        if (way === "join") {
-          await invoke("sign_in", { way: { way: "join", name: n, pin: status.needsPin ? take("signin-pin") : null } });
-          await refresh();
-          go("approve", { again: p.again });
-        } else {
-          await signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } }));
-        }
+        await signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } }));
       } catch (e) { f.problem(String(e)); }
+    };
+    // on another device: no username
+    const fromAnother = async () => {
+      try { await addThis(null, needsPin() ? take("signin-pin") : null, p.again); }
+      catch (e) { f.problem(String(e)); }
     };
     f = form(async () => {
       const n = typed();
@@ -103,18 +161,20 @@ export const login = {
     againPin(p),
     el("c-button", { label: "Sign in", type: "submit", full: true }),
     offers("nativePasskey") ? el("div", { className: "or", text: "or" }) : null,
-    offers("nativePasskey") ? el("c-button", { label: "Sign in with a passkey", variant: "secondary", icon: "passkey", full: true, onclick: other("nativePasskey") }) : null);
+    offers("nativePasskey") ? el("c-button", { label: "Sign in with a passkey", variant: "secondary", icon: "passkey", full: true, onclick: passkey }) : null);
     const to = (label, screen) => el("button", { type: "button", className: "link", text: label, onclick: () => go(screen, { again: p.again }) });
     const out = el("div", { className: "out" },
-      el("button", { type: "button", className: "link", text: "Approve from another device", onclick: other("join") }),
+      el("button", { type: "button", className: "link", text: "Show a code for a signed-in device", onclick: fromAnother }),
+      to("Type a code from a signed-in device", "typeCode"),
       offers("securityKey") ? to("Use a security key", "securityKey") : null,
       to("Use your recovery key", "recovery"),
-      p.again ? back("Back", "locked") : el("span", { className: "new" }, "New here? ", back("Join with an invite", "join")));
+      p.again ? back("Back", "locked") : el("span", { className: "new" }, "New here? ", back("Join with an invite", "join")),
+      !p.again && status?.canScan ? back("Back to scanning", "welcome") : null);
     return gate(card(f), [out]);
   },
 };
 
-function drawQr(canvas, rows) {
+export function drawQr(canvas, rows) {
   const scale = window.devicePixelRatio || 1;
   canvas.width = canvas.height = Math.round(220 * scale);
   const n = rows.length + 2;
@@ -130,42 +190,92 @@ function drawQr(canvas, rows) {
   });
 }
 
-// a new device waits for one already in to approve it
+// a new device waits for one already in to let it in
 let polling = 0;
 export const approve = {
   frame: "gate",
-  render() {
-    const j = status.joining;
-    const qr = el("canvas", { role: "img", ariaLabel: "QR code to approve this device" });
-    if (j) drawQr(qr, j.qr);
-    const waiting = el("c-notice", { tone: "wait", text: "Waiting" });
+  render(p = {}) {
+    const j = status.joining ?? {};
+    const shows = Boolean(j.code);
+    const qr = el("canvas", { role: "img", ariaLabel: "QR code of the code below" });
+    if (shows) drawQr(qr, j.qr);
+    const title = el("h1");
+    const lead = el("p", { className: "lead" });
+    const number = el("div", { className: "check-number", hidden: true });
+    const mine = el("div", { className: "mine" }, qr, el("div", { className: "words" }, el("span", { text: "or type this code" }), el("code", { text: j.code ?? "" })));
+    const waiting = el("c-notice", { tone: "wait", text: "Waiting for the other device" });
     const problem = el("c-notice", { tone: "warn", hidden: true });
-    const poll = async (pin) => {
-      problem.hidden = true;
-      try {
-        const s = await pin;
-        if (s.done) await signedIn(s);
-      } catch (e) { problem.text = String(e); problem.hidden = false; }
+    const again = el("c-button", { label: "Start again", full: true, hidden: true, onclick: () => go(startScreen()) });
+    // an older app cannot tell this device whose account it is: typed here
+    const older = el("button", { type: "button", className: "link", text: "The other device says no device is waiting?" });
+    const olderForm = form(async () => {
+      const name = $("older-name").value.trim();
+      if (!name) throw new Error("Type your username first.");
+      await invoke("sign_in", { way: { way: "stop" } });
+      await invoke("sign_in", { way: { way: "join", name, pin: needsPin() ? take("older-pin") : null } });
+      await refresh();
+      go("approve", { again: p.again, named: true });
+    },
+    el("p", { className: "hint", text: "It has an older Commonty. Update it, or type your username here and then the new code." }),
+    el("c-field", { id: "older-name", label: "Username", autocomplete: "username" }),
+    pinField("older-pin"),
+    el("c-button", { label: "Show a code for it", type: "submit", variant: "secondary", full: true }));
+    const olderBox = el("div", { className: "older", hidden: true }, olderForm);
+    older.addEventListener("click", () => { olderBox.hidden = false; older.hidden = true; $("older-name").focus(); });
+    older.hidden = !shows || Boolean(p.named);
+
+    const show = () => {
+      const now = status.joining ?? j;
+      const check = now.check;
+      title.textContent = check ? "Check the number" : shows ? "Add this device" : "Almost there";
+      lead.textContent = check
+        ? `Joining ${now.name}. Your other device must show this same number. Press Approve there only if it does.`
+        : shows
+          ? "On a device that's signed in, open Settings, Account, Add a device. Type this code there, or scan it with your phone."
+          : `Joining ${now.name}. Waiting for your other device to show the number.`;
+      number.textContent = check ?? "";
+      number.hidden = !check;
+      mine.hidden = !shows || Boolean(check);
+      if (check) { older.hidden = true; olderBox.hidden = true; }
     };
-    // with a key store that wants the PIN, it asks when the person presses
-    const check = needsPin()
-      ? [pinField(), el("c-button", { label: "Check", full: true,
-        onclick: () => poll(invoke("sign_in", { way: { way: "poll", pin: status.needsPin ? take("signin-pin") : null } })) })]
-      : [];
+    show();
+
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const s = await invoke("sign_in", { way: { way: "poll", pin: null } });
+        problem.hidden = true;
+        if (s.done) { clearInterval(polling); await signedIn(s); return; }
+        if (s.joining) { status.joining = s.joining; show(); }
+      } catch (e) {
+        problem.text = String(e);
+        problem.hidden = false;
+        // refused or run out: nothing more to wait for
+        if (!(await invoke("status")).joining) {
+          clearInterval(polling);
+          waiting.hidden = true;
+          title.textContent = "Not added";
+          lead.hidden = true;
+          number.hidden = true;
+          mine.hidden = true;
+          older.hidden = true;
+          again.hidden = false;
+        }
+      } finally { busy = false; }
+    };
     clearInterval(polling);
-    if (!needsPin()) {
-      polling = setInterval(() => {
-        if (status?.joining) poll(invoke("sign_in", { way: { way: "poll", pin: null } }));
-      }, 3000);
-    }
-    const c = card(
-      el("h1", { text: "Approve from another device" }),
-      el("p", { className: "lead", text: "Scan with a device that's signed in." }),
-      qr,
-      el("div", { className: "words" }, el("span", { text: "or type this code" }), el("code", { text: j?.code ?? "" })),
-      waiting, ...check, problem);
+    // the key was opened when this device asked: nothing more to type
+    polling = setInterval(() => { if (status?.joining) poll(); }, 2000);
+    const stop = el("button", { type: "button", className: "link", text: "Cancel", onclick: async () => {
+      clearInterval(polling);
+      try { await invoke("sign_in", { way: { way: "stop" } }); await refresh(); } catch (e) { toast(String(e), "error"); }
+      go(p.again ? "locked" : startScreen());
+    } });
+    const c = card(title, lead, number, mine, waiting, problem, again, older, olderBox);
     c.classList.add("approve-card");
-    return gate(c, [el("div", { className: "out" }, back("Back to sign in", "login"))]);
+    return gate(c, [el("div", { className: "out" }, stop)]);
   },
   leave() { clearInterval(polling); },
 };
@@ -224,7 +334,7 @@ export const join = {
     el("h1", { text: "Join Commonty" }),
     invite,
     el("c-button", { label: "Continue", type: "submit", full: true }));
-    return gate(card(f), [el("span", { className: "out" }, el("span", {}, "Have an account? ", back("Sign in", "login")))]);
+    return gate(card(f), [el("span", { className: "out" }, el("span", {}, "Have an account? ", back("Sign in", startScreen())))]);
   },
 };
 
@@ -332,39 +442,58 @@ export const recoveryCheck = {
   },
 };
 
+// The lock card: the person, what is locked, the device PIN and Unlock.
+// Commonty's own lock screen and Passwords' unlock (over the page) are this
+// one card. `unlock(pin)` gets the PIN taken from the field (emptied before
+// it is awaited, so nothing in the page keeps it) and throws to show why
+// not; `below` are links under the button
+export function lockCard({ id, state, unlock, below = [] }) {
+  const who = status?.username ?? "";
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const f = el("form", { noValidate: true },
+    needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
+    el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
+    problem,
+    ...below);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem.hidden = true;
+    const call = unlock(status.needsPin ? take(id) : null);
+    try {
+      await call;
+    } catch (err) {
+      problem.text = String(err);
+      problem.hidden = false;
+    }
+  });
+  return el("div", { className: "card-in" },
+    el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
+    el("div", { className: "who" }, el("h1", { text: who }),
+      el("span", { className: "state" }, icon("lock"), state)),
+    f);
+}
+
 export const locked = {
   frame: "locked",
   render() {
-    const who = status?.username ?? "";
-    const problem = el("c-notice", { tone: "warn", hidden: true });
-    const f = el("form", { noValidate: true },
-      needsPin() ? el("c-pin", { id: "pin", label: "Device PIN", autofocus: true }) : null,
-      el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
-      problem,
-      needsPin() || status?.keyGone
-        ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
-        : null);
-    f.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      problem.hidden = true;
-      // the PIN goes from the field straight into the one call, and the field
-      // is emptied before it is awaited: nothing in the page keeps it
-      const call = invoke("unlock", { pin: status.needsPin ? take("pin") : null });
-      try {
-        await call;
-        await refresh();
-      } catch (err) {
-        problem.text = String(err);
-        problem.hidden = false;
-        // the key cannot be opened here any more: straight to signing in again
-        await refresh();
-        if (status?.keyGone) go("login", { again: true });
-      }
-    });
-    return el("div", { className: "locked" }, el("div", { className: "card-in" },
-      el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
-      el("div", { className: "who" }, el("h1", { text: who }),
-        el("span", { className: "state" }, icon("lock"), "Locked")),
-      f));
+    const forgot = needsPin() || status?.keyGone
+      ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
+      : null;
+    return el("div", { className: "locked" }, lockCard({
+      id: "pin",
+      state: "Locked",
+      below: [forgot],
+      unlock: async (pin) => {
+        try {
+          await invoke("unlock", { pin });
+          await refresh();
+        } catch (err) {
+          // the key cannot be opened here any more: straight to signing in again
+          await refresh();
+          if (status?.keyGone) go("login", { again: true });
+          throw err;
+        }
+      },
+    }));
   },
 };
