@@ -683,6 +683,7 @@ crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>
+crate::client: pub struct Client :: pub steps: Arc<std::sync::atomic::AtomicU64>
 crate::client: pub struct Client :: pub stripped: bool
 crate::client: pub struct Client :: pub throttle: Arc<repair::Throttle>
 crate::client: pub struct Client :: pub upload_elsewhere: bool

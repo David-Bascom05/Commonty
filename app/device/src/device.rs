@@ -56,6 +56,8 @@ pub struct Inner {
     // out for one change on this device (`with_client_mut`): a lock waits for
     // its end, and so does the next unlock
     changing: bool,
+    // moves while that change does (`Client::steps`)
+    steps: Arc<std::sync::atomic::AtomicU64>,
     // syncs that have waited long enough: they have the client next
     syncs_due: usize,
     // changes waiting for the client to come back from a sync: its next
@@ -307,6 +309,7 @@ impl Device {
                 away: false,
                 lent: false,
                 changing: false,
+                steps: Arc::default(),
                 syncs_due: 0,
                 writers: 0,
             }),
@@ -782,6 +785,7 @@ impl Device {
             inner.away = true;
             inner.lent = true;
             inner.changing = true;
+            inner.steps = c.steps.clone();
             c
         };
         Lent::to(self, client, true, f)
@@ -792,6 +796,11 @@ impl Device {
         let inner = self.inner();
         let (inner, _) = self.back.wait_timeout_while(inner, most, |i| i.changing).unwrap_or_else(|e| e.into_inner());
         !inner.changing
+    }
+
+    /// How far the change under way is: another number, and it goes on
+    pub(crate) fn change_steps(&self) -> u64 {
+        self.inner().steps.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     // what status() says of files not on the boxes, read where it changes
@@ -2053,6 +2062,58 @@ mod tests {
         assert!(left.contains(&"keep_keys") && !left.contains(&"forget"), "asked after what it never came back from: {left:?}");
         // it may still hold keys: each lock said so, which ends the app
         assert_eq!(UNCLEAN.lock().unwrap().iter().filter(|dir| **dir == d.dir).count(), 2);
+    }
+
+    // a file read in small parts, `parts` of them, then nothing more until `go`
+    struct Slowly(usize, Option<std::sync::mpsc::Receiver<()>>);
+    impl std::io::Read for Slowly {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                if let Some(go) = self.1.take() {
+                    let _ = go.recv();
+                }
+                return Ok(0);
+            }
+            self.0 -= 1;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            b[..100].fill(self.0 as u8);
+            Ok(100)
+        }
+    }
+
+    #[test]
+    fn a_long_save_finishes_after_a_lock_and_one_that_stands_still_ends_the_app() {
+        let (_tmp, d) = bad_device("long", Bad::Looks);
+        d.lock_wait.set(std::time::Duration::from_millis(500)).unwrap();
+        let said = |d: &Device| UNCLEAN.lock().unwrap().iter().filter(|dir| **dir == d.dir).count();
+        let save = |file: Slowly| {
+            d.unlock(Some("654321")).unwrap();
+            let (began, d2) = (std::sync::mpsc::channel(), d.clone());
+            let work = std::thread::spawn(move || {
+                d2.with_client_mut(|c| {
+                    began.0.send(()).unwrap();
+                    c.put_reader("film.mp4", file).map_err(|e| e.to_string())
+                })
+            });
+            began.1.recv().unwrap();
+            d.lock(Why::Asked);
+            work
+        };
+        // three seconds of it, with half a second's patience
+        assert!(save(Slowly(60, None)).join().unwrap().is_ok());
+        assert_eq!(said(&d), 0);
+        let (go, gate) = std::sync::mpsc::channel();
+        let still = save(Slowly(2, Some(gate)));
+        let began = std::time::Instant::now();
+        while said(&d) == 0 {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "nothing was said");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(go);
+        still.join().unwrap().unwrap();
+        d.unlock(Some("654321")).unwrap();
+        assert_eq!(d.with_client(|c| c.get("film.mp4").map(|b| b.len()).map_err(|e| e.to_string())), Ok(200));
+        d.lock(Why::Asked);
     }
 
     #[test]

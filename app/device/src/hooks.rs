@@ -117,8 +117,8 @@ const FORGET: &str = "forget";
 
 /// The most a lock waits for its services to forget; past it the app ends
 pub const LOCK_WAIT: Duration = Duration::from_secs(10);
-/// The most a change to storage goes on after a lock (a long film being put
-/// in is one); past it the app ends
+/// The most a change to storage stands still after a lock; past it the app
+/// ends. One that goes on (a long film being put in) goes on to its end
 #[cfg(not(test))]
 const CHANGE_WAIT: Duration = Duration::from_secs(600);
 
@@ -140,11 +140,23 @@ impl Patience {
 
     /// `step` waits for at most as long as it is told and says whether it is
     /// done: whether that was before the time ran out
-    pub(crate) fn until(&mut self, mut step: impl FnMut(Duration) -> bool) -> bool {
+    pub(crate) fn until(&mut self, step: impl FnMut(Duration) -> bool) -> bool {
+        self.until_still(|| 0, step)
+    }
+
+    /// The same, the time counted anew whenever `at` says another number:
+    /// what still goes on is waited for, however long it takes
+    pub(crate) fn until_still(&mut self, at: impl Fn() -> u64, mut step: impl FnMut(Duration) -> bool) -> bool {
+        let (most, mut seen) = (self.0, at());
         loop {
             let began = Instant::now();
             if step(Patience::TICK.min(self.0)) {
                 return true;
+            }
+            let now = at();
+            if now != seen {
+                (self.0, seen) = (most, now);
+                continue;
             }
             if self.0.is_zero() {
                 return false;
@@ -477,7 +489,7 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
             #[cfg(not(test))]
             let most = CHANGE_WAIT;
             std::thread::spawn(move || {
-                if !Patience::new(most).until(|most| d.change_ended(most)) {
+                if !Patience::new(most).until_still(|| d.change_steps(), |most| d.change_ended(most)) {
                     unclean(&d, &["files"]);
                 }
             });
@@ -664,5 +676,25 @@ mod tests {
         }));
         assert!(began.elapsed() >= Duration::from_millis(300));
         assert!(Patience::new(Duration::ZERO).until(|_| true), "done is done, however late");
+    }
+
+    // a second's work that moves, waited for with 300 ms of patience
+    #[test]
+    fn what_goes_on_is_waited_for_and_what_stands_still_is_not() {
+        let at = std::cell::Cell::new(0);
+        let began = Instant::now();
+        assert!(Patience::new(Duration::from_millis(300)).until_still(|| at.get(), |most| {
+            std::thread::sleep(most);
+            at.set(at.get() + 1);
+            began.elapsed() > Duration::from_secs(1)
+        }));
+        // it stops halfway: given up 300 ms later
+        let (began, at) = (Instant::now(), std::cell::Cell::new(0));
+        assert!(!Patience::new(Duration::from_millis(300)).until_still(|| at.get(), |most| {
+            std::thread::sleep(most);
+            at.set((at.get() + 1).min(5));
+            false
+        }));
+        assert!((800..3000).contains(&began.elapsed().as_millis()), "{:?}", began.elapsed());
     }
 }

@@ -1208,8 +1208,9 @@ sync). Three rules, each a test:
    for the client, which the sync hands back between its steps, then say
    "storage is busy syncing, try again". A change has the client while it
    runs, not the device's state, so a slow one holds up no status, read or
-   lock; a lock then waits for its end, ten minutes at most, before the app
-   ends. Every wait on the window's path has
+   lock; a lock then waits for its end as long as it goes on (a long film
+   being put in finishes), and the app ends once it has read and written
+   nothing for ten minutes. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
 3. One box. A piece is read from the nearest box that holds it, by the

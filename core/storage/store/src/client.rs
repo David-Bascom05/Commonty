@@ -425,6 +425,9 @@ pub struct Client {
     // and says there is more (the app's client goes back to the window
     // between turns); None uploads everything
     pub flush_budget: Option<std::time::Duration>,
+    /// Moves with every part a save reads or writes: a long one that still
+    /// goes on is told from one that stands still
+    pub steps: Arc<std::sync::atomic::AtomicU64>,
     // saves of the inbox that could not be taken in: when each is tried
     // again, and how often it was (take_inbox)
     held_saves: BTreeMap<String, (u64, u32)>,
@@ -971,6 +974,7 @@ impl Client {
             drained: BTreeMap::new(),
             account_service: None,
             flush_budget: None,
+            steps: Arc::default(),
             held_saves: BTreeMap::new(),
             upload_elsewhere: false,
         }
@@ -2550,6 +2554,7 @@ impl Client {
             named: self.named.clone(),
             account_service: self.account_service.clone(),
             flush_budget: self.flush_budget,
+            steps: Arc::default(),
             held_saves: BTreeMap::new(),
             upload_elsewhere: true,
             own_home: self.own_home.clone(),
@@ -3390,6 +3395,7 @@ impl Client {
                     break;
                 }
                 filled += n;
+                self.steps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             if filled == 0 {
                 break;
@@ -3567,6 +3573,7 @@ impl Client {
         let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
         for p in new {
             let Some(sealed) = p.sealed else { continue };
+            self.steps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut bundle = self.open_bundle()?;
             while files.last().map(|f| f.0) != Some(bundle) {
                 let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
