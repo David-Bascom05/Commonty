@@ -1419,11 +1419,13 @@ fn observed_homes_give_an_app_only_owner_protected_admission() {
     c.sync().unwrap();
     c.commit_recovery().unwrap();
     assert!(!c.account().protected());
+    assert_eq!(c.homes_short(), Some(2), "said, where a member can act");
     // three: protected, from the observed homes alone
     c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
     assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
     let s = c.commit_recovery().unwrap();
     assert!(c.account().protected(), "three observed homes protect");
+    assert_eq!(c.homes_short(), None);
     assert!(s.established && s.current_protected, "{s:?}");
     // the homes fold into one: still protected, never best effort again
     c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();
