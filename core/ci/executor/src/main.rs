@@ -154,11 +154,19 @@ fn run() -> Result<(), String> {
                 serde_json::from_slice(&disks.request.read_all()?).map_err(|e| e.to_string())?;
             let work = root.join("work");
             std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            disks.output.mark("request read; copying the source");
             let source = work.join("source.raw");
             disks.source.copy_into(&source)?;
             let mut wire = disks.output.writer()?;
-            let result = guest::execute(&request, &tools, &source, &work, &mut wire)
-                .and_then(|_| wire.finish().map_err(|e| e.to_string()));
+            disks.output.mark("checking out the source");
+            let result = guest::execute(&request, &tools, &source, &work, &mut wire, &mut |stage| disks.output.mark(stage))
+                .and_then(|_| {
+                    disks.output.mark("writing the result");
+                    wire.finish().map_err(|e| e.to_string())
+                });
+            if result.is_ok() {
+                disks.output.mark("result written; powering off");
+            }
             if let Err(error) = &result {
                 // the host reads why, where the output would have been
                 let mut wire = disks.output.writer()?;
@@ -198,6 +206,7 @@ fn run() -> Result<(), String> {
                 &source,
                 Path::new("/var/lib/commonty-ci"),
                 wire,
+                &mut |_| {},
             )
         }
         // the Windows guest's engine, started as the runner account

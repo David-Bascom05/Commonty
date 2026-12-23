@@ -165,8 +165,10 @@ crate::guest: pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32]
 crate::guest: pub fn cache_home() -> Option<std::path::PathBuf>
 crate::guest: pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String>
 crate::guest: pub fn collect_report(artifacts: &Path) -> Result<(), String>
-crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write) -> Result<(), String>
+crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write, stage: &mut dyn FnMut(&str)) -> Result<(), String>
 crate::guest: pub fn homes(workspace: &Path) -> std::path::PathBuf
+crate::guest: pub fn mark_sector(length: u64, stage: &str) -> [u8; 512]
+crate::guest: pub fn read_mark(sector: &[u8; 512]) -> Option<String>
 crate::guest: pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>
 crate::guest: pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String>
 crate::guest: pub fn seed_home(from: &Path, to: &Path) -> Result<(), String>
@@ -179,6 +181,7 @@ crate::guest::cloud_hypervisor: pub fn source_disk() -> PathBuf
 crate::guest::windows: impl Disk
 crate::guest::windows: impl Disk :: pub fn copy_into(&self, path: &Path) -> Result<(), String>
 crate::guest::windows: impl Disk :: pub fn copy_to(&self, mut to: impl Write) -> Result<(), String>
+crate::guest::windows: impl Disk :: pub fn mark(&self, stage: &str)
 crate::guest::windows: impl Disk :: pub fn read_all(&self) -> Result<Vec<u8>, String>
 crate::guest::windows: impl Disk :: pub fn writer(&self) -> Result<SectorWriter, String>
 crate::guest::windows: impl Disks

@@ -191,3 +191,21 @@ fn a_box_publishes_its_machine_less_the_hosts_part() {
     let unknown = commonty_ci_executor::transport::capacity(2, "", Some(0));
     assert_eq!((unknown.memory_bytes, unknown.jobs), (0, 1));
 }
+
+#[test]
+fn a_bad_result_stream_says_what_was_there() {
+    let why = |wire: &[u8]| guest::receive(wire, scratch().path(), 1 << 20).unwrap_err();
+    assert_eq!(why(&[0; 512]), "invalid guest result stream: nothing was written");
+    assert_eq!(why(b"CMTCIF01\0\0\0\0\0\0\0\0"), "invalid guest result stream after saying a step failed: nothing was written");
+    assert_eq!(why(b"garbage\x01"), "invalid guest result stream: found garbage\\x01");
+    assert!(why(b"").starts_with("no guest result stream: "));
+}
+
+#[test]
+fn a_windows_guests_stage_is_read_back_as_plain_text() {
+    let sector = guest::mark_sector(7, "running the job's steps");
+    assert_eq!(&sector[..8], commonty_ci_executor::vm::WINDOWS_OUTPUT);
+    assert_eq!(guest::read_mark(&sector).as_deref(), Some("running the job's steps"));
+    assert_eq!(guest::read_mark(&guest::mark_sector(7, "a\x1b[2J\nb")).as_deref(), Some("a[2Jb"));
+    assert_eq!(guest::read_mark(&[0; 512]), None);
+}
