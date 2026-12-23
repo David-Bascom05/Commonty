@@ -3233,7 +3233,7 @@ impl Client {
             let keep = self.last_keep(&st).0;
             for i in at_place {
                 // already whole elsewhere: nothing to copy
-                let elsewhere = st.holders.iter().chain(&added).any(|h| {
+                let elsewhere = st.holders.iter().chain(&added).find(|h| {
                     h.piece == i
                         && h.place != place
                         && self.stores.get(&h.place).is_some_and(|s| {
@@ -3243,7 +3243,11 @@ impl Client {
                 // and what can be reached still sits on a box for each piece
                 // without this one: a box may hold two (repair::run_box_names),
                 // its second only until this copy moves
-                if elsewhere && self.apart_without(&st, &added, place) {
+                if elsewhere.is_some_and(|e| {
+                    // nothing to ask when that box is listed for this piece alone
+                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                        || self.apart_without(&st, &added, place)
+                }) {
                     continue;
                 }
                 let name = piece_name(&st.bundle, st.k, st.m, i as u32);
@@ -3349,16 +3353,16 @@ impl Client {
         Ok(())
     }
 
-    // whether the pieces of `st` that answer sit on different disks, `place`
-    // left out
+    // whether the pieces of `st` that are there sit on different disks,
+    // `place` left out; not known (false) when a box does not say
     fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
         let mut choices = vec![Vec::new(); st.n() as usize];
         for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
-            let there = self.stores.get(&h.place).is_some_and(|s| {
-                s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)).unwrap_or(false)
-            });
-            if let Some(c) = choices.get_mut(h.piece as usize).filter(|_| there) {
-                c.push(h.place);
+            let (Some(s), Some(c)) = (self.stores.get(&h.place), choices.get_mut(h.piece as usize)) else { continue };
+            match s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)) {
+                Ok(true) => c.push(h.place),
+                Ok(false) => {}
+                Err(_) => return false,
             }
         }
         choices.retain(|c| !c.is_empty());

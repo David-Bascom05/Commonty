@@ -462,6 +462,35 @@ fn removing_drains_the_box_and_keeps_it_out() {
     assert!(remove_box(&mut w.c, &board, &id).is_err());
 }
 
+// Taken off and put back while it still keeps pieces: one of the account's
+// boxes like any other, and its pieces stay
+#[test]
+fn a_box_taken_off_and_added_again_is_the_accounts_and_not_leaving() {
+    let board = Board::default();
+    let mut w = world(3);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    let held = pieces(&w.boxes[0]);
+    assert!(held > 0 && mine::leaving(&w.c, &board).unwrap().is_empty());
+
+    remove_box(&mut w.c, &board, "box0").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    // no box has room for its pieces: leaving, and not on the account's list,
+    // which is what a claim goes by to add it again (control.rs)
+    assert_eq!(mine::leaving(&w.c, &board).unwrap().iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["box0"]);
+    assert!(mine::list_boxes(&w.c, &board).unwrap().is_empty());
+
+    w.c.clock = w.c.clock.map(|t| t + 10);
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    assert_eq!(mine::list_boxes(&w.c, &board).unwrap().len(), 1);
+    assert!(mine::leaving(&w.c, &board).unwrap().is_empty());
+    assert!(!w.c.drained.contains_key(&100));
+    assert_eq!(pieces(&w.boxes[0]), held);
+}
+
 #[test]
 fn removing_a_box_that_is_away_waits_and_loses_nothing() {
     let board = Board::default();

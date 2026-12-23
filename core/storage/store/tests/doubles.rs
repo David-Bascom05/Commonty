@@ -154,8 +154,9 @@ fn any_one_box_that_knows_the_rule_is_enough() {
     }
 }
 
-// The one box that knows the rule holds only the double. The room is on itself, where no box gets a lease: its own copy
-// counts as the piece, and the lost one goes to the box with the other copy
+// The one box that knows the rule holds only the double. The room is on itself,
+// where no box gets a lease: its own copy counts as the piece, and the lost one
+// goes to the box with the other copy
 #[test]
 fn the_box_with_the_double_is_enough_too() {
     let mut w = World::doubled();
@@ -415,6 +416,19 @@ fn no_cleaning_leaves_two_pieces_on_one_box_alone() {
             }
         }
     }
+}
+
+// Two boxes that would each let a copy go to the box with both could do so at
+// the same moment, each counting on the other's: neither does
+#[test]
+fn no_copy_goes_to_a_box_with_another_piece() {
+    let mut w = World::mended();
+    w.back(2);
+    w.keep(1, [4, 4, 3]);
+    for me in [1, 2] {
+        assert_eq!(w.round_of(me, &w.c.fleet()).removed, 0, "box {me}");
+    }
+    assert_eq!((w.holds(0), w.holds(1)), (vec![1, 4], vec![2, 4]));
 }
 
 // The box with two pieces dies next: the file is there, and whole again as
