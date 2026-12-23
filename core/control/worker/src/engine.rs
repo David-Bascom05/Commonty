@@ -14,6 +14,12 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// What a report says of the box's power, taken out of what it observed
+fn take_power(o: &mut crate::protocol::Observed) -> Option<Option<u8>> {
+    let left = o.battery_percent.take().filter(|p| *p <= 100);
+    std::mem::take(&mut o.on_battery).then_some(left)
+}
+
 /// How long a controller reply stands
 pub const REPLY_SECONDS: u64 = 90;
 /// Durable reports one box may send a minute. The agent sends one every 30
@@ -92,6 +98,11 @@ pub struct Engine {
     /// the object keeps it, and plans carry it to the boxes.
     #[serde(skip)]
     pub slow_until: u64,
+    /// the boxes that last said they run on battery, with what is left. Here
+    /// and not in what a node observed: the controller before this one ignores
+    /// an unknown field here alone, and must open this state to be gone back to
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub on_battery: BTreeMap<u64, Option<u8>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,6 +174,7 @@ impl Engine {
     pub fn new(epoch: u64, now: u64) -> Result<Self, String> {
         Ok(Self {
             probe_cursor: 0,
+            on_battery: BTreeMap::new(),
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],
@@ -835,6 +847,8 @@ impl Engine {
                             "joined_at": joined.joined_at,
                             "seen": node.map_or(0, |n| n.seen),
                             "release": node.map_or(0, |n| n.release_counter),
+                            "on_battery": node.is_some_and(|n| engine.on_battery.contains_key(&n.id)),
+                            "battery_percent": node.and_then(|n| engine.on_battery.get(&n.id).copied().flatten()),
                             "placed": engine.state.assignments.values()
                                 .filter(|a| a.desired && node.is_some_and(|n| n.id == a.box_id)).count(),
                             // for a box joined before the copy sealed to it:
@@ -1723,7 +1737,11 @@ impl Engine {
                 node.reports = 0;
             }
             node.reports = node.reports.saturating_add(1);
-            if let Some(observed) = report.observed.clone() {
+            if let Some(mut observed) = report.observed.clone() {
+                match take_power(&mut observed) {
+                    Some(left) => engine.on_battery.insert(req.sender, left),
+                    None => engine.on_battery.remove(&req.sender),
+                };
                 engine.state.observe(req.sender, observed)?;
             }
             let unknown_applied: Vec<_> = report.applied.iter().copied().filter(|id|!engine.state.assignments.contains_key(id)).collect();
@@ -1847,7 +1865,10 @@ impl Engine {
             return false;
         };
         // new observations go through the durable path
-        if report.observed.as_ref().is_some_and(|o| self.state.nodes.get(&box_id).is_none_or(|n| &n.observed != o)) {
+        if report.observed.clone().is_some_and(|mut o| {
+            take_power(&mut o) != self.on_battery.get(&box_id).copied()
+                || self.state.nodes.get(&box_id).is_none_or(|n| n.observed != o)
+        }) {
             return false;
         }
         // a stop already taken (its assignment kept, neither desired nor

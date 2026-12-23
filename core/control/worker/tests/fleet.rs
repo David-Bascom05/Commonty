@@ -353,6 +353,19 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
         serde_json::to_string(&hexkey(71)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["lifecycle"], "Active");
     assert_eq!(status["seen"], 0);
+    assert_eq!(status["on_battery"], false);
+    // what the box says of its power is its owner's to see
+    engine.state.nodes.insert(71, commonty_control_worker::scheduler::Node {
+        id: 71, epoch: 1, key: hexkey(71), name: "home71".into(), endpoint: None, origins: Default::default(),
+        legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: commonty_control_worker::protocol::ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] },
+        headroom: commonty_control_worker::protocol::ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] },
+        installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: commonty_control_worker::scheduler::Lifecycle::Active, sequence: 0, seen: 0,
+        admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
+    });
+    engine.on_battery.insert(71, Some(40));
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 71), "box-status",
+        serde_json::to_string(&hexkey(71)).unwrap(), &w).unwrap()).unwrap();
+    assert_eq!((&status["on_battery"], &status["battery_percent"]), (&json!(true), &json!(40)));
     // another key, even the member's own device, learns nothing of it
     assert!(own(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), &w).is_err());
     assert!(own(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), &w).is_err());

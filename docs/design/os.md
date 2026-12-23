@@ -182,7 +182,9 @@ was last on it. Power never stops a rollout, and a box on battery installs no
 release until the mains is back (a first-wave box left so holds the later waves
 while it reports). A box without a battery says nothing of power. The service
 watches the boxes in the admin's published list only: a box a member added is
-not in it, so its owner is not mailed.
+not in it, so its owner is not mailed. In the app, the row of a box you added
+says it is on battery, with what is left, and since when it has not been
+reached.
 
 ## Releases
 

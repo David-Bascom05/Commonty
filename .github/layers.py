@@ -29,6 +29,8 @@ LAYERS = {
     "core/control/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    # whether this machine is on its battery: one rule, read from /sys
+    "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,

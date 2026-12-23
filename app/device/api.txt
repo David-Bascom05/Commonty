@@ -134,9 +134,11 @@ crate::control: #[derive(Serialize)] pub struct AdminBox :: pub owner: Option<St
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub problem: Option<String>
 crate::control: #[derive(Serialize)] pub struct JoinedBox
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub added: u64
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub battery_percent: Option<u8>
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub lifecycle: String
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub notice: Option<String>
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub on_battery: bool
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub placed: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub release: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub seen: u64

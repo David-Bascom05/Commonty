@@ -202,7 +202,7 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     }
     // never half way through an install when the battery gives out: the next
     // look after the mains is back takes it
-    if update::on_battery(Path::new("/sys/class/power_supply")) {
+    if commonty_power::on_battery(Path::new("/sys/class/power_supply")).is_some() {
         println!("release {} waits: this box is running on battery", release.counter);
         return Ok(Taken::Nothing);
     }

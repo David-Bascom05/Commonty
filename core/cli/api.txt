@@ -179,5 +179,4 @@ crate::shared::update: impl State :: pub fn save(&self, dir: &Path) -> Result<()
 crate::shared::update: impl State :: pub fn withdraw(&mut self, counter: u64, rollback: &crate::release::Rollback)
 crate::shared::update: pub fn free_bytes(path: &Path) -> Result<u64>
 crate::shared::update: pub fn needs_restart(booted: &Path, new: &Path) -> Result<bool>
-crate::shared::update: pub fn on_battery(supplies: &Path) -> bool
 crate::shared::update: pub fn within(window: &str, hour: u64) -> Result<bool>

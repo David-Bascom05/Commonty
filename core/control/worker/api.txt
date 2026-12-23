@@ -375,6 +375,7 @@ crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub fleet: crate::fleet::Registry
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub jobs: crate::jobs::JobsMail
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub net: crate::network::Places
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub on_battery: BTreeMap<u64, Option<u8>>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub owner_asks: BTreeMap<String, (u64, u32)>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub pinned: std::collections::BTreeSet<String>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub probe_cursor: u64
@@ -858,12 +859,14 @@ crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq,
 crate::protocol: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)] pub enum Edition :: Pro
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub android: Vec<String>
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub battery_percent: Option<u8>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub compute_behind: Vec<String>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub compute_images: Vec<String>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub gpus: Vec<String>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub image_builds: Vec<ImageBuild>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub kvm: bool
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub msdm: bool
+crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub on_battery: bool
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Observed :: pub windows_edition: Option<Edition>
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest
 crate::protocol: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct ResourceRequest :: pub cpu_millis: u64

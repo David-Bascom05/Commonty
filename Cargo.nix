@@ -753,6 +753,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-power" = rec {
+      packageId = "commonty-power";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-power";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-projects-monty" = rec {
       packageId = "commonty-projects-monty";
       build = internal.buildRustCrateWithFeatures {
@@ -4736,6 +4746,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-power";
+            packageId = "commonty-power";
+          }
+          {
             name = "commonty-provenance";
             packageId = "commonty-provenance";
           }
@@ -7550,6 +7564,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-power";
+            packageId = "commonty-power";
+          }
+          {
             name = "commonty-provenance";
             packageId = "commonty-provenance";
           }
@@ -9547,6 +9565,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-power" = rec {
+        crateName = "commonty-power";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/power; };
+        libName = "commonty_power";
 
       };
       "commonty-projects-monty" = rec {

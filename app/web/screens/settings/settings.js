@@ -6,6 +6,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
+import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
@@ -355,7 +356,7 @@ function hardware() {
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
         icon: "box", title: shortKey(b.key),
-        meta: b.seen ? `Last heard ${new Date(b.seen * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "Not heard from yet",
+        meta: boxMeta(b),
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
       const change = (what, done) => async () => {
