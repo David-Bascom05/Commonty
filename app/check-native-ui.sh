@@ -148,17 +148,18 @@ while True:
     last = now
 ' > "$ui_logs/machine-gaps.log" &
 beside=$!
-sudo apt-get install -y -q linux-tools-azure "linux-tools-$(uname -r)" > /dev/null 2>&1 || true
+sudo apt-get install -y -q fatrace linux-tools-azure "linux-tools-$(uname -r)" > /dev/null 2>&1 || true
 perf=$(ls /usr/lib/linux-tools*/*/perf /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
 echo "perf: $perf"
 disk() { awk '$3 ~ /^(sd[a-z]|nvme[0-9]n1|vd[a-z])$/ { r += $6 } END { print r / 2048 }' /proc/diskstats; }
-for try in $(seq "${TRIES:-3}"); do
+for try in $(seq "${TRIES:-2}"); do
   rm -rf "$ui_root/walk" "$ui_root/services-walk"
   tracers=()
   if [[ $try == 1 && -n $perf ]]; then
-    sudo "$perf" record -a -g -F 2000 -e cpu-clock -k CLOCK_MONOTONIC -o /tmp/probe.data > /dev/null 2>&1 & tracers+=($!)
+    sudo "$perf" record -a -g -F 999 -e cpu-clock -k CLOCK_MONOTONIC -o /tmp/probe.data > /dev/null 2>&1 & tracers+=($!)
     sudo "$perf" trace -a -F maj --no-syscalls -T -o /tmp/probe-maj.log > /dev/null 2>&1 & tracers+=($!)
     sudo "$perf" trace -a -T --duration 8 -o /tmp/probe-slow.log > /dev/null 2>&1 & tracers+=($!)
+    sudo fatrace -tt -o /tmp/probe-files.log > /dev/null 2>&1 & tracers+=($!)
     offset=$(python3 -c 'import time; print(time.time() - time.monotonic())')
     sleep 3
   fi
@@ -169,15 +170,19 @@ for try in $(seq "${TRIES:-3}"); do
   cp "$ui_logs/walk.log" "$ui_logs/try-$try.log"
   if [[ ${#tracers[@]} -gt 0 ]]; then
     sudo pkill -INT -x perf || true
+    sudo pkill -INT -x fatrace || true
     sleep 15
     click=$(grep -m1 -o 'clicked at [0-9]*' "$ui_logs/walk.log" | grep -o '[0-9]*')
-    sudo "$perf" script -i /tmp/probe.data -F comm,pid,tid,time,ip,sym,dso > /tmp/probe.samples 2>/dev/null || true
-    python3 ../app/probe-report.py /tmp/probe.samples "$click" "$offset"
+    echo "-- files the web process read or opened from the click to 250 ms after it, in order"
+    sudo awk -v a="$click" '$2 ~ /^WebKitWebProc/ && $1*1000 >= a && $1*1000 <= a+250 { printf "%d ms %s %s\n", $1*1000-a, $3, $NF }' /tmp/probe-files.log | awk '!seen[$3" "$4]++' | head -150 || true
     echo "-- major faults of the web process (all of try 1), by file"
     sudo grep WebKitWebProc /tmp/probe-maj.log | grep -o '=> [^@]*' | sort | uniq -c | sort -rn | head -30 || true
     echo "-- system calls of 8 ms and more, web process"
     sudo grep WebKitWebProc /tmp/probe-slow.log | grep -v -E 'futex|poll|select|epoll|nanosleep' | head -60 || true
-    sudo cp /tmp/probe-maj.log /tmp/probe-slow.log "$ui_logs/"; sudo chmod a+r "$ui_logs"/probe-*.log
+    echo "-- samples"
+    timeout 420 sudo "$perf" script --no-inline -i /tmp/probe.data -F comm,pid,tid,time,ip,sym,dso > /tmp/probe.samples 2>/dev/null || true
+    timeout 120 python3 ../app/probe-report.py /tmp/probe.samples "$click" "$offset" || true
+    sudo cp /tmp/probe-maj.log /tmp/probe-slow.log /tmp/probe-files.log "$ui_logs/"; sudo chmod a+r "$ui_logs"/probe-*.log
   fi
 done
 kill "$beside"
