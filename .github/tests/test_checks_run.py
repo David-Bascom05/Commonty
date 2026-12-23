@@ -26,6 +26,7 @@ ELSEWHERE = {
     "boxes": ("os.yml", "nix eval --json .#nixosConfigurations"),
         "proofs-current": ("proofs.yml", "\n  current:\n"),
     "storage": ("storage.yml", "-p commonty-storage -p"),
+    "storage-with-protection": ("storage.yml", "--features commonty-storage/home-loss-protection"),
     "transport": ("storage.yml", "-p commonty-transport"),
     "app": ("app.yml", "./check-native-ui.sh"),  # and app-audit, app-mail-frame in os.yml
 }
@@ -68,8 +69,10 @@ FILES = {
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
+    "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
+    "tests/prebuilt.sh": (".github/actions/vm-test/action.yml", "bash tests/prebuilt.sh take"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),

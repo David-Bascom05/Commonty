@@ -5,7 +5,9 @@
 // client opens each item and saves it as any other file
 // (Client::take_inbox); it reaches boxes only then, under the generation
 // current at that time. One that cannot be taken in is held, never dropped,
-// and holds back none after it.
+// and holds back none after it: it waits in `inbox-held/`, which the version
+// before this one does not look at, as that one stops at the first it cannot
+// open.
 use crate::account::{Account, ACCOUNT};
 use crate::boxes::atomic_write;
 use crate::codec::{Reader, Writer};
@@ -14,9 +16,10 @@ use crate::keys::{seal_to, Key, Ring};
 use crate::Error;
 use commonty_storage_core::inbox::{seal_gen, takes};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const INBOX: &str = "inbox";
+pub const INBOX_HELD: &str = "inbox-held";
 pub const INBOX_KEY: &str = "inbox-key";
 const KEY_MAGIC: &[u8; 8] = b"CTYINBK1";
 const ITEM_MAGIC: &[u8; 8] = b"CTYINBX1";
@@ -93,18 +96,41 @@ fn next_in_order(waiting: &[String], now: u64) -> (u64, u64) {
     }
 }
 
-// Every item in the inbox, oldest first
+// Every item waiting, held ones too, oldest first
 pub fn items(dir: &Path) -> Result<Vec<String>, Error> {
-    let mut names: Vec<String> = match fs::read_dir(dir.join(INBOX)) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|n| !n.starts_with('.'))
-            .collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(e) => return Err(e.into()),
-    };
+    let mut names = in_folder(dir, INBOX)?;
+    names.extend(in_folder(dir, INBOX_HELD)?);
     names.sort();
     Ok(names)
+}
+
+fn in_folder(dir: &Path, folder: &str) -> Result<Vec<String>, Error> {
+    match fs::read_dir(dir.join(folder)) {
+        Ok(rd) => Ok(rd
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
+
+// Where the item of this name is
+pub(crate) fn at(dir: &Path, name: &str) -> PathBuf {
+    let held = dir.join(INBOX_HELD).join(name);
+    match is_held(name) && held.exists() {
+        true => held,
+        false => dir.join(INBOX).join(name),
+    }
+}
+
+// Held items a build before this one left in the inbox itself, moved out
+pub(crate) fn set_apart(dir: &Path) -> Result<(), Error> {
+    for name in in_folder(dir, INBOX)?.iter().filter(|n| is_held(n)) {
+        fs::create_dir_all(dir.join(INBOX_HELD))?;
+        fs::rename(dir.join(INBOX).join(name), dir.join(INBOX_HELD).join(name))?;
+    }
+    Ok(())
 }
 
 // An item that could not be taken in is kept under its name with this after
@@ -120,14 +146,14 @@ pub fn saved_at(name: &str) -> u64 {
     name.get(..16).and_then(|t| u64::from_str_radix(t, 16).ok()).unwrap_or(0)
 }
 
-// Marked as held; the name it has now
+// Marked as held and moved out of the inbox; the name it has now
 pub(crate) fn hold(dir: &Path, name: &str) -> Result<String, Error> {
     if is_held(name) {
         return Ok(name.to_string());
     }
     let held = format!("{name}{HELD}");
-    let at = dir.join(INBOX);
-    fs::rename(at.join(name), at.join(&held))?;
+    fs::create_dir_all(dir.join(INBOX_HELD))?;
+    fs::rename(dir.join(INBOX).join(name), dir.join(INBOX_HELD).join(&held))?;
     Ok(held)
 }
 

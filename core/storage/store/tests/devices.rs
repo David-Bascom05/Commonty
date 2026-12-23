@@ -546,6 +546,28 @@ fn a_revoked_device_opens_nothing_written_after() {
     assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
 }
 
+// Bundles written anew are marked for cleanup once the new ones are stored
+#[test]
+fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 60)).unwrap();
+    a.sync().unwrap();
+    drop(join(&dir, &mut a, &bs, "phone"));
+    a.sync().unwrap();
+    a.revoke("phone").unwrap();
+    a.sync().unwrap();
+    a.upload_elsewhere = true;
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(a.cat.condemned.is_empty());
+    a.upload_elsewhere = false;
+    a.sync().unwrap();
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(!a.cat.condemned.is_empty());
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+}
+
 // A device that wrote under the old generation before it heard of a revoke:
 // its bundles stay as they are and keep opening, through the chain.
 #[test]

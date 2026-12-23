@@ -58,6 +58,8 @@ ndk-context = "0.1"
 libc = "0.2"
 
 [features]
+# storage's protection.rs, for the tests of the protection itself
+home-loss-protection = ["commonty-storage/home-loss-protection", "commonty-accounts-keys/home-loss-protection", "commonty-storage-net/home-loss-protection"]
 # what the end-to-end tests of the device and its services share (testing.rs)
 testing = ["dep:tempfile", "dep:commonty-mail-box"]
 

@@ -28,6 +28,27 @@ an error, and what cannot be read is never written over.
 `.github/unread.py` counts the places that do not do so yet; the count only
 falls.
 
+### Marks
+
+A signed record proves who made it, not that it is the newest. So whoever takes
+such records keeps, for each thing, the highest number seen (its mark): the
+count of a server's placement, the version of an invite list, the length of
+the users log, the roots an account moved on from.
+
+1. A mark only rises. It stays when its record goes, and is written down before
+   the record is.
+2. Two states are joined (the disk's with the running one, a copy with its
+   twin) by the higher mark of each thing, first; then every record, from
+   wherever it comes, is judged by the joined marks. What is held already and
+   lies below them goes.
+3. While a mark cannot be read, what depends on it is refused or asked for
+   again, and that is said; it is never taken for a first look. There is always
+   a way on that the person or the log can take.
+
+The deciding part is a small function without files or network, tested in every
+order of a small world: `core/network/src/marks.rs`,
+`core/storage/net/src/roots.rs`.
+
 ## App by app
 
 | App | Keeps | Its own version of a shared need | Belongs in | Lines that would go |

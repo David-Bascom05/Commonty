@@ -10,7 +10,15 @@ let
   # shipped-features): crate name -> features
   testOnly = {
     tokio = [ "test-util" ];
+    # off in a release (core/storage/store/src/protection.rs)
+    commonty-storage = [ "home-loss-protection" ];
   };
+  # a package set for the tests of home-loss protection itself
+  # (tests/default.nix, protected): every member that knows the feature
+  rootFeatures = [
+    "default"
+  ]
+  ++ lib.optional (pkgs.commontyHomeLossProtection or false) "home-loss-protection";
 in
 {
   inherit testOnly;
@@ -37,7 +45,7 @@ in
         }
         // lib.mapAttrs (_: src: _: { inherit src; }) sources;
       shipped = import ../Cargo.nix {
-        inherit pkgs;
+        inherit pkgs rootFeatures;
         defaultCrateOverrides = overrides;
       };
     in
@@ -48,7 +56,7 @@ in
       // {
         workspaceMembers = lib.mapAttrs (
           _: member:
-          member // { build = pkgs.commontyTestBuild.build shipped overrides member.packageId; }
+          member // { build = pkgs.commontyTestBuild.build shipped overrides rootFeatures member.packageId; }
         ) shipped.workspaceMembers;
       }
     else
