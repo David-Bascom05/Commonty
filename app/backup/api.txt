@@ -49,6 +49,8 @@ crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub apps
 crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub calls_json: Option<Vec<u8>>
 crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub contacts_vcf: Option<String>
 crate::phone: #[derive(Default, Debug, Clone)] pub struct PhoneInput :: pub conversations: Vec<(String, Vec<u8>)>
+crate::phone: impl PhoneInput
+crate::phone: impl PhoneInput :: pub fn from_json(v: &serde_json::Value) -> std::result::Result<PhoneInput, String>
 crate::phone: pub fn backup(store: &mut dyn Sink, device: &str, time: u64, input: &PhoneInput, on_demand: bool) -> Result<Snapshot>
 crate::progress: #[derive(Default)] pub struct Progress
 crate::progress: #[derive(Default)] pub struct Progress :: pub files: AtomicU64
