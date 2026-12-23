@@ -314,7 +314,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         (Some(wanted), Some(cfg), false) => {
             let store = crate::cache::Store { dir: &cfg.dir, qemu_img: &config.installed.qemu_img, most: cfg.gib << 30 };
             let image = config.installed.chosen(input, &request.image)?.name.clone().unwrap_or_else(|| request.image.clone());
-            let key = crate::cache::Store::key("", &wanted.repo, &image);
+            // a disk a job of a workflow, so jobs running side by side do not
+            // replace each other's; a matrix's legs share their job's
+            let key = crate::cache::Store::job_key(&crate::cache::Store::key("", &wanted.repo, &image), &input.workflow, &input.job);
             let at = attempt_data.join("cache.qcow2");
             match store.overlay(&key, &at, cfg.gib << 30) {
                 Ok(base) => Some((store, key, at, base, wanted.write)),
