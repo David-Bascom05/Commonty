@@ -1,0 +1,159 @@
+//! An unlock while the users service is away, drops its answer or answers
+//! late: what the device last knew is shown at once, the service is asked
+//! again after a growing wait, and nothing disappears because a question
+//! failed (app.md, How it works).
+use crate::device::Device;
+use crate::testing::*;
+use commonty_accounts::transport::{Answer, Http, Transport};
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_authn::Fake;
+use commonty_app_core::commands::SignIn;
+use commonty_app_core::lock::Why;
+use commonty_storage::keys::DeviceKey;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+const UP: u8 = 0;
+const AWAY: u8 = 1;
+const DROPS: u8 = 2;
+const LATE: u8 = 3;
+
+struct Flaky {
+    real: Http,
+    mode: AtomicU8,
+    released: (Mutex<bool>, Condvar),
+}
+
+impl Flaky {
+    fn set(&self, mode: u8) {
+        self.mode.store(mode, Ordering::SeqCst);
+        *self.released.0.lock().unwrap() = mode != LATE;
+        self.released.1.notify_all();
+    }
+}
+
+impl Transport for Flaky {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        match self.mode.load(Ordering::SeqCst) {
+            AWAY => return Err("connection refused".into()),
+            // cut off part way through its answer
+            DROPS => return Ok(Answer { status: 200, body: br#"{"entries":["#.to_vec() }),
+            LATE => {
+                let held = self.released.0.lock().unwrap();
+                drop(self.released.1.wait_while(held, |r| !*r).unwrap());
+            }
+            _ => {}
+        }
+        self.real.call(method, path, body)
+    }
+}
+
+// what Home and Settings are drawn from
+#[track_caller]
+fn all_there(d: &Device) {
+    let s = d.status();
+    let a = s.account.expect("the account is still shown");
+    assert_eq!(a.username, "david");
+    assert_eq!(a.ways.len(), 1, "this device");
+    assert!(a.admin);
+    assert_eq!(s.username.as_deref(), Some("david"));
+}
+
+// an unlock as the window's: the service's answer not waited for
+fn unlock(d: &Device) -> Arc<dyn DeviceKey> {
+    let key = Mutex::new(None);
+    d.unlock_now(Some(PIN), &|k| {
+        *key.lock().unwrap() = Some(k);
+        Ok(())
+    })
+    .unwrap();
+    key.into_inner().unwrap().unwrap()
+}
+
+#[test]
+fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World {
+        url: url.clone(),
+        owner,
+        admins: vec![admin_public],
+        boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")),
+        tmp,
+    };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let open = || w.device_over("laptop", net.clone());
+
+    let d = open();
+    d.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let shown = d.sign_in(&SignIn::Prepare).unwrap();
+    d.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+    all_there(&d);
+    d.lock(Why::Asked);
+    drop(d);
+
+    // away and dropping: the app started again, so nothing is held but what
+    // is on the device
+    for mode in [AWAY, DROPS] {
+        net.set(mode);
+        let d = open();
+        let before = d.users_answered();
+        let key = unlock(&d);
+        all_there(&d);
+        d.check_standing(key.as_ref()).unwrap();
+        all_there(&d);
+        // asked again after a wait that doubles, until it answers
+        let waits = Mutex::new(Vec::new());
+        assert!(d.confirm_standing(before, &|wait| {
+            let mut waits = waits.lock().unwrap();
+            waits.push(wait.as_secs());
+            all_there(&d);
+            if waits.len() == 11 {
+                net.set(UP);
+            }
+        }));
+        assert_eq!(waits.into_inner().unwrap(), [2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
+        assert!(d.users_answered() > before);
+        all_there(&d);
+        d.lock(Why::Asked);
+    }
+
+    // late: shown while the question is still out, and its answer ends the
+    // asking
+    net.set(LATE);
+    let d = open();
+    let before = d.users_answered();
+    let key = unlock(&d);
+    std::thread::scope(|s| {
+        let asking = s.spawn(|| d.check_standing(key.as_ref()));
+        all_there(&d);
+        assert_eq!(d.users_answered(), before);
+        net.set(UP);
+        asking.join().unwrap().unwrap();
+    });
+    let waits = Mutex::new(0);
+    assert!(d.confirm_standing(before, &|_| *waits.lock().unwrap() += 1));
+    assert_eq!(*waits.lock().unwrap(), 1);
+    all_there(&d);
+
+    // a lock ends the asking
+    d.lock(Why::Asked);
+    net.set(AWAY);
+    let before = d.users_answered();
+    unlock(&d);
+    assert!(!d.confirm_standing(before, &|wait: Duration| {
+        assert_eq!(wait.as_secs(), 2);
+        d.lock(Why::Asked);
+    }));
+}
