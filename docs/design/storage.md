@@ -887,9 +887,11 @@ Existing history behavior (subject to the retention requirement above):
   minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
   a root). With the users service away a box goes by its own copy of the
-  log, signed by the service: for reading one day from that last word, for
-  saving five minutes, by the signed time. A restart in between changes
-  nothing, and a clock set back does not lengthen it. A box with no copy, or
+  log, signed by the service: for reading one day from the service's last
+  answer, for saving five minutes. It writes down when that was and how long
+  the log was, so a restart in between changes nothing; a copy that does not
+  go as far counts from its own signed time. A clock set back does not
+  lengthen it. A box with no copy, or
   an older one, serves no member until the service answers. Besides, a box
   serves the owners its own sealed secrets list (the admin's, from before the
   users service: storage accounts no account of the log holds), and none it
