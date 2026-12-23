@@ -85,6 +85,9 @@ FILES = {
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
+    # the box's programs as the updater's simulator stands in for them
+    "tests/updates/sim/fake.sh": (".github/workflows/os.yml", "tests/updates/sim/sim.py"),
+    "tests/disks/sim/fake.sh": (".github/workflows/os.yml", "tests/disks/sim/sim.py"),
 }
 
 # the crates each check of os.yml's rust-checks tests (app.yml and storage.yml

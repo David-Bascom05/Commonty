@@ -218,6 +218,18 @@ in
     touch $out
   '';
 
+  # what a box needs before its disks open: a machine whose early boot lacked
+  # a GPU's driver and firmware did not boot (docs/design/os.md, Unlock). The
+  # VM tests turn firmware off, having no hardware, so none of them can see it
+  early-boot =
+    let
+      box = storageOf { } { initrdModules = [ "amdgpu" ]; } null;
+    in
+    assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
+    assert box.hardware.enableRedistributableFirmware;
+    assert box.hardware.cpu.amd.updateMicrocode;
+    pkgs.runCommand "early-boot" { } "touch $out";
+
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./docs-links.py} ${self} > $out || { cat $out; exit 1; }
