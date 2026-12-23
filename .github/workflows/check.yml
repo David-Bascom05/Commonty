@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo modprobe zfs
           sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
+          bash .github/apt-install.sh systemd-container
           nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
           mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
           sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \

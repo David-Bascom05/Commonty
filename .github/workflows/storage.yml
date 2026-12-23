@@ -103,7 +103,7 @@ jobs:
             for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
               [ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -gt 900 ] 2>/dev/null || continue
               echo "::error::a test binary ran 15 minutes: $(ps -o args= -p "$pid")"
-              command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null
+              command -v gdb >/dev/null || bash .github/apt-install.sh gdb >/dev/null
               sudo gdb -batch -ex 'thread apply all bt 40' -p "$pid" || true
               kill "$pid"
             done

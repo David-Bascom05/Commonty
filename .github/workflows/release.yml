@@ -311,9 +311,8 @@ jobs:
       # no Rust cache: a build for David's laptop reads nothing other runs wrote
       - name: Linux libraries
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2
       - name: The commands
         run: |

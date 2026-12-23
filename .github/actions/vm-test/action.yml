@@ -74,7 +74,7 @@ runs:
       run: |
         sudo modprobe zfs
         sudo mkdir -p /var/lib/commonty-test-zfs
-        sudo apt-get install -y -qq systemd-container
+        bash "$GITHUB_WORKSPACE/.github/apt-install.sh" systemd-container
     - name: The test's machines
       if: steps.kind.outputs.same != 'true'
       env:
