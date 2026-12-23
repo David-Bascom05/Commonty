@@ -220,13 +220,13 @@ in
 
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./docs-links.py} ${self} > $out
+    python3 ${./docs-links.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # no Worker reads the caller's address but where listed, and every Worker
   # deploys with its logs off (docs/design/addresses.md)
   no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
-    bash ${./no-addresses.sh} ${self} > $out
+    bash ${./no-addresses.sh} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
@@ -249,7 +249,7 @@ in
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./cookies.py} ${self} > $out
+    python3 ${./cookies.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # git.commonty.org's page, for an anonymous visitor in a real browser
