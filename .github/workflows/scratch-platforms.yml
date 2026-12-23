@@ -1,0 +1,84 @@
+name: scratch-platforms
+on:
+  push:
+    branches: [ci/platforms-now]
+permissions:
+  contents: read
+jobs:
+  platforms:
+    env:
+      MODE: test
+      NORUN: ''
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    # a hung step must never hold one of the few Mac runners for hours
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Dependencies without debug info
+        shell: bash
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+          [profile.dev.package."*"]
+          debug = false
+          [profile.dev.build-override]
+          debug = false
+          EOF
+      # each system's own, from main (.github/actions/cargo-cache)
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: platforms
+      # the app's crates this change tests; every one when it tests none of
+      # them (a change these systems need beyond the app's own crates)
+      - name: The app's units
+        id: app-units
+        shell: bash
+        env:
+          APP_UNITS: 
+        run: |
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
+      - timeout-minutes: 60
+        shell: bash
+        env:
+          UNITS: ${{ steps.app-units.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo clippy "${p[@]}" --all-targets -- -D warnings
+      # the sign-in test runs the admin's command (the Macs)
+      - name: The admin's command, for the sign-in test
+        timeout-minutes: 45
+        if: runner.os != 'Windows'
+        run: cargo build -p commonty
+      - name: The bundled commands and the test agent
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # Developer settings on each system: the socket (Mac) or the pipe and
+      # its ACL (Windows), the caller's identity from the kernel, another user
+      # refused (sudo -u nobody, Mac), choosing the program
+      - name: Tests
+        timeout-minutes: 90
+        shell: bash
+        env:
+          UNITS: ${{ steps.app-units.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo test --no-fail-fast "${p[@]}"
+
