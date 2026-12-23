@@ -57,7 +57,7 @@ lists, model files, the Files tree, account logs.
 | Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
 | A lying checkpoint | every writer recomputes it before agreeing, and a newcomer checks each signed agreement | `sim`: `lying_checkpoint`, `a_newcomer_takes_only_what_every_writer_agreed_to` |
 | Clean-up loses data | only batches under a settled checkpoint go | `proofs/model/Records`, `sim` |
-| A removed device, helped by a box, forges a change of who may write, or a checkpoint | a link counts only if a device still listed signed it or a later one; a checkpoint only from a writer not removed | `net/tests/records.rs` |
+| A removed device, helped by a box, forges a change of who may write, or a checkpoint | a link counts only if a device still listed signed it or a later one; a checkpoint only from a writer not removed, or one set aside whose device is still listed | `net/tests/records.rs` |
 | Hostile bytes crash or exhaust a reader | bounded decoders | `tests/hostile.rs` |
 | A crash loses a confirmed write | the local log is written and synced first | `sim` crash faults |
 | A device with a wrong clock | no rule of merging or rights reads a clock | `sim` clock faults |
@@ -254,6 +254,14 @@ after from them. A link a removed writer left unread is followed only if it
 can hurt no one; one that removes a writer still listed, read by nobody else
 before its author was removed, still blocks the chain (open). Limits on what
 a member may write are not built.
+
+**What clean-up may delete on a box.** Batches go only once two listed devices
+agreed to the checkpoint over them, or the one that did is the only one listed,
+so losing one device loses nothing. A checkpoint is believed from a writer
+still open, or from a device still listed whose earlier log was set aside. A
+device that has taken none of the checkpoints a box holds offers none of its
+own. `store/tests/histories.rs` runs seeded histories of devices writing,
+leaving, joining and staying away.
 
 **Apps that merge whole files today** (`commonty_storage::merged::update`,
 PR #483: Movies and Photos) move here, and their calls to it go: a record is

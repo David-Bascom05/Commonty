@@ -134,6 +134,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         true
     }
 
+    /// What this device settled under an earlier log of its own, when it joins
+    /// again: it agreed to that checkpoint and may be the only one left that
+    /// holds what is under it
+    pub fn take_over(&mut self, own: &Self) {
+        if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) {
+            self.base = own.base.clone();
+            self.rewrite_journal();
+            self.refold();
+        }
+    }
+
     /// Whether every writer that had to agree to `base` did, by its own batch.
     /// So no one writer can hand a newcomer a state of its own making.
     fn agreed(&self, base: &Base) -> bool {
@@ -186,6 +197,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         Some(out)
+    }
+
+    /// The logs whose writers agreed to the settled checkpoint
+    pub fn agreed_by(&self) -> impl Iterator<Item = &LogId> {
+        self.base.acks.keys()
     }
 
     /// The settled checkpoint held, if any

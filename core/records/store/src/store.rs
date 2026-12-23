@@ -76,6 +76,10 @@ pub struct Store {
     /// the last checkpoint offered that was read, and how much was applied
     /// then: it is the whole store, so it is read once
     examined: Option<(String, u64)>,
+    /// where new logs' ids come from in place of randomness: tests set it so
+    /// that a history runs the same twice
+    #[doc(hidden)]
+    pub logs: Option<Box<dyn FnMut() -> LogId + Send>>,
 }
 
 /// The writers as this device sees them: itself among them until the chain
@@ -139,7 +143,7 @@ impl Store {
         let log = new_log(dir)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None })
+        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None })
     }
 
     pub fn log(&self) -> LogId {
@@ -346,6 +350,7 @@ impl Store {
         if self.chain.access.cut(&self.replica.log).is_none() {
             self.admit(*first)?;
         }
+        let links = self.chain.length;
         for b in &able {
             self.pull(*b)?;
         }
@@ -369,12 +374,19 @@ impl Store {
             self.push(*b)?;
         }
         self.set_aside(*first, now)?;
+        // a link taken since the pull may name a writer whose batches others
+        // stand on: fetch them now, or this device could not write
+        if self.chain.length != links {
+            for b in &able {
+                self.pull(*b)?;
+            }
+        }
         Ok(())
     }
 
     pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         // the settled checkpoint first: the batches under it may be gone. Only
-        // a writer not removed is believed about it
+        // only those [`Store::settled`] believes
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
         let mut settled = self.settled(b)?;
         while let Some((total, log, name)) = settled.pop() {
@@ -437,10 +449,18 @@ impl Store {
         self.publish(b)
     }
 
-    /// The settled checkpoints on a box that writers still open put there, by
-    /// how many batches each covers
+    /// The settled checkpoints on a box that can be believed, by how many
+    /// batches each covers: put there by a writer still open, or by a device
+    /// still listed (its earlier log, set aside since: the batches under its
+    /// copy are gone, so that copy must go on counting)
     fn settled(&self, b: &dyn PieceStore) -> io::Result<Vec<(u64, LogId, String)>> {
-        let writers: Vec<(String, LogId)> = self.chain.access.open().map(|l| (self.keys.settled_name(0, l), *l)).collect();
+        let writers: Vec<(String, LogId)> = self
+            .chain
+            .signers
+            .iter()
+            .filter(|(l, signer)| self.chain.access.cut(l).is_none() || (self.accepts)(signer) == Standing::Now)
+            .map(|(l, _)| (self.keys.settled_name(0, l), *l))
+            .collect();
         let mut out = Vec::new();
         for name in names(b, &format!("{}settled/", self.keys.dir()))? {
             let Some((total, who)) = name.rsplit('/').next().and_then(|n| n.split_once('-')) else { continue };
@@ -451,6 +471,15 @@ impl Store {
         }
         out.sort_unstable();
         Ok(out)
+    }
+
+    /// Whether losing this device would lose nothing under the settled
+    /// checkpoint: two listed devices agreed to it, or the one that did is the
+    /// only one listed
+    fn held_elsewhere(&self) -> bool {
+        let listed = |log: &LogId| self.chain.signers.get(log).filter(|s| (self.accepts)(s) == Standing::Now);
+        let agreed: BTreeSet<&[u8; 32]> = self.replica.agreed_by().filter_map(listed).collect();
+        agreed.len() >= 2 || self.chain.signers.keys().filter_map(listed).all(|s| agreed.contains(s))
     }
 
     /// The settled checkpoint, and the batches under it dropped
@@ -465,11 +494,15 @@ impl Store {
             let sealed = self.keys.seal_as(&name, &bytes).ok_or(Error::Keys)?;
             b.put(&name, &sealed)?;
             // older ones are kept by the box for its 90 days
-            for (_, _, old) in settled {
+            for (_, _, old) in settled.into_iter().filter(|_| self.held_elsewhere()) {
                 b.delete(&old)?;
             }
         }
-        // the batches go only once such a copy is there
+        // the batches go only once such a copy is there, and another listed
+        // device has what is under it
+        if !self.held_elsewhere() {
+            return Ok(());
+        }
         if !self.settled(b)?.iter().any(|x| x.0 >= total) {
             return Ok(());
         }
@@ -505,6 +538,16 @@ impl Store {
         for b in able {
             if b.exists(&name)? {
                 return Ok(false);
+            }
+        }
+        // one that has taken none of those a box holds would begin a history
+        // of its own, without what is under them
+        if self.replica.settled().is_none() {
+            let dir = format!("{}settled/", self.keys.dir());
+            for b in able {
+                if !names(*b, &dir)?.is_empty() {
+                    return Ok(false);
+                }
             }
         }
         let cp = self.replica.make_checkpoint();

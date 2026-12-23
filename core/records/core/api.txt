@@ -125,6 +125,7 @@ crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused ::
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooBig
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn access(&self) -> &Access
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn agreed_by(&self) -> impl Iterator<Item = &LogId>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) -> &Frontier
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
@@ -141,6 +142,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) ->
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_bytes(&self) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut self, settled: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>

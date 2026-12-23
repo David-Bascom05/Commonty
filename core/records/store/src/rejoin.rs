@@ -136,7 +136,10 @@ impl Store {
         let log: LogId = match self.read_local("next").try_into() {
             Ok(log) => log,
             Err(_) => {
-                let log = commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?;
+                let log = match &mut self.logs {
+                    Some(next) => next(),
+                    None => commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?,
+                };
                 self.keep_local("next", &log)?;
                 log
             }
@@ -161,6 +164,7 @@ impl Store {
     }
 
     fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, cut: u64, first: &dyn PieceStore, able: &[&dyn PieceStore]) -> Result<(), Error> {
+        self.replica.take_over(old);
         self.admit(first)?;
         for b in able {
             self.pull(*b)?;

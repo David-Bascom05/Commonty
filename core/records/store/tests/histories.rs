@@ -1,0 +1,186 @@
+//! Seeded histories of the store itself (the simulator drives the core only):
+//! devices write, sync, offer checkpoints, leave, join and stay away half a
+//! year. Whatever happened, a sync by a listed device succeeds, listed devices
+//! end reading the same, and each one's own last write is there.
+//! `STORE_SEEDS` and `STORE_FROM` choose more.
+use commonty_records::replica::set;
+use commonty_records::Kind;
+use commonty_records_store::seal::Keys;
+use commonty_records_store::{Standing, Store};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::keys::{GenKeys, KeySigner, Ring};
+use ed25519_dalek::SigningKey;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+const DAY: u64 = 24 * 3600 * 1000;
+const DEVICES: usize = 5;
+
+/// A directory that writes each name once, as a box does
+struct Once(DirStore);
+
+impl PieceStore for Once {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        match self.0.get(name) {
+            Ok(held) if held == bytes => Ok(()),
+            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => self.0.put(name, bytes),
+        }
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.0.free()
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        // splitmix64
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        (z ^ (z >> 31)) % n
+    }
+}
+
+type Gone = Arc<Mutex<BTreeSet<[u8; 32]>>>;
+
+fn key(n: usize) -> SigningKey {
+    SigningKey::from_bytes(&[n as u8 + 11; 32])
+}
+
+fn public(n: usize) -> [u8; 32] {
+    KeySigner::public(&key(n))
+}
+
+/// Log ids from the seed, so a history runs the same twice
+#[derive(Clone)]
+struct Logs(Arc<Mutex<Rng>>);
+
+impl Logs {
+    fn next(&mut self) -> [u8; 16] {
+        let mut r = self.0.lock().unwrap();
+        let mut id = [0; 16];
+        id[..8].copy_from_slice(&r.below(u64::MAX).to_le_bytes());
+        id[8..].copy_from_slice(&r.below(u64::MAX).to_le_bytes());
+        id
+    }
+}
+
+fn open(dir: &Path, n: usize, gone: &Gone, logs: &Logs) -> Store {
+    let mut ring = Ring::default();
+    ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+    let keys = Keys::new(Arc::new(ring), Arc::new(key(n)), "personal");
+    let gone = gone.clone();
+    let accepts = move |signer: &[u8; 32]| match () {
+        _ if gone.lock().unwrap().contains(signer) => Standing::Before,
+        _ if (0..DEVICES).any(|n| public(n) == *signer) => Standing::Now,
+        _ => Standing::Never,
+    };
+    let home = dir.join(n.to_string());
+    let mut opened = Store::open(&home, keys, Box::new(accepts)).unwrap();
+    let mut logs = logs.clone();
+    opened.logs = Some(Box::new(move || logs.next()));
+    opened
+}
+
+fn read(s: &Store, device: usize) -> Option<Vec<u8>> {
+    let cells = s.replica.cells();
+    let shown = cells.record("mail", &[device as u8; 16]).find(|(k, _)| &*k.field == "title").and_then(|(k, _)| cells.shown(k));
+    shown.map(|v| v.bytes.to_vec())
+}
+
+struct Device {
+    store: Option<Store>,
+    wrote: Option<Vec<u8>>,
+}
+
+fn history(seed: u64) {
+    let mut rng = Rng(seed);
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let gone: Gone = Arc::default();
+    let mut devices: Vec<Device> = (0..DEVICES).map(|_| Device { store: None, wrote: None }).collect();
+    let logs = Logs(Arc::new(Mutex::new(Rng(seed ^ 0x1095))));
+    for n in 0..DEVICES {
+        let home = dir.path().join(n.to_string());
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("log"), logs.clone().next()).unwrap();
+    }
+    let mut log = Vec::new();
+    let mut now = DAY;
+    let listed = |gone: &Gone, n: usize| !gone.lock().unwrap().contains(&public(n));
+    for step in 0..60u64 {
+        let n = rng.below(DEVICES as u64) as usize;
+        if !listed(&gone, n) {
+            continue;
+        }
+        let d = &mut devices[n];
+        let what = rng.below(100);
+        let store = d.store.get_or_insert_with(|| open(dir.path(), n, &gone, &logs));
+        log.push((step, n, what));
+        match what {
+            0..=34 => {
+                let value = format!("{n}:{step}").into_bytes();
+                // refused only after removal, which no listed device suffers
+                // but for silence
+                match store.write(vec![set("mail", [n as u8; 16], "title", Kind::Latest, b"", Some(&value))], step) {
+                    Ok(()) => d.wrote = Some(value),
+                    Err(e) => assert!(!store.admitted(), "seed {seed}: {e} {log:?}"),
+                }
+            }
+            35..=69 => store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: sync {e} {log:?}")),
+            70..=79 => store.checkpoint(&boxes).unwrap_or_else(|e| panic!("seed {seed}: checkpoint {e} {log:?}")),
+            80..=86 => d.store = None,
+            87..=93 => now += rng.below(100) * DAY,
+            _ => {
+                if (0..DEVICES).filter(|m| listed(&gone, *m)).count() > 2 {
+                    gone.lock().unwrap().insert(public(n));
+                    d.store = None;
+                }
+            }
+        }
+    }
+    let left: Vec<usize> = (0..DEVICES).filter(|n| listed(&gone, *n) && devices[*n].wrote.is_some()).collect();
+    for _ in 0..4 {
+        for &n in &left {
+            let store = devices[n].store.get_or_insert_with(|| open(dir.path(), n, &gone, &logs));
+            store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: last sync {n} {e} {log:?}"));
+        }
+    }
+    for &of in &left {
+        for &n in &left {
+            let s = devices[n].store.as_ref().unwrap();
+            assert_eq!(read(s, of), devices[of].wrote, "seed {seed}: device {n} on {of}'s write; {log:?}");
+        }
+    }
+}
+
+#[test]
+fn what_listed_devices_wrote_is_read_by_all_of_them() {
+    let env = |name: &str, or| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
+    let (from, n) = (env("STORE_FROM", 0), env("STORE_SEEDS", if cfg!(debug_assertions) { 20 } else { 200 }));
+    for seed in from..from + n {
+        history(seed);
+    }
+}
