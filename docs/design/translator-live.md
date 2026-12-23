@@ -63,6 +63,28 @@ Three ways, from the least to the most work:
   each person's headset. Then a ready filter on the overlapped moments, on the
   laptop. Only then training.
 
+## Who speaks
+
+A voice print of the last 1.5 s, every half second, given to the nearest voice
+known so far or, if none is near enough, to a new one (3D-Speaker CAM++,
+Mandarin and English, 7 million weights, Apache-2.0; run through sherpa-onnx,
+outside the repository). Four AliMeeting recordings, first ten minutes each,
+from the table microphone. Wrong: the share of the time in which one person
+spoke alone that went to the wrong voice. The threshold for a new voice was
+chosen on the two meetings not scored:
+
+| Meeting | People | Wrong | Voices found |
+| --- | --- | --- | --- |
+| R8009_M8019 | 2 | 6.2% | 6 |
+| R8009_M8020 | 2 | 2.3% | 3 |
+| R8001_M8004 | 4 | 2.5% | 9 |
+| R8007_M8011 | 4 | 13.6% | 4 |
+
+Two people can be told apart as it is. It finds too many voices: a voice with
+little time has to be joined to the one it is nearest to, which is not built.
+Moments where two speak at once are not scored; one print cannot name both.
+WeSpeaker's ResNet34 for Mandarin was worse on three of the four.
+
 ## The spoken output
 
 Goal: from a word being said to its translation being heard, 2.0 s median.
@@ -92,3 +114,19 @@ Goal: from a word being said to its translation being heard, 2.0 s median.
 | A clause worth saying | not measured |
 | The voice's first sound | 0.1 to 0.2 s, a guess |
 | Bluetooth | 0.02 to 0.25 s, published guides |
+
+## Models and data: what their licences ask
+
+| | Licence | What follows |
+| --- | --- | --- |
+| Hy-MT2-1.8B, the translator we train further | Apache-2.0 | Keep the notice, say it was changed |
+| X-ASR, sherpa-onnx, 3D-Speaker CAM++ | Apache-2.0 | Keep the notices |
+| Common Voice's sentences | CC0 | Nothing |
+| Tatoeba's sentences | CC BY 2.0 FR | Credit |
+| AliMeeting's transcripts | CC BY-SA 4.0 | Credit, and share alike |
+| COMET-22 (the reward), MetricX-24 (the judge) | Apache-2.0 | Used in training and measuring only |
+
+Whether "share alike" reaches weights trained on such a text is not settled.
+The careful reading is that an adapter trained on AliMeeting is published
+under CC BY-SA 4.0 with credit, or not at all. So there are two adapters, one
+trained without it, and David chooses before anything ships.
