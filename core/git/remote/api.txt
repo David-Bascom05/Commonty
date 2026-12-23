@@ -316,9 +316,9 @@ crate::device: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub stru
 crate::device: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Settings :: pub seen_meta: std::collections::BTreeMap<String, u64>
 crate::device: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Settings :: pub username: Option<String>
 crate::device: impl Settings
-crate::device: impl Settings :: pub fn read(dir: &Path) -> Settings
+crate::device: impl Settings :: pub fn read(dir: &Path) -> Result<Settings, String>
 crate::device: impl Settings :: pub fn remember(dir: &Path, repo: &str, seq: u64) -> Result<(), String>
-crate::device: impl Settings :: pub fn seen(dir: &Path, repo: &str) -> u64
+crate::device: impl Settings :: pub fn seen(dir: &Path, repo: &str) -> Result<u64, String>
 crate::device: impl Settings :: pub fn write(&self, dir: &Path) -> Result<(), String>
 crate::dispatch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PullSource
 crate::dispatch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PullSource :: pub fork: Option<(String, String)>
@@ -768,10 +768,10 @@ crate::repo: pub fn purge_history(c: &mut dyn Storage, repo: &str, drops: Vec<(S
 crate::repo: pub fn push(c: &mut dyn Storage, git: &Git, repo: &str, username: &str, updates: &[Update], listed: &BTreeMap<String, String>, fresh: &Fresh, kept: &Path, allow: &dyn Fn(&str, Option<u64>) -> bool) -> (Answers, Loaded)
 crate::repo: pub fn push_with(c: &mut dyn Storage, git: &Git, repo: &str, username: &str, updates: &[Update], listed: &BTreeMap<String, String>, fresh: &Fresh, kept: &Path, allow: &dyn Fn(&str, Option<u64>) -> bool, merging: Option<Merging>) -> (Answers, Loaded)
 crate::repo: pub fn reached_all(c: &dyn Storage) -> bool
-crate::repo: pub fn read_marks(file: &Path) -> BTreeMap<String, Mark>
+crate::repo: pub fn read_marks(file: &Path) -> Result<BTreeMap<String, Mark>, String>
 crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
-crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> u64)
+crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
 crate::repo: pub struct Fresh
 crate::repo: pub struct Fresh :: pub seen_meta: u64
