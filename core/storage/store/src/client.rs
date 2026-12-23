@@ -4550,10 +4550,17 @@ impl Client {
             .values()
             .filter_map(|b| b.stripe.clone())
             .collect();
-        let signed = stripes.iter().filter(|st| self.sign_keep(st)).count();
+        let mut signed = 0;
+        let mut done = BTreeMap::new();
+        for st in &stripes {
+            let (new, sure) = self.sign_keep(st);
+            signed += new as usize;
+            if sure {
+                done.insert(keep_name(&st.bundle, st.k, st.m), keep_mark(st));
+            }
+        }
         let at = self.now();
         let places = self.keeps_context();
-        let done = stripes.iter().map(|st| (keep_name(&st.bundle, st.k, st.m), keep_mark(st))).collect();
         self.write_keeps_signed(at, &places, &done);
         signed
     }
@@ -4577,8 +4584,12 @@ impl Client {
         for st in &stripes {
             let name = keep_name(&st.bundle, st.k, st.m);
             let mark = keep_mark(st);
-            if done.get(&name) != Some(&mark) && self.sign_keep(st) {
-                signed += 1;
+            if done.get(&name) != Some(&mark) {
+                let (new, sure) = self.sign_keep(st);
+                signed += new as usize;
+                if !sure {
+                    continue;
+                }
             }
             current.insert(name, mark);
         }
@@ -4615,9 +4626,13 @@ impl Client {
         let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
     }
 
-    // One stripe's keep record (sign_keeps); whether a box took a new one
-    fn sign_keep(&self, known: &Stripe) -> bool {
+    // One stripe's keep record (sign_keeps): whether a box took a new one, and
+    // whether every copy it asked for said it is whole or not. One that did
+    // not (a busy box) is kept as one away is, and the stripe is looked at
+    // again at the next sync
+    fn sign_keep(&self, known: &Stripe) -> (bool, bool) {
         let st = self.freshest_stripe(known);
+        let mut sure = true;
         let (last, top) = self.last_keep(&st);
         let mut kept: Vec<Holder> = Vec::new();
         let mut seen: Vec<u64> = Vec::new();
@@ -4669,12 +4684,16 @@ impl Client {
             let chosen = if all.len() < 2 {
                 None
             } else {
+                let silent = std::cell::RefCell::new(BTreeSet::new());
                 let whole = |p: &u64| {
                     self.stores.get(p).is_some_and(|s| {
-                        repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                        repair::held_whole(s.as_ref(), &st, i as u32).unwrap_or_else(|| {
+                            silent.borrow_mut().insert(*p);
+                            false
+                        })
                     })
                 };
-                let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
+                let away = |p: &u64| silent.borrow().contains(p) || self.stores.get(p).is_none_or(|s| s.free().is_err());
                 // a place already keeping another piece of the stripe comes
                 // last: two pieces kept on one box is no spread, and the
                 // recovery commit would place the piece elsewhere again,
@@ -4700,14 +4719,17 @@ impl Client {
                                 .find(|p| !before.contains(p) && (!free_only || !others.contains(p)) && whole(p))
                         })
                 };
-                pick(true)
+                let chosen = pick(true)
                     .or_else(|| pick(false))
                     .map(|c| {
                         let mut keep: BTreeSet<u64> =
                             before.iter().copied().filter(|p| away(p)).collect();
                         keep.insert(c);
                         keep
-                    })
+                    });
+                // one away is looked at again when it is back (keeps_context)
+                sure &= !silent.borrow().iter().any(|p| self.stores.get(p).is_some_and(|s| s.free().is_ok()));
+                chosen
             };
             kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
                 piece: i,
@@ -4716,7 +4738,7 @@ impl Client {
             }));
         }
         let rev = top.saturating_add(1);
-        self.put_keep(&st, &kept, rev, seen)
+        (self.put_keep(&st, &kept, rev, seen), sure)
     }
 
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {

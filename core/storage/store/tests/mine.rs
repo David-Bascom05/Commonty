@@ -926,9 +926,12 @@ fn a_keep_record_keeps_each_piece_on_a_box_of_its_own() {
 }
 
 // A box that counts the keep records asked of it
+#[derive(Default)]
 struct Counting {
     inner: MemStore,
     keeps: std::sync::atomic::AtomicUsize,
+    // there, and too busy to serve what it holds
+    busy: std::sync::atomic::AtomicBool,
 }
 
 impl PieceStore for Counting {
@@ -938,6 +941,9 @@ impl PieceStore for Counting {
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         if name.starts_with("keep/") {
             self.keeps.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "the box stayed busy"));
         }
         self.inner.get(name)
     }
@@ -959,6 +965,74 @@ impl PieceStore for Counting {
         }
         self.inner.free()
     }
+}
+
+// A box back from away and too busy to serve a read has not lost its copy: the
+// record then kept only the rebuilt one, on a lower box, which nobody may drop
+// for, so both stayed for good (storage-mixed, under load). Both are kept, and
+// the next sync looks again, though nothing it knows of changed
+#[test]
+fn a_box_too_busy_to_serve_its_copy_keeps_it_in_the_record() {
+    use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
+    use commonty_storage_core::durable::Holder;
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<Counting>> = (0..4).map(|_| Arc::new(Counting { inner: MemStore::new(1 << 40), ..Default::default() })).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    c.set_ratio("/", 2, 1).unwrap();
+    // a stripe whose highest box is above the one holding none of it
+    let mut n = 0;
+    let (mut st, hi, free) = loop {
+        c.put(&format!("f{n}"), &data(200_000, 300 + n)).unwrap();
+        c.flush().unwrap();
+        n += 1;
+        let found = c.cat.bundles.values().filter_map(|b| b.stripe.clone()).find_map(|st| {
+            let hi = *st.holders.iter().max_by_key(|h| h.place)?;
+            let free = (100..104).find(|p| !st.holders.iter().any(|h| h.place == *p))?;
+            (free < hi.place).then_some((st, hi, free))
+        });
+        if let Some(f) = found { break f; }
+        assert!(n < 64, "no such stripe");
+    };
+    c.sync().unwrap();
+    let at = |p: u64| &boxes[(p - 100) as usize];
+    let kept = |c: &Client| -> BTreeSet<u64> {
+        let _ = c;
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let newest = boxes.iter().filter_map(|b| Keep::decode(&b.inner.get(&name).ok()?).ok()).max_by_key(|k| k.rev).unwrap();
+        newest.kept.iter().filter(|h| h.piece == hi.piece).map(|h| h.place).collect()
+    };
+    assert_eq!(kept(&c), BTreeSet::from([hi.place]));
+    // its piece rebuilt on the lower box while it was away
+    at(hi.place).inner.offline.store(true, Ordering::SeqCst);
+    let name = piece_name(&st.bundle, st.k, st.m, hi.piece as u32);
+    at(hi.place).inner.offline.store(false, Ordering::SeqCst);
+    let bytes = at(hi.place).inner.get(&name).unwrap();
+    at(hi.place).inner.offline.store(true, Ordering::SeqCst);
+    at(free).inner.put(&name, &bytes).unwrap();
+    let mut listed = st.clone();
+    listed.holders.push(Holder { piece: hi.piece, place: free, gen: 1 });
+    listed.rev += 1;
+    for b in &boxes { let _ = b.inner.put(&stripe_name(&st.bundle, st.k, st.m), &listed.encode()); }
+    c.clock = Some(1_000_060);
+    c.sync().unwrap();
+    assert_eq!(kept(&c), BTreeSet::from([hi.place, free]), "away: both");
+    // back, and busy
+    at(hi.place).inner.offline.store(false, Ordering::SeqCst);
+    at(hi.place).inner.put(&stripe_name(&st.bundle, st.k, st.m), &listed.encode()).unwrap();
+    at(hi.place).busy.store(true, Ordering::SeqCst);
+    c.clock = Some(1_000_120);
+    let _ = c.sync();
+    assert_eq!(kept(&c), BTreeSet::from([hi.place, free]), "busy: still both");
+    // a minute later it serves again: one is kept, the higher
+    at(hi.place).busy.store(false, Ordering::SeqCst);
+    c.clock = Some(1_000_180);
+    c.sync().unwrap();
+    assert_eq!(kept(&c), BTreeSet::from([hi.place]), "one copy, on the higher box");
+    st.rev = listed.rev;
 }
 
 // A box that gave its piece of a stripe up is free for another of it, though
@@ -1035,7 +1109,7 @@ fn a_sync_works_out_keep_records_only_for_what_changed() {
     let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
     c.clock = Some(1_000_000);
     let boxes: Vec<Arc<Counting>> =
-        (0..4).map(|_| Arc::new(Counting { inner: MemStore::new(1 << 40), keeps: Default::default() })).collect();
+        (0..4).map(|_| Arc::new(Counting { inner: MemStore::new(1 << 40), ..Default::default() })).collect();
     for (i, b) in boxes.iter().enumerate() {
         c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
     }

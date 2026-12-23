@@ -115,6 +115,23 @@ def records(name, whose):
     return out
 
 
+# where the owner's newest signed record on a box keeps each piece of a stripe
+# (stripe.rs, Keep::signed_part)
+def kept(name, whose, bundle):
+    said = named[name].succeed(f"cd /data/storage/o/{whose}/keep 2>/dev/null && for f in {bundle}.*; do base64 -w0 $f; echo; done || true")
+    for line in said.split():
+        b = base64.b64decode(line)
+        if b.startswith(b"commonty keep v2"):
+            at = 16 + 32 + 8
+            rev, seen = struct.unpack_from("<QQ", b, at)
+            at += 16 + 8 * seen
+            count = struct.unpack_from("<Q", b, at)[0]
+            size = (len(b) - at - 8 - 96) // max(count, 1)
+            places = [struct.unpack_from("<QQ", b, at + 8 + size * i) for i in range(count)]
+            return f"rev {rev} " + " ".join(f"{i}@{place_names.get(p, p)}" for i, p in sorted(places))
+    return "none"
+
+
 place_names: dict[int, str] = {}
 
 
@@ -128,7 +145,7 @@ def show(bundle):
             rec = records(n, whose).get(bundle)
             if held or rec:
                 listed = " ".join(f"{i}@{place_names.get(p, p)}/{g}" for i, p, g in sorted(rec[1])) if rec else "none"
-                print(f"    {n} ({'0.46' if n in older else 'new'}) holds {held}, its record: rev {rec[0] if rec else '-'} {listed}")
+                print(f"    {n} ({'0.46' if n in older else 'new'}) holds {held}, its record: rev {rec[0] if rec else '-'} {listed}; the owner's: {kept(n, whose, bundle)}")
 
 
 # the newest rebuild said of each lease (the Worker keeps the last 8)

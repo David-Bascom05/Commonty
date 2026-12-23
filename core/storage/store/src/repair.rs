@@ -320,6 +320,19 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
     Some(data.to_vec())
 }
 
+// whether a store holds the piece whole; None when it did not say, which is
+// no word that the piece is gone
+pub fn held_whole(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+    let fp = st.fingerprints.get(piece as usize)?;
+    match store.get(&piece_name(&st.bundle, st.k, st.m, piece)) {
+        Ok(file) => Some(piece::verify(&file, fp).is_ok_and(|(head, _)| {
+            head.len == st.piece_len && head.index == piece && head.bundle == st.bundle
+        })),
+        Err(e) if crate::boxes::says_absent(&e) => Some(false),
+        Err(_) => None,
+    }
+}
+
 // A piece's header checked against the signed fingerprint, and its length:
 // what a round checks of a box's own piece whose full read is not due, and
 // what a device asks of every piece before it lets its cached copy go
