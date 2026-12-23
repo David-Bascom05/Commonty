@@ -11,7 +11,7 @@ use std::{
 };
 
 /// What the guest finds the disk by (`core/ci/guest.nix`)
-pub const SERIAL: &str = "commonty-cache";
+pub const SERIAL: &str = crate::CACHE_SERIAL;
 
 /// A job's own name for the disk its overlay is over, gone with the job. A
 /// run that replaces the repository's disk meanwhile leaves this one as it

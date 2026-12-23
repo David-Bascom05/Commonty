@@ -141,6 +141,10 @@ fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 // one arm on most systems, two on phones other than Android
 #[allow(clippy::single_match)]
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    // a second start that only says the first does not answer has no device
+    if window.try_state::<Device>().is_none() {
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
@@ -343,6 +347,23 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
+            // one copy of the app at a time: a second start brings the first
+            // one's window up and ends, before it opens anything
+            #[cfg(desktop)]
+            {
+                use commonty_app_device::instance::{first, Start};
+                let handle = app.handle().clone();
+                let quiet = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                match first(&dir, quiet, move || background::came_up(&handle)) {
+                    Start::First => {}
+                    Start::Shown => std::process::exit(0),
+                    // nothing is opened: the dialog, then this process ends
+                    Start::Silent(running) => {
+                        background::unanswered(app.handle(), running);
+                        return Ok(());
+                    }
+                }
+            }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
