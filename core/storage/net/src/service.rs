@@ -1,6 +1,6 @@
 use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
-use crate::relay_budget::{set_work, working, RelayBudget, Work};
+use crate::relay_budget::{sent_here, set_work, working, RelayBudget, Work};
 use crate::remote::{RemoteStore, Route};
 use crate::resource::{DiskSaid, Said};
 use crate::removed::{Removed, UsersLog};
@@ -273,7 +273,7 @@ struct Shared {
     // the stripe of the round to look after, if any
     pick: Option<usize>,
     at: std::cell::Cell<usize>,
-    // frames sent when the stripe's turn came
+    // this thread's frames when the stripe's turn came
     sent: std::cell::Cell<u64>,
     until: u64,
 }
@@ -281,11 +281,11 @@ impl Frames for Shared {
     fn look(&self) {
         let at = self.at.replace(self.at.get() + 1);
         let check = self.pick == Some(at) && self.budget.may_check(now());
-        self.sent.set(self.budget.counts().0);
+        self.sent.set(sent_here());
         set_work(if check { Work::Check } else { Work::NoRelay });
     }
     fn looked(&self) -> bool {
-        self.budget.counts().0 != self.sent.get()
+        sent_here() != self.sent.get()
     }
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;

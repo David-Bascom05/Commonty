@@ -145,6 +145,7 @@ impl RelayBudget {
             st.in_checks += (work == Work::Check) as u32;
         }
         st.sent += 1;
+        SENT.with(|n| n.set(n.get() + 1));
         Ok(())
     }
 
@@ -221,6 +222,13 @@ pub enum Work {
 
 thread_local! {
     static WORK: Cell<Work> = const { Cell::new(Work::Any) };
+    static SENT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Frames this thread sent: the budget is shared with the reach book and
+/// other owners' work, which say nothing of the stripe a round looks at
+pub fn sent_here() -> u64 {
+    SENT.with(|n| n.get())
 }
 
 pub fn set_work(work: Work) {
@@ -384,6 +392,16 @@ mod tests {
         assert!(working(Work::NoRelay, || b.take(Urgency::Background, day + 86_400)).is_err());
         assert!(b.take(Urgency::Background, day + 86_400).is_ok(), "and nothing counted for it");
         assert!(!wait_out(1), "only a rebuild waits");
+    }
+
+    #[test]
+    fn a_thread_counts_its_own_frames_alone() {
+        let b = std::sync::Arc::new(RelayBudget::new(BOX));
+        let (before, other) = (sent_here(), b.clone());
+        std::thread::spawn(move || assert!(other.take(Urgency::Urgent, T).is_ok())).join().unwrap();
+        assert_eq!((b.counts().0, sent_here()), (1, before));
+        assert!(b.take(Urgency::Background, T).is_ok());
+        assert_eq!(sent_here(), before + 1);
     }
 
     #[test]

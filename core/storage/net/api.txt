@@ -622,6 +622,7 @@ crate::relay_budget: pub fn global() -> Arc<RelayBudget>
 crate::relay_budget: pub fn init(caps: Caps)
 crate::relay_budget: pub fn quiet_now() -> bool
 crate::relay_budget: pub fn refusal(wait: u64) -> std::io::Error
+crate::relay_budget: pub fn sent_here() -> u64
 crate::relay_budget: pub fn set_work(work: Work)
 crate::relay_budget: pub fn stretch(every: u64, quiet: bool) -> u64
 crate::relay_budget: pub fn wait_out(wait: u64) -> bool
