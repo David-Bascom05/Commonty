@@ -184,3 +184,42 @@ fn a_new_device_stores_with_a_box_away() {
     let _ = first.sync();
     assert_eq!(first.get("b").unwrap(), data(50_000, 2));
 }
+
+// The service that owns a box's files, asked as an app with the protection
+// asks it: what would keep, promise or sign anything is refused, and writes
+// nothing; files go in and out as ever, up to the last byte of the disk
+#[cfg(unix)]
+#[test]
+fn the_files_service_takes_none_of_the_protections_requests() {
+    use commonty_storage::retention_rpc::{serve_listener, Disk};
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("box");
+    let owned = Arc::new(DirStore::create_local(&root).unwrap());
+    let socket = dir.path().join("sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // a reserve is a promise to the protection: none is held back
+    let disk = Arc::new(Disk::new(owned, u64::MAX));
+    std::thread::spawn(move || serve_listener(listener, vec![Some(disk)]).unwrap());
+    let s = DirStore::remote(&dir.path().join("state"), &socket, 0);
+    let owner = format!("o/{}/", "ab".repeat(32));
+    s.put(&format!("{owner}pieces/ab/x"), b"1").unwrap();
+    assert!(s.free().unwrap() > 0);
+    assert!(!s.retention_capability().unwrap() && !s.retention_protected(&owner).unwrap());
+    let commit = format!("{owner}recovery/commits/{}", "0".repeat(64));
+    let refused = [
+        ("commit", s.commit_recovery(&commit, b"x", &[]).is_err()),
+        ("certificate", s.admit_recovery_certificate(&format!("{owner}recovery/certificates/{}", "0".repeat(64)), b"{}").is_err()),
+        ("latch", s.latch_protection(&owner).is_err()),
+        ("latch's receipt", s.protection_receipt(&owner).is_err()),
+        ("receipt", s.recovery_receipt(&commit, 1).is_err()),
+        ("proof of expiry", s.retirement_proof(&commit).is_err()),
+        ("reservation", s.reserve_capacity(&owner, 1 << 20).is_err()),
+        ("identity", s.authority_key().is_err()),
+        ("shared challenge", s.shared_challenge("s/a/files/b/").is_err()),
+        ("shared authorization", s.authorize_shared("s/a/files/b/", [0; 32], b"{}").is_err()),
+    ];
+    assert_eq!(refused.iter().filter(|(_, r)| !r).collect::<Vec<_>>(), Vec::<&(&str, bool)>::new());
+    s.delete(&format!("{owner}pieces/ab/x")).unwrap();
+    s.delete(&format!("{owner}pieces/ab/x")).unwrap();
+    assert_eq!(files(&root).into_iter().filter(|n| n != "commonty-box").collect::<Vec<_>>(), Vec::<String>::new());
+}

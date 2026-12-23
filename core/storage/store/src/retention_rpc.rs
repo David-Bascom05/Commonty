@@ -291,6 +291,11 @@ impl Disk {
     }
     pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>> {
         let store = &self.store;
+        // off: nothing of the protection is taken, promised or written
+        if !crate::protection::ON && matches!(req.op, Op::Commit | Op::CommitListed | Op::Certificate | Op::Latch | Op::Receipt
+            | Op::ProtectionReceipt | Op::Expiry | Op::Reserve | Op::AuthorityKey | Op::SharedChallenge | Op::SharedAuthorization) {
+            return Err(crate::protection::refuse());
+        }
         match req.op {
             Op::SharedChallenge => {
                 let _guard = self.admission.lock().unwrap_or_else(|e|e.into_inner());
