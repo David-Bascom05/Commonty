@@ -1102,6 +1102,8 @@ in
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  # the box's git service sees only what it serves
+  git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
   # the released controller opens the state this one writes, and carries on:
   # the way back when this one is broken (docs/design/addresses.md, Mixed
