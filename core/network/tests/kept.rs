@@ -499,8 +499,9 @@ fn a_full_share_of_names_is_ones_own() {
         let of = hex::encode(owner);
         (kept.0.keys().filter(|n| n.starts_with(&of)).count(), kept.1.keys().filter(|n| n.contains(&of)).count())
     };
-    for owner in [w.bob.id(), w.acme] {
-        let many: Vec<Vec<u8>> = (0..kept::MOST_NAMES_PER_OWNER).map(|i| game_place(&w, &owner, &format!("s{i}"), BOX1)).collect();
+    // acme has one name already, "ci", and alice "db"
+    for (owner, has) in [(w.bob.id(), 0), (w.acme, 1)] {
+        let many: Vec<Vec<u8>> = (has..kept::MOST_NAMES_PER_OWNER).map(|i| game_place(&w, &owner, &format!("s{i}"), BOX1)).collect();
         let refused = k.take(&many, now()).1;
         assert!(refused.is_empty(), "{} of {} refused, first {:?}", refused.len(), many.len(), refused.first());
         assert_eq!(k.take(&[game_place(&w, &owner, "one-more", BOX1)], now()).1, vec![Refused::Stale]);
@@ -517,13 +518,13 @@ fn a_full_share_of_names_is_ones_own() {
     assert!(k.take(&[game_place(&w, &w.alice.id(), "new", BOX2)], now()).1.is_empty());
     assert!(k.take(&[list(&w.alice.id(), w.alice.device(), 1)], now()).1.is_empty());
     assert!(k.take(&[list(&w.bob.id(), w.bob.device(), 3)], now()).1.is_empty());
-    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((kept::MOST_NAMES_PER_OWNER, 1), (1, 1)));
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((kept::MOST_NAMES_PER_OWNER, 1), (2, 1)));
     // bob is removed
     w.u.remove_member(&w.alice.id(), w.alice.device(), &w.bob.id()).unwrap();
     w.u.state().unwrap();
     k.take(&w.log(), now());
     k.take(&[game_place(&w, &w.alice.id(), "newer", BOX2)], now());
-    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((0, 0), (2, 1)), "bob's are gone, nobody else's");
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((0, 0), (3, 1)), "bob's are gone, nobody else's");
     for v in [2, 3, 9] {
         assert!(!k.take(&[list(&w.bob.id(), w.bob.device(), v)], now()).1.is_empty(), "list {v} of a removed member");
     }
