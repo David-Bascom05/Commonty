@@ -217,6 +217,17 @@ impl Batch {
     pub fn is_empty(&self) -> bool {
         self.todo.is_empty()
     }
+    /// A deletion of a version that a later call still reads, if any
+    pub fn broken(&self) -> Option<String> {
+        for (i, t) in self.todo.iter().enumerate() {
+            let Op::Delete { at, folder: false, base: Some(v) } = &t.call.op else { continue };
+            let needs = |o: &Todo| matches!(&o.call.op, Op::Rename { from, base: Some(b), .. } | Op::Copy { from, base: Some(b), .. } if from == at && b == v);
+            if self.todo[i + 1..].iter().any(needs) {
+                return Some(format!("{at:?} is deleted before the call that reads it"));
+            }
+        }
+        None
+    }
     /// The calls, in order
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.todo.iter().map(|t| &t.call.op)
@@ -654,6 +665,33 @@ impl Stage {
     pub fn is_empty(&self) -> bool {
         self.overlay.is_empty() && self.restores.is_empty() && self.unsure.is_empty() && self.doomed.is_empty()
     }
+    /// What must hold between any two calls, for the simulator to check
+    /// after each: the first thing that does not
+    pub fn broken(&self) -> Option<String> {
+        for (n, carried) in &self.overlay.carry {
+            let Some(f) = self.overlay.files.get(n) else { return Some(format!("file {n} is carried and not known")) };
+            let at_home = self.overlay.at.get(&f.at).is_some_and(|p| matches!(p.local, Local::File { file: Some(x), moved: false, .. } if x == *n));
+            let moved = |s: &Spot| s != &f.at && self.overlay.at.get(s).is_some_and(|p| matches!(p.local, Local::File { moved: true, .. }));
+            if at_home && carried.iter().any(moved) {
+                return Some(format!("one file is both not moved and moved: {:?} and {carried:?}", f.at));
+            }
+        }
+        for (s, p) in &self.overlay.at {
+            let known = match p.local {
+                Local::File { file, .. } | Local::Gone { file, .. } => file,
+                Local::Folder { .. } => None,
+            };
+            if let Some(n) = known.filter(|n| !self.overlay.files.contains_key(n)) {
+                return Some(format!("{s:?} is about file {n}, which is not known"));
+            }
+        }
+        None
+    }
+    /// Everything staged, to compare: a refused event changes nothing
+    pub fn state(&self) -> String {
+        let at: Vec<_> = self.overlay.at.iter().map(|(s, p)| (s, &p.local, p.over, p.seq)).collect();
+        format!("{at:?}")
+    }
     pub fn len(&self) -> usize {
         self.overlay.len()
     }
@@ -800,6 +838,23 @@ impl Stage {
                         (*file, *base, *moved) = (None, None, false);
                     }
                 }),
+            }
+        }
+        self.overlay.unstored(n);
+    }
+
+    // a call made here put another file in its place: what moved it away
+    // is a file of its own, and nothing is left to move without new bytes
+    fn file_replaced(&mut self, n: FileNo) {
+        for s in self.overlay.carry.get(&n).cloned().unwrap_or_default() {
+            match self.overlay.get(&s).map(|e| &e.local) {
+                Some(Local::File { stage: Some(_), moved: true, .. }) => self.overlay.set(&s, |l| {
+                    if let Local::File { file, base, moved, .. } = l {
+                        (*file, *base, *moved) = (None, None, false);
+                    }
+                }),
+                Some(Local::File { stage: None, moved: true, .. }) => self.overlay.remove(&s),
+                _ => {}
             }
         }
         self.overlay.unstored(n);
@@ -981,6 +1036,9 @@ impl Stage {
         let local = match local {
             // back where it is stored: not moved
             Local::File { stage, file: Some(n), base, moved: true } if self.overlay.files.get(&n).is_some_and(|f| f.at == s && f.version == over) => Local::File { stage, file: Some(n), base, moved: false },
+            // written where another put the file they moved elsewhere: the
+            // bytes are not that file's, their move of it stands
+            Local::File { stage: Some(id), file: Some(n), base, moved: false } if self.overlay.moved_to(n, &s) => Local::File { stage: Some(id), file: None, base, moved: false },
             // back on the name it left, that something else has taken since: new there
             Local::File { stage: Some(id), file: Some(n), base, moved: true } if self.overlay.files.get(&n).is_some_and(|f| f.at == s) && base != over => Local::File { stage: Some(id), file: None, base: None, moved: false },
             // a deletion is of the version seen here: it goes with that file,
@@ -1201,8 +1259,12 @@ impl Stage {
         // what is there is what they saw, not another's
         let base = base.or_else(|| stored_as(tree, &s, Kind::File).and_then(|n| n.version).filter(|v| self.made.contains(&key(*v))));
         let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
-        let Some(Local::File { file: Some(n), base: had, moved, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { return Ok(out) };
-        let at = self.overlay.files.get(&n).map(|f| f.at.clone());
+        let Some(Local::File { file, base: had, moved, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { return Ok(out) };
+        // nothing stored here and no file behind it: there is no version to be on
+        if file.is_none() && stored_as(tree, &s, Kind::File).is_none() {
+            return Ok(out);
+        }
+        let at = file.and_then(|n| self.overlay.files.get(&n)).map(|f| f.at.clone());
         // a file moved here too: saved by another device since it was
         // opened, that version stays where it was and this one is new
         if !moved {
@@ -1839,6 +1901,18 @@ impl Stage {
         // a rename's version may carry another device's bytes: only a save's
         if let (Op::Put { .. }, Some(v)) = (op, made.version) {
             self.made.insert(key(v));
+        }
+        // a file put in another's place: that one is not there any more,
+        // whatever storage calls what replaced it
+        let replaced = match op {
+            Op::Rename { from, over, .. } | Op::Copy { from, over, .. } => over.map(|v| (v, self.overlay.file_at(from))),
+            Op::Put { base, .. } if !t.call.on_itself => base.map(|v| (v, None)),
+            _ => None,
+        };
+        if let Some((v, moving)) = replaced {
+            if let Some(n) = self.overlay.versions.get(&key(v)).copied().filter(|n| Some(*n) != moving) {
+                self.file_replaced(n);
+            }
         }
         match (op, made.version) {
             (Op::Put { at, base, .. }, Some(v)) => {

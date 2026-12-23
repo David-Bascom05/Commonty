@@ -44,6 +44,8 @@ pub enum Kind {
     Disagree,
     /// thinning changed what is listed
     Retention,
+    /// an assertion inside the drive does not hold
+    Broken,
 }
 
 impl Kind {
@@ -348,7 +350,12 @@ impl<'r> World<'r> {
     fn record(&mut self, d: usize, ev: Event) -> Result<bool, Fail<Kind>> {
         let now = self.now;
         let dev = &mut self.devices[d];
-        match dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now) {
+        let before = dev.stage.state();
+        let r = dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now);
+        if r.is_err() && dev.stage.state() != before {
+            return Err(self.failure(Kind::Broken, format!("refused and yet it changed something: {}", describe_event(&ev))));
+        }
+        match r {
             Ok(_) => Ok(true),
             // another's change arriving mid-session may have taken it away
             Err(_) if dev.mixed || dev.space_mixed => Ok(false),
@@ -712,6 +719,9 @@ impl<'r> World<'r> {
         // another member wrote in the space since it was last read here
         dev.space_mixed |= self.space.log[dev.space_seen..].iter().any(|c| c.device != d);
         let mut batch = dev.stage.take(&dev.tree, now);
+        if let Some(why) = batch.broken() {
+            return Err(self.failure(Kind::Broken, why));
+        }
         if !batch.is_empty() {
             self.run.add("calls", batch.ops().count() as u64);
             if self.run.telling() {
@@ -945,6 +955,9 @@ impl<'r> World<'r> {
         for (i, step) in steps.iter().enumerate() {
             self.run.step(i);
             self.step(*step)?;
+            if let Some(why) = self.devices.iter().find_map(|d| d.stage.broken()) {
+                return Err(self.failure(Kind::Broken, why));
+            }
         }
         self.run.step(steps.len());
         let files = self.finish()?;
