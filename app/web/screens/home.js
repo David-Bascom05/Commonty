@@ -142,15 +142,6 @@ export const search = {
           })));
       }));
     }
-    // Games is the person's own, listed once the fleet offers it
-    if (selected.some((s) => !s.id) && (status.apps ?? []).includes("games") && appOn("games", null)) {
-      list("Games");
-      jobs.push(import("./games/games.js").then((g) => g.find(q)).then((found) => {
-        show("Games", [...found.servers, ...found.games].map((r) => hit(own ?? selected[0], "game", r.title, r.sub, "", async () => {
-          await pickSpace(null); go(...r.to);
-        })));
-      }));
-    }
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");

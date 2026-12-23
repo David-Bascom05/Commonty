@@ -56,7 +56,6 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Status
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Stop
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Whitelist { names: Vec<String> }
 crate::control: impl Control
-crate::control: impl Control :: pub fn back_up_and_stop(&self)
 crate::control: impl Control :: pub fn game_command(&self, line: &str) -> Result<String, String>
 crate::control: impl Control :: pub fn handle(&self, req: Request) -> Result<Value, String>
 crate::control: impl Control :: pub fn idle_look(&self) -> bool
@@ -137,7 +136,6 @@ crate::serve: impl Runner :: pub fn control(&self) -> Option<&Arc<Control>>
 crate::serve: impl Runner :: pub fn new(layout: Layout, spec_file: Option<PathBuf>) -> Arc<Runner>
 crate::serve: impl Runner :: pub fn serve_channel(self: &Arc<Self>, port: PathBuf)
 crate::serve: impl Runner :: pub fn serve_lines(self: &Arc<Self>, from: impl Read, mut to: impl Write)
-crate::serve: impl Runner :: pub fn shut_down(&self)
 crate::serve: pub const REQUEST_MAX: u64
 crate::serve: pub struct Runner
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup

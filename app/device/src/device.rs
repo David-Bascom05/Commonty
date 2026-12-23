@@ -273,14 +273,12 @@ impl Device {
     }
 
     pub fn status(&self) -> Status {
-        let (unlocked, mut settings) = {
+        let (unlocked, settings) = {
             let mut inner = self.inner();
             let why = inner.lock.tick(now());
             self.locked_now(&mut inner, why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
-        // "Space for recent things" as it is, the default until chosen
-        settings.recent_mb.get_or_insert_with(|| crate::recent::default_mb(self));
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
@@ -304,9 +302,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            // a guest has Games alone; a member the apps this build has that
-            // the fleet offers
-            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| crate::hooks::offered(self, a)).map(|a| a.to_string()).collect() },
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
             guest,
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
@@ -458,14 +454,10 @@ impl Device {
             self.net.locate(client);
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
-            crate::hooks::client_synced(self, client);
             if content {
-                if let Err(e) = client.take_inbox_items() {
+                if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
-                // big saves: the drive's own from this sitting it commits in
-                // order with its other changes; those from before, now
-                crate::hooks::take_staged(client);
             }
         });
         if reached.is_none() {
@@ -710,7 +702,6 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
-            crate::hooks::revoked();
             // its notify key and every preview key go with it
             #[cfg(target_os = "android")]
             crate::notify::forget();
@@ -722,7 +713,6 @@ impl Device {
         self.net.connect(client);
         self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         crate::plans::renew(self, client);
-        crate::hooks::client_synced(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -863,7 +853,6 @@ impl Device {
                     let finished = self.with_client_away(|client| {
                         let r = client.sync_finish(t);
                         crate::plans::renew(self, client);
-                        crate::hooks::client_synced(self, client);
                         r
                     });
                     if let Some(Err(e)) = finished {
@@ -1199,14 +1188,13 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox, the app's own
-                // settings nowhere: the drive's filter, so both show the same
-                .filter(|l| commonty_drive::tree::shows(&l.name))
+                // settings nowhere
+                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
                     size: l.size,
                     time: l.time,
-                    conflict: l.conflict,
                 })
                 .collect())
         })
@@ -1593,14 +1581,6 @@ mod tests {
         assert!(d.inner().client.is_none());
     }
 
-    // how long this thread has waited for a CPU, from the scheduler's own
-    // count (/proc/thread-self/schedstat, its second field); none where
-    // the system does not say
-    fn waited_for_cpu() -> std::time::Duration {
-        let ns = std::fs::read_to_string("/proc/thread-self/schedstat").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok());
-        std::time::Duration::from_nanos(ns.unwrap_or(0))
-    }
-
     // The status, read every few seconds, comes from memory: under a disk
     // kept busy by another thread and a sync behind Home, each read is
     // quick on any machine (2026-12-09: 144 ms on a Windows runner)
@@ -1631,24 +1611,17 @@ mod tests {
             let d = d.clone();
             std::thread::spawn(move || d.after_unlock())
         };
-        // the status's own time: what it took, less what this thread spent
-        // waiting for a CPU while every other test ran beside it (Linux
-        // counts that; elsewhere all of it counts)
-        let (mut slowest, mut slowest_wall) = (Duration::ZERO, Duration::ZERO);
+        let mut slowest = Duration::ZERO;
         for _ in 0..50 {
-            let queued = waited_for_cpu();
             let t = Instant::now();
             assert!(d.status().unlocked);
-            let wall = t.elapsed();
-            let own = wall.saturating_sub(waited_for_cpu().saturating_sub(queued));
-            slowest = slowest.max(own);
-            slowest_wall = slowest_wall.max(wall);
+            slowest = slowest.max(t.elapsed());
             std::thread::sleep(Duration::from_millis(5));
         }
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         busy.join().unwrap();
         behind.join().unwrap();
-        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?} of its own ({slowest_wall:?} with waiting for a CPU)");
+        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! personal storage (commonty-photos-store), the `photos` command for the
 //! window, and the `photo:` scheme the window's <img> and <video> read
 //! pictures from: memory, the recent cache within the person's cap
-//! (Settings, Space for recent things), else the boxes, read with no client
+//! (Settings, Keep recently viewed), else the boxes, read with no client
 //! held. The device keeps no copy of the library. The page never holds a
 //! key; it only names a picture by its entry's random id.
 #[allow(unused_imports)]
@@ -132,10 +132,10 @@ pub fn forget(device: &Device) {
     crate::map::forget(device);
 }
 
-// The recent cache's cap: "Space for recent things", less what the other
-// recent caches take of it (one budget for all, recent.rs)
+// The recent cache's cap: the person's "Keep recently viewed", less what
+// the map's tiles and Movies' pictures take of it (one budget for all)
 fn recent_cap(device: &Device) -> u64 {
-    commonty_app_device::recent::share(device, "photos")
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(commonty_app_device::hooks::held_except(device, &["photos"]))
 }
 
 /// What the recent cache holds now (the map's share of the budget).
@@ -143,7 +143,7 @@ pub fn recent_held(device: &Device) -> u64 {
     open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
 }
 
-/// "Space for recent things" changed: the open library's cache follows.
+/// "Keep recently viewed" changed: the open library's cache follows.
 pub fn recap(device: &Device) {
     let lib = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map(|o| o.lib.clone());
     if let Some(lib) = lib { lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 # The cargo caches' own steps (action.yml, docs/design/ci.md, Caches from main):
 #   cache.py restore <target> <matched-key or "">
-#       every tracked file's time set from the commit the restored cache was
+#       says whether it was a hit and how old, warns on a miss, and marks
+#       the time, so report can count what was compiled after it. Then every tracked file's time set from the commit the restored cache was
 #       built at: unchanged since then, older than its build; changed, now.
 #       Nothing restored, or a commit this clone does not know: all now, so
 #       our crates rebuild and only the dependencies come from the cache
+#   cache.py report <target>
+#       after the build: how many crates cargo compiled since the restore
 #   cache.py prune <target>
-#       before main saves: what is rebuilt anyway left out (incremental
-#       state, executables), and the commit written beside it
+#       before main saves: what no later run reads left out (incremental
+#       state, packaged bundles), and the commit written beside it. Test and
+#       program executables stay: linking them again took 213 s on four cores
+#       against 14 s to move them (2026-12-22)
 #   cache.py tidy
 #       main's caches: the newest of each job and system kept, older ones
 #       and the caches no workflow writes any more deleted (GH_TOKEN with
@@ -16,21 +21,76 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
+import time
 import urllib.request
 
 OLD = 1_000_000_000  # 2001-09-09: older than anything a cache holds
 COMMIT = ".commonty-commit"
 LIMIT = 600
+RESTORED = ".commonty-restored"
+GB = 10**9
+# GitHub keeps 10 GB of caches and drops the least recently used beyond
+# that. What main saves, as GitHub stores it, by family (the key without the
+# toolchain, lock file and commit): the test holds the sum under the limit
+# with room to spare, and tidy warns when a cache outgrows its line
+# (docs/design/ci.md, Caches from main)
+BUDGET = {
+    "cargo-Linux-X64-linux-test": 2.6 * GB,
+    "cargo-Linux-X64-android": 0.8 * GB,
+    "cargo-Windows-X64-platforms": 1.7 * GB,
+    "cargo-macOS-ARM64-platforms": 1.6 * GB,
+    "cargo-macOS-X64-platforms": 1.6 * GB,
+    "v0-rust-storage-feedback": 0.7 * GB,
+}
+ROOM = 9 * GB
+# storage.yml's own cache (Swatinem/rust-cache), kept like the others
+STORAGE = "v0-rust-storage-feedback-"
 
 
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def restore(target, matched):
+def said(matched, primary, prefix):
+    """How much of the restored key is this run's own"""
+    if not matched:
+        return "miss"
+    if matched == primary:
+        return "hit, this very commit's"
+    if prefix and matched.startswith(prefix):
+        return "hit, this lock file's"
+    return "hit, an older lock file's or toolchain's"
+
+
+def age(base):
+    r = git("show", "-s", "--format=%ct", "--end-of-options", base)
+    if r.returncode:
+        return "of unknown age"
+    return f"{max(0, time.time() - int(r.stdout.strip())) / 3600:.1f} hours old"
+
+
+def mark(target):
+    os.makedirs(target, exist_ok=True)
+    with open(os.path.join(target, RESTORED), "w"):
+        pass
+
+
+def restore(target, matched, primary="", prefix=""):
+    print(f"cache: {said(matched, primary, prefix)}{': ' + matched if matched else ''}", file=sys.stderr)
+    # cargo never deletes what it no longer uses: what main saves on top of
+    # another lock file's, toolchain's or profile's build would hold both,
+    # and grow at every such change. Main starts those from nothing
+    if matched and prefix and not matched.startswith(prefix) and os.environ.get("GITHUB_REF") == "refs/heads/main":
+        print("cache: main builds afresh, so the cache it saves holds this build alone", file=sys.stderr)
+        shutil.rmtree(target, ignore_errors=True)
+        mark(target)
+        return
+    if not matched:
+        print("::warning title=no cache::nothing restored for this job: everything is compiled "
+              "(docs/design/ci.md, Caches from main)", flush=True)
+    mark(target)
     files = [f for f in git("ls-files", "-z").stdout.split("\0") if f]
     base = None
     path = os.path.join(target, COMMIT)
@@ -69,18 +129,26 @@ def restore(target, matched):
                 os.utime(d, (OLD, OLD))
             except FileNotFoundError:
                 pass
-    print(f"cache: built at {base}; {len(changed)} files changed since", file=sys.stderr)
+    print(f"cache: built at {base}, {age(base)}; {len(changed)} files changed since", file=sys.stderr)
 
 
-def executable(path):
-    if os.name == "nt" or path.endswith((".exe", ".pdb")):
-        return path.endswith((".exe", ".pdb"))
-    try:
-        st = os.stat(path)
-    except FileNotFoundError:
-        return False
-    name = os.path.basename(path)
-    return stat.S_ISREG(st.st_mode) and st.st_mode & 0o111 and "." not in name
+def compiled(target):
+    """The crates cargo ran the compiler for since the restore marked the
+    target: cargo touches a unit's invoked.timestamp each time it builds it"""
+    since = os.stat(os.path.join(target, RESTORED)).st_mtime_ns
+    units = []
+    for root, dirs, names in os.walk(target):
+        if os.path.basename(os.path.dirname(root)) == ".fingerprint" and "invoked.timestamp" in names:
+            if os.stat(os.path.join(root, "invoked.timestamp")).st_mtime_ns > since:
+                units.append(os.path.basename(root).rsplit("-", 1)[0])
+    return units
+
+
+def report(target):
+    if not os.path.isfile(os.path.join(target, RESTORED)):
+        return
+    units = compiled(target)
+    print(f"cache: compiled {len(set(units))} crates ({len(units)} builds of them)", file=sys.stderr)
 
 
 def drop(path):
@@ -92,26 +160,13 @@ def drop(path):
 
 def prune(target):
     gone = 0
-    for root, dirs, names in os.walk(target):
-        parts = os.path.relpath(root, target).split(os.sep)
-        if "incremental" in dirs:
-            gone += drop(os.path.join(root, "incremental"))
-            dirs.remove("incremental")
-        # the packages a bundle made (target/<profile>/bundle): uploaded, and
-        # made again in seconds
-        if len(parts) == 1 and parts[0] != "." and "bundle" in dirs:
-            gone += drop(os.path.join(root, "bundle"))
-            dirs.remove("bundle")
-        # test and program executables in deps/ and the profile's folder,
-        # never build scripts (build/), which cargo would run again
-        if "build" in parts or ".fingerprint" in parts:
-            continue
-        if parts[-1] == "deps" or (len(parts) == 1 and parts[0] != "."):
-            for n in names:
-                p = os.path.join(root, n)
-                if executable(p):
-                    os.remove(p)
-                    gone += 1
+    for root, dirs, _ in os.walk(target):
+        # incremental state (CI builds none, a hand's run may), and the
+        # packages a bundle made (target/<profile>/bundle): uploaded already
+        for unread in ("incremental", "bundle"):
+            if unread in dirs and (unread == "incremental" or os.path.dirname(os.path.normpath(root)) == os.path.normpath(target)):
+                gone += drop(os.path.join(root, unread))
+                dirs.remove(unread)
     with open(os.path.join(target, COMMIT), "w") as f:
         f.write(os.environ.get("GITHUB_SHA", git("rev-parse", "HEAD").stdout.strip()) + "\n")
     print(f"cache: {gone} files left out", file=sys.stderr)
@@ -142,6 +197,7 @@ def stale(caches):
             f = family(k)
             if f not in newest or c["created_at"] > newest[f]["created_at"]:
                 newest[f] = c
+    storage = max((c for c in caches if c["key"].startswith(STORAGE)), key=lambda c: c["created_at"], default=None)
     out = []
     for c in caches:
         k = c["key"]
@@ -149,10 +205,36 @@ def stale(caches):
         # the ones before it (cargo-macOS-...) no workflow writes or reads
         if k.startswith("cargo-macOS-"):
             out.append(c)
-        elif k.startswith("cargo-") and newest[family(k)] is not c:
+        # the packages' caches: no job restores them
+        elif k.startswith("cargo-") and ("-bundle-" in k or newest[family(k)] is not c):
             out.append(c)
+        elif k.startswith(STORAGE):
+            if c is not storage:
+                out.append(c)
         elif k.startswith("v0-rust-") or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)
+    return out
+
+
+def line_of(key):
+    """The BUDGET line a cache belongs to (a Mac's names its image too)"""
+    if key.startswith(STORAGE):
+        return STORAGE[:-1]
+    return re.sub(r"^cargo-macOS\d*-", "cargo-macOS-", family(key)) if key.startswith("cargo-") else key
+
+
+def over(kept):
+    """What to warn of, from the caches kept: a line over its budget, or all
+    of them together over the room there is"""
+    out = []
+    for c in kept:
+        line, size = line_of(c["key"]), c.get("size_in_bytes", 0)
+        if line in BUDGET and size > BUDGET[line]:
+            out.append(f"{c['key']} is {size / GB:.2f} GB, over {line}'s {BUDGET[line] / GB:.1f} GB")
+    total = sum(c.get("size_in_bytes", 0) for c in kept)
+    if total > ROOM:
+        out.append(f"the caches kept are {total / GB:.2f} GB, over {ROOM / GB:.0f} GB of GitHub's 10: "
+                   "entries will be dropped")
     return out
 
 
@@ -167,6 +249,9 @@ def tidy():
     doomed = stale(caches)
     for c in doomed[:LIMIT]:
         api("DELETE", f"/actions/caches/{c['id']}")
+    gone = {c["id"] for c in doomed}
+    for w in over([c for c in caches if c["id"] not in gone]):
+        print(f"::warning title=cache budget::{w}", flush=True)
     left = len(doomed) - min(len(doomed), LIMIT)
     print(f"cache: {len(caches)} caches, {min(len(doomed), LIMIT)} deleted, {left} left for the next run", file=sys.stderr)
 
@@ -174,7 +259,9 @@ def tidy():
 def main():
     cmd = sys.argv[1]
     if cmd == "restore":
-        restore(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+        restore(sys.argv[2], *sys.argv[3:6])
+    elif cmd == "report":
+        report(sys.argv[2])
     elif cmd == "prune":
         prune(sys.argv[2])
     elif cmd == "tidy":

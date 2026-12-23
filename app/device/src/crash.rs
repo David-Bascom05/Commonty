@@ -892,8 +892,7 @@ mod tests {
     fn child() {
         let Ok(mode) = std::env::var("COMMONTY_CRASH_CHILD") else { return };
         let d = PathBuf::from(std::env::var("COMMONTY_CRASH_DIR").unwrap());
-        let mut s = Settings::default();
-        s.crash_reports = std::env::var("COMMONTY_CRASH_ON").as_deref() == Ok("1");
+        let s = Settings { crash_reports: std::env::var("COMMONTY_CRASH_ON").as_deref() == Ok("1"), ..Default::default() };
         start(&d, &s);
         let home = "/home/ann/Films/The Grand Budapest Hotel.mkv";
         match mode.as_str() {

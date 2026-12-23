@@ -104,8 +104,6 @@ struct World {
     // a status read whose answer comes this much later, read as the call
     // began: a settings write can land between the two
     status_slow_ms: u64,
-    // "Space for recent things", in MB
-    recent_mb: u64,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -127,7 +125,6 @@ static WORLD: Mutex<World> = Mutex::new(World {
     status_slow_ms: 0,
     space: None,
     uploads: (0, None),
-    recent_mb: 5000,
 });
 
 // the window, for what the app tells the page on its own (online.rs)
@@ -188,7 +185,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "recentMb": w.recent_mb, "drive": true, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
@@ -343,270 +340,6 @@ fn things() -> Value {
     ])
 }
 
-// the Files drive, made up (drive.rs): what is pinned and here, the
-// person's own empty folders, renames and deletions, Trash. Its notes are
-// the app's own (drive_notes.rs), told by the walk's world
-#[derive(Default)]
-struct WalkDrive {
-    // each pin: its name, whether a folder, and its space (None: one's own)
-    pins: Vec<(String, bool, Option<String>)>,
-    local: Vec<String>,
-    folders: Vec<String>,
-    gone: Vec<(String, u64, u64)>,
-    renamed: Vec<(String, String)>,
-    // the acme space's files renamed and deleted, its folders made here,
-    // and whether the person may only view it now
-    space_renamed: Vec<(String, String)>,
-    space_gone: Vec<String>,
-    space_folders: Vec<String>,
-    space_read_only: bool,
-}
-static DRIVE: Mutex<Option<WalkDrive>> = Mutex::new(None);
-const DRIVE_FREE: u64 = 12_000_000_000;
-
-fn with_drive<T>(f: impl FnOnce(&mut WalkDrive) -> T) -> T {
-    let mut d = DRIVE.lock().unwrap_or_else(|e| e.into_inner());
-    f(d.get_or_insert_with(|| WalkDrive {
-        pins: vec![("budget.xlsx".into(), false, None), ("Taxes 2026".into(), true, None)],
-        local: vec!["notes.txt".into(), "report.pdf".into(), "report (conflict from phone).pdf".into(), "scan-0412.jpg".into(), "Photos/lake-sunset.jpg".into()],
-        ..Default::default()
-    }))
-}
-
-// the made-up files with the drive's own: what Files and the drive show
-fn own_things() -> Vec<Value> {
-    let day = 86400;
-    let t = now();
-    let mut list = things().as_array().cloned().unwrap_or_default();
-    if !list.is_empty() {
-        list.extend([
-            json!({ "name": "report.pdf", "size": 2_100_000, "time": t - 3 * 3600 }),
-            json!({ "name": "report (conflict from phone).pdf", "size": 2_000_000, "time": t - 3 * 3600 - 240, "conflict": true }),
-            json!({ "name": "scan-0412.jpg", "size": 4_600_000, "time": t - day }),
-            json!({ "name": "Trip 2025.zip", "size": 1_800_000_000, "time": t - 1800 }),
-            json!({ "name": "plan.docx", "size": 1_200_000, "time": t - 3 * day }),
-            json!({ "name": "Videos/Wedding.mp4", "size": 21_000_000_000_u64, "time": t - 20 * day }),
-        ]);
-    }
-    with_drive(|d| {
-        list.retain(|x| !d.gone.iter().any(|g| g.0 == x["name"]));
-        for x in &mut list {
-            if let Some((_, to)) = d.renamed.iter().find(|(from, _)| x["name"] == from.as_str()) {
-                x["name"] = json!(to);
-            }
-        }
-    });
-    list
-}
-
-// the empty folders shown: one's own, or those made in the space here;
-// none in an empty account
-fn own_folders(d: &WalkDrive) -> Vec<String> {
-    let w = world();
-    if w.empty {
-        vec![]
-    } else if w.space.as_deref().is_some_and(|s| !s.is_empty()) {
-        d.space_folders.clone()
-    } else {
-        d.folders.clone()
-    }
-}
-
-// the acme space's files, as the drive's changes left them
-fn acme_things() -> Vec<Value> {
-    let mut list = vec![json!({ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() })];
-    with_drive(|d| {
-        list.retain(|x| !d.space_gone.iter().any(|g| x["name"].as_str().is_some_and(|n| n == g || n.starts_with(&format!("{g}/")))));
-        for x in &mut list {
-            for (from, to) in &d.space_renamed {
-                let n = x["name"].as_str().unwrap_or_default().to_string();
-                if n == *from {
-                    x["name"] = json!(to);
-                } else if let Some(rest) = n.strip_prefix(&format!("{from}/")) {
-                    x["name"] = json!(format!("{to}/{rest}"));
-                }
-            }
-        }
-    });
-    list
-}
-
-fn walk_drive(action: &Value) -> Result<Value, String> {
-    let app = APP.get().ok_or("no window")?;
-    let text = |k: &str| action[k].as_str().unwrap_or_default().to_string();
-    match action["do"].as_str().unwrap_or_default() {
-        "notes" => return Ok(crate::drive_notes::view()),
-        // mounted, its first run said by the walk's world (driveSetup)
-        "status" => return Ok(json!({ "on": true, "mounted": true, "problem": null })),
-        "answer" => return crate::drive_notes::answer(app, &text("answer"), action["space"].as_str().map(String::from), action["name"].as_str().map(String::from)),
-        _ => {}
-    }
-    let space = world().space.clone().filter(|s| !s.is_empty());
-    let (own, acme) = (own_things(), acme_things());
-    let size_of = |name: &str, folder: bool, root: &Option<String>| -> u64 {
-        let list = if root.is_some() { &acme } else { &own };
-        list.iter().filter(|x| x["name"].as_str().is_some_and(|n| if folder { n.starts_with(&format!("{name}/")) } else { n == name })).map(|x| x["size"].as_u64().unwrap_or(0)).sum()
-    };
-    // every space's kept files; the rows' pins those of the space shown
-    let kept = |d: &WalkDrive| {
-        let items: Vec<Value> = d.pins.iter().map(|(n, f, r)| json!({ "name": n, "folder": f, "size": size_of(n, *f, r), "space": r })).collect();
-        let bytes: u64 = items.iter().map(|i| i["size"].as_u64().unwrap_or(0)).sum();
-        let pins: Vec<Value> = d.pins.iter().filter(|p| p.2 == space).map(|(n, f, _)| json!({ "name": n, "folder": f })).collect();
-        json!({ "items": items, "bytes": bytes, "pins": pins,
-            "local": if space.is_some() { vec![] } else { d.local.clone() }, "folders": own_folders(d), "free": DRIVE_FREE, "total": 512_000_000_000_u64, "recent": 3_100_000_000_u64,
-            "budget": world().recent_mb << 20, "on": true })
-    };
-    // a change in the space the person may only view: refused, and said
-    let refused = |d: &WalkDrive, name: &str| -> Option<Value> {
-        let r = space.as_deref()?;
-        if !d.space_read_only {
-            return None;
-        }
-        crate::drive_notes::view_only_refused(app, r, "acme", name);
-        Some(json!({ "viewOnly": true }))
-    };
-    with_drive(|d| match action["do"].as_str().unwrap_or_default() {
-        "kept" => Ok(kept(d)),
-        "keep" => {
-            let (name, folder) = (text("name"), action["folder"] == true);
-            let root = match action["root"].as_str() {
-                Some("") => None,
-                Some(r) => Some(r.to_string()),
-                None => space.clone(),
-            };
-            if action["on"] == true {
-                let needed = size_of(&name, folder, &root);
-                if needed > DRIVE_FREE {
-                    let mut v = kept(d);
-                    v["noRoom"] = json!({ "kept": v["bytes"], "free": DRIVE_FREE, "needed": needed });
-                    return Ok(v);
-                }
-                d.pins.retain(|p| p.0 != name || p.2 != root);
-                d.pins.push((name.clone(), folder, root.clone()));
-                if !folder && root.is_none() && !d.local.contains(&name) {
-                    d.local.push(name);
-                }
-            } else {
-                // "Free up space": the pin goes, and the copy with it
-                d.pins.retain(|p| p.0 != name || p.2 != root);
-                if root.is_none() {
-                    d.local.retain(|l| *l != name && !l.starts_with(&format!("{name}/")));
-                }
-            }
-            Ok(kept(d))
-        }
-        "rename" => {
-            let (name, to) = (text("name"), text("to"));
-            if let Some(v) = refused(d, &name) {
-                return Ok(v);
-            }
-            if space.is_some() {
-                // its pin follows, as the drive's does
-                for p in d.pins.iter_mut().filter(|p| p.0 == name && p.2 == space) {
-                    p.0 = to.clone();
-                }
-                for f in d.space_folders.iter_mut().filter(|f| **f == name) {
-                    *f = to.clone();
-                }
-                d.space_renamed.push((name, to));
-            } else {
-                d.renamed.push((name, to));
-            }
-            Ok(Value::Null)
-        }
-        "delete" => {
-            let name = text("name");
-            if let Some(v) = refused(d, &name) {
-                return Ok(v);
-            }
-            if space.is_some() {
-                d.space_folders.retain(|f| *f != name);
-                d.pins.retain(|p| p.0 != name || p.2 != space);
-                d.space_gone.push(name);
-            } else {
-                let size = size_of(&name, false, &None);
-                d.gone.push((name, size, now()));
-            }
-            Ok(Value::Null)
-        }
-        "newFolder" => {
-            let name = text("name");
-            if let Some(v) = refused(d, &name) {
-                return Ok(v);
-            }
-            if space.is_some() { d.space_folders.push(name) } else { d.folders.push(name) }
-            Ok(Value::Null)
-        }
-        "trash" => Ok(json!(if space.is_some() { vec![] } else { d.gone.iter().rev().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t })).collect::<Vec<_>>() })),
-        "putBack" => {
-            let name = text("name");
-            d.gone.retain(|g| g.0 != name);
-            Ok(Value::Null)
-        }
-        other => Err(format!("no drive action {other}")),
-    })
-}
-
-// the drive's notes as a platform layer says them (drive_notes.rs), and
-// its answers to the person, as the Linux layer would
-fn drive_world(app: &tauri::AppHandle, v: &Value) {
-    use crate::drive_notes as n;
-    let s = |x: &Value| x.as_str().unwrap_or_default().to_string();
-    if let Some(x) = v.get("driveSyncing") {
-        n::syncing(app, None, &s(&x[0]), x[1].as_u64().map(|p| p as u8));
-    }
-    if let Some(x) = v.get("driveWaiting") {
-        n::waiting(app, None, &s(&x[0]), x[1] == true);
-    }
-    if let Some(x) = v.get("driveError") {
-        n::sync_error(app, None, &s(&x[0]), x[1].as_str());
-    }
-    if let Some(x) = v.get("driveMass") {
-        n::mass(app, x.as_array().map(|a| n::Mass { program: "/usr/bin/rsync".into(), deleted: a[0].as_u64().unwrap_or(0), changed: a[1].as_u64().unwrap_or(0), upto: 1240 }));
-    }
-    if let Some(x) = v.get("driveSetup") {
-        n::setup(app, match x.as_str() {
-            Some("ready") => Some(n::Setup::Ready),
-            Some("needsFuse") => Some(n::Setup::NeedsFuse),
-            Some("allowInSettings") => Some(n::Setup::AllowInSettings),
-            _ => None,
-        });
-    }
-    if let Some(x) = v.get("driveSpaceReadOnly") {
-        with_drive(|d| d.space_read_only = x == true);
-    }
-    if let Some(x) = v.get("driveViewOnly") {
-        n::view_only(app, &s(&x[0]), &s(&x[1]), &s(&x[2]));
-    }
-    if let Some(x) = v.get("driveNotPhoto") {
-        n::not_photo(app, &s(x));
-    }
-    if let Some(x) = v.get("driveOffline") {
-        n::offline_open(app, &s(x));
-    }
-    if let Some(x) = v.get("driveOpenAtLock") {
-        n::open_at_lock(app, x.as_array().into_iter().flatten().map(s).collect());
-    }
-    if let Some(x) = v.get("driveLockedOpen") {
-        n::open_locked(app, x.as_str());
-    }
-    if let Some(x) = v.get("driveRestoring") {
-        n::restoring(app, x.as_array().map(|a| (a[0].as_u64().unwrap_or(0), a[1].as_u64().unwrap_or(0))));
-    }
-}
-
-// the person's answers, taken as the Linux layer takes them: a retry that
-// works, a fixed first run, a mass deletion's files back
-fn drive_answers() {
-    use crate::drive_notes as n;
-    n::on_answer(std::sync::Arc::new(|app: &tauri::AppHandle, a: n::Answer| match a {
-        n::Answer::Retry { space, name } => n::sync_error(app, space.as_deref(), &name, None),
-        n::Answer::TryAgain => n::setup(app, Some(n::Setup::Ready)),
-        n::Answer::SaveMine { name, .. } => eprintln!("walk: {name} saved to my Files"),
-        n::Answer::PutBack | n::Answer::DeleteThem | n::Answer::OpenFolder | n::Answer::OpenSystemSettings | n::Answer::Unlocked => {}
-    }));
-}
-
 // The window's commands, answered from the made-up account: the same names
 // and arguments as commands.rs, past the same capability check
 pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
@@ -723,8 +456,6 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Err("type the device PIN".into()),
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
-        // the drive under load is the real one's (drive/walk_load.rs); the rest made up here
-        "drive" if matches!(args["action"]["do"].as_str(), Some("walkLoad" | "walkStatus")) => crate::drive::walk(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -746,7 +477,6 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Ok(agent(&args["action"]))
         }
         "apps" => apps(&args["action"]),
-        "drive" => walk_drive(&args["action"]),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -810,8 +540,8 @@ fn status() -> Value {
 fn list_things(space: Option<&str>) -> Value {
     let picked = world().space.clone();
     match space.or(picked.as_deref()).filter(|s| !s.is_empty()) {
-        None => json!(own_things()),
-        Some(id) if id == "b1".repeat(32) => json!(acme_things()),
+        None => things(),
+        Some(id) if id == "b1".repeat(32) => json!([{ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() }]),
         Some(_) => json!([]),
     }
 }
@@ -1204,13 +934,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         STEP.1.notify_all();
         return Ok(json!({}));
     }
-    if name == "recentMb" {
-        world().recent_mb = value.as_u64().ok_or("megabytes are a whole number")?;
-    }
     if name == "walk-world" {
-        if let Some(app) = APP.get() {
-            drive_world(app, &value);
-        }
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
@@ -1220,6 +944,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
+        }
+        if value["photosArrive"].as_bool() == Some(true) {
+            walk_arrive();
         }
         crate::walk_movies::set(&value);
         crate::walk_pages::set(&value);
@@ -1307,7 +1034,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         return Ok(json!({}));
     }
-    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "recentMb": world().recent_mb }))
+    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200 }))
 }
 
 // the longest a step's check waits to hold
@@ -1403,16 +1130,6 @@ const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTiles
 const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return false; const { r, back } = x; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
   window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
   return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
-
-// the drive under load (drive/walk_load.rs): started, then 120 frames
-// drawn and the drive's listing timed while the programs still wait
-const DRIVE_LOAD: &str = "(async () => { window.__dl = null; const inv = (d) => window.__TAURI__.core.invoke('drive', { action: { do: d } }); await inv('walkLoad');\
-  let s = await inv('walkStatus'); while (!s.ready) { await new Promise((r) => setTimeout(r, 200)); s = await inv('walkStatus'); }\
-  const gaps = []; let last = 0, n = 0; await new Promise((done) => { const step = (t) => { if (n) gaps.push(t - last); last = t; n++; if (n < 120) requestAnimationFrame(step); else done(); }; requestAnimationFrame(step); });\
-  window.__dl = { gaps, s: await inv('walkStatus') }; })()";
-const DRIVE_LOAD_OK: &str = "=(() => { const x = window.__dl; if (!x) return false; const g = [...x.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
-  window.__note = `${x.s.pending} of 50 still downloading: the drive listed ${x.s.listed} files in ${x.s.listMs.toFixed(1)} ms; frame gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
-  return x.s.pending > 0 && x.s.listed === 50 && x.s.listMs < 100; })()";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
@@ -1687,7 +1404,7 @@ fn desktop() -> Vec<Step> {
         // the boxes as they are drawn, the visible screen first
         s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
         s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
-        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
+        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
         s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
@@ -1728,83 +1445,9 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
-        // 50 files downloading through the drive, the boxes answering 3 s a
-        // chunk: the drive's listing answers under 100 ms while the window
-        // draws (its frame gaps are said, not judged: they are the
-        // machine's, as in PhotosScrollLoad)
-        s("DriveDownloads", DRIVE_LOAD, DRIVE_LOAD_OK),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
-        s("FileViewer", "__w.click('.files-top .up', 'My files'); setTimeout(() => { __w.click('.ftable .frow', 'notes.txt'); setTimeout(() => __w.click('.fpane c-button button', 'Open'), 300); }, 500)", ".viewer .page"),
-        // Files (docs/design/files-drive.md, David 2026-12-20): a sidebar of
-        // places, Files settings and the storage meter
-        s("FilesSidebar", "__w.click('.viewer-bar .back-link')", "=[...document.querySelectorAll('.files-page c-sidebar .sb-items button[role=tab] .label')].filter((l) => !l.parentElement.querySelector('.dot')).map((b) => b.textContent).join() === 'My files,Recent,Shared with me,Kept on this device,Trash' && document.querySelector('.files-page c-sidebar [aria-selected=true] .label')?.textContent === 'My files' && document.querySelector('.files-page c-sidebar .top c-button')?.textContent === 'New' && [...document.querySelectorAll('.files-page c-sidebar .side-link')].some((b) => b.textContent === 'Files settings') && document.querySelector('.side-meter')?.textContent === '4.1 GB of 189.0 GB' && [...document.querySelectorAll('.files-page c-sidebar .sb-items button')].find((b) => b.textContent.startsWith('Kept on this device'))?.querySelector('.end')?.textContent === '944 KB'"),
-        // each place's name whole beside its size, never cut short
-        s("FilesSidebarFits", "", "=(window.__note = [...document.querySelectorAll('.files-page c-sidebar .sb-items button .label')].filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent).join()) === '' && document.querySelector('.files-page c-sidebar .sb-items button[data-key=kept] .end')?.textContent"),
-        // quiet status: nothing on a file here, grey when online only, a pin
-        // when kept; only syncing, waiting and errors say so on the row; no
-        // status column
-        s("FilesQuietStatus", "__w.world({ driveSyncing: ['Trip 2025.zip', 62], driveWaiting: ['notes.txt', true], driveError: ['scan-0412.jpg', 'box-9b1c did not answer'] })", "=(() => { const r = (n) => document.querySelector(`.ftable .frow[data-name=\"${n}\"]`); const m = (n) => r(n)?.querySelector('.fmark'); return r('report.pdf') && !r('report.pdf').classList.contains('online') && m('report.pdf').textContent === '' && !m('report.pdf').children.length && r('plan.docx').classList.contains('online') && m('budget.xlsx').classList.contains('kept') && m('Taxes 2026').classList.contains('kept') && !r('Taxes 2026').classList.contains('online') && r('Videos').classList.contains('online') && m('notes.txt').textContent === 'Waiting to upload' && m('scan-0412.jpg').textContent === 'Sync errorRetry' && m('Trip 2025.zip').querySelector('.fbar') && m('Trip 2025.zip').textContent === '62%' && r('report (conflict from phone).pdf').querySelector('c-badge')?.textContent === 'Conflict' && [...document.querySelectorAll('.ftable .fhead span')].map((s) => s.textContent).join() === 'Name,,Changed,Size' && document.querySelector('.side-errors')?.textContent === '1 sync error ·Show'; })()"),
-        // a file changed here and not sent yet is listed, waiting, before storage has it
-        s("FilesUnsentShown", "__w.world({ driveWaiting: ['unsent.txt', true] })", "=document.querySelector('.ftable .frow[data-name=\"unsent.txt\"] .fmark.waiting')?.textContent === 'Waiting to upload' && document.querySelector('.ftable .frow[data-name=\"unsent.txt\"] .fsize')?.textContent === ''"),
-        s("FilesUnsentSent", "__w.world({ driveWaiting: ['unsent.txt', false] })", "=!document.querySelector('.ftable .frow[data-name=\"unsent.txt\"]')"),
-        s("FilesErrorPane", "__w.click('.ftable .frow', 'scan-0412.jpg')", "=document.querySelector('.fpane .dname h2')?.textContent === 'scan-0412.jpg' && document.querySelector('.fpane .dnote c-notice')?.textContent === 'Sync error. box-9b1c did not answer' && [...document.querySelectorAll('.fpane .dnote c-button')].some((b) => b.textContent === 'Retry')"),
-        s("FilesRetry", "__w.click('.fpane .dnote c-button button', 'Retry')", "=!document.querySelector('.side-errors') && document.querySelector('.ftable .frow[data-name=\"scan-0412.jpg\"] .fmark').textContent === '' && !document.querySelector('.fpane .dnote')"),
-        // right-click: Keep on this device, then Free up space (never "Unpin")
-        s("FilesMenuKeep", "document.querySelector('.ftable .frow[data-name=\"plan.docx\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); setTimeout(() => __w.click('.c-menu [role=menuitem]', 'Keep on this device'), 300)", "=(() => { const r = document.querySelector('.ftable .frow[data-name=\"plan.docx\"]'); return r && !r.classList.contains('online') && r.querySelector('.fmark.kept') && !document.querySelector('.c-menu'); })()"),
-        s("FilesMenuFree", "document.querySelector('.ftable .frow[data-name=\"plan.docx\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); window.__menu = [...document.querySelectorAll('.c-menu [role=menuitem]')].map((b) => b.textContent).join(); setTimeout(() => __w.click('.c-menu [role=menuitem]', 'Free up space'), 300)", "=(window.__note = window.__menu) && window.__menu === 'Open,Free up space,Rename,Delete' && document.querySelector('.ftable .frow[data-name=\"plan.docx\"]')?.classList.contains('online') && !document.body.textContent.includes('Unpin')"),
-        // the pane's switch, and a pin that does not fit
-        s("FilesPaneKeep", "__w.click('.ftable .frow', 'budget.xlsx'); setTimeout(() => document.querySelector('.fpane c-toggle button').click(), 400)", "=document.querySelector('.fpane .dname h2')?.textContent === 'budget.xlsx' && document.querySelector('.fpane c-toggle button')?.ariaChecked === 'false' && !document.querySelector('.ftable .frow[data-name=\"budget.xlsx\"] .fmark.kept')"),
-        s("FilesPinTooBig", "__w.click('.ftable .frow', 'Videos'); setTimeout(() => document.querySelector('.fpane c-toggle button').click(), 500)", "=document.querySelector('.fpane .dname h2')?.textContent === 'Videos' && document.querySelector('.fpane .card > c-notice')?.textContent === \"Doesn't fit. Videos is 21.0 GB; 880.0 KB kept, 12.0 GB free.\" && document.querySelector('.fpane c-toggle button')?.ariaChecked === 'false'"),
-        // a rename in its row, a delete asked in its row, Trash and Put back
-        s("FilesRename", "__w.click('.files-top .up', 'My files'); setTimeout(() => { document.querySelector('.ftable .frow[data-name=\"plan.docx\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'plan 2.docx'); __w.click('.ftable .fact.save'); }, 300); }, 500)", ".ftable .frow[data-name=\"plan 2.docx\"]"),
-        s("FilesDeleteAsk", "document.querySelector('.ftable .frow[data-name=\"plan 2.docx\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Delete')", "=document.querySelector('.ftable .frow[data-name=\"plan 2.docx\"] .fmark.asking .ask')?.textContent === 'Delete plan 2.docx?'"),
-        s("FilesTrash", "__w.click('.ftable .fact.danger', 'Delete'); setTimeout(() => __w.click('.files-page c-sidebar .sb-items button', 'Trash'), 600)", "=document.querySelector('.files-top h1')?.textContent === 'Trash' && document.querySelector('.ftable .frow[data-name=\"plan 2.docx\"] .fact')?.textContent === 'Put back'"),
-        s("FilesPutBack", "__w.click('.ftable .fact', 'Put back'); setTimeout(() => __w.click('.files-page c-sidebar .sb-items button', 'My files'), 600)", ".ftable .frow[data-name=\"plan 2.docx\"]"),
-        s("FilesNewFolder", "__w.click('.files-page c-sidebar .top c-button button'); setTimeout(() => { __w.click('.c-menu [role=menuitem]', 'Folder'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Projects'); __w.click('.ftable .fact.save'); }, 300); }, 300)", ".ftable .frow[data-name=\"Projects\"]"),
-        // a program deleted many files: asked on every screen, put back
-        s("FilesMassDelete", "__w.world({ driveMass: [1240, 86] })", "=document.querySelector('#drive-banner:not([hidden]) span:not(.icon)')?.textContent === `A program deleted ${(1240).toLocaleString()} files in Commonty.` && document.querySelector('#drive-banner c-badge')?.textContent === '86 changed' && [...document.querySelectorAll('#drive-banner c-button')].map((b) => b.textContent).join() === 'Put them back,Delete them'"),
-        s("FilesMassPutBack", "__w.click('#drive-banner c-button button', 'Put them back')", "=document.querySelector('#drive-banner').hidden && document.querySelector('#toast')?.textContent === `${(1240).toLocaleString()} files back`"),
-        s("FilesMassDeleteAsk", "__w.world({ driveMass: [1240, 0] }).then(() => setTimeout(() => __w.click('#drive-banner c-button button', 'Delete them'), 300))", "=document.querySelector('#drive-banner:not([hidden]) .ask')?.textContent === `Delete ${(1240).toLocaleString()} files?` && [...document.querySelectorAll('#drive-banner c-button')].map((b) => b.textContent).join() === 'Keep,Delete'"),
-        s("FilesMassDeleted", "__w.click('#drive-banner c-button button', 'Delete')", "=document.querySelector('#drive-banner').hidden && document.querySelector('#toast')?.textContent === `${(1240).toLocaleString()} files deleted. Restorable from Trash.`"),
-        // the first run on this system, the drive's other notes
-        s("FilesFirstRunFuse", "__w.world({ driveSetup: 'needsFuse' })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === 'Files in the file manager needs fuse3. Install it from your software centre.Try again'"),
-        s("FilesFirstRunReady", "__w.click('.fnotes c-notice c-button button', 'Try again')", "=document.querySelector('.fnotes c-notice.ok')?.textContent === 'Commonty is in your file manager' + (document.querySelector('.fnotes c-notice.ok .nacts c-button') ? 'Open folder' : '')"),
-        s("FilesFirstRunSeen", "__w.click('.fnotes c-notice .nx')", "=!document.querySelector('.fnotes c-notice')"),
-        s("FilesNotPhoto", "__w.world({ driveNotPhoto: 'notes.txt' })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === \"notes.txt isn't a photo or video. Photos didn't take it.\""),
-        s("FilesOfflineOpen", "__w.click('.fnotes c-notice .nx'); __w.world({ driveOffline: 'plan 2.docx' })", "=document.querySelector('#toast.error')?.textContent === 'plan 2.docx needs the boxes' && !document.querySelector('.fnotes c-notice')"),
-        s("FilesViewOnly", "__w.world({ driveViewOnly: ['b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1', 'Acme', 'Design/overview.txt'] })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === 'You can only view Acme. Your copy of overview.txt is kept on this device.Show'"),
-        s("FilesViewOnlyPane", "__w.click('.fnotes c-notice c-button button', 'Show')", "=document.querySelector('.fpane .dname h2')?.textContent === 'overview.txt' && document.querySelector('.fpane c-badge')?.textContent === 'View only' && [...document.querySelectorAll('.fpane .dnote c-button')].some((b) => b.textContent === 'Save to my Files')"),
-        s("FilesSaveMine", "__w.click('.fpane .dnote c-button button', 'Save to my Files')", "=document.querySelector('#toast')?.textContent === 'Saved to Files' && !document.querySelector('.fpane .dnote') && !document.querySelector('.fpane c-badge')"),
-        // a space the person may write in: kept, renamed, a new folder and deleted from Files
-        s("FilesSpaceKeep", "import('./app.js').then((m) => { m.go('files'); setTimeout(() => { document.querySelector('.ftable .frow[data-name=\"Design\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); setTimeout(() => __w.click('.c-menu [role=menuitem]', 'Keep on this device'), 300); }, 600); })", "=document.querySelector('.ftable .frow[data-name=\"Design\"] .fmark.kept')"),
-        s("FilesSpaceRename", "document.querySelector('.ftable .frow[data-name=\"Design\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Design 2026'); __w.click('.ftable .fact.save'); }, 300)", "=document.querySelector('.ftable .frow[data-name=\"Design 2026\"] .fmark.kept') && !document.querySelector('.ftable .frow[data-name=\"Design\"]')"),
-        s("FilesSpaceNewFolder", "__w.click('.files-page c-sidebar .top c-button button'); setTimeout(() => { __w.click('.c-menu [role=menuitem]', 'Folder'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Drafts'); __w.click('.ftable .fact.save'); }, 300); }, 300)", ".ftable .frow[data-name=\"Drafts\"]"),
-        // a space the person may only view: refused, with its note, nothing changed
-        s("FilesSpaceViewOnly", "__w.world({ driveSpaceReadOnly: true }).then(() => { document.querySelector('.ftable .frow[data-name=\"Drafts\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Plans'); __w.click('.ftable .fact.save'); }, 300); })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === 'You can only view acme.' && document.querySelector('.ftable .frow[data-name=\"Drafts\"]') && !document.querySelector('.ftable .frow[data-name=\"Plans\"]') && !document.querySelector('#toast:not([hidden])')?.textContent.includes('Plans')"),
-        s("FilesSpaceViewOnlySeen", "__w.click('.fnotes c-notice .nx'); __w.world({ driveSpaceReadOnly: false })", "=!document.querySelector('.fnotes c-notice')"),
-        s("FilesSpaceDelete", "document.querySelector('.ftable .frow[data-name=\"Drafts\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Delete'); setTimeout(() => __w.click('.ftable .fact.danger', 'Delete'), 300)", "=!document.querySelector('.ftable .frow[data-name=\"Drafts\"]') && document.querySelector('#toast')?.textContent === 'Drafts deleted'"),
-        // its old name back (the organisation steps later find the space as it was)
-        s("FilesSpaceRenameBack", "document.querySelector('.ftable .frow[data-name=\"Design 2026\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Design'); __w.click('.ftable .fact.save'); }, 300)", "=document.querySelector('.ftable .frow[data-name=\"Design\"] .fmark.kept') && !document.querySelector('.ftable .frow[data-name=\"Design 2026\"]')"),
-        // Files settings: Settings, This device, one column, Back to Files
-        s("FilesSettings", "__w.click('.files-page c-sidebar .sb-items button', 'My files'); setTimeout(() => __w.click('.files-page c-sidebar .side-link', 'Files settings'), 600)", "=(() => { const page = document.querySelector('.settings > .page'); const xs = [...page.querySelectorAll('.tab > .sect')].map((s) => Math.round(s.getBoundingClientRect().left)); return document.querySelector('.settings c-sidebar .back')?.textContent === 'Back to Files' && document.querySelector('.settings c-sidebar [aria-selected=true] .label')?.textContent === 'This device' && [...page.querySelectorAll('.tab > .sect > h2')].map((h) => h.textContent).slice(0, 3).join() === 'Files,Kept on this device,Running' && new Set(xs).size === 1 && getComputedStyle(page.querySelector('.tab')).flexDirection === 'column' && document.querySelector('.files-card .room .legend')?.textContent === 'Kept 880 KB · Recent 3.1 GB · Free 12 GB' && [...document.querySelectorAll('.kept-list c-row .act')].map((b) => b.textContent).join() === 'Free up space,Free up space' && [...document.querySelectorAll('.kept-list c-row')].map((r) => `${r.querySelector('.title .text')?.textContent}:${r.querySelector('.meta')?.textContent ?? ''}`).join() === 'Taxes 2026:,Design:acme'; })()"),
-        // one budget for recent things, everything's: chosen here, kept files outside it
-        s("SettingsRecentBudget", "(() => { const b = [...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Space for recent things'); window.__budget = [...b.options].map((o) => o.textContent).join(); b.value = '2000'; b.dispatchEvent(new Event('change')); setTimeout(() => window.__TAURI__.core.invoke('status').then((s) => { window.__recent = s.settings.recentMb; }), 600); })()", "=(window.__note = `${window.__budget}; now ${window.__recent}`) && window.__budget === 'Nothing,500 MB,1 GB,2 GB,5 GB,10 GB,20 GB,50 GB' && window.__recent === 2000 && !document.body.textContent.includes('Keep recently viewed') && !document.body.textContent.includes('Keep recently opened')"),
-        s("SettingsFreeUpSpace", "__w.click('.kept-list c-row .act', 'Free up space')", "=[...document.querySelectorAll('.kept-list c-row .title .text')].map((t) => t.textContent).join() === 'Design'"),
-        // another space's: freed from here too
-        s("SettingsFreeUpSpaceSpace", "__w.click('.kept-list c-row .act', 'Free up space')", "=!document.querySelector('.kept-list c-row') && document.querySelector('.kept-list .empty')?.textContent === 'Nothing kept'"),
-        s("SettingsBackToFiles", "__w.click('.settings c-sidebar .back')", "=document.querySelector('.files-page .ftable .frow') && document.querySelector('c-header .home .name')?.textContent === 'Files'"),
-        // the header's search inside Files searches files
-        s("FilesSearch", "(() => { const i = document.querySelector('c-header input[type=search]'); window.__ph = i.placeholder; i.value = 'report'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=(window.__note = window.__ph) && window.__ph === 'Search files' && document.querySelector('.files-top h1')?.textContent === 'report' && [...document.querySelectorAll('.ftable .frow')].map((r) => r.dataset.name).sort().join() === 'report (conflict from phone).pdf,report.pdf'"),
-        s("FilesSearchDone", "import('./app.js').then((m) => m.go('files'))", ".ftable .frow[data-name=\"plan 2.docx\"]"),
-        // instant: Files and This device drawn from what was read last on a
-        // slow network, under 100 ms
-        s("FilesSlowNetwork", "__w.world({ netSlow: 800 }).then(() => __w.click('c-header .home'))", ".home-page .apps"),
-        s("FilesPaintSlow", "(() => { window.__fp = -1; const t = performance.now(); __w.click('.home-page .app', 'Files'); const look = () => { if (document.querySelector('.files-page .ftable .frow[data-name=\"report.pdf\"]') && document.querySelector('.files-page c-sidebar .sb-items button')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=(window.__note = `Files drawn in ${Math.round(window.__fp)} ms on an 800 ms network`) && window.__fp >= 0 && window.__fp < 100"),
-        s("SettingsPaintSlow", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.files-page c-sidebar .side-link', 'Files settings'); const look = () => { if (document.querySelector('.kept-list .empty') && document.querySelector('.files-card .room:not([hidden])')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=(window.__note = `This device drawn in ${Math.round(window.__sp)} ms on an 800 ms network`) && window.__sp >= 0 && window.__sp < 100"),
-        // Settings left on Account, as the steps after it expect it to open
-        s("FilesFastNetwork", "__w.world({ netSlow: 0 }).then(() => { __w.click('.settings c-sidebar .sb-items button', 'Account'); setTimeout(() => __w.click('.settings c-sidebar .back'), 400); })", ".files-page .ftable .frow"),
-        // the search across everything, from a screen with no search of its own
-        s("Search", "import('./app.js').then((m) => m.go('mail')); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", ".results .hit"),
+        s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
+        s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
         s("GitNewBadName", "__w.type('#repo-name', 'Gar den'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.new-form .said').textContent === \"Letters, digits, '.', '_' and '-', starting with a letter or digit\""),
@@ -1888,10 +1531,10 @@ fn desktop() -> Vec<Step> {
         s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
-        s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidebar [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
-        s("SettingsKeys", "document.querySelector('c-sidebar [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidebar [aria-selected=true]').tabIndex === -1"),
+        s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
+        s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
-        s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidebar button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidebar [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
+        s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", "#toast:not([hidden])"),
         s("AdminInvites", "", "=[...document.querySelectorAll('.open-invites c-row')].some((r) => r.textContent.includes('sam@example.com') && r.querySelector('.meta')?.textContent.startsWith('Sent '))"),
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
@@ -1906,15 +1549,15 @@ fn desktop() -> Vec<Step> {
         // the Admin tab opened again on a slow network: its box records and
         // the fleet's boxes drawn within 300 ms from what the device read
         // last, read again behind
-        s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidebar button', 'Account'))", "=document.querySelector('c-sidebar [aria-selected=true]')?.textContent === 'Account'"),
-        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidebar button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
+        s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidenav button', 'Account'))", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'"),
+        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
         s("AdminBoxesFast", "__w.world({ netSlow: 0 })", ".fleet-boxes c-row"),
         // Settings, Storage (David 2026-12-14: missing in 0.13): what the
         // account stores, what this device keeps, and its uploads as they go
-        s("SettingsStorage", "__w.click('c-sidebar button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && ![...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
+        s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
-        s("SettingsHardware", "__w.click('c-sidebar button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter')"),
+        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter')"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
         s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),
@@ -1925,10 +1568,10 @@ fn desktop() -> Vec<Step> {
         s("BoxClaimed", "__w.type('#box-code input', 'K7D2 P4X9'); __w.click('.flow c-button button', 'Add to the fleet')", "c-field#box-name"),
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
-        s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidebar button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
         // drawn again from what was read, at once, while the app is slow
         // to answer (its client out on a long sync): never Loading
-        s("DeveloperFromKept", "__w.world({ agentHang: true }).then(() => { __w.click('c-sidebar button', 'Account'); setTimeout(() => { window.__dev = -1; const t = performance.now(); __w.click('c-sidebar button', 'Developer settings'); if (document.querySelectorAll('.tab.developer c-row.program').length === 2) window.__dev = performance.now() - t; }, 300); })", "=window.__dev >= 0 && window.__dev < 100 && !document.querySelector('.tab.developer')?.textContent.includes('Loading')"),
+        s("DeveloperFromKept", "__w.world({ agentHang: true }).then(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => { window.__dev = -1; const t = performance.now(); __w.click('c-sidenav button', 'Developer settings'); if (document.querySelectorAll('.tab.developer c-row.program').length === 2) window.__dev = performance.now() - t; }, 300); })", "=window.__dev >= 0 && window.__dev < 100 && !document.querySelector('.tab.developer')?.textContent.includes('Loading')"),
         s("DeveloperAnswersAgain", "__w.world({ agentHang: false })", "=document.querySelectorAll('.tab.developer c-row.program').length === 2"),
         s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),
         s("DeveloperAnswered", "setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1200); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1500)", "=!document.querySelector('#agent-ask')"),
@@ -1937,8 +1580,8 @@ fn desktop() -> Vec<Step> {
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
-        s("SettingsKeepNothing", "__w.click('c-sidebar button', 'This device')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Space for recent things')?.querySelector('option')?.textContent === 'Nothing'"),
-        s("SettingsDevice", "__w.click('c-sidebar button', 'This device')", "c-toggle"),
+        s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
+        s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent
         s("CrashReportsOff", "", "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports'); return r && r.querySelector('c-toggle button')?.ariaChecked === 'false' && r.querySelector('.meta')?.textContent.startsWith('After a crash, sends') && !document.querySelector('.crash-ask'); })()"),
@@ -1948,7 +1591,7 @@ fn desktop() -> Vec<Step> {
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         // the code shows at once; a device asks; No is the default
-        s("AddDevice", "__w.click('c-sidebar button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "=document.querySelector('.adding canvas') && document.querySelector('.adding code')?.textContent === 'K7D2-P4X9-M2C8-QRTV' && document.querySelector('c-field#approve-code')"),
+        s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "=document.querySelector('.adding canvas') && document.querySelector('.adding code')?.textContent === 'K7D2-P4X9-M2C8-QRTV' && document.querySelector('c-field#approve-code')"),
         s("AddDeviceAsks", "__w.world({ compared: true })", "=document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No' && document.querySelector('.adding .who')?.textContent.includes('Pixel 9')"),
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
@@ -1959,12 +1602,12 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("ReplaceRecoveryCheck", "__w.click('.flow c-button button', \"I've saved it\")", "c-field#group-4"),
-        s("RecoveryReplaced", "__w.type('#group-1 input', 'QW3RT'); __w.type('#group-4 input', 'HJK9L'); __w.click('.flow c-button button', 'Replace')", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidebar')"),
+        s("RecoveryReplaced", "__w.type('#group-1 input', 'QW3RT'); __w.type('#group-4 input', 'HJK9L'); __w.click('.flow c-button button', 'Replace')", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
         // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
         // again after
-        s("AppsTab", "__w.click('c-sidebar button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
@@ -2016,17 +1659,9 @@ fn desktop() -> Vec<Step> {
         s("GameInvite", "__w.click('.server-page .gsection button', 'Invite a guest')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/guest#') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
         s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=document.querySelector('.gsection pre.log')?.textContent.includes('Game server connected') && document.querySelector('.gsection pre.log').textContent.includes('> save')"),
         s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].some((n) => n.textContent.includes('BepInExPack_Valheim')) && [...document.querySelectorAll('.gsection button')].filter((b) => b.textContent === 'Turn off').length === 2"),
-        // the owner's size, changed from its settings
-        s("GameSize", "__w.click('.server-page c-tabs button', 'Settings'); setTimeout(() => { document.querySelector('.size-form select[aria-label=Memory]').value = '6144'; __w.click('.size-form button', 'Resize and restart'); }, 300)", "=document.querySelector('.size-form select[aria-label=Memory]')?.selectedOptions[0]?.text === '6 GB'"),
-        s("GameSizeForm", "document.querySelector('.size-form').scrollIntoView({ block: 'center' })", "=document.querySelector('.size-form').getBoundingClientRect().bottom <= innerHeight"),
         // the kept worlds, newest first, and a deleted server's beside them
         s("GameWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2 && [...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'From oldworld, deleted') && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Back up now')"),
-        s("GameStop", "__w.click('.server-page c-tabs button', 'Players'); __w.click('.server-page .spanel button', 'Stop')", "=document.querySelector('.server-page .spanel .state-word')?.textContent === 'stopped'"),
-        s("GameMoveAsk", "__w.click('.server-page .spanel button', 'Start')", "=document.querySelector('.move-offer p')?.textContent.includes('Its box has no room for it now. Move it to another box? It starts with the world backed up') && [...document.querySelectorAll('.move-offer button')].some((b) => b.textContent === 'Move and start')"),
-        s("GameMoved", "__w.click('.move-offer button', 'Move and start')", "=!document.querySelector('.move-offer') && document.querySelector('.server-page .spanel .state-word')?.textContent === 'running'"),
-        s("GameNoRoom", "__w.click('.server-page .back'); setTimeout(() => { __w.type('.games-page .gsearch', 'satisfactory'); __w.click('.ggrid li:not([hidden]) .tile', 'Satisfactory'); }, 300)", "=document.querySelector('.ribbon .spec.short')?.textContent === 'No box has room: Satisfactory needs 12 GB of memory and 4 cores, and you already have a server running on other people\\'s boxes. Stop it, or run this on your own.' && document.querySelector('.ribbon .start').disabled"),
-        s("GameNoRoomClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon')"),
-        s("GameInvited", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
+        s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', 'craft'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
         // Computers (docs/design/compute.md): the cards with what each is
@@ -2135,7 +1770,7 @@ fn desktop() -> Vec<Step> {
         // each screen that reads storage draws its content within 300 ms from
         // what the device holds (`from_device`), never waiting on the network
         s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
-        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .ftable .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         // and with the mail service dead: the same list, within the same time
         s("DrawsFromDeviceMailDead", "(async () => { const m = await import('./app.js'); await __w.world({ offline: true }); m.go('home'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
@@ -2150,11 +1785,7 @@ fn desktop() -> Vec<Step> {
         s("AccountLearnt", "__w.world({ noAccount: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-account')))",
           "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
-        // a file opened from the file manager while locked opens at the unlock;
-        // files still open at the lock are named (files-drive.md, Locked)
-        s("LockedOpenFile", "__w.world({ driveLockedOpen: 'plan 2.docx', driveOpenAtLock: ['budget.xlsx', 'notes.txt'] })", "=document.querySelector('.locked .opening:not([hidden])')?.textContent === 'plan 2.docx' && document.querySelector('.locked c-button')?.textContent === 'Unlock and open' && document.querySelector('.locked > .card-in > c-notice:not([hidden])')?.textContent === 'Still open: budget.xlsx, notes.txt. Removed when closed.'"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
-        s("LockedOpenAnswered", "__w.world({ driveOpenAtLock: [] }).then(() => window.__TAURI__.core.invoke('drive', { action: { do: 'notes' } })).then((n) => { window.__lo = n; })", "=window.__lo && window.__lo.lockedOpen === null && window.__lo.openAtLock.length === 0"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".no-files"),
     ]
@@ -2167,18 +1798,14 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".ftable .frow"),
-        // the sidebar a strip across the top; the file picked over the list, back by the header
-        s("PhoneFilesStrip", "", "=getComputedStyle(document.querySelector('.files-page c-sidebar')).flexDirection === 'row' && document.querySelector('.files-page c-sidebar [aria-selected=true] .label')?.textContent === 'My files'"),
-        s("PhoneFilePane", "__w.click('.ftable .frow', 'report.pdf')", "=document.querySelector('.files-page.picked .fpane .dname h2')?.textContent === 'report.pdf' && getComputedStyle(document.querySelector('.files-main')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
-        s("PhoneFilePaneBack", "__w.click('c-header .home')", "=document.querySelector('.files-page:not(.picked) .ftable .frow') && getComputedStyle(document.querySelector('.fpane')).display === 'none'"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
-        s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidebar') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
-        s("PhoneSettingsOpen", "__w.click('c-sidebar button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
-        s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidebar') && !document.querySelector('c-header').classList.contains('sub')"),
-        s("PhoneApps", "__w.click('c-sidebar button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
-        s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidebar')"),
+        s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
+        s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
     ]
@@ -2195,7 +1822,7 @@ fn android() -> Vec<Step> {
     ];
     steps.extend(desktop().into_iter().skip(1).take_while(|st| st.name != "Mail"));
     steps.extend(phone());
-    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidebar button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
+    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     steps.extend(desktop().into_iter().filter(|st| st.name == "ScanCode"));
     steps
 }
@@ -2306,14 +1933,15 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
-// the window at `w`×`h`, then, once the page has that width and has had a
-// moment to lay itself out again, its layout check (walk_layout.js)
+// the window at `w`×`h`, then, once the page has that width and has laid
+// itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
+    let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
     let ask = |look: bool| {
         *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look}, {check})"));
         let start = std::time::Instant::now();
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
         while seen.is_none() && start.elapsed() < STEP_MOST {
@@ -2335,7 +1963,6 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         std::thread::sleep(Duration::from_millis(50));
     }
     if look {
-        std::thread::sleep(Duration::from_millis(150));
         ask(true);
         shot(&format!("{step}@{size}"));
     }
@@ -2364,7 +1991,6 @@ pub fn run(app: tauri::AppHandle) {
         return;
     }
     let _ = APP.set(app.clone());
-    drive_answers();
     std::thread::spawn(move || {
         // the git world is made before the steps, not inside one (making
         // its storage takes a while on a slow machine)
@@ -2613,6 +2239,19 @@ impl commonty_photos_store::Blobs for MemBlobs {
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
+fn walk_arrive() {
+    // what the page sees arrive: seven photos a second for three seconds,
+    // however fast this machine makes the real ones (walk_import), then the
+    // page settles while the import's work goes on. Asked for by the step
+    // that watches them come, so it never starts before that step looks
+    std::thread::spawn(|| {
+        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            IMPORTED.fetch_add(7, Ordering::SeqCst);
+        }
+    });
+}
+
 fn walk_import(on: bool) {
     if !on {
         IMPORTING.store(false, Ordering::SeqCst);
@@ -2620,15 +2259,6 @@ fn walk_import(on: bool) {
     }
     if IMPORTING.swap(true, Ordering::SeqCst) { return; }
     IMPORTED.store(0, Ordering::SeqCst);
-    // what the page sees arrive: seven photos a second for three seconds,
-    // however fast this machine makes the real ones below, then the page
-    // settles while the import's work goes on
-    std::thread::spawn(|| {
-        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            IMPORTED.fetch_add(7, Ordering::SeqCst);
-        }
-    });
     std::thread::spawn(|| {
         let photos: Vec<Vec<u8>> = (0..4u8).map(|k| commonty_photos_render::sample(4000, 3000, 40 + k * 50)).collect();
         let mut n = 0u32;

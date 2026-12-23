@@ -3502,13 +3502,15 @@ fn a_removed_owners_names_count_for_nothing() {
 // A Cloudflare relay stand-in for every box of the World: each frame counted
 // and answered by the box its path names, as the relay would
 fn counting_relay_for(w: &World) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    counting_relay_of(w.boxes.iter().map(|b| (b.server.clone(), b.key.verifying_key().to_bytes(), Arc::new(true.into()))).collect())
+}
+
+// The same for these servers, each with whether it is connected
+fn counting_relay_of(servers: Vec<(Arc<PieceServer>, [u8; 32], Arc<std::sync::atomic::AtomicBool>)>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let servers: std::collections::HashMap<String, Arc<PieceServer>> = w
-        .boxes
-        .iter()
-        .map(|b| (commonty_storage_net::wire::hex(&b.key.verifying_key().to_bytes()), b.server.clone()))
-        .collect();
+    let servers: std::collections::HashMap<String, _> =
+        servers.into_iter().map(|(s, k, up)| (commonty_storage_net::wire::hex(&k), (s, up))).collect();
     let servers = Arc::new(servers);
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -3539,15 +3541,106 @@ fn counting_relay_for(w: &World) -> (String, Arc<std::sync::atomic::AtomicUsize>
                     let mut body = vec![0; len];
                     r.read_exact(&mut body).unwrap();
                     counted.fetch_add(1, Ordering::SeqCst);
-                    let answer = servers.get(&to).map(|s| s.handle(&body)).unwrap_or_default();
+                    let up = servers.get(&to).is_none_or(|(_, up)| up.load(Ordering::SeqCst));
+                    let answer = if up { servers.get(&to).map(|(s, _)| s.handle(&body)).unwrap_or_default() } else { b"that box is not connected".to_vec() };
                     let mut w = &s;
-                    write!(w, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", answer.len()).unwrap();
+                    write!(w, "HTTP/1.1 {}\r\ncontent-length: {}\r\n\r\n", if up { "200 OK" } else { "502 Bad Gateway" }, answer.len()).unwrap();
                     w.write_all(&answer).unwrap();
                 }
             });
         }
     });
     (url, frames)
+}
+
+// Boxes started in the same second (a power cut, a rollout) ask each other
+// for the reach book while none is up yet. With one try an hour each went
+// without the others' addresses, all their traffic over the Cloudflare
+// relay, until the next (vm storage-boxes, 2026-12-23). Every book is whole
+// within a minute, and a box that stays off costs a handful of frames a day
+#[test]
+fn boxes_started_together_find_each_other_within_a_minute() {
+    use commonty_storage_net::reach::Record;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let w = World::new(4);
+    let worker = key(99).verifying_key().to_bytes();
+    let keys: Vec<[u8; 32]> = w.boxes.iter().map(|b| b.key.verifying_key().to_bytes()).collect();
+    // all four; box 3 off; box 3 answering, but without a record of its own
+    for (off, mute) in [(None, false), (Some(3), false), (Some(3), true)] {
+        let list: Vec<FleetBox> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| FleetBox { name: format!("box{i}"), key: *k, at: 0, tpm_sig: None, addrs: vec![], relay: None })
+            .collect();
+        // each box with a list and a book of its own, only its own record in it
+        let known: Vec<Arc<Listed>> = w.boxes.iter().zip(&keys).map(|(b, k)| {
+            let (l, at) = (Listed::new(list.clone()), now());
+            let sig = KeySigner::sign(&b.key, commonty_storage_net::arbiter::addrs_message(k, at, &[]).as_bytes());
+            if !mute || *k != keys[3] {
+                l.take_own(Record { key: *k, addrs: vec![], addrs_at: at, addrs_sig: Some(sig), relay: None, room: None });
+            }
+            Arc::new(l)
+        }).collect();
+        let up: Vec<Arc<AtomicBool>> = keys.iter().map(|_| Arc::new(AtomicBool::new(false))).collect();
+        let (cf, frames) = counting_relay_of(w.boxes.iter().enumerate().map(|(i, b)| {
+            let s = PieceServer::new(b.disk.clone(), b.key.clone(), &[w.keys.owner()], &[], &[worker], 1 << 30).with_listed(known[i].clone());
+            (Arc::new(s), keys[i], up[i].clone())
+        }).collect());
+        // a server takes nothing signed in the second it started
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let asks: Vec<Repairer> = w.boxes.iter().enumerate().map(|(i, b)| {
+            let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+                "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join(format!("box{i}.key")),
+                "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": format!("box{i}"),
+                "relay": cf, "worker_key": commonty_storage_net::wire::hex(&worker),
+            })).unwrap();
+            Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(known[i].clone())
+        }).collect();
+        let on: Vec<usize> = (0..4).filter(|i| Some(*i) != off).collect();
+        let whole = |i: usize| known[i].missing(&keys[i]).iter().all(|k| off.is_some_and(|o| *k == keys[o]));
+
+        // all in second 0, none connected; box i is in second i + 1
+        let t0 = now();
+        for &i in &on {
+            assert_eq!(asks[i].pull_book_at(t0, true), 0);
+        }
+        assert!(on.iter().all(|&i| !whole(i)));
+        up[3].store(mute, Ordering::SeqCst);
+        let mut took = 0;
+        for t in 1..=60 {
+            for &i in &on {
+                if t == i as u64 + 1 {
+                    up[i].store(true, Ordering::SeqCst);
+                }
+                asks[i].pull_book_at(t0 + t, false);
+            }
+            if on.iter().all(|&i| whole(i)) {
+                took = t;
+                break;
+            }
+        }
+        assert!(took > 0, "after a minute a book still lacks a box that is up");
+        let first = frames.swap(0, Ordering::SeqCst);
+        assert!(first <= 10 * on.len(), "{first} frames until every book was whole");
+
+        // then: a box that did not answer, though a third had its record (an
+        // old one, it may be), once more; and the box that is off, less and less
+        let mut most = 0;
+        for &i in &on {
+            let day = t0 + took + 86_400;
+            while let Some(t) = asks[i].book_next().filter(|t| *t < day) {
+                asks[i].pull_book_at(t, false);
+                most += 1;
+                assert!(most < 1_000, "asks without end");
+            }
+            if off.is_none() {
+                assert_eq!(asks[i].book_next(), None, "every book is whole");
+            }
+        }
+        let later = frames.load(Ordering::SeqCst);
+        assert!(later <= if off.is_some() { 12 * on.len() } else { 3 * on.len() }, "{later} frames in the day after");
+        println!("off {off:?}, answering {mute}: whole after {took} s, {first} frames, then {later} in a day");
+    }
 }
 
 // A box OS rollout, 2026-12-20: the first box on the new release (the

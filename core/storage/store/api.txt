@@ -55,7 +55,6 @@ crate: pub mod retention_rpc
 crate: pub mod shared
 crate: pub mod shared_recovery
 crate: pub mod spot
-crate: pub mod staging
 crate: pub mod stripe
 crate: pub mod time_evidence
 crate: pub mod writes
@@ -478,7 +477,6 @@ crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack :: pub remov
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub deleted: bool
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub device: String
-crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub path: String
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub size: u64
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub time: u64
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct HistoryEntry :: pub version: VersionId
@@ -568,7 +566,7 @@ crate::client: impl Client :: pub fn publish_health(&self) -> usize
 crate::client: impl Client :: pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error>
 crate::client: impl Client :: pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error>
-crate::client: impl Client :: pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error>
+crate::client: impl Client :: pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut[u8]) -> Result<(), Error>
 crate::client: impl Client :: pub fn read_copy(&self) -> Client
@@ -615,7 +613,6 @@ crate::client: impl Client :: pub fn sync_finish(&mut self, taken: Taken) -> Res
 crate::client: impl Client :: pub fn sync_take(&mut self) -> Result<Taken, Error>
 crate::client: impl Client :: pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error>
 crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Error>
-crate::client: impl Client :: pub fn take_inbox_items(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
@@ -690,7 +687,6 @@ crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn 
 crate::client: pub use arrival::Read as FileRead
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
-crate::client: pub use drive::
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
 crate::client: pub use upload::
@@ -1914,21 +1910,6 @@ crate::spot: pub fn check(st: &Stripe, index: u32, leaf: u64, a: &Answer) -> boo
 crate::spot: pub struct Answer
 crate::spot: pub struct Answer :: pub block: Vec<u8>
 crate::spot: pub struct Answer :: pub path: Vec<Option<Hash>>
-crate::staging: impl Drop for Stager
-crate::staging: impl Stager
-crate::staging: impl Stager :: pub fn finish(mut self) -> Result<String, Error>
-crate::staging: impl Write for Stager
-crate::staging: impl<R: Read> Read for StagedReader<R>
-crate::staging: impl<R: Read> StagedReader<R>
-crate::staging: pub const SEGMENT: usize
-crate::staging: pub const STAGING: &str
-crate::staging: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
-crate::staging: pub fn open<R: Read>(ring: &Ring, mut from: R) -> Result<(String, Option<VersionId>, StagedReader<R>), Error>
-crate::staging: pub fn space_of(path: &str) -> Option<(&str, &str)>
-crate::staging: pub fn space_path(record: &str, path: &str) -> String
-crate::staging: pub fn stage(dir: &Path, path: &str, base: Option<VersionId>, now: u64) -> Result<Stager, Error>
-crate::staging: pub struct StagedReader<R: Read>
-crate::staging: pub struct Stager
 crate::stripe: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Keep
 crate::stripe: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Keep :: pub bundle: Hash
 crate::stripe: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Keep :: pub k: u32

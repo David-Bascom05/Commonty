@@ -110,7 +110,6 @@ CHECKED = {
     "core/cli/package.nix": "cli",
     "core/compute/package.nix": "compute-box compute-core",
     "core/control/package.nix": "control-agent control-core control-worker",
-    "core/drive/package.nix": "drive",
     "core/feed/package.nix": "feed",
     "core/games/package.nix": "games-core games-mods games-runner",
     "core/git/package.nix": "git git-box git-core git-testing git-view",

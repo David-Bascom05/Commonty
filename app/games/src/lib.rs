@@ -23,24 +23,6 @@ impl Service for Games {
     fn held(&self, device: &Device) -> u64 {
         games_covers::held(device)
     }
-
-    // Games is listed once the controller offers it: a box can run a game
-    fn offered(&self, device: &Device) -> bool {
-        device.bound().is_some_and(|b| games::live().offered(&device.dir, &b.username))
-    }
-
-    fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
-        games::live().running()
-    }
-
-    // stopped at the controller: each box stops its game with the world backed up
-    fn stop(&self, device: &Device, ids: &[String]) -> Result<(), String> {
-        for id in ids {
-            let changed = games::controller_call(device, "game-change", &serde_json::json!({ "id": id, "do": "stop" })).map_err(games::plain)?;
-            games::live().stopped(&changed);
-        }
-        Ok(())
-    }
 }
 
 /// Games, told what the device does (commonty_app_device::hooks)

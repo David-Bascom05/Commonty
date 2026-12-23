@@ -823,17 +823,6 @@ Existing history behavior (subject to the retention requirement above):
   chunk before it relies on one already stored.
 - An alert says when history takes a lot of room: 1 GB or more, and half of
   everything the owner stores or more.
-- A rename or move is one change: the new name points at the same chunks
-  and the old name is deleted in the same log record, so a crash leaves one
-  name or the other. The file's history follows it: the new name's history
-  reaches back through the old one. A rename onto an existing file is a new
-  version of that file (an editor's save by rename), so its history
-  continues; the renamed file's earlier versions stay under the old name. A
-  folder's rename or deletion is one record for everything in it.
-- A save may name the version it was based on (files-drive.md): if the name
-  moved on since, the new bytes are kept beside it as a conflict.
-- An empty folder is an entry of its own (its path with a slash after it),
-  so it exists on every device after a sync and merges like any version.
 
 ## Placement
 
@@ -1414,9 +1403,8 @@ public data the service itself ships, today the map's planet file
 - Readers take the newest record any box holds. Chunks are read from the
   two data pieces, the parity piece only when one fails, and kept in a cache
   on the device sealed with a key of its own and named by a keyed hash. The
-  cache is the device's recent cache: within the person's space for recent
-  things (Settings, This device; 5 GB or a tenth of the disk unless
-  changed), the least
+  cache is the device's recently viewed cache: within the person's cap
+  (Settings, Keep recently viewed, 200 MB unless changed), the least
   recently used chunks going first. A device never downloads or keeps the
   whole file.
 
@@ -1455,12 +1443,6 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   and deletions that sync. Retained recovery commitments remain subject to
   the non-overridable minimum recovery period.
 - Sync with conflicts kept, offline first; saving while locked.
-- What the Files drive needs (files-drive.md, Build plan 1): renames and
-  moves as one change with history following (`Client::rename`,
-  `rename_folder`), saves on a known version (`put_on`, `rename_on`),
-  empty folders (`make_folder`, `folders`, `delete_folder`), names that
-  climb out refused (`safe_name`), and big saves staged sealed while the
-  client is out, taken in on their base (`staging.rs`, `take_staged`).
 - Cleanup with the write barrier, and repacking.
 - Repair with leases, the owner's signed keep records, a repair budget.
 - Range reads from the nearest pieces, decoded from parity when nearer.

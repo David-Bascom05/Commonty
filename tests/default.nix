@@ -873,8 +873,6 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
-  # the Files drive's core: the tree, names, pins, staged changes, Photos edits
-  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1101,12 +1099,11 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
-  # a server from the app through the controller and two boxes, moved from
-  # one to the other with its world
-  games-fleet = vm "games" "games-fleet" { };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  # the box's git service sees only what it serves
+  git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
   # the released controller opens the state this one writes, and carries on:
   # the way back when this one is broken (docs/design/addresses.md, Mixed

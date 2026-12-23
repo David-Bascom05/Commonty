@@ -96,7 +96,6 @@ crate::games: pub fn parse(line: &str) -> Result<Ask, String>
 crate::games: pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String>
 crate::games: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
 crate::games: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
-crate::games: pub fn stop_and_copy(c: &Config, id: &str, mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
 crate::games: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
 crate::games: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
 crate::games: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value

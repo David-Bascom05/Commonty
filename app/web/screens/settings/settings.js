@@ -3,9 +3,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite, cameFrom } from "../../app.js";
+import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
-import "../../kit/sidebar.js";
+import "../../kit/sidenav.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
@@ -14,7 +14,6 @@ import { networkTab } from "./network.js";
 import { montyTab } from "./monty.js";
 import { passwordsTab } from "./passwords.js";
 import { mineOn, catalog } from "../../apps.js";
-import { spaceList } from "../../space.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
@@ -399,6 +398,7 @@ function pinRow() {
 // to go up to the boxes
 let uploadsTimer = 0;
 function storageTab() {
+  const s = status.settings;
   const used = el("span", { className: "used" });
   const fill = el("div", { className: "fill" });
   const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
@@ -412,6 +412,14 @@ function storageTab() {
     meter.ariaValueNow = String(u.used);
     usage.hidden = false;
   }, () => {});
+  // what is kept of recently viewed things held on the boxes (photos,
+  // films' pictures, the map), least recently used going first; none at 0
+  const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
+  if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
+  const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
+  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
+    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
+  keep.value = String(s.cacheMb);
   // uploads as they go: read again while the tab is open
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = (u) => uploads.update({ meta: u?.error ?? "",
@@ -444,7 +452,7 @@ function storageTab() {
       : "Your boxes are in two homes. Add a box in a third home to protect your files.",
   }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(uploads, sharedRow, homes)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, sharedRow, homes)));
 }
 
 function device() {
@@ -461,7 +469,6 @@ function device() {
     ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
   idle.value = String(s.idleMinutes);
   return el("div", { className: "tab" },
-    ...filesSections(s),
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
@@ -487,63 +494,6 @@ function crashReports(s, toggle) {
     s.crashReports && s.crashAlways
       ? el("c-row", { icon: "upload", title: "Send without asking", end: toggle("Send without asking", true, "crashAlways") })
       : null));
-}
-
-// This device's Files (docs/design/files-drive.md): the drive on or off,
-// "Space for recent things", the one budget for everything opened or viewed
-// lately (the drive's files, Photos, Movies, the map, Git), what it and the
-// kept files take, and what is kept here, each freed again in its row.
-// Drawn from what was read last, read again behind
-let driveSeen = null;
-const mbWords = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${Number((n / 1000).toFixed(1))} GB` : `${n} MB`);
-function filesSections(s) {
-  const drive = el("c-row", { icon: "folder", title: "Files in the file manager", className: "drive-row" });
-  const driveEnd = (asking) => {
-    if (asking) {
-      const keep = el("button", { type: "button", className: "act", text: "Keep", onclick: () => drive.update({ end: driveEnd(false) }) });
-      const off = el("button", { type: "button", className: "act danger", text: "Turn off", onclick: () => setting("drive", false).then(() => go("settings", { tab: "device" })) });
-      return el("span", { className: "row-ask" }, el("span", { className: "ask", text: "Remove the Commonty folder? Kept files leave this device." }), keep, off);
-    }
-    const t = el("c-toggle", { label: "Files in the file manager", checked: s.drive !== false });
-    t.addEventListener("change", (e) => {
-      if (e.detail) setting("drive", true).then(() => go("settings", { tab: "device" }));
-      else { t.checked = true; drive.update({ end: driveEnd(true) }); }
-    });
-    return t;
-  };
-  drive.update({ end: driveEnd(false) });
-  const sizes = [0, 500, 1000, 2000, 5000, 10000, 20000, 50000];
-  if (!sizes.includes(s.recentMb)) sizes.push(s.recentMb);
-  const budget = el("select", { className: "lock-after", ariaLabel: "Space for recent things", onchange: () => setting("recentMb", Number(budget.value)) },
-    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mbWords(n) })));
-  budget.value = String(s.recentMb);
-  const room = el("div", { className: "room", hidden: true });
-  const kept = el("div", { className: "card rows kept-list" });
-  const draw = (d) => {
-    if (!d) return;
-    const total = Math.max(1, d.bytes + d.recent + d.free);
-    const part = (cls, n) => { const x = el("span", { className: cls }); x.style.width = `${(n / total) * 100}%`; return x; };
-    room.replaceChildren(el("div", { className: "bar", role: "meter", ariaLabel: "Room on this device" }, part("k", d.bytes), part("r", d.recent)),
-      el("span", { className: "legend", text: `Kept ${size(d.bytes)} · Recent ${size(d.recent)} · Free ${size(d.free)}` }));
-    room.hidden = false;
-    kept.replaceChildren(...(d.items.length ? d.items.map((k) => {
-      const free = el("button", { type: "button", className: "act", text: "Free up space", onclick: async () => {
-        free.disabled = true;
-        try { driveSeen = await invoke("drive", { action: { do: "keep", name: k.name, folder: k.folder, on: false, root: k.space ?? "" } }); draw(driveSeen); }
-        catch (e) { fail(e); free.disabled = false; }
-      } });
-      // every space's kept files, each named with its space but one's own
-      const where = k.space ? spaceList().find((x) => x.id === k.space)?.title : null;
-      return el("c-row", { icon: k.folder ? "folder" : "file", title: k.name, meta: where ?? undefined, end: el("span", { className: "kept-end" }, el("span", { className: "mono", text: size(k.size) }), free) });
-    }) : [el("div", { className: "empty", text: "Nothing kept" })]));
-  };
-  draw(driveSeen);
-  invoke("drive", { action: { do: "kept" } }).then((d) => { driveSeen = d; draw(d); }, () => {});
-  return [
-    section("Files", el("div", { className: "card files-card" }, el("div", { className: "rows" }, drive,
-      el("c-row", { icon: "clock", title: "Space for recent things", end: budget })), room)),
-    section("Kept on this device", kept),
-  ];
 }
 
 // A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
@@ -692,16 +642,14 @@ export const settings = {
     unshare?.();
     unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
-    const back = cameFrom();
-    const bar = el("c-sidebar", { className: "side", items: shown.map(({ key, label }) => ({ key, label })), active: tab, label: "Settings", back: `Back to ${back.service === "Commonty" ? "Home" : back.service}` });
+    const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
     bar.addEventListener("change", (e) => {
       go("settings", { tab: e.detail });
-      if (!phone.matches) document.querySelector(".settings c-sidebar")?.focusActive();
+      if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    bar.addEventListener("back", () => go(back.name, back.params));
     const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, pages: pagesTab, network: networkTab, passwords: passwordsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
-      bar,
+      el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
   },
   sub: (p) => p.tab !== undefined,

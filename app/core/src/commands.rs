@@ -42,7 +42,6 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
-    "drive",
     "passwords",
 ];
 
@@ -308,10 +307,6 @@ pub struct Thing {
     pub size: u64,
     /// seconds since 1970
     pub time: u64,
-    /// the other version kept beside a file, named "<name> (conflict from
-    /// <device>)" (storage, Conflicts)
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub conflict: bool,
 }
 
 /// One thing, decrypted for the window to show and nothing else
@@ -651,7 +646,6 @@ mod tests {
         assert!(COMMANDS.contains(&"opened_code"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
-        assert!(COMMANDS.contains(&"drive"));
         assert!(COMMANDS.contains(&"passwords"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));

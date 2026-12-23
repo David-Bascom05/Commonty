@@ -3,7 +3,6 @@ import { Kit, el, icon, prop } from "./dom.js";
 // The navy bar on every app screen: the logo and the service's name (home),
 // "Search" (not on Home), and the person's initial with a menu.
 // `placeholder`: the search's own words ("Search code and repositories");
-// `searchMonty`: the screen's Monty mark on the search field ("files.search");
 // `me: false`: no initial and no menu, as on a public web page.
 // `spaces`: { list: [{ id, title, kind, colour }], current } for the space
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
@@ -23,7 +22,6 @@ class Header extends Kit {
     const words = this.opt("placeholder") || "Search";
     this.searchField = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off",
       value: this._query ?? "",
-      dataset: this.opt("searchMonty") ? { monty: this.opt("searchMonty") } : {},
       onkeydown: (e) => {
         if (e.key === "Enter" && this.searchField.value.trim()) fire("search", this.searchField.value.trim());
         if (e.key === "Escape") this.classList.remove("searching");
@@ -99,5 +97,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "searchMonty", "me", "spaces");
+prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces");
 customElements.define("c-header", Header);

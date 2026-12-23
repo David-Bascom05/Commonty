@@ -80,11 +80,6 @@ crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Raf
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RawTiff
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Video
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Webp
-crate::kept: impl Original
-crate::kept: impl Original :: pub fn is_empty(&self) -> bool
-crate::kept: impl Original :: pub fn len(&self) -> u64
-crate::kept: impl Original :: pub fn open(read: &mut crate::mp4::ReadAt, kept_len: u64, codecs: &[&dyn Codec]) -> Result<Original, String>
-crate::kept: impl Original :: pub fn read(&self, read: &mut crate::mp4::ReadAt, start: u64, len: u64) -> Result<Vec<u8>, String>
 crate::kept: pub const HEAD: usize
 crate::kept: pub const STORED: u8
 crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
@@ -94,7 +89,6 @@ crate::kept: pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8
 crate::kept: pub fn sniff(b: &[u8]) -> Kind
 crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
 crate::kept: pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8>
-crate::kept: pub struct Original
 crate::kept: pub trait Codec: Send + Sync
 crate::kept: pub trait Codec: Send + Sync :: fn id(&self) -> u8
 crate::kept: pub trait Codec: Send + Sync :: fn kind(&self) -> Kind
@@ -177,15 +171,10 @@ crate::library::hex32: pub fn serialize<S: Serializer>(fp: &[u8; 32], s: S) -> R
 crate::library::hex32s: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Vec<[u8; 32]>, D::Error>
 crate::library::hex32s: pub fn serialize<S: Serializer>(fps: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error>
 crate::mp4: impl Codec for Faststart
-crate::mp4: impl Layout
-crate::mp4: impl Layout :: pub fn is_empty(&self) -> bool
-crate::mp4: impl Layout :: pub fn len(&self) -> u64
-crate::mp4: impl Layout :: pub fn read(&self, read: &mut ReadAt, start: u64, end: u64) -> Result<Vec<u8>, String>
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn created_head(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn duration_ms(b: &[u8]) -> Option<u64>
-crate::mp4: pub fn layout(read: &mut ReadAt, body_len: u64) -> Result<Layout, String>
 crate::mp4: pub fn moov_created(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn moov_duration_ms(b: &[u8]) -> Option<u64>
 crate::mp4: pub fn playable_at(codec: u8) -> u64
@@ -193,14 +182,12 @@ crate::mp4: pub fn streamable(b: &[u8]) -> bool
 crate::mp4: pub fn streamed(r: &mut(impl std::io::Read + std::io::Seek), len: u64) -> Option<Streamed>
 crate::mp4: pub fn unshift(moov: &mut[u8], ml: u64) -> bool
 crate::mp4: pub struct Faststart
-crate::mp4: pub struct Layout
 crate::mp4: pub struct Streamed
 crate::mp4: pub struct Streamed :: pub ds: u64
 crate::mp4: pub struct Streamed :: pub duration_ms: Option<u64>
 crate::mp4: pub struct Streamed :: pub ml: u64
 crate::mp4: pub struct Streamed :: pub moov: Vec<u8>
 crate::mp4: pub struct Streamed :: pub ms: u64
-crate::mp4: pub type ReadAt<'a> = dyn FnMut(u64, u64) -> Result<Vec<u8>, String> + 'a
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size :: Grid
 crate::pack: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Size :: Grid2x

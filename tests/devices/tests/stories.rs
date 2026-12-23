@@ -224,7 +224,7 @@ fn tell(story: &Story, fleet: &Fleet) -> (String, bool) {
 #[test]
 fn stories() {
     let began = Instant::now();
-    let mut world = World::start(WorldSpec { number: 1, name: "fleet" });
+    let world = World::start(WorldSpec { number: 1, name: "fleet" });
     let mut david = world.device("david", "laptop");
     david.sign_up(&world.first_invite, "david");
     let mut fleet = Fleet { world, david: Mutex::new(david), established: Default::default(), ready: Default::default() };

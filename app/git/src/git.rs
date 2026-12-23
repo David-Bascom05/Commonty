@@ -34,11 +34,12 @@ pub fn held(device: &Device) -> u64 {
     commonty_git::mirrors::held(&git_dirs(device))
 }
 
-/// The copies brought within what is left of the space for recent things
-/// after the other recent caches' (recent.rs), least recently used first
-/// (commonty_git::mirrors)
+/// The copies brought within what is left of the recently viewed budget
+/// (Settings, cacheMb) after Photos', Movies', the map's and Games' covers, least recently
+/// used first (commonty_git::mirrors)
 pub fn trim(device: &Device) {
-    let cap = commonty_app_device::recent::share(device, "git");
+    let cap = device.settings().cache_mb.saturating_mul(1 << 20)
+        .saturating_sub(commonty_app_device::hooks::held_except(device, &["git"]));
     commonty_git::mirrors::trim(&git_dirs(device), cap);
 }
 

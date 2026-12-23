@@ -7,10 +7,12 @@ crate: pub use device::Person
 crate: pub use world::
 crate::device: impl Drop for Person
 crate::device: impl Person
+crate::device: impl Person :: pub fn approve(&mut self, code: &str) -> Result<(), String>
 crate::device: impl Person :: pub fn ask(&mut self, request: Value) -> Result<Value, String>
 crate::device: impl Person :: pub fn does(&mut self, request: Value) -> Value
-crate::device: impl Person :: pub fn join(&mut self, name: &str, approver: &mut Person)
+crate::device: impl Person :: pub fn join(&mut self, name: &str) -> String
 crate::device: impl Person :: pub fn quit(&mut self)
+crate::device: impl Person :: pub fn reaches_boxes(&mut self)
 crate::device: impl Person :: pub fn reopen(&mut self)
 crate::device: impl Person :: pub fn sign_up(&mut self, invite: &str, name: &str)
 crate::device: impl Person :: pub fn signed_in(&mut self)
@@ -20,19 +22,21 @@ crate::device: pub struct Person :: pub name: String
 crate::fault: impl Door
 crate::fault: impl Door :: pub fn refuse_next(&self, path: &str, n: usize)
 crate::fault: impl Door :: pub fn refused(&self) -> usize
+crate::fault: impl Door :: pub fn taken(&self) -> usize
 crate::fault: impl Door :: pub fn to(service: String) -> Door
 crate::fault: pub struct Door
 crate::fault: pub struct Door :: pub url: String
 crate::world: impl Drop for Ground
 crate::world: impl Drop for Kill
 crate::world: impl World
-crate::world: impl World :: pub fn device(&self, name: &str) -> Person
+crate::world: impl World :: pub fn another_storage_door(&self) -> Door
+crate::world: impl World :: pub fn device(&self, user: &str, name: &str) -> Person
+crate::world: impl World :: pub fn device_through(&self, user: &str, name: &str, storage: &Door) -> Person
 crate::world: impl World :: pub fn invite_mailed_to(&self, email: &str) -> String
-crate::world: impl World :: pub fn mail_from_outside(&self, to: &str, subject: &str)
+crate::world: impl World :: pub fn mail_from_outside(&self, to: &str, subject: &str) -> bool
 crate::world: impl World :: pub fn plug_in(&self, name: &str)
 crate::world: impl World :: pub fn start(spec: WorldSpec) -> World
 crate::world: impl World :: pub fn start_boxes(&mut self)
-crate::world: impl World :: pub fn storage_took_an_account(&self) -> bool
 crate::world: impl World :: pub fn unplug(&self, name: &str)
 crate::world: pub fn built(name: &str) -> PathBuf
 crate::world: pub struct Boxed

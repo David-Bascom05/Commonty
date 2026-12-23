@@ -3,6 +3,7 @@ crate: #[cfg(unix)] pub mod convert
 crate: pub mod allowance
 crate: pub mod arbiter
 crate: pub mod backoff
+crate: pub mod book_asks
 crate: pub mod closed
 crate: pub mod compute_now
 crate: pub mod config
@@ -94,6 +95,7 @@ crate::arbiter: pub const RELAY_FRESH: u64
 crate::arbiter: pub const WORKER_CONTEXT: &str
 crate::arbiter: pub fn addr_ok(a: &str) -> bool
 crate::arbiter: pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String
+crate::arbiter: pub fn addrs_shape(addrs: &[String]) -> bool
 crate::arbiter: pub fn box_message(name: &str, key: &Key, at: u64) -> String
 crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
@@ -121,6 +123,18 @@ crate::backoff: pub const BASE: u64
 crate::backoff: pub const CAP: u64
 crate::backoff: pub fn backs_off(status: u16) -> bool
 crate::backoff: pub fn retry_after<B>(r: &ureq::http::Response<B>) -> Option<u64>
+crate::book_asks: #[derive(Default)] pub struct Asks
+crate::book_asks: impl Asks
+crate::book_asks: impl Asks :: pub fn answered(&mut self, key: &Key)
+crate::book_asks: impl Asks :: pub fn due(&self, t: u64) -> Vec<Key>
+crate::book_asks: impl Asks :: pub fn failed(&mut self, key: Key, t: u64)
+crate::book_asks: impl Asks :: pub fn heard_from(&mut self, key: &Key) -> bool
+crate::book_asks: impl Asks :: pub fn held_back(&mut self, key: Key, t: u64)
+crate::book_asks: impl Asks :: pub fn know(&mut self, boxes: &[Key], missing: &[Key], t: u64)
+crate::book_asks: impl Asks :: pub fn next(&self) -> Option<u64>
+crate::book_asks: impl Asks :: pub fn round(&self, boxes: &[Key]) -> Vec<Key>
+crate::book_asks: pub const AT_ONCE: usize
+crate::book_asks: pub const PAUSES: [u64; 6]
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub expired: bool
 crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed :: pub index: u64
@@ -435,12 +449,15 @@ crate::link: pub struct Link
 crate::link: pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>
 crate::listed: #[derive(Default)] pub struct Listed
 crate::listed: impl Listed
+crate::listed: impl Listed :: pub fn asks(&self) -> std::sync::MutexGuard<'_, Asks>
 crate::listed: impl Listed :: pub fn book(&self) -> Book
 crate::listed: impl Listed :: pub fn boxes(&self) -> Vec<FleetBox>
 crate::listed: impl Listed :: pub fn has(&self, key: &Key) -> bool
 crate::listed: impl Listed :: pub fn heard(&self, text: &str, boxes: Vec<FleetBox>)
+crate::listed: impl Listed :: pub fn heard_from(&self, key: &Key)
 crate::listed: impl Listed :: pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>)
 crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed
+crate::listed: impl Listed :: pub fn missing(&self, me: &Key) -> Vec<Key>
 crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed
 crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
@@ -451,6 +468,7 @@ crate::listed: impl Listed :: pub fn take_declines(&self, declines: Vec<crate::c
 crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Record)
 crate::listed: impl Listed :: pub fn take_own_room(&self, key: Key, room: crate::copies::Room)
 crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize
+crate::listed: impl Listed :: pub fn wait(&self, most: Duration)
 crate::listed: pub const FILE: &str
 crate::listed: pub const FRESH_FOR: u64
 crate::listed: pub fn kept_status(path: &PathBuf, worker_key: &Key, me: &str, t: u64) -> (bool, usize)
@@ -547,6 +565,7 @@ crate::reach: impl Book :: pub fn to_json(&self) -> Value
 crate::reach: impl Record
 crate::reach: impl Record :: pub fn current(&self, t: u64) -> Option<Record>
 crate::reach: impl Record :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Option<Record>
+crate::reach: impl Record :: pub fn reachable(&self) -> Vec<String>
 crate::reach: impl Record :: pub fn relay_record(&self) -> Option<RelayRecord>
 crate::reach: impl Record :: pub fn to_json(&self) -> Value
 crate::reach: pub const ADDRS_FRESH: u64
@@ -861,6 +880,7 @@ crate::server: pub struct PieceServer :: pub copies: std::sync::OnceLock<Arc<cra
 crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
 crate::service: impl Repairer
 crate::service: impl Repairer :: pub fn bind(&self)
+crate::service: impl Repairer :: pub fn book_next(&self) -> Option<u64>
 crate::service: impl Repairer :: pub fn erase_closed(&self) -> u64
 crate::service: impl Repairer :: pub fn erase_removed(&self) -> u64
 crate::service: impl Repairer :: pub fn fleet(&self) -> Fleet
@@ -872,6 +892,7 @@ crate::service: impl Repairer :: pub fn new(cfg: &BoxConfig, key: &SigningKey, l
 crate::service: impl Repairer :: pub fn on_disk(mut self, disk: u64) -> Repairer
 crate::service: impl Repairer :: pub fn public_boxes(&self, local: Arc<dyn PieceStore>) -> Vec<(String, Arc<dyn PieceStore>)>
 crate::service: impl Repairer :: pub fn pull_book(&self) -> usize
+crate::service: impl Repairer :: pub fn pull_book_at(&self, t: u64, round: bool) -> usize
 crate::service: impl Repairer :: pub fn relocate(&self)
 crate::service: impl Repairer :: pub fn round(&self) -> Report
 crate::service: impl Repairer :: pub fn serving(&self) -> Vec<Key>

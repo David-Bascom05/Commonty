@@ -314,7 +314,7 @@ for repo, folder in folders:
         "cores": extra.get("cores", 4 if memory > 8192 else 2),
         "disk_bytes": size,
         "recipe": {
-            "startup": extra.get("startup", startup),
+            "startup": startup,
             "ready": ready,
             "stop": cfg.get("stop") or "^C",
             "files": jsonish(cfg.get("files"), {}),

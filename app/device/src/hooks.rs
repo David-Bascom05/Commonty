@@ -18,19 +18,11 @@ pub trait Service: Sync + Send {
     fn forget_keys(&self, _dir: &Path) {}
     /// Locked: everything the service holds of the sitting, gone
     fn forget(&self, _device: &Device) {}
-    /// What its copies take of the space for recent things (Settings,
-    /// recentMb; recent.rs), in bytes
+    /// What its copies take of the recently viewed budget (Settings,
+    /// cacheMb), in bytes
     fn held(&self, _device: &Device) -> u64 {
         0
     }
-    /// The boxes reached, or a sync finished: what the service reads of the
-    /// client's new state (the drive's tree)
-    fn client_synced(&self, _device: &Device, _client: &Client) {}
-    /// The unlock's sync, with the account's content: big saves staged
-    /// before this sitting taken in (the drive's)
-    fn take_staged(&self, _client: &mut Client) {}
-    /// This device is no longer a member of the account
-    fn revoked(&self) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
     fn users_ready(&self, _device: &Device) {}
@@ -60,20 +52,6 @@ pub trait Service: Sync + Send {
     fn records_changed(&self, _device: &Device) {}
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
-    /// Whether the fleet offers the service's app yet: one it does not is
-    /// not listed (Home, search, Settings, Apps)
-    fn offered(&self, _device: &Device) -> bool {
-        true
-    }
-    /// What the service has running for the person, which turning its app off
-    /// may stop: each an id and a name
-    fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
-        Vec::new()
-    }
-    /// Stops those of `ids` it has running
-    fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String> {
-        Err("nothing of it is running".into())
-    }
     /// The account's boxes as this device has them, after a sync and after
     /// a removal: each one's key, when it was last added or removed, and
     /// whether it is removed
@@ -149,32 +127,6 @@ pub fn periodic(device: &Device) {
 
 pub fn take_in_mail(device: &Device) -> Result<(), String> {
     services().into_iter().try_for_each(|(_, s)| s.take_in_mail(device))
-}
-
-pub fn client_synced(device: &Device, client: &Client) {
-    services().into_iter().for_each(|(_, s)| s.client_synced(device, client));
-}
-
-pub fn take_staged(client: &mut Client) {
-    services().into_iter().for_each(|(_, s)| s.take_staged(client));
-}
-
-pub fn revoked() {
-    services().into_iter().for_each(|(_, s)| s.revoked());
-}
-
-/// Whether app `name` is offered, by the service of that name
-pub fn offered(device: &Device, name: &str) -> bool {
-    services().into_iter().filter(|(n, _)| *n == name).all(|(_, s)| s.offered(device))
-}
-
-/// What each app's service has running, by app
-pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
-    services().into_iter().map(|(n, s)| (n.to_string(), s.running(device))).filter(|(_, r)| !r.is_empty()).map(|(n, r)| (n, r.into())).collect()
-}
-
-pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
-    services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {

@@ -13,10 +13,6 @@ pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
-#[path = "drive.rs"]
-mod drive;
-pub use drive::{safe_name, StagedSpace};
-use drive::{is_folder_entry, Base};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -90,8 +86,6 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
-    // where it was: the path asked for, or an earlier name before a rename
-    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -964,12 +958,6 @@ impl Client {
     // What was saved while locked, opened and saved as any file; each item
     // goes once its save is in the catalog. How many were taken.
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
-        Ok(self.take_inbox_items()? + self.take_staged()?)
-    }
-
-    /// The inbox's small items alone: the drive takes its staged saves in
-    /// itself, in order with the changes they belong to
-    pub fn take_inbox_items(&mut self) -> Result<usize, Error> {
         let mut n = 0;
         for name in inbox::items(&self.dir)? {
             let at = self.dir.join(inbox::INBOX).join(&name);
@@ -3214,10 +3202,7 @@ impl Client {
     // Saving
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
-        self.put_at(clean_path(path)?, data, Base::Head)
-    }
-
-    fn put_at(&mut self, path: String, data: &[u8], base: Base) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
         let cuts = pipeline::cut(data);
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
@@ -3227,17 +3212,14 @@ impl Client {
             pipeline::prepare(data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
-        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
+        let v = self.commit(&path, refs, data.len() as u64, false);
         self.unpin(&ids);
         v
     }
 
     // a reader is taken in segments, so a file larger than memory can be saved
-    pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
-        self.put_reader_at(clean_path(path)?, reader, Base::Head)
-    }
-
-    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
+    pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
         let mut refs = Vec::new();
         let mut size = 0u64;
         let mut pinned = Vec::new();
@@ -3269,7 +3251,7 @@ impl Client {
                 break;
             }
         }
-        let v = self.commit_on(&path, refs, size, false, base);
+        let v = self.commit(&path, refs, size, false);
         self.unpin(&pinned);
         v
     }
@@ -3478,29 +3460,10 @@ impl Client {
         size: u64,
         deleted: bool,
     ) -> Result<VersionId, Error> {
-        self.commit_on(path, refs, size, deleted, Base::Head)
-    }
-
-    fn commit_on(
-        &mut self,
-        path: &str,
-        refs: Vec<ChunkRef>,
-        size: u64,
-        deleted: bool,
-        base: Base,
-    ) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
-        let parent = self.parent_for(path, base);
-        // the same bytes on the same base again (a staged save taken in
-        // twice after a crash): the version already there
-        if let Some(v) = self.same_save(path, content, parent, base) {
-            if !self.pending.is_empty() {
-                self.commit_log()?;
-            }
-            return Ok(v);
-        }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
+        let parent = self.head_of(path).map(|v| v.id);
         let id = self.cat.next_id();
         let v = Version {
             id,
@@ -3693,7 +3656,6 @@ impl Client {
     fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
         listing(idx)
             .into_iter()
-            .filter(|e| !is_folder_entry(&idx.versions[e.at as usize].path))
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4350,14 +4312,11 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let here = &self.cat.index.versions[self.path_range(&path)];
-        let mut out: Vec<HistoryEntry> = here
+        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
             .iter()
-            .chain(self.renamed_from(here))
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
-                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -4806,10 +4765,18 @@ impl Client {
 
     // Deletes pieces earlier upload attempts left where no stripe record puts
     // them; those on unreachable boxes wait for the next try. Returns how many went.
+    // None of a bundle that is not stored yet: its pieces may be on their way
+    // now, or its next attempt may write where this one deletes, and a box may
+    // carry out a deletion late. A bundle sent straight from its source is not
+    // in the catalog before it is stored: that one says so itself (Sending)
     pub fn clean_strays(&mut self) -> usize {
         let mut left = Vec::new();
         let mut gone = 0;
         for x in std::mem::take(&mut self.cat.strays) {
+            if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
+                left.push(x);
+                continue;
+            }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
                 continue;
@@ -6031,10 +5998,7 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: listing(&self.cat.index)
-                .iter()
-                .filter(|e| !is_folder_entry(&self.cat.index.versions[e.at as usize].path))
-                .count(),
+            files: listing(&self.cat.index).len(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

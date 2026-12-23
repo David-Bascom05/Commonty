@@ -222,7 +222,6 @@ jobs:
               .#checks.x86_64-linux.control-way-back
           - name: files and services
             checks: >-
-              .#checks.x86_64-linux.drive
               .#checks.x86_64-linux.feed
               .#checks.x86_64-linux.games
               .#checks.x86_64-linux.git

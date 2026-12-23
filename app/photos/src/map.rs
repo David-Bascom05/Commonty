@@ -24,12 +24,13 @@ pub const GLYPHS: &str = "glyphs.pack";
 /// page can open, and only by asking for this one
 pub const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 // the one folder both files' chunks are kept in, so together they stay
-// within the device's space for recent things (recent.rs)
+// within the device's recently viewed cap (Settings, cacheMb)
 const CACHE_DIR: &str = "cache";
 
-// one budget for recent things (recent.rs): what the others hold is the map's less
+// one budget with Photos' and Movies' recent pictures: what they hold is
+// the map's less
 fn cap(device: &Device) -> u64 {
-    commonty_app_device::recent::share(device, "map")
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(commonty_app_device::hooks::held_except(device, &["map"]))
 }
 
 /// What the map's cache holds on this device, in bytes.
