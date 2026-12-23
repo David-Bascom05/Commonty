@@ -384,7 +384,8 @@ impl PhotosAlbumsExt for Device {
         let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         for i in &items {
             for n in album::files(i) {
-                let next = || self.with_client(|c| match c.own_keys(&n) {
+                let mut sent = std::collections::HashSet::new();
+                let mut next = || self.with_client(|c| match c.own_keys(&n, &mut sent) {
                     Err(commonty_storage::Error::NotFound(_)) => Ok(None),
                     up => up.map_err(|e| e.to_string()),
                 });

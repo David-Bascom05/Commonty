@@ -4139,7 +4139,8 @@ impl Client {
     pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
         let v = self.resolve(name)?.clone();
         let refs = self.manifest(&v)?.to_vec();
-        while let Some(up) = self.own_keys(name)? {
+        let mut sent = HashSet::new();
+        while let Some(up) = self.own_keys(name, &mut sent)? {
             self.send_whole(up)?;
         }
         refs.iter()

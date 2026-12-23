@@ -167,7 +167,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     assert_eq!(shown["entries"].as_array().unwrap().len(), 1);
     ann.with_client(|c| {
         let name = c.list().into_iter().map(|f| f.path).find(|p| p.starts_with("photos/o/")).unwrap();
-        assert!(c.own_keys(&name).unwrap().is_none());
+        assert!(c.own_keys(&name, &mut Default::default()).unwrap().is_none());
         Ok(())
     }).unwrap();
     drop(ann);

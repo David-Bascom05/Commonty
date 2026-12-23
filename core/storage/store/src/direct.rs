@@ -120,8 +120,10 @@ impl Client {
     /// A file's next chunks from before chunk keys, as many as fill a bundle,
     /// sealed under keys of their own to go up (`Upload::prepare` and the
     /// steps after it); None when it has none left. `shared_chunks` sends
-    /// what is left itself, with the client held
-    pub fn own_keys(&self, name: &str) -> Result<Option<Upload>, Error> {
+    /// what is left itself, with the client held. `sent`: what the calls
+    /// before gave; a merge can bring a chunk's place on another device back
+    /// in between, and then it stops
+    pub fn own_keys(&self, name: &str, sent: &mut HashSet<Hash>) -> Result<Option<Upload>, Error> {
         let v = self.resolve(name)?;
         let mut to = Moved { target: Some(ratio_for(&self.cat.rules(), &v.path)), large: self.own_home.is_some() && v.size >= LOCAL_FILE, ..Moved::default() };
         let (mut seen, mut more) = (HashSet::new(), false);
@@ -129,12 +131,16 @@ impl Client {
             if self.cat.chunks.get(&r.id).is_none_or(|l| l.key.is_some()) || !seen.insert(r.id) {
                 continue;
             }
+            if sent.contains(&r.id) {
+                return Err(Error::Refused("this file changed on another device meanwhile: try again".into()));
+            }
             if to.bytes.len() as u64 >= BUNDLE_TARGET || to.chunks.len() >= BUNDLE_CHUNKS {
                 more = true;
                 break;
             }
             to.push(self.to_move(&r.id, true)?);
         }
+        sent.extend(to.chunks.iter().map(|c| c.0));
         if to.chunks.is_empty() { Ok(None) } else { self.moved_upload(to, more).map(Some) }
     }
 

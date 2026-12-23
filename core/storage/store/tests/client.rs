@@ -1038,14 +1038,20 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     let (_d, r) = fresh_reader(&mut w);
     assert_eq!(r.get("photo.jpg").unwrap(), body);
     // sent ahead of it with the client free between the steps
-    let up = w.c.read_copy().own_keys("photo.jpg").unwrap().unwrap().prepare().unwrap();
+    let (before, mut sent) = (w.c.cat.chunks[&id], Default::default());
+    let up = w.c.read_copy().own_keys("photo.jpg", &mut sent).unwrap().unwrap().prepare().unwrap();
     assert!(w.c.start_upload(&up).unwrap());
     w.c.put("meanwhile", b"saved").unwrap();
     let (_d, r) = fresh_reader(&mut w);
     assert_eq!(r.get("photo.jpg").unwrap(), body);
     up.send().unwrap();
     w.c.finish_upload(up).unwrap();
-    assert!(w.c.own_keys("photo.jpg").unwrap().is_none());
+    assert!(w.c.own_keys("photo.jpg", &mut sent).unwrap().is_none());
+    // a merge brought another device's place back: not sent again and again
+    let moved = w.c.cat.chunks.insert(id, before).unwrap();
+    assert!(w.c.own_keys("photo.jpg", &mut sent).is_err());
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body);
+    w.c.cat.chunks.insert(id, moved);
     let shared = w.c.shared_chunks("photo.jpg").unwrap();
     for b in &w.boxes {
         b.offline.store(true, Ordering::SeqCst);
