@@ -34,23 +34,37 @@ fn uri(p: &Path) -> String {
     out
 }
 
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
+fn write(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| std::io::Error::other("no name"))?;
-    commonty_storage::boxes::atomic_write(dir, name, text.as_bytes(), None).map_err(|e| std::io::Error::other(e.to_string()))
+    commonty_storage::boxes::atomic_write(dir, name, text, None).map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+// the GTK list as it is, byte for byte (a line need not be UTF-8); none
+// yet only when there is no file, any other failure said and nothing written
+fn read_gtk(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn first_word(line: &[u8]) -> &[u8] {
+    line.split(|b| *b == b' ').next().unwrap_or_default()
 }
 
 /// The folder in both lists, once
 pub(crate) fn add(places: &Places, folder: &Path) -> std::io::Result<()> {
     let u = uri(folder);
-    let gtk = std::fs::read_to_string(&places.gtk).unwrap_or_default();
-    if !gtk.lines().any(|l| l.split(' ').next() == Some(u.as_str())) {
+    let gtk = read_gtk(&places.gtk)?.unwrap_or_default();
+    if !gtk.split(|b| *b == b'\n').any(|l| first_word(l) == u.as_bytes()) {
         let mut text = gtk;
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        if !text.is_empty() && !text.ends_with(b"\n") {
+            text.push(b'\n');
         }
-        text.push_str(&format!("{u} {TITLE}\n"));
+        text.extend_from_slice(format!("{u} {TITLE}\n").as_bytes());
         write(&places.gtk, &text)?;
     }
     if let Ok(kde) = std::fs::read_to_string(&places.kde) {
@@ -60,7 +74,7 @@ pub(crate) fn add(places: &Places, folder: &Path) -> std::io::Result<()> {
                 let entry = format!(
                     " <bookmark {href}>\n  <title>{TITLE}</title>\n  <info>\n   <metadata owner=\"http://freedesktop.org\">\n    <bookmark:icon name=\"folder-cloud\"/>\n   </metadata>\n   <metadata owner=\"http://www.kde.org\">\n    <ID>commonty-drive</ID>\n   </metadata>\n  </info>\n </bookmark>\n"
                 );
-                write(&places.kde, &format!("{}{entry}{}", &kde[..end], &kde[end..]))?;
+                write(&places.kde, format!("{}{entry}{}", &kde[..end], &kde[end..]).as_bytes())?;
             }
         }
     }
@@ -70,12 +84,13 @@ pub(crate) fn add(places: &Places, folder: &Path) -> std::io::Result<()> {
 /// The folder off both lists, nothing else changed
 pub(crate) fn remove(places: &Places, folder: &Path) -> std::io::Result<()> {
     let u = uri(folder);
-    if let Ok(gtk) = std::fs::read_to_string(&places.gtk) {
-        let kept: Vec<&str> = gtk.lines().filter(|l| l.split(' ').next() != Some(u.as_str())).collect();
-        if kept.len() != gtk.lines().count() {
-            let mut text = kept.join("\n");
+    if let Some(gtk) = read_gtk(&places.gtk)? {
+        let lines: Vec<&[u8]> = gtk.strip_suffix(b"\n").unwrap_or(&gtk).split(|b| *b == b'\n').collect();
+        let kept: Vec<&[u8]> = lines.iter().copied().filter(|l| first_word(l) != u.as_bytes()).collect();
+        if kept.len() != lines.len() {
+            let mut text = kept.join(&b'\n');
             if !text.is_empty() {
-                text.push('\n');
+                text.push(b'\n');
             }
             write(&places.gtk, &text)?;
         }
@@ -90,7 +105,7 @@ pub(crate) fn remove(places: &Places, folder: &Path) -> std::io::Result<()> {
                 }
                 // the line's leading spaces go with it
                 let begin = kde[..start].rfind('\n').map_or(start, |n| if kde[n + 1..start].trim().is_empty() { n + 1 } else { start });
-                write(&places.kde, &format!("{}{}", &kde[..begin], &kde[end..]))?;
+                write(&places.kde, format!("{}{}", &kde[..begin], &kde[end..]).as_bytes())?;
             }
         }
     }

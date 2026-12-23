@@ -214,6 +214,22 @@ struct Restored {
     told: bool,
 }
 
+// the race tests' hook: run once a new scratch can be seen and before its
+// caller goes on (the clean-up, put in that moment every time)
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BETWEEN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn between_steps() {
+    #[cfg(test)]
+    BETWEEN.with(|b| {
+        if let Some(f) = &*b.borrow() {
+            f()
+        }
+    });
+}
+
 pub(crate) struct Fs {
     snap: Mutex<Arc<Snap>>,
     unlocked: Condvar,
@@ -398,7 +414,7 @@ impl Fs {
     // started): the unlock window shows and the call waits for it, as an
     // open does, then EACCES; never an empty folder that is not
     fn names_known(&self, k: &Key) -> Res<()> {
-        if !matches!(k, Key::Store(_)) || self.known.load(Ordering::SeqCst) {
+        if !matches!(k, Key::Store(_) | Key::Root | Key::Photos) || self.known.load(Ordering::SeqCst) {
             return Ok(());
         }
         self.wait_unlocked().map(|_| ())
@@ -682,6 +698,7 @@ impl Fs {
         let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
         s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
+        between_steps();
         Ok(s)
     }
 

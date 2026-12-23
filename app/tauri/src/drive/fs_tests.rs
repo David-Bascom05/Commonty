@@ -415,10 +415,11 @@ fn threat_file_opened_while_locked_waits_for_unlock_then_eacces() {
 }
 
 #[test]
-fn after_a_restart_empty_until_the_first_unlock() {
+fn after_a_restart_nothing_said_until_the_first_unlock() {
+    // no name is known yet: never an empty top, never a Files that is missing
     let w = world();
-    assert!(w.names(1).is_empty());
-    assert_eq!(w.fs.lookup(1, OsStr::new("Files")).map(|_| ()), Err(Errno::ENOENT));
+    assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES));
+    assert_eq!(w.fs.lookup(1, OsStr::new("Files")).map(|_| ()), Err(Errno::EACCES));
 }
 
 #[test]
@@ -910,7 +911,8 @@ fn threat_revoked_device_keeps_nothing() {
     let mut kept = Vec::new();
     walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
     assert!(kept.is_empty());
-    assert!(w.names(1).is_empty());
+    // nothing listed: no name is known any more, and none is said to be missing
+    assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES));
 }
 
 #[test]
@@ -963,6 +965,29 @@ fn places_bookmarks_added_once_and_taken_off() {
     let none = Places { gtk: dir.path().join("g2"), kde: dir.path().join("none.xbel") };
     bookmarks::add(&none, folder).unwrap();
     assert!(!none.kde.exists());
+}
+
+// The person's own bookmarks are never replaced: a line that is not UTF-8
+// is kept byte for byte, and a list that cannot be read is left alone
+#[test]
+fn threat_bookmarks_of_the_person_never_lost() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("gtk-3.0")).unwrap();
+    let places = Places { gtk: dir.path().join("gtk-3.0/bookmarks"), kde: dir.path().join("user-places.xbel") };
+    let theirs = b"file:///home/u/M%FCsik M\xfcsik\nfile:///home/u/Docs Docs\n".to_vec();
+    std::fs::write(&places.gtk, &theirs).unwrap();
+    let folder = std::path::Path::new("/home/u/Commonty");
+    bookmarks::add(&places, folder).unwrap();
+    let mut want = theirs.clone();
+    want.extend_from_slice(b"file:///home/u/Commonty Commonty\n");
+    assert_eq!(std::fs::read(&places.gtk).unwrap(), want);
+    bookmarks::remove(&places, folder).unwrap();
+    assert_eq!(std::fs::read(&places.gtk).unwrap(), theirs);
+    // unreadable (here a folder where the list goes): an error, nothing written
+    let odd = Places { gtk: dir.path().join("odd"), kde: dir.path().join("none.xbel") };
+    std::fs::create_dir_all(&odd.gtk).unwrap();
+    assert!(bookmarks::add(&odd, folder).is_err());
+    assert!(odd.gtk.is_dir());
 }
 
 #[test]
@@ -1577,7 +1602,9 @@ fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
         let mut was = std::collections::HashSet::new();
         tell_waiting(&w.fs, &mut was);
         assert!(was.contains(&Spot::space(ACME, "family.jpg")), "{why}: shown as waiting");
-        // the app closed: the file is staged, sealed; then opened, locked
+        // the app closed an hour on: the file is staged, sealed; then
+        // opened, locked
+        w.fake.now.store(start + 3600, Ordering::SeqCst);
         keep_staged(&w.fs, &w.dir.path().join("dev"), start + 3600);
         let staged = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
         assert_eq!(staged.len(), 1, "{why}");
@@ -1585,7 +1612,8 @@ fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
         fs.locked_wait = Duration::from_millis(300);
         w.fs = Arc::new(fs);
         // locked after the restart: the folder is never shown empty
-        assert_eq!(w.fs.readdir(w.ino(&["Files"])), Err(Errno::EACCES), "{why}: not known, not empty");
+        assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES), "{why}: the top not known, not empty");
+        assert_eq!(w.fs.lookup(1, OsStr::new("Files")).err(), Some(Errno::EACCES), "{why}: Files not known, not missing");
         // unlocked: one's own saves taken in, the space's back in the folder
         take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
         // a worker's clean-up before the space is listed again keeps it
@@ -1682,27 +1710,54 @@ fn a_file_deleted_before_it_went_never_comes_back_after_a_restart() {
     assert!(w.space.bytes(&Spot::space(ACME, "oops.jpg")).is_none(), "nothing sent");
 }
 
-// Saves read back after a restart while the worker's clean-up runs on every
-// turn, many at once: a save being read back is never taken before it is
-// recorded as read back, so no file that was never sent goes missing
-// (thousands of rounds, clean-ups in loops on other threads)
+// The worker's clean-up landing in the moment a scratch can be seen and its
+// caller has not gone on (the hook below runs it there, every round), and
+// clean-ups on two other threads meanwhile
+fn cleaning_between(fs: &Arc<Fs>, dev: &std::path::Path) -> impl Drop {
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            super::fs::BETWEEN.with(|b| *b.borrow_mut() = None);
+        }
+    }
+    let (fs, dev) = (Arc::downgrade(fs), dev.to_path_buf());
+    super::fs::BETWEEN.with(|b| {
+        *b.borrow_mut() = Some(Box::new(move || {
+            if let Some(fs) = fs.upgrade() {
+                drop_staged(&fs, &dev);
+            }
+        }))
+    });
+    Off
+}
+
+fn cleaners(fs: &Arc<Fs>, dev: &std::path::Path, stop: &Arc<AtomicBool>) -> Vec<std::thread::JoinHandle<()>> {
+    (0..2)
+        .map(|_| {
+            let (fs, dev, stop) = (fs.clone(), dev.to_path_buf(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    drop_staged(&fs, &dev);
+                    // a worker's turn, often: never a tight loop on the locks
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            })
+        })
+        .collect()
+}
+
+// Saves read back after a restart while the worker's clean-up runs: a save
+// being read back is never taken before it is recorded as read back, so no
+// file that was never sent goes missing
 #[test]
 fn threat_a_save_read_back_is_never_taken_by_a_cleanup_meanwhile() {
     let w = world();
     let dev = w.dir.path().join("dev");
     let stop = Arc::new(AtomicBool::new(false));
-    let cleaners: Vec<_> = (0..3)
-        .map(|_| {
-            let (fs, dev, stop) = (w.fs.clone(), dev.clone(), stop.clone());
-            std::thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    drop_staged(&fs, &dev);
-                }
-            })
-        })
-        .collect();
+    let others = cleaners(&w.fs, &dev, &stop);
+    let _between = cleaning_between(&w.fs, &dev);
     let body = data(64 << 10, 41);
-    for i in 0..2000 {
+    for i in 0..200 {
         let path = format!("Family/{i}.jpg");
         let mut st = commonty_storage::staging::stage(&dev, &commonty_storage::staging::space_path(ACME, &path), None, T0).unwrap();
         std::io::Write::write_all(&mut st, &body[..1024]).unwrap();
@@ -1713,37 +1768,29 @@ fn threat_a_save_read_back_is_never_taken_by_a_cleanup_meanwhile() {
         assert!(dev.join(commonty_storage::staging::STAGING).join(&item).exists(), "round {i}: its staged copy went");
     }
     stop.store(true, Ordering::SeqCst);
-    for c in cleaners {
+    for c in others {
         c.join().unwrap();
     }
 }
 
-// A file being written while the clean-up runs on other threads: its bytes
-// are counted from its first write, never taken before it is staged
+// A file being written while the clean-up runs: its bytes are counted from
+// its first write, never taken before it is staged
 #[test]
 fn threat_a_file_being_written_is_never_taken_by_a_cleanup_meanwhile() {
     let mut w = world();
     w.put_up(&[("mine.txt", b"mine")]);
     let dev = w.dir.path().join("dev");
     let stop = Arc::new(AtomicBool::new(false));
-    let cleaners: Vec<_> = (0..3)
-        .map(|_| {
-            let (fs, dev, stop) = (w.fs.clone(), dev.clone(), stop.clone());
-            std::thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    drop_staged(&fs, &dev);
-                }
-            })
-        })
-        .collect();
-    for i in 0..1000 {
+    let others = cleaners(&w.fs, &dev, &stop);
+    let _between = cleaning_between(&w.fs, &dev);
+    for i in 0..200 {
         let name = format!("new {i}.txt");
         let bytes = format!("written {i}");
         w.write_new(&["Files"], &name, bytes.as_bytes());
         assert_eq!(w.read_all(&["Files", &name]).unwrap(), bytes.as_bytes(), "round {i}");
     }
     stop.store(true, Ordering::SeqCst);
-    for c in cleaners {
+    for c in others {
         c.join().unwrap();
     }
 }

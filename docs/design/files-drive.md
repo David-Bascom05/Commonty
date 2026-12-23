@@ -497,7 +497,9 @@ listed while locked; no file's bytes are handed out until the unlock.
 - Names while locked. Windows and macOS keep the placeholders, so names are
   on the disk whether locked or not (Threats). On Linux the tree is held in
   the app's memory only and stays listed while locked; after the app
-  restarts it lists nothing until the first unlock. On Android, if the
+  restarts no name is known until the first unlock, so listing waits for
+  the unlock window and then fails (EACCES), never shown empty. On
+  Android, if the
   process was ended, the root shows "Unlock Commonty" and lists nothing
   until then. Nothing new is written to disk unsealed for this.
 - Saving while locked: a file changed or dropped in while locked is staged
@@ -836,7 +838,8 @@ Built:
   - Locked: listing from memory; an open waits up to 30 s while the unlock
     window shows (event `commonty-drive`, `{unlock: true}`), then EACCES;
     a new file may be written while locked and is staged sealed. After a
-    restart the folder is empty until the first unlock. Offline: kept files
+    restart, listing waits for the first unlock as an open does, then
+    EACCES; never empty. Offline: kept files
     open, others fail at once with EIO and an `offline` notice. After each
     sync the kernel is told only what changed (`inval_entry`,
     `inval_inode`). A revoked device's kept chunks go.

@@ -110,6 +110,10 @@ fn drive_key(dir: &Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> 
             let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
             open.as_slice().try_into().map_err(|_| "a damaged drive key")?
         }
+        // a new key only when there is none: any other failure (too many
+        // files open, the file held, a bad sector) is said, and the key
+        // and all kept under it stay
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("the drive's key could not be read: {e}")),
         Err(_) => {
             let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
             let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
@@ -693,6 +697,20 @@ fn free_up(ids: &[Id]) -> Vec<Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the drive's key unreadable for any reason but its absence: an error,
+    // and what is there is left as it is, never a new key over it
+    #[test]
+    fn a_drive_key_that_cannot_be_read_is_never_made_again() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let dk = commonty_storage::keys::FileDeviceKey::from_secret([3; 32]);
+        std::fs::create_dir_all(dir.path().join("key.sealed")).unwrap();
+        assert!(drive_key(dir.path(), &dk).is_err());
+        assert!(dir.path().join("key.sealed").is_dir(), "left as it was");
+        let other = tempfile::TempDir::new().unwrap();
+        let first = drive_key(other.path(), &dk).unwrap();
+        assert_eq!(*drive_key(other.path(), &dk).unwrap(), *first, "made once, then read");
+    }
 
     // a lock between reading the drive's key and keeping it: the key is
     // not kept, and the call is locked
