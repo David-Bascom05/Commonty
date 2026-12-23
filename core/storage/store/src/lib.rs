@@ -28,6 +28,7 @@ pub mod pipeline;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod round;
 pub mod recovery;
 pub mod recovery_list;
 pub mod recovery_certificate;

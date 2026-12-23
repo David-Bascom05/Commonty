@@ -52,6 +52,7 @@ crate: pub mod repair
 crate: pub mod retention
 crate: pub mod retention_lifecycle
 crate: pub mod retention_rpc
+crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
 crate: pub mod spot
@@ -188,6 +189,7 @@ crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
+crate::boxes: #[derive(Debug)] pub struct NotAsked(pub String)
 crate::boxes: #[derive(Default)] pub struct Faults
 crate::boxes: #[derive(Default)] pub struct Faults :: pub steps: AtomicU64
 crate::boxes: #[derive(Default)] pub struct MemStore
@@ -243,17 +245,21 @@ crate::boxes: impl PieceStore for Scoped
 crate::boxes: impl Scoped
 crate::boxes: impl Scoped :: pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped
 crate::boxes: impl std::error::Error for Absent
+crate::boxes: impl std::error::Error for NotAsked
 crate::boxes: impl std::fmt::Display for Absent
+crate::boxes: impl std::fmt::Display for NotAsked
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
+crate::boxes: pub fn not_asked(e: &io::Error) -> bool
 crate::boxes: pub fn owner_prefix(owner: &[u8; 32]) -> String
 crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<Vec<String>>
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub fn unasked(why: String) -> io::Error
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
@@ -1784,6 +1790,13 @@ crate::retention_rpc: pub fn record_namespace(value:&serde_json::Value) -> Optio
 crate::retention_rpc: pub struct Disk
 crate::retention_rpc: pub struct Disk :: pub reserve_bytes: u64
 crate::retention_rpc: pub struct Disk :: pub store: Arc<DirStore>
+crate::round: #[derive(Clone, Copy)] pub struct Round
+crate::round: impl PieceStore for Watched
+crate::round: impl Round
+crate::round: impl Round :: pub const MOST: Duration
+crate::round: impl Round :: pub fn new(most: Duration) -> Round
+crate::round: impl Round :: pub fn watch(&self, store: Arc<dyn PieceStore>) -> Arc<dyn PieceStore>
+crate::round: impl Watched
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers

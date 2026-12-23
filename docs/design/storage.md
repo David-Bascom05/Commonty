@@ -1091,6 +1091,12 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   when no other has room, it takes the next lost piece, and its doubles stay.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
+- A round ends whatever the other boxes do. One that stops answering while it
+  runs is not asked again in it, and after 10 minutes nobody is: with every
+  other box taking connections and answering nothing, a round of four boxes
+  is over in 22 minutes at the latest (the first asks 6, the round 10, the ask
+  it is in 6). Not asked is no silence: no piece is due sooner by it, and a
+  stripe with such a holder is left to the next round.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

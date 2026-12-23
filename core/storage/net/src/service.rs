@@ -787,7 +787,16 @@ impl Repairer {
         self.bind();
         self.learn_removals();
         self.relocate();
-        let fleet = self.fleet();
+        let mut fleet = self.fleet();
+        // the other boxes, asked for as long as a round may take and while
+        // they answer (round.rs)
+        let asks = commonty_storage::round::Round::new(commonty_storage::round::Round::MOST);
+        let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
+        for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
+            if !own.contains(&p.id) {
+                *s = s.take().map(|s| asks.watch(s));
+            }
+        }
         let t = now();
         // Persist only completed batches. Restarting resumes its lexical
         // cursor; two startup cycle boundaries cover a partially resumed cycle
