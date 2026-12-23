@@ -338,6 +338,11 @@ impl Users {
                 .t
                 .call("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
                 .map_err(|e| format!("{UNREACHABLE}: {e}"))?;
+            // the server or its edge failing says nothing about the log: no
+            // answer, so the log held stands as when it is out of reach
+            if r.status >= 500 {
+                return Err(format!("{UNREACHABLE}: it failed ({})", r.status));
+            }
             let v = answer(r)?;
             let page: Vec<Record> = serde_json::from_value(v["entries"].clone())
                 .map_err(|_| "the users service's log is not a log")?;
