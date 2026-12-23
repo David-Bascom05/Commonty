@@ -302,6 +302,14 @@ engines).
   - Sandboxing: seccomp on (`--seccomp true`), and Landlock on, limiting it
     to the files its configuration names plus the overlay's backing image,
     read-only (`--landlock-rules ...,access=r`; nothing else is allowed).
+    An image in layers (the full Ubuntu image: a base, one per build stage
+    and ours) has each named too, read-only, as the executor finds them in
+    the qcow2 headers, and only in the Nix store or the image's own folder;
+    ten files beneath a job's disk is Cloud Hypervisor's limit
+    (`cloud_hypervisor_reads_every_layer_of_an_image`).
+    A guest image starts its job on either engine: the request comes on a
+    disk here and through fw_cfg on QEMU, and the full Ubuntu image's unit
+    takes either (`.github/tests/test_guest_units.py`).
   - Devices: virtio-blk disks, one virtio-net only for an outbound job,
     vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
     vDPA, user devices or a second NIC; `ch::check` refuses each.
@@ -335,8 +343,15 @@ engines).
   owner (`os/services/ci`) holds unchanged. As QEMU's: IPv4 only, the guest
   at 10.0.2.15 behind 10.0.2.2, nothing forwarded in. Tighter: the gateway
   is not the box's loopback (`--no-map-gw`; QEMU's is, refused by the
-  firewall), and no DNS relay (guests use public resolvers). The
-  `ci-egress` tests check it on both engines: the internet is reached, the
+  firewall), and no DNS relay (guests use public resolvers). passt
+  sandboxes itself in namespaces of its own, which needs a host that lets an
+  unprivileged user make one: a box does (NixOS restricts none, and the
+  attempt's unit sets only `NoNewPrivileges` and `ProtectHome`); Ubuntu's
+  AppArmor does not, so GitHub's runners lift that before the tests
+  (repository-ci.md, VM tests). Its sandbox is never turned off. A passt that
+  ends before the guest connects fails the attempt at once, saying so
+  (`a_network_that_ended_is_said_at_once`). The
+  `ci-egress` tests check the network on both engines: the internet is reached, the
   box's own addresses, its LAN, the gateway and the metadata address are
   not.
 - Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
@@ -1089,7 +1104,9 @@ runner for nothing.
   queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
   no failed job is asked for again (27). A job GitHub
   never gave a machine does not count, and on main nothing is cancelled, since
-  the other jobs still build what later runs restore. The job builds nothing;
+  the other jobs still build what later runs restore. A run started by hand
+  outside `queue/` with `keep_going` set sees every job to its end (to see
+  Linux, Windows, the Macs and every walk at once); the queue never sets it. The job builds nothing;
   its token can cancel runs.
 - A queue run runs `platforms` only when `.github/changes.py` says the
   change needs it (`platforms=true`).
@@ -1216,6 +1233,18 @@ The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) is the queue's blind spot: main tests nothing again.
 
+### apt
+
+A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file
+stalled seven minutes. Every install goes through `.github/apt-install.sh`: a
+silent connection is dropped after 15 s, an attempt after 2 min, and the next
+takes Ubuntu's main archive first, keeping what was already fetched.
+
+The app's Linux jobs keep the `.deb` files (`.github/actions/apt`), saved by
+main's `linux` job once a week and image, about 0.2 GB of the 10. apt itself
+takes a file it finds in its folder on its size alone, so the script hands it
+only those whose SHA-256 is the signed index's. A release keeps nothing.
+
 ### Caches from main
 
 Decided by David 2026-12-20: "cache the build of each OS and thing that is
@@ -1304,6 +1333,31 @@ Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
 reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
 for both; no app crate has code for one Mac's processor
 (`.github/tests/test_units.py`). Linux lints in its own job.
+
+A `cargo test` of other packages is another set of features, and with it
+another build of every crate above the first that differs. So the device's
+recovery tests, run by themselves against a software TPM, name the same
+packages and filter (`--lib e2e_recovery`).
+
+A feature turned on in a crate low down (`zeroize`, `serde_json`, `chacha20`)
+would rebuild everything built on it. So the app's tested jobs take every
+outside crate's features from the whole workspace, whatever they select
+(`.github/actions/cargo-unify`: Cargo's `feature-unification = workspace`).
+Cargo has this on nightly only: a pinned nightly cargo drives the job's
+stable rustc, which is also what build scripts and crates that probe for
+nightly see. What ships is built by stable cargo alone, with each package's
+own features.
+
+Measured on four cores (2026-12-23), batch 5 built over `main`'s build: 6 min
+20 s and 248 outside crates, against 10 min 10 s and 395. A build of `main`
+from nothing compiles 786 crates against 783. Much of the 248 is new: host
+copies (build scripts, procedural macros) with features of their own.
+
+`cargo test` runs one test binary after another, and most of a binary's time
+is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
+and hands each binary over, and four run at a time, the longest first. On four
+cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
+A test must therefore keep to folders and ports of its own.
 
 ### Debug information and optimisation
 
@@ -1663,8 +1717,9 @@ advisory or inconclusive.
 Each VM test has a job of its own from the start of the run; nothing is
 planned first (David, 2026-12-22: it should take seconds). Its names are read
 from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
-`checks` holds them to nix's own), longest first by `.github/vm-times.json`,
-minutes, updated by hand now and then. In a queue run each job evaluates its
+`checks` holds them to nix's own), longest first by the time each took in
+vm.yml's last five runs (GitHub's job records), else `.github/vm-times.json`'s
+minutes, updated by hand now and then. Sixteen run at once. In a queue run each job evaluates its
 test at main's head and at the change, side by side, and ends green without a
 build when the derivation is the same; otherwise it runs it. Nothing is stored
 or signed. A change to `.github`, a test the change adds, and an evaluation of

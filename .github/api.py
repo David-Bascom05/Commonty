@@ -171,40 +171,45 @@ def fn_sig(head):
     return flat(head)
 
 
-def walk(path, mod, out, seen):
-    if path in seen or not os.path.isfile(path):
+def walk(path, mod, out, seen, by_path=False):
+    if path in seen:
         return
     seen.add(path)
     with open(path, errors="replace") as f:
         body = strip(f.read())
     here = os.path.dirname(path)
     stem = os.path.splitext(os.path.basename(path))[0]
-    # a module file's submodules: beside lib.rs/main.rs/mod.rs, else in the folder of its name
-    sub = here if stem in ("lib", "main", "mod") else os.path.join(here, stem)
-    block(body, mod, out, sub, seen)
+    # a module file's submodules: beside lib.rs/main.rs/mod.rs and a file named
+    # by #[path], else in the folder of its name
+    sub = here if by_path or stem in ("lib", "main", "mod") else os.path.join(here, stem)
+    block(body, mod, out, sub, seen, here)
 
 
-def block(body, mod, out, sub, seen):
+def block(body, mod, out, sub, seen, at):
+    """sub: where its modules' files lie; at: what a #[path] of theirs is relative to"""
     for attrs, head, inner in items(body):
         if tested(attrs):
             continue
         h = flat(head)
         a = kept(attrs)
         pre = f"{mod}: " + (a + " " if a else "")
-        m = re.match(r"^(pub(\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)$", h)
+        m = re.match(r"^(pub(\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)$", h)
         if m:
             name = m.group(3)
             child = f"{mod}::{name}"
             if m.group(1) and not m.group(2):
                 out.add(pre + f"pub mod {name}")
-            pathattr = next((re.search(r'path\s*=\s*""', x) for x in attrs if x.startswith("#[path")), None)
+            given = next((g.group(1) for x in attrs if (g := re.match(r'#\[path\s*=\s*"([^"]*)"', x))), None)
             if inner is not None:
-                block(inner, child, out, os.path.join(sub, name), seen)
-            elif not pathattr:
-                for p in (os.path.join(sub, name + ".rs"), os.path.join(sub, name, "mod.rs")):
-                    if os.path.isfile(p):
-                        walk(p, child, out, seen)
-                        break
+                within = os.path.normpath(os.path.join(at, given)) if given else os.path.join(sub, name)
+                block(inner, child, out, within, seen, within)
+                continue
+            places = [os.path.join(at, given)] if given else [os.path.join(sub, name + ".rs"), os.path.join(sub, name, "mod.rs")]
+            found = next((p for p in map(os.path.normpath, places) if os.path.isfile(p)), None)
+            if found is None:
+                # its items would be left out without a word, and dependents' tests with them
+                sys.exit(f"api.py: no file for module {child}: {' or '.join(os.path.relpath(p, ROOT) for p in places)}")
+            walk(found, child, out, seen, given is not None)
             continue
         if h.startswith("impl") or h.startswith("unsafe impl"):
             trait_impl = re.search(r"\bfor\b", re.sub(r"<[^<>]*>", "", h)) is not None

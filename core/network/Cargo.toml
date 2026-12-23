@@ -30,7 +30,7 @@ smoltcp = { version = "0.14", default-features = false, features = ["std", "medi
 libc = "0.2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "test-util"] }
 proptest = "1"
 commonty-accounts = { path = "../accounts/client" }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

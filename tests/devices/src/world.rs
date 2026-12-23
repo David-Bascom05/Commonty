@@ -53,7 +53,22 @@ impl Drop for Kill {
 pub struct Boxed {
     pub name: &'static str,
     veth: String,
-    _process: Kill,
+    netns: String,
+    script: String,
+    logs: PathBuf,
+    process: Kill,
+}
+
+impl Boxed {
+    /// The box stopped and started again, what it keeps on its disk in
+    /// memory lost: only before anything was saved on it
+    fn restart(&mut self) {
+        end_processes(&self.netns);
+        let _ = self.process.0.wait();
+        // the mounts went with the processes; the socket's file did not
+        let _ = fs::remove_file(self.logs.with_extension("").join("retention.sock"));
+        self.process = run_box(&self.netns, &self.script, &self.logs);
+    }
 }
 
 pub struct World {
@@ -262,6 +277,13 @@ impl World {
             let v: Value = serde_json::from_str(&text).ok()?;
             (v["boxes"].as_array()?.len() == 3).then_some(())
         });
+        // each box asked for the fleet's list as it came up, and asks again an
+        // hour later: the first ones heard of no others, and refuse them until
+        // then. A fleet's boxes have been up longer than that, so these are
+        // started again, now that the list holds all three
+        for b in &mut boxes {
+            b.restart();
+        }
 
         self.boxes = boxes;
     }
@@ -469,15 +491,26 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         data = at.join("data").display(),
         socket = at.join("retention.sock").display(),
     );
-    let out = File::create(&logs).unwrap();
+    File::create(&logs).unwrap();
+    let process = run_box(&netns, &script, &logs);
+    Boxed { name, veth, netns, script, logs, process }
+}
+
+fn run_box(netns: &str, script: &str, logs: &Path) -> Kill {
+    let out = File::options().append(true).open(logs).expect("a box's log");
     let process = Command::new("ip")
-        .args(["netns", "exec", &netns, "sh", "-c", &script])
+        .args(["netns", "exec", netns, "sh", "-c", script])
         .stdin(Stdio::null())
         .stdout(out.try_clone().unwrap())
         .stderr(out)
         .spawn()
         .expect("the box starts");
-    Boxed { name, veth, _process: Kill(process) }
+    Kill(process)
+}
+
+// every process in a namespace, by its number
+fn end_processes(netns: &str) {
+    let _ = Command::new("sh").arg("-c").arg(format!("for p in $(ip netns pids {netns} 2>/dev/null); do kill -9 $p; done")).status();
 }
 
 fn hex32(s: &str) -> [u8; 32] {
@@ -490,9 +523,10 @@ fn hex32(s: &str) -> [u8; 32] {
 fn remove_net(n: u8) {
     for name in BOX_NAMES {
         let ns = format!("cw{n}{name}");
+        end_processes(&ns);
         let _ = Command::new("sh")
             .arg("-c")
-            .arg(format!("for p in $(ip netns pids {ns} 2>/dev/null); do kill -9 $p; done; ip netns del {ns} 2>/dev/null; ip link del cw{n}{name}h 2>/dev/null"))
+            .arg(format!("ip netns del {ns} 2>/dev/null; ip link del cw{n}{name}h 2>/dev/null"))
             .status();
     }
     let _ = Command::new("ip").args(["link", "del", &format!("cwbr{n}")]).stderr(Stdio::null()).status();

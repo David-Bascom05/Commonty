@@ -16,12 +16,12 @@ crate::org: pub struct Read :: pub access: Access
 crate::org: pub struct Read :: pub next: u64
 crate::org: pub struct Read :: pub whose: Key
 crate::org: pub trait OrgExt
-crate::org: pub trait OrgExt :: fn load_access_seen(&self, users: &Users)
+crate::org: pub trait OrgExt :: fn load_access_seen(&self, users: &Users) -> Result<(), String>
 crate::org: pub trait OrgExt :: fn org(&self, action: &Org) -> Result<Value, String>
-crate::org: pub trait OrgExt :: fn org_pins(&self) -> Pins
+crate::org: pub trait OrgExt :: fn org_pins(&self) -> Result<Pins, String>
 crate::org: pub trait OrgExt :: fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String>
-crate::org: pub trait OrgExt :: fn save_access_seen(&self, users: &Users)
-crate::org: pub trait OrgExt :: fn save_org_pins(&self, pins: &Pins)
+crate::org: pub trait OrgExt :: fn save_access_seen(&self, users: &Users) -> Result<(), String>
+crate::org: pub trait OrgExt :: fn save_org_pins(&self, pins: &Pins) -> Result<(), String>
 crate::org: pub trait Records
 crate::org: pub trait Records :: fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>
 crate::org: pub trait Records :: fn read(&self, id: &Key) -> Result<Read, String>

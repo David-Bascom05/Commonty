@@ -49,7 +49,7 @@ if nix.get("keepDisks"):
                 " && stat -c %s /data/ci-disks/*/output.raw > /tmp/disks/output.size && cp -r /tmp/owner /tmp/disks/owner")
     box.copy_from_vm("/tmp/disks", "")
 else:
-    box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=2400)
+    await_candidate("commonty-ci-executor reconcile < /tmp/owner/reconcile.json", 2400)
     box.succeed("commonty-ci-fixture verify /tmp/owner")
     # nothing of the job is left on the host: its disks, its TPM, its keys
     # the attempt unit ends (and its dataset goes) just after its result

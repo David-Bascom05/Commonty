@@ -26,6 +26,7 @@ crate::fault: impl Door :: pub fn taken(&self) -> usize
 crate::fault: impl Door :: pub fn to(service: String) -> Door
 crate::fault: pub struct Door
 crate::fault: pub struct Door :: pub url: String
+crate::world: impl Boxed
 crate::world: impl Drop for Ground
 crate::world: impl Drop for Kill
 crate::world: impl World

@@ -23,6 +23,9 @@ impl commonty_app_device::hooks::Service for Mail {
     fn take_in_mail(&self, device: &commonty_app_device::device::Device) -> Result<(), String> {
         mail::MailExt::take_in_mail(device).map(|_| ())
     }
+    // it holds nothing of its own: lists are read from storage each time, and
+    // a message's files being written are the device's, gone with its client
+    fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn boxes_known(&self, device: &commonty_app_device::device::Device, boxes: &[commonty_app_device::hooks::BoxSeen]) {
         fetchers::name(device, boxes);
     }

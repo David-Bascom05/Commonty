@@ -63,6 +63,12 @@ of the chain:
 
 Pending, failed, cancelled or missing all refuse.
 
+**No test reaches a live service.** The step after the checkout in every test
+job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
+pins to nowhere on that runner, and stops the job if one still leads
+somewhere. Only what deploys (`release.yml`) and the queue itself do without
+it. `.github/tests/test_no_live.py` holds every new job to it.
+
 ## The train
 
 `.github/workflows/release.yml`, on GitHub's runners:
@@ -331,12 +337,18 @@ Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
-ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
-minutes; its steps are `.github/actions/vm-test`), the longest first by the times in `.github/vm-times.json` (`.github/vm-order.py`,
-a test with no time there first). The account runs at most twenty jobs at once
-(the most seen in the run history of 2026-12-21/22, with five Macs); ten
-leave the rest to the queue run's app, os, proofs and storage jobs and to
-main's. The cap was three while every pull request ran its own CI: the whole
+sixteen at a time (`max-parallel: 16`, `fail-fast: false`, each job at most 150
+minutes; its steps are `.github/actions/vm-test`), the longest first, so that
+no long test is left alone at the end: a test's time is the longest its job
+took in vm.yml's last five runs, as GitHub records them, and the minutes in
+`.github/vm-times.json` where GitHub has none (`.github/vm-order.py`; a test
+with no time at all first). The account runs at most twenty jobs at once (the
+most seen in the run history of 2026-12-21/22, with five Macs). The queue
+dispatches vm.yml last (`.github/queue.py`, `GATES`), so the app, os, proofs
+and storage jobs queued first start first, and four machines stay for the
+jobs that come after them. At ten, a queue run's 42 tests of 15 to 25 minutes
+took 75 to 90 minutes while ten machines stood idle once the app was done
+(#508); at sixteen, about 55. The cap was three while every pull request ran its own CI: the whole
 matrix at once, about 45 jobs, took every runner and starved every other
 workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
@@ -367,7 +379,13 @@ run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
 moves back under `vm-required` once the hang is found and fixed. The
 release gates leave its jobs out too (`ADVISORY` in `.github/release/gate.py`
-and `checks.rs`).
+and `checks.rs`). So `vm-windows` runs only outside `queue/`, and no queue run
+builds the Windows guest. What it is built from is checked in every queue run
+that reaches it: os.yml's `ci-windows` job runs `cargo check` of core/ci's
+four Windows crates for `x86_64-pc-windows-gnu` when a change touches them,
+what they depend on, the lock or the toolchain (`.github/changes.py`,
+`ci_windows`), a few minutes. A Linux-only module used from code the guest
+builds broke it once, and only `vm-windows` found it (batch 4).
 
 `vm-required` also passes when the change reaches no VM test (`changes.py`,
 `vm`: only notes or the Lean proofs changed: anything under `.github` runs
@@ -407,6 +425,55 @@ What the test build must not do to a security test, and what holds it:
   between binaries (the `vm-builds` check);
 - the packages a test-build machine takes drifting from the flake's: the
   `vm-builds` check compares them.
+
+#### What is built once and taken by hash
+
+On 2026-12-23 `ci-vm-ubuntu-full` took 50 to 60 minutes and `public-ci-vm`
+38 to 44, while their tests themselves ran in under a minute. The full
+image's test spent 48 minutes building GitHub's stages; `public-ci-vm` spent
+all but a minute or two compiling (2,003 derivations, 1,253 of them crates),
+every one again in every run. GitHub's Actions cache is full and nothing paid
+is used, so both are made once, published as release assets of this
+repository (free, at most 2 GiB a file, no limit on their number's total
+size or downloads) and named by their hashes in the tree:
+
+- the full image before our stage
+  (`core/ci/images/ubuntu-full/stored.json`; ci.md, Runner images);
+- the VM tests' crates and wrkflw, as a Nix binary cache in parts
+  (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
+  Nix takes a path from it only for that very derivation, so it needs no
+  renewing to stay correct: what changed since it was made is built as
+  before. `vm-test` passes it to the builds as one more substituter.
+
+What it saves, measured on 4 cores as GitHub's runners have (the six
+packages `public-ci-vm` builds, 1,255 crates and engines, 1.0 GiB stored):
+
+| stored | building takes |
+| --- | --- |
+| nothing (as before) | 44.7 minutes (the runner: 38 to 43) |
+| all of it, our crates unchanged | 20 seconds |
+| third-party crates only (every crate of ours changed) | 20.3 minutes |
+
+So `public-ci-vm` should take about 5 minutes when a change leaves our crates
+alone and about 25 when it changes the lowest of them: the crates are built
+as they ship, once for each binary's features, and ours are then most of the
+work. The full image's test should take 8 to 12 minutes with its disk stored
+(an estimate: the disk, 20 to 25 GiB, has not been made, and no run has
+downloaded one).
+
+Neither changes what a test builds or runs. Both are made on a machine with
+KVM (`stored.sh make`, `prebuilt.sh make`) and published by hand; until then
+the tests build everything.
+
+Threats, each with its test:
+
+- an asset changed or swapped: its hash is in the reviewed commit, and a
+  mismatch stops the job (`.github/tests/test_prebuilt.py`, `vm-builds`);
+- a crate from the cache that is not what this tree builds: Nix asks for a
+  derivation's own output path, never for a name;
+- an asset gone: the test builds, as before (`test_prebuilt.py`);
+- the cache reaching a release, a box or a member: only the VM test jobs
+  read it; releases are built elsewhere and boxes never name it.
 
 GitHub hands a job an Intel or an AMD machine, about half each (two runs of
 2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V

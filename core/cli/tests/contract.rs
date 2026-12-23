@@ -172,3 +172,28 @@ fn update_windows_are_hours_and_may_wrap_midnight() {
         assert!(within(bad, 3).is_err(), "{bad}");
     }
 }
+
+/// Boxes already out refuse an index or a rollback order with a field they do
+/// not know, so one added to either stops every one of them updating for
+/// good. A release itself may gain fields, which they pass over
+#[test]
+fn boxes_already_out_can_read_what_is_published_now() {
+    use commonty::release::{Newest, Release, Rollback};
+
+    let fields = |v: serde_json::Value| -> Vec<String> {
+        v.as_object().unwrap().keys().cloned().collect()
+    };
+    let index = serde_json::to_value(Newest::os("https://example.org/o/r/releases", 7)).unwrap();
+    assert_eq!(fields(index), ["base", "counter", "kind", "tag"]);
+    let order = serde_json::to_value(Rollback { withdrawn: 8, target: 4 }).unwrap();
+    assert_eq!(fields(order), ["target", "withdrawn"]);
+
+    // the other way: what a newer publisher adds to a release is passed over,
+    // and a release from before the waves still reads
+    let release: Release = serde_json::from_str(
+        r#"{"counter":7,"rev":"r","created":1,"a_later_field":true,
+            "boxes":{"home1":{"system":"/nix/store/s","closure":"c","bytes":1,"another":2}}}"#,
+    )
+    .unwrap();
+    assert!(release.order.is_empty() && !release.urgent && release.rollback.is_none());
+}
