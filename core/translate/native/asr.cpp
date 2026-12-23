@@ -40,6 +40,7 @@
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -94,6 +95,7 @@ struct Past {
 // The audio encoder's weights and its two graphs
 struct Encoder {
     ggml_backend_t cpu = nullptr, gpu = nullptr;
+    ggml_backend_buffer_t wide = nullptr;
     ggml_backend_sched_t sched = nullptr;
     ggml_context * weights = nullptr;
     ggml_threadpool_t pool = nullptr;
@@ -110,6 +112,28 @@ struct Encoder {
         ggml_tensor * t = ggml_get_tensor(weights, name.c_str());
         if (!t) throw std::runtime_error("the model has no " + name);
         return t;
+    }
+
+    // The large matrices in the layout the GPU's own kernels multiply fastest,
+    // if it has one (ggml/0004-vulkan-mali-weight-layout.patch)
+    void keep_wide() {
+        ggml_backend_dev_t dev = ggml_backend_get_device(gpu);
+        auto get = (ggml_backend_dev_get_extra_bufts_t) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "ggml_backend_dev_get_extra_bufts");
+        ggml_backend_buffer_type_t * all = get ? get(dev) : nullptr;
+        if (!all || !all[0]) return;
+        std::vector<ggml_tensor *> large;
+        size_t size = 0;
+        const size_t align = ggml_backend_buft_get_alignment(all[0]);
+        for (ggml_tensor * t = ggml_get_first_tensor(weights); t; t = ggml_get_next_tensor(weights, t)) {
+            if (t->type != GGML_TYPE_Q8_0 || ggml_n_dims(t) != 2 || t->ne[1] < 64) continue;
+            large.push_back(t);
+            size += GGML_PAD(ggml_backend_buft_get_alloc_size(all[0], t), align);
+        }
+        if (large.empty() || !(wide = ggml_backend_buft_alloc_buffer(all[0], size))) return;
+        ggml_backend_buffer_set_usage(wide, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+        ggml_tallocr places = ggml_tallocr_new(wide);
+        for (ggml_tensor * t : large)
+            if (ggml_tallocr_alloc(&places, t) != GGML_STATUS_SUCCESS) throw std::runtime_error("no memory for the audio encoder");
     }
 
     void load(const char * path, int threads, bool use_gpu) {
@@ -137,10 +161,14 @@ struct Encoder {
         pool = ggml_threadpool_new(&tp);
         ggml_backend_cpu_set_threadpool(cpu, pool);
         if (use_gpu) gpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr);
+        // a phone's is of the integrated kind
+        if (use_gpu && !gpu) gpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU, nullptr);
+        if (use_gpu && !gpu) throw std::runtime_error("no GPU");
 
         weights = ggml_init({ggml_tensor_overhead() * (size_t) (gguf_get_n_tensors(file) + 1), nullptr, true});
         for (ggml_tensor * t = ggml_get_first_tensor(found); t; t = ggml_get_next_tensor(found, t))
             ggml_set_name(ggml_dup_tensor(weights, t), ggml_get_name(t));
+        if (gpu) keep_wide();
         buffer = ggml_backend_alloc_ctx_tensors(weights, gpu ? gpu : cpu);
         if (!buffer) throw std::runtime_error("no memory for the audio encoder");
         FILE * f = fopen(path, "rb");
@@ -170,6 +198,7 @@ struct Encoder {
         if (sched) ggml_backend_sched_free(sched);
         if (weights) ggml_free(weights);
         if (buffer) ggml_backend_buffer_free(buffer);
+        if (wide) ggml_backend_buffer_free(wide);
         if (gpu) ggml_backend_free(gpu);
         if (cpu) ggml_backend_free(cpu);
         if (pool) ggml_threadpool_free(pool);
@@ -330,6 +359,7 @@ struct Engine {
     std::map<size_t, Kept> fronts, windows;
     std::map<size_t, Past> pasts;
     tokens draft;
+    std::array<double, 3> parts{}; // milliseconds: spectrogram, front end, attention
 
     // `zero`: the cache's numbers too, not only what it says it holds. That
     // takes tens of milliseconds, so it is left to the end of a segment.
@@ -360,8 +390,10 @@ struct Engine {
 
     // the audio as the decoder's rows, keeping what cannot have changed
     std::vector<Slot> hear(const floats & samples, int & fronts_run, int & windows_run) {
+        const double t0 = ggml_time_us() / 1000.0;
         mtmd_audio_preproc_out out = mel->preprocess(samples.data(), samples.size());
         if (out.entries.empty() || !mel->compute(out)) throw std::runtime_error("no spectrogram");
+        const double t1 = ggml_time_us() / 1000.0;
         // every second of the segment through the front end, in order
         floats front_rows;
         size_t frames = 0, second = 0;
@@ -379,6 +411,7 @@ struct Engine {
             }
             frames += n; // every entry but the last is a whole number of seconds
         }
+        const double t2 = ggml_time_us() / 1000.0;
         // attention, a window at a time
         auto rows_of = [](size_t n) {
             const size_t tail = n % CHUNK;
@@ -415,6 +448,7 @@ struct Engine {
             for (size_t t = skip; t < skip + n_tokens; t++)
                 slots.push_back({0, floats(k.out.begin() + t * enc.n_out, k.out.begin() + (t + 1) * enc.n_out)});
         }
+        parts = {t1 - t0, t2 - t1, ggml_time_us() / 1000.0 - t2};
         wipe(front_rows);
         for (auto & entry : out.entries) wipe(const_cast<float *>(entry.get_ro_buf().data()), entry.get_ro_buf().size() * sizeof(float));
         return slots;
@@ -553,6 +587,7 @@ struct Engine {
         json out = {{"text", text}, {"lang", lang}, {"audio", (int) (given - before_audio.size() - after_audio.size())},
                     {"fronts", fronts_run}, {"windows", windows_run}, {"checked", checked}, {"made", made}};
         if (check) out["drift"] = drift;
+        if (!full) out["hear_ms"] = parts;
         out["ms"] = {t1 - t0, first_ms, ggml_time_us() / 1000.0 - t1 - first_ms};
         return out;
     }
@@ -622,9 +657,12 @@ int main(int argc, char ** argv) {
         cp.n_threads = cp.n_threads_batch = threads;
         e.ctx = llama_init_from_model(e.model, cp);
         auto ap = mtmd_context_params_default();
-        ap.use_gpu = gpu > 0;
+        // llama.cpp's own encoder is only heard with --plain and --check;
+        // otherwise it cuts the template below and goes
+        const bool heard = e.full || e.check;
+        ap.use_gpu = heard && gpu > 0;
         ap.n_threads = threads;
-        ap.warmup = true; // settles flash attention, as llama-server does
+        ap.warmup = heard; // settles flash attention, as llama-server does
         e.mtmd = mtmd_init_from_file(argv[2], e.model, ap);
         if (!e.ctx || !e.mtmd) throw std::runtime_error("no model");
         e.enc.load(argv[2], threads, gpu > 0);
@@ -659,8 +697,12 @@ int main(int argc, char ** argv) {
         }
         mtmd_input_chunks_free(chunks);
         mtmd_bitmap_free(bitmap);
-        e.recognise(silence); // so the first request is not slower
-        e.forget();
+        if (!heard) mtmd_free(e.mtmd), e.mtmd = nullptr;
+        // so the first requests are not slower
+        for (int seconds : {1, 5}) {
+            e.recognise(floats(seconds * RATE, 0.0f));
+            e.forget();
+        }
     } catch (const std::exception & x) {
         fprintf(stderr, "asr: %s\n", x.what());
         return 1;
@@ -709,7 +751,7 @@ int main(int argc, char ** argv) {
     wipe(pcm);
     e.forget();
     llama_batch_ext_free(e.batch);
-    mtmd_free(e.mtmd);
+    if (e.mtmd) mtmd_free(e.mtmd);
     llama_free(e.ctx);
     llama_model_free(e.model);
     return 0;

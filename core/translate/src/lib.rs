@@ -7,11 +7,13 @@
 //! - `policy`: which words of a changing translation are safe to say
 //! - `session`: one conversation, from audio chunks to words for each ear
 //! - `sim`: a session on a clock, for measuring
+//! - `live`: a session in real time, both halves at once, for measuring
 //! - `metrics`: lag, BLEU and chrF
 //! - `engines`: the models, behind traits
 
 pub mod audio;
 pub mod engines;
+pub mod live;
 pub mod metrics;
 pub mod policy;
 pub mod session;

@@ -7,14 +7,16 @@
 // the model's own choice wins wherever they differ, so the words are exactly
 // those of decoding one token at a time (proofs/model/Translate/Draft.lean).
 //
-//   mt MODEL.gguf [--threads 4] [--gpu-layers 0] [--plain] [--ahead 8]
+//   mt MODEL.gguf [--threads 4] [--gpu-layers 0] [--plain] [--ahead 8] [--sure 0]
 //
 // --plain: no draft, to compare. --ahead: tokens made past the checked draft
-// while the person still talks; 0 for no bound.
+// while the person still talks; 0 for no bound. --sure P: also says how many
+// bytes at the front were each chosen with a probability of P or more.
 #include "llama.h"
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,22 +59,38 @@ static size_t whole(const std::string & s) {
     return i;
 }
 
+// the likeliest token and its probability
+struct Choice {
+    llama_token token;
+    float p;
+};
+
+static Choice best(const float * l, int n, bool with_p) {
+    const int at = (int) (std::max_element(l, l + n) - l);
+    if (!with_p) return {(llama_token) at, 0.0f};
+    double sum = 0;
+    for (int i = 0; i < n; i++)
+        if (l[i] > l[at] - 14.0f) sum += std::exp((double) (l[i] - l[at]));
+    return {(llama_token) at, (float) (1.0 / sum)};
+}
+
 struct Engine {
     llama_context * ctx;
     const llama_vocab * vocab;
     llama_batch batch;
     int n_vocab;
+    bool probabilities;
     tokens held; // what the KV cache holds, in order
 
     // Evaluates `all` past what the cache already holds; returns the model's
     // choice after each token from index `first` on.
-    std::vector<llama_token> eval(const tokens & all, size_t first) {
+    std::vector<Choice> eval(const tokens & all, size_t first) {
         size_t keep = 0;
         while (keep < held.size() && keep < all.size() && held[keep] == all[keep]) keep++;
         keep = std::min(keep, first); // the choice after `first` needs its logits
         llama_memory_seq_rm(llama_get_memory(ctx), 0, (llama_pos) keep, -1);
         held.resize(keep);
-        std::vector<llama_token> choices;
+        std::vector<Choice> choices;
         for (size_t at = keep; at < all.size(); at += BATCH) {
             size_t n = std::min<size_t>(BATCH, all.size() - at);
             batch.n_tokens = (int) n;
@@ -87,7 +105,7 @@ struct Engine {
             for (size_t i = 0; i < n; i++) {
                 if (at + i < first) continue;
                 const float * l = llama_get_logits_ith(ctx, (int) i);
-                choices.push_back((llama_token) (std::max_element(l, l + n_vocab) - l));
+                choices.push_back(best(l, n_vocab, probabilities));
             }
         }
         held = all;
@@ -97,11 +115,13 @@ struct Engine {
 
 int main(int argc, char ** argv) {
     int threads = 4, gpu = 0, ahead = 8;
+    float sure = 0;
     bool plain = false;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--plain")) plain = true;
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--gpu-layers") && i + 1 < argc) gpu = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--sure") && i + 1 < argc) sure = (float) atof(argv[++i]);
         else if (!strcmp(argv[i], "--ahead") && i + 1 < argc) ahead = atoi(argv[++i]);
     }
     llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
@@ -118,6 +138,7 @@ int main(int argc, char ** argv) {
     e.ctx = llama_init_from_model(model, cp);
     e.vocab = llama_model_get_vocab(model);
     e.n_vocab = llama_vocab_n_tokens(e.vocab);
+    e.probabilities = sure > 0;
     e.batch = llama_batch_init(BATCH, 0, 1);
 
     // So the first requests are not slower: a GPU compiles its programs when a
@@ -162,14 +183,21 @@ int main(int argc, char ** argv) {
             std::string text = committed;
             auto choices = e.eval(all, given - 1);
             size_t ok = 0;
-            while (ok < draft.size() && choices[ok] == draft[ok]) text += piece(e.vocab, draft[ok++]);
+            size_t sure_of = committed.size();
+            bool steady = sure > 0;
+            const auto add = [&](const Choice & c) {
+                text += piece(e.vocab, c.token);
+                steady = steady && c.p >= sure;
+                if (steady) sure_of = text.size();
+            };
+            while (ok < draft.size() && choices[ok].token == draft[ok]) add(choices[ok++]);
             all.resize(given + ok);
-            llama_token next = choices[ok];
+            Choice next = choices[ok];
             const size_t most = 32 + 3 * source.size();
             int made = 0;
-            while (!llama_vocab_is_eog(e.vocab, next) && all.size() - given < most && all.size() + 1 < CONTEXT) {
-                text += piece(e.vocab, next);
-                all.push_back(next);
+            while (!llama_vocab_is_eog(e.vocab, next.token) && all.size() - given < most && all.size() + 1 < CONTEXT) {
+                add(next);
+                all.push_back(next.token);
                 made++;
                 // the choice after the last one would be thrown away
                 if (!plain && !last && ahead > 0 && made >= ahead) break;
@@ -178,6 +206,7 @@ int main(int argc, char ** argv) {
             text.resize(whole(text));
             before = last ? "" : text;
             json a = {{"text", text}, {"checked", (int) ok}, {"made", made}};
+            if (sure > 0) a["sure"] = std::min(sure_of, text.size());
             std::cout << a.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
         } catch (const std::exception & x) {
             std::cout << json{{"error", x.what()}}.dump() << std::endl;

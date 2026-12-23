@@ -20,10 +20,24 @@ pub trait Recogniser {
     fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Translation {
+    pub text: String,
+    /// the bytes at the front of `text` the engine is sure of; 0 where it
+    /// does not say
+    pub sure: usize,
+}
+
+impl From<String> for Translation {
+    fn from(text: String) -> Self {
+        Translation { text, sure: 0 }
+    }
+}
+
 pub trait Translator {
     /// A translation of `source` that starts with `committed`. Unless `last`,
     /// more is coming, and it may stop short of the end.
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String>;
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -6,12 +6,13 @@
 //! - recognise: `{"segment": 3, "from": 0, "pcm": "<base64 s16le>"}` gives
 //!   `{"text": "...", "lang": "zh"}`; `pcm` is what is new since `from`
 //! - translate: `{"from": "zh", "to": "en", "source": "...", "committed": "...",
-//!   "last": false}` gives `{"text": "..."}`, starting with `committed`; unless
+//!   "last": false}` gives `{"text": "...", "sure": 12}`, starting with `committed`, and the bytes of it
+//!   it is sure of, if it can tell; unless
 //!   `last` it may stop short of the end
 //! - speak: `{"lang": "en", "text": "..."}` gives `{"first_ms": 80.0, "audio_ms": 900.0,
 //!   "total_ms": 700.0, "stall_ms": 0.0}` (`Spoken`)
 
-use super::{Heard, Recogniser, Speaker, Spoken, Translator};
+use super::{Heard, Recogniser, Speaker, Spoken, Translation, Translator};
 use crate::Lang;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
@@ -90,9 +91,11 @@ impl Recogniser for Process {
 }
 
 impl Translator for Process {
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String> {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String> {
         let v = self.ask(json!({"from": from, "to": to, "source": source, "committed": committed, "last": last}))?;
-        v["text"].as_str().map(str::to_string).ok_or_else(|| "no text".into())
+        let text = v["text"].as_str().ok_or("no text")?.to_string();
+        let sure = usize::try_from(v["sure"].as_u64().unwrap_or(0)).unwrap_or(0).min(text.len());
+        Ok(Translation { text, sure })
     }
 }
 

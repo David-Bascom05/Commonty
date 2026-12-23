@@ -60,35 +60,38 @@ pub enum Event {
 /// Audio before the first sound of a segment that is kept
 const LEAD: usize = RATE / 5;
 
-pub struct Session<R, T> {
-    pub settings: Settings,
+/// What was heard of a segment so far
+#[derive(Debug, Clone, PartialEq)]
+pub struct Phrase {
+    pub segment: u64,
+    pub from: Lang,
+    pub text: String,
+    /// the segment is over: nothing more of it is coming
+    pub last: bool,
+}
+
+/// The listening half: audio in, what was heard out. It shares nothing with
+/// the translating half, so each can run on a chip of its own.
+pub struct Ears<R> {
     pub asr: R,
-    pub mt: T,
+    pause_ms: usize,
+    most_ms: usize,
     pcm: Vec<i16>,
     segment: u64,
     /// speech has begun: from here the segment's audio only grows, as an
     /// engine that hears only what is new relies on
     open: bool,
-    committer: Committer,
-    translated: String,
-    unsaid: String,
     /// our own voice is coming out of the phone's speaker
     speaking: bool,
     noise: audio::Noise,
 }
 
-impl<R: Recogniser, T: Translator> Session<R, T> {
-    pub fn new(settings: Settings, asr: R, mt: T) -> Self {
+impl<R: Recogniser> Ears<R> {
+    pub fn new(settings: &Settings, asr: R) -> Self {
         // room for the longest segment up front, so audio is never left
         // behind in a smaller buffer that growing gave back
         let room = (settings.most_ms + 5_000) * RATE / 1000;
-        Session { settings, asr, mt, pcm: Vec::with_capacity(room), segment: 0, open: false, committer: Committer::default(), translated: String::new(), unsaid: String::new(), speaking: false, noise: audio::Noise::default() }
-    }
-
-    /// While our translation plays on the phone's speaker the microphone
-    /// hears it, and it must not be translated back
-    pub fn speaking(&mut self, on: bool) {
-        self.speaking = on;
+        Ears { asr, pause_ms: settings.pause_ms, most_ms: settings.most_ms, pcm: Vec::with_capacity(room), segment: 0, open: false, speaking: false, noise: audio::Noise::default() }
     }
 
     /// Audio as captured. What does not fit before the next step is dropped.
@@ -100,34 +103,69 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
         }
     }
 
-    /// The audio held, for the tests that show none is kept
-    pub fn held(&self) -> &[i16] {
-        &self.pcm
-    }
-
-    /// Works on what has arrived. `end`: no more audio is coming.
-    pub fn step(&mut self, end: bool) -> Result<Vec<Event>, String> {
+    /// Hears what has arrived. Nothing, where nobody speaks. `end`: no more
+    /// audio is coming.
+    pub fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String> {
         let threshold = self.noise.threshold();
         if !self.open {
             let start = audio::speech_start(&self.pcm, threshold);
             self.forget(start.unwrap_or(self.pcm.len()).saturating_sub(LEAD));
             if start.is_none() {
-                return Ok(Vec::new());
+                return Ok(None);
             }
             self.open = true;
         }
-        let last = end || audio::trailing_silence_ms(&self.pcm, threshold) >= self.settings.pause_ms || self.pcm.len() * 1000 / RATE >= self.settings.most_ms;
+        let last = end || audio::trailing_silence_ms(&self.pcm, threshold) >= self.pause_ms || self.pcm.len() * 1000 / RATE >= self.most_ms;
         let heard = self.asr.recognise(self.segment, &self.pcm)?;
+        let from = heard.lang.unwrap_or_else(|| text::detect(&heard.text));
+        let phrase = Phrase { segment: self.segment, from, text: heard.text, last };
+        if last {
+            self.forget(self.pcm.len());
+            self.segment += 1;
+            self.open = false;
+        }
+        Ok(Some(phrase))
+    }
+
+    fn forget(&mut self, n: usize) {
+        if n > 0 {
+            let len = self.pcm.len();
+            self.pcm.copy_within(n.., 0);
+            self.pcm[len - n..].zeroize();
+            self.pcm.truncate(len - n);
+        }
+    }
+}
+
+/// The translating half: what was heard in, words for the screen and the
+/// voices out
+pub struct Interpreter<T> {
+    settings: Settings,
+    pub mt: T,
+    committer: Committer,
+    translated: String,
+    unsaid: String,
+}
+
+impl<T: Translator> Interpreter<T> {
+    pub fn new(settings: Settings, mt: T) -> Self {
+        Interpreter { settings, mt, committer: Committer::default(), translated: String::new(), unsaid: String::new() }
+    }
+
+    /// The phrases of a segment in order; some may be left out, the last never
+    pub fn take(&mut self, phrase: &Phrase) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
-        if !heard.text.is_empty() {
-            let from = heard.lang.unwrap_or_else(|| text::detect(&heard.text));
-            events.push(Event::Heard { lang: from, text: heard.text.clone(), last });
+        let Phrase { from, last, .. } = *phrase;
+        if !phrase.text.is_empty() {
+            events.push(Event::Heard { lang: from, text: phrase.text.clone(), last });
             if !(self.settings.mode == Mode::Listen && from == self.settings.mine) {
-                self.translate(from, &heard.text, last, &mut events)?;
+                self.translate(from, &phrase.text, last, &mut events)?;
             }
         }
         if last {
-            self.close();
+            self.committer = Committer::default();
+            self.translated.clear();
+            self.unsaid.clear();
         }
         Ok(events)
     }
@@ -145,8 +183,9 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
         let wanted = last || (source != self.translated && self.settings.policy != Policy::Offline);
         if !source.is_empty() && wanted {
             let committed = self.committer.committed();
-            let hypothesis = self.mt.translate(from, to, &source, &committed, last)?;
-            new = self.committer.offer(self.settings.policy, &hypothesis, keep, last);
+            let made = self.mt.translate(from, to, &source, &committed, last)?;
+            let sure = text::units(made.text.get(..made.sure).unwrap_or_default()).len();
+            new = self.committer.offer(self.settings.policy, &made.text, keep, sure, last);
             self.translated = source;
         }
         let mine = from == self.settings.mine;
@@ -167,31 +206,47 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
         }
         Ok(())
     }
+}
 
-    fn forget(&mut self, n: usize) {
-        if n > 0 {
-            let len = self.pcm.len();
-            self.pcm.copy_within(n.., 0);
-            self.pcm[len - n..].zeroize();
-            self.pcm.truncate(len - n);
-        }
+pub struct Session<R, T> {
+    pub settings: Settings,
+    pub ears: Ears<R>,
+    pub interpreter: Interpreter<T>,
+}
+
+impl<R: Recogniser, T: Translator> Session<R, T> {
+    pub fn new(settings: Settings, asr: R, mt: T) -> Self {
+        Session { settings, ears: Ears::new(&settings, asr), interpreter: Interpreter::new(settings, mt) }
     }
 
-    fn close(&mut self) {
-        let n = self.pcm.len();
-        self.forget(n);
-        self.segment += 1;
-        self.open = false;
-        self.committer = Committer::default();
-        self.translated.clear();
-        self.unsaid.clear();
+    /// While our translation plays on the phone's speaker the microphone
+    /// hears it, and it must not be translated back
+    pub fn speaking(&mut self, on: bool) {
+        self.ears.speaking = on;
+    }
+
+    pub fn push(&mut self, pcm: &[i16]) {
+        self.ears.push(pcm);
+    }
+
+    /// The audio held, for the tests that show none is kept
+    pub fn held(&self) -> &[i16] {
+        &self.ears.pcm
+    }
+
+    /// Works on what has arrived. `end`: no more audio is coming.
+    pub fn step(&mut self, end: bool) -> Result<Vec<Event>, String> {
+        match self.ears.hear(end)? {
+            Some(phrase) => self.interpreter.take(&phrase),
+            None => Ok(Vec::new()),
+        }
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::engines::Heard;
+    use crate::engines::{Heard, Translation};
 
     /// Hears one word of a script for every 200 ms of audio
     pub struct Script(pub &'static str);
@@ -210,11 +265,11 @@ pub(crate) mod tests {
     pub struct Echo;
 
     impl Translator for Echo {
-        fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, _: bool) -> Result<String, String> {
+        fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, _: bool) -> Result<Translation, String> {
             let n = text::units(source).len();
             let done = text::units(committed).len();
             let unit = if to == Lang::En { " word" } else { "字" };
-            Ok(format!("{committed}{}", unit.repeat(n.saturating_sub(done))))
+            Ok(format!("{committed}{}", unit.repeat(n.saturating_sub(done))).into())
         }
     }
 
@@ -284,7 +339,7 @@ pub(crate) mod tests {
         s.step(true).unwrap();
         assert!(s.held().is_empty());
         // SAFETY of the check: within capacity, and zeroed before truncation
-        let spare = s.pcm.spare_capacity_mut();
+        let spare = s.ears.pcm.spare_capacity_mut();
         assert!(spare.iter().take(RATE).all(|x| unsafe { x.assume_init() } == 0));
     }
 
@@ -311,19 +366,19 @@ pub(crate) mod tests {
             s.push(&(0..RATE / 2).map(|n| 20 + i * 12 + (n % 7) as i16).collect::<Vec<_>>());
             s.step(false).unwrap();
         }
-        assert!(s.asr.2 > 10);
+        assert!(s.ears.asr.2 > 10);
     }
 
     #[test]
     fn a_long_speech_is_cut_and_the_buffer_never_grows() {
         let mut s = Session::new(Settings { most_ms: 2000, ..Settings::default() }, Script("a b c d e f g h i j k l"), Echo);
-        let room = s.pcm.capacity();
+        let room = s.ears.pcm.capacity();
         for _ in 0..40 {
             s.push(&tone(500));
             s.step(false).unwrap();
         }
         s.push(&tone(60_000));
-        assert_eq!(s.pcm.capacity(), room);
-        assert!(s.segment >= 8);
+        assert_eq!(s.ears.pcm.capacity(), room);
+        assert!(s.ears.segment >= 8);
     }
 }

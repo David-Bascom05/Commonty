@@ -13,6 +13,8 @@ pub enum Policy {
     Hold(usize),
     /// commit at most as many units as the source has beyond `k` (wait-k)
     WaitK(usize),
+    /// what two in a row agree on, and at once what the engine is sure of
+    Sure,
     /// nothing until the speaker pauses: the quality ceiling
     Offline,
 }
@@ -22,6 +24,7 @@ impl Policy {
         let n = |v: &str| v.parse().ok();
         match s.split_once(':') {
             None if s == "agree" => Some(Policy::Agree),
+            None if s == "sure" => Some(Policy::Sure),
             None if s == "offline" => Some(Policy::Offline),
             Some(("hold", v)) => n(v).map(Policy::Hold),
             Some(("wait", v)) => n(v).map(Policy::WaitK),
@@ -48,8 +51,9 @@ impl Committer {
     }
 
     /// Takes a new hypothesis of the whole segment and returns what it newly
-    /// commits. `source_units` is how much of the source it was made from.
-    pub fn offer(&mut self, policy: Policy, hypothesis: &str, source_units: usize, last: bool) -> String {
+    /// commits. `source_units` is how much of the source it was made from,
+    /// `sure_units` how much of the hypothesis the engine is sure of.
+    pub fn offer(&mut self, policy: Policy, hypothesis: &str, source_units: usize, sure_units: usize, last: bool) -> String {
         let units = text::units(hypothesis);
         let have = self.committed.len();
         let upto = if last {
@@ -57,6 +61,7 @@ impl Committer {
         } else {
             match policy {
                 Policy::Agree => agreement(&units, &self.previous),
+                Policy::Sure => agreement(&units, &self.previous).max(sure_units),
                 Policy::Hold(n) => units.len().saturating_sub(n),
                 Policy::WaitK(k) => units.len().min(source_units.saturating_sub(k)),
                 Policy::Offline => 0,
@@ -78,10 +83,10 @@ mod tests {
     #[test]
     fn agreement_commits_what_stayed() {
         let mut c = Committer::default();
-        assert_eq!(c.offer(Policy::Agree, "I want", 3, false), "");
-        assert_eq!(c.offer(Policy::Agree, "I want to go", 5, false), "I want");
-        assert_eq!(c.offer(Policy::Agree, "I want to leave", 6, false), " to");
-        assert_eq!(c.offer(Policy::Agree, "I want to leave now.", 7, true), " leave now.");
+        assert_eq!(c.offer(Policy::Agree, "I want", 3, 0, false), "");
+        assert_eq!(c.offer(Policy::Agree, "I want to go", 5, 0, false), "I want");
+        assert_eq!(c.offer(Policy::Agree, "I want to leave", 6, 0, false), " to");
+        assert_eq!(c.offer(Policy::Agree, "I want to leave now.", 7, 0, true), " leave now.");
         assert_eq!(c.committed(), "I want to leave now.");
     }
 
@@ -91,7 +96,7 @@ mod tests {
             let mut c = Committer::default();
             let mut said = String::new();
             for (i, h) in ["the cat sat", "a dog ran off", "a", "", "the end of it all"].iter().enumerate() {
-                said += &c.offer(policy, h, 3 + i, i == 4);
+                said += &c.offer(policy, h, 3 + i, 0, i == 4);
                 assert_eq!(said, c.committed());
             }
         }
@@ -100,12 +105,12 @@ mod tests {
     #[test]
     fn waiting_k_and_holding() {
         let mut c = Committer::default();
-        assert_eq!(c.offer(Policy::WaitK(3), "我想要去北京", 5, false), "我想");
+        assert_eq!(c.offer(Policy::WaitK(3), "我想要去北京", 5, 0, false), "我想");
         let mut c = Committer::default();
-        assert_eq!(c.offer(Policy::Hold(2), "one two three four", 4, false), "one two");
+        assert_eq!(c.offer(Policy::Hold(2), "one two three four", 4, 0, false), "one two");
         let mut c = Committer::default();
-        assert_eq!(c.offer(Policy::Offline, "one two", 2, false), "");
-        assert_eq!(c.offer(Policy::Offline, "one two", 2, true), "one two");
+        assert_eq!(c.offer(Policy::Offline, "one two", 2, 0, false), "");
+        assert_eq!(c.offer(Policy::Offline, "one two", 2, 0, true), "one two");
     }
 
     #[test]

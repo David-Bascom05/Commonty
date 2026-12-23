@@ -3,7 +3,7 @@
 //! for recognition. The app links the engine instead; the benchmark uses the
 //! server so a phone needs only the engine's own binaries.
 
-use super::{Heard, Recogniser, Translator};
+use super::{Heard, Recogniser, Translation, Translator};
 use crate::Lang;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
@@ -48,7 +48,7 @@ impl Mt {
 }
 
 impl Translator for Mt {
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, _last: bool) -> Result<String, String> {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, _last: bool) -> Result<Translation, String> {
         let messages = json!([{"role": "user", "content": instruction(from, to, source)}]);
         let prompt = post(&self.base, "/apply-template", &json!({"messages": messages}))?["prompt"]
             .as_str()
@@ -62,7 +62,7 @@ impl Translator for Mt {
             "cache_prompt": true,
         });
         let rest = post(&self.base, "/completion", &body)?["content"].as_str().ok_or("no translation")?.to_string();
-        Ok(format!("{committed}{}", rest.trim_end()))
+        Ok(format!("{committed}{}", rest.trim_end()).into())
     }
 }
 

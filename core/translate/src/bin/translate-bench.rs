@@ -3,11 +3,11 @@
 //! real-time factor and quality. The same program runs on a Linux computer
 //! and, built for aarch64, in `adb shell` on the phone.
 
-use commonty_translate::engines::{llama, process::Process, Heard, Recogniser, Speaker, Translator};
+use commonty_translate::engines::{llama, process::Process, Heard, Recogniser, Speaker, Translation, Translator};
 use commonty_translate::policy::Policy;
 use commonty_translate::session::{Session, Settings};
 use commonty_translate::sim::{self, Assumed, Run};
-use commonty_translate::{audio, metrics, text, Lang};
+use commonty_translate::{audio, live, metrics, text, Lang};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::Cell;
@@ -17,8 +17,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
-  [--tts <engine>] [--policy agree|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1]
+  [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1]
   [--limit N] [--out report.json]
+  [--live SECONDS [--gap-ms 800]]: in real time, listening and translating at once; 0 for once through
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
 --asr oracle: the reference's words at an even rate, to time translation alone";
 
@@ -125,13 +126,13 @@ impl<E: Recogniser> Recogniser for Timed<E> {
 struct Boxed(Box<dyn Translator>);
 
 impl<E: Translator> Translator for Timed<E> {
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String> {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String> {
         self.time(|e| e.translate(from, to, source, committed, last))
     }
 }
 
 impl Translator for Boxed {
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String> {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String> {
         self.0.translate(from, to, source, committed, last)
     }
 }
@@ -166,6 +167,42 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>) -> Result<(), String> {
+    let dir = data.parent().map(PathBuf::from).unwrap_or_default();
+    let sentences = items.iter().map(|i| samples(&std::fs::read(dir.join(&i.audio)).map_err(|e| format!("{}: {e}", i.id))?)).collect::<Result<Vec<_>, String>>()?;
+    let program = |e: &str| Process::start(e.strip_prefix("cmd:").ok_or("--live needs cmd: engines")?);
+    let settings = Settings { mine: items.first().ok_or("no sentences")?.to, voice: false, ..settings };
+    let l = live::run(settings, program(asr)?, program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
+    let round = |v: Option<f64>| v.map(f64::round);
+    let units = |s: &live::Said| text::units(&items[s.item].reference).len();
+    let delays: Vec<f64> = l.said.iter().flat_map(|s| s.delays(units(s))).collect();
+    let first: Vec<f64> = l.said.iter().filter_map(live::Said::first).collect();
+    let mut minutes: Vec<Vec<f64>> = Vec::new();
+    for s in &l.said {
+        let m = (s.start / 60_000.0) as usize;
+        minutes.resize(minutes.len().max(m + 1), Vec::new());
+        minutes[m].extend(s.delays(units(s)));
+    }
+    let references: Vec<&str> = items.iter().map(|i| i.reference.as_str()).collect();
+    let (bleu, chrf) = live::quality(&l.said, &references);
+    let times = |v: &[f64]| json!({"steps": v.len(), "median_ms": round(live::quantile(v, 0.5)), "p90_ms": round(live::quantile(v, 0.9))});
+    let report = json!({
+        "sentences": l.said.len(),
+        "delay_median_ms": round(live::quantile(&delays, 0.5)), "delay_p90_ms": round(live::quantile(&delays, 0.9)),
+        "first_text_median_ms": round(live::quantile(&first, 0.5)), "first_text_p90_ms": round(live::quantile(&first, 0.9)),
+        "delay_by_minute_ms": minutes.iter().map(|m| round(live::quantile(m, 0.5))).collect::<Vec<_>>(),
+        "recognise": times(&l.recognise), "translate": times(&l.translate), "skipped": l.skipped, "taken_back": l.taken_back,
+        "bleu": (bleu * 10.0).round() / 10.0, "chrf": (chrf * 10.0).round() / 10.0,
+    });
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    if let Some(out) = out {
+        let said: Vec<_> = l.said.iter().map(|s| json!({"id": items[s.item].id, "src": items[s.item].source, "heard": s.heard, "mt": s.translation, "ref": items[s.item].reference, "start": s.start, "end": s.end, "at": s.at})).collect();
+        std::fs::write(&out, json!({"live": report, "said": said}).to_string()).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn bench(args: &[String]) -> Result<(), String> {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let number = |name: &str, or: usize| value(name).map_or(Ok(or), |v| v.parse().map_err(|_| format!("{name}: not a number")));
@@ -178,6 +215,10 @@ fn bench(args: &[String]) -> Result<(), String> {
     let settings = Settings { policy, source_hold: number("--source-hold", 1)?, ..Settings::default() };
     let lines = std::fs::read_to_string(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+    if let Some(seconds) = value("--live") {
+        let seconds = seconds.parse().map_err(|_| "--live: not a number")?;
+        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"));
+    }
     let mut voice: Box<dyn Speaker> = match value("--tts") {
         Some(t) => Box::new(Process::start(t.strip_prefix("cmd:").ok_or(HELP)?)?),
         None => Box::new(Assumed { first_ms: 150.0 }),
