@@ -49,7 +49,8 @@ in
           zfs create -o mountpoint=legacy data0/enc/data
         '';
       };
-      fileSystems."/disks/data0" = {
+      # (the VM's own disks replace any other `fileSystems`)
+      virtualisation.fileSystems."/disks/data0" = {
         device = "data0/enc/data";
         fsType = "zfs";
         options = [

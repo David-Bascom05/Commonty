@@ -113,7 +113,8 @@ back() {
       }
       ;;
   esac
-  date +%s >>"$STATE/$pool.times"
+  # a return of the disk counts, not another try at one that is here already
+  case $was in ONLINE | DEGRADED) ;; *) date +%s >>"$STATE/$pool.times" ;; esac
   unlock_pool "$pool" || {
     note "$pool" "its disk is back but could not be unlocked: trying again later"
     return 0
