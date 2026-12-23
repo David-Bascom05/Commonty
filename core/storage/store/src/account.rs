@@ -583,6 +583,17 @@ impl Account {
         self.devices().iter().find(|d| d.sign == *sign)
     }
 
+    // How long this chain was with the link that took device `id` off it last.
+    // None when it is listed, or no link here tells (a checkpoint after it)
+    pub fn dropped_at(&self, id: u64) -> Option<usize> {
+        let has = |l: &Link| l.devices.iter().any(|d| d.id == id);
+        if self.last().is_some_and(has) {
+            return None;
+        }
+        let i = self.links.windows(2).rposition(|w| has(&w[0]) && !has(&w[1]))?;
+        Some(self.len() - self.links.len() + i + 2)
+    }
+
     // whether this chain is `other` with links added (or the same), from
     // whichever starts later
     pub fn extends(&self, other: &Account) -> bool {

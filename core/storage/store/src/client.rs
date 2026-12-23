@@ -19,6 +19,8 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "based.rs"]
 mod based;
+#[path = "last_word.rs"]
+mod last_word;
 pub use based::safe_name;
 use based::Base;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
@@ -142,6 +144,8 @@ pub struct SyncReport {
 pub struct Taken {
     pub report: SyncReport,
     listed: HashMap<u64, Vec<String>>,
+    // catalogs of devices taken off the account, taken in: (device, place)
+    left: Vec<(u64, u64)>,
     done: bool,
     // the flush's second part, still to do
     rest: Option<(FlushReport, std::time::Instant)>,
@@ -358,6 +362,9 @@ pub struct Client {
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
+    // when the catalog of a device taken off the account was first seen on a
+    // place (last_word.rs)
+    left_seen: HashMap<(u64, u64), u64>,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
@@ -934,6 +941,7 @@ impl Client {
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
+            left_seen: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
             unsaved_intake: false,
@@ -1807,6 +1815,10 @@ impl Client {
             .find(|m| m.id == d)
             .cloned()
             .ok_or_else(|| Error::NotFound(format!("{name} among the account's devices")))?;
+        // what it told the boxes until now is the account's (last_word.rs)
+        let mut read = BTreeSet::new();
+        let places: Vec<u64> = self.stores.keys().copied().collect();
+        self.take_last_catalog(d, &places, &mut read)?;
         let (g, old) = self.ring.current();
         let (g, old) = (g, old.clone());
         let secret: Key = random_bytes()?;
@@ -1836,15 +1848,13 @@ impl Client {
         }
         self.ring.gens.insert(g + 1, new);
         self.save_keys()?;
+        // and what it told meanwhile, where it is refused from now on. A box
+        // that does not have the removal keeps its catalog for a later sync
+        let places = self.places_without(d);
+        self.take_last_catalog(d, &places, &mut read)?;
         self.cat.retired.insert(d);
-        for s in self.stores.values() {
-            let _ = s.delete(&format!("index/{d:016x}"));
-            let marks = format!("{d:016x}.");
-            for n in s.list("index/").unwrap_or_default() {
-                if n.strip_prefix(MARKS).is_some_and(|x| x.starts_with(&marks)) {
-                    let _ = s.delete(&n);
-                }
-            }
+        for place in places {
+            self.delete_catalog(d, place);
         }
         // sealed again under the new generation at the next sync, everywhere
         self.told.clear();
@@ -2515,6 +2525,7 @@ impl Client {
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
+            left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
             unsaved_intake: self.unsaved_intake,
@@ -5467,15 +5478,18 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, done: true, rest: None });
+            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
         // A box's list is not trusted: a name that is not a device's catalog
         // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
+        // those of devices taken off the account: each box's own, since one
+        // may hold more than another (last_word.rs)
+        let (mut last, mut left) = (Vec::new(), Vec::new());
         for (place, names) in &listed {
-            let Some(s) = self.stores.get(place) else { continue };
+            let Some(s) = self.stores.get(place).cloned() else { continue };
             // a device's marks; more than one (an old one not yet taken
             // away) says nothing, and its catalog is read
             let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -5490,25 +5504,23 @@ impl Client {
                 let Some(dev) = name.strip_prefix("index/").filter(|d| device_name_ok(d)) else {
                     continue;
                 };
+                let id = u64::from_str_radix(dev, 16).ok();
+                if let Some(d) = id.filter(|d| self.taken_off(*d)) {
+                    if self.left_behind(d, *place) {
+                        // one that does not open here stays
+                        if let Some(c) = self.last_catalog(d, *place) {
+                            last.push((c, *place));
+                        }
+                    }
+                    continue;
+                }
                 let mark = marks.get(dev).copied();
-                let known = u64::from_str_radix(dev, 16).ok().and_then(|d| self.taken.get(&d));
+                let known = id.and_then(|d| self.taken.get(&d));
                 if mark.is_some() && known.map(String::as_str) == mark {
                     continue;
                 }
                 let Ok(sealed) = s.get(name) else { continue };
-                // sealed under the newest generation its device knew
-                let Some(plain) = self
-                    .ring
-                    .gens
-                    .values()
-                    .rev()
-                    .find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok())
-                else {
-                    continue;
-                };
-                let Ok(c) = Catalog::decode(&plain) else {
-                    continue;
-                };
+                let Some(c) = self.open_catalog(name, &sealed) else { continue };
                 // a mark counts only for the catalog it names
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
                     self.taken.insert(c.device, m.to_string());
@@ -5518,7 +5530,7 @@ impl Client {
                 }
             }
         }
-        // a retired device's catalog is not taken in any more
+        // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {
             if !self.cat.retired.contains(&c.device) {
                 self.cat.absorb(c);
@@ -5526,9 +5538,20 @@ impl Client {
         }
         let mut reached: Vec<u64> = listed.keys().copied().collect();
         reached.sort_unstable();
-        if !theirs.is_empty() || reached != self.reached {
+        if !theirs.is_empty() || !last.is_empty() || reached != self.reached {
             self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).clear();
             self.reached = reached;
+        }
+        if !last.is_empty() {
+            self.rebuild_parents();
+            for (c, place) in last {
+                if self.add_from_removed(&c) {
+                    left.push((c.device, place));
+                } else {
+                    eprintln!("storage: what {} left on a box does not all fit; the rest stays there", c.device_name);
+                    self.left_later(c.device, place);
+                }
+            }
         }
         self.find_coming();
         self.attach_known_boxes();
@@ -5549,13 +5572,13 @@ impl Client {
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved_intake = true;
         }
-        Ok(Taken { report, listed, done: false, rest: rest.then_some((sent, began)) })
+        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, done, rest } = taken;
+        let Taken { mut report, listed, left, done, rest } = taken;
         if done {
             return Ok(report);
         }
@@ -5578,6 +5601,12 @@ impl Client {
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
+        // on this device's disk and told by it: the removed device's own go
+        if report.published > 0 {
+            for (device, place) in left {
+                self.delete_catalog(device, place);
+            }
+        }
         if let Err(e)=self.verify_recovery_if_due(took_in) {
             let warning=format!("recovery verification failed: {e}");
             report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
