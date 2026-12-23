@@ -19,8 +19,11 @@ enum Step {
     Sync { dev: u8 },
     Upload { dev: u8 },
     Clean { dev: u8 },
-    /// this device's program replaced by the new one
-    Update { dev: u8 },
+    /// several files saved, none sent
+    Burst { dev: u8, names: u8 },
+    /// this device's program replaced by the other one: the new version, or
+    /// back to the old
+    Switch { dev: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +48,11 @@ struct Mixed {
     begins_new: [bool; 2],
 }
 
+// months of a household's use: SIM_STEPS longer
+fn steps() -> usize {
+    std::env::var("SIM_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(60)
+}
+
 const NAMES: [&str; 3] = ["a.txt", "D/b.txt", "c"];
 
 fn run_cli(bin: &Path, dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -63,16 +71,17 @@ impl Model for Mixed {
 
     fn script(&self, seed: u64) -> Vec<Step> {
         let mut r = Rng(seed);
-        (0..30)
+        (0..steps())
             .map(|_| {
                 let (dev, name) = (r.below(2) as u8, r.below(NAMES.len() as u64) as u8);
                 match r.below(100) {
-                    0..=39 => Step::Put { dev, name },
+                    0..=29 => Step::Put { dev, name },
+                    30..=39 => Step::Burst { dev, names: 2 + r.below(5) as u8 },
                     40..=49 => Step::Delete { dev, name },
                     50..=79 => Step::Sync { dev },
                     80..=87 => Step::Upload { dev },
                     88..=93 => Step::Clean { dev },
-                    _ => Step::Update { dev },
+                    _ => Step::Switch { dev },
                 }
             })
             .collect()
@@ -100,6 +109,7 @@ impl Model for Mixed {
         cli(new, 0, &["sync"])?;
         // by the size, which no two saves share
         let mut saved: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut mine: [Vec<usize>; 2] = Default::default();
         let content = |size: usize| vec![b'a' + (size % 26) as u8; size];
         for (i, step) in steps.iter().enumerate() {
             run.step(i);
@@ -112,6 +122,7 @@ impl Model for Mixed {
                     std::fs::write(&file, content(size)).map_err(|e| fail(Kind::Refused, e.to_string()))?;
                     cli(new, dev as usize, &["put", &path(file), NAMES[name as usize]])?;
                     saved.insert(size, name as usize);
+                    mine[dev as usize].push(size);
                 }
                 Step::Delete { dev, name } => {
                     // nothing to delete there is not a failure
@@ -124,9 +135,29 @@ impl Model for Mixed {
                 Step::Sync { dev } => drop(cli(new, dev as usize, &["sync"])?),
                 Step::Upload { dev } => drop(cli(new, dev as usize, &["upload"])?),
                 Step::Clean { dev } => drop(cli(new, dev as usize, &["clean"])?),
-                Step::Update { dev } => {
-                    run.count("updates");
-                    new[dev as usize] = true;
+                Step::Burst { dev, names } => {
+                    for n in 0..names {
+                        let (size, name) = (100 + steps.len() + 10 * i + n as usize, (n as usize + i) % NAMES.len());
+                        let file = t.path().join("in");
+                        std::fs::write(&file, content(size)).map_err(|e| fail(Kind::Refused, e.to_string()))?;
+                        cli(new, dev as usize, &["put", &path(file), NAMES[name]])?;
+                        saved.insert(size, name);
+                        mine[dev as usize].push(size);
+                    }
+                }
+                Step::Switch { dev } => {
+                    run.count("switches");
+                    let d = dev as usize;
+                    new[d] = !new[d];
+                    // the other program, the same folder: what this device
+                    // saved, sent or not, is all still there
+                    for size in &mine[d] {
+                        let name = saved[size];
+                        let text = cli(new, d, &["history", NAMES[name]])?;
+                        if !text.lines().filter_map(|l| l.split_whitespace().nth(2)?.parse::<usize>().ok()).any(|s| s == *size) {
+                            return Err(fail(Kind::Lost, format!("device {d}, just switched: its own {size} byte save of {} is gone", NAMES[name])));
+                        }
+                    }
                 }
             }
         }
