@@ -1087,10 +1087,12 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   of each rebuilt piece is removed, after the owner's devices have signed its
   record again: a device that synced while the box was away does so at its
   next sync, one that did not within an hour of syncing. Which one stays is
-  decided by box number, not age. Known fault: if no device synced while the
-  box was away and the rebuilt copy is on the higher box, both stay, and in a
-  fleet with no box to spare the next box lost finds no room for its piece
-  until it is back (`storage-mixed` names it).
+  decided by box number, not age. Known fault: if no device looked at
+  the stripe's record between the rebuild and the box's return (a sync looks
+  at new stripes, at all when a box went or came, and at all once an hour) and
+  the rebuilt copy is on the higher box, both stay, and in a fleet with no box
+  to spare the next box lost finds no room for its piece until it is back
+  (`storage-mixed` names it).
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

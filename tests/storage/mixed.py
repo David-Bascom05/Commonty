@@ -213,9 +213,18 @@ def one_copy_each(name):
 # rebuilt once. `synced`: the owner's laptop syncs while the box is away
 def lose(name, synced=True):
     rebuilds({})  # since the last box came back: none is due
+    # every device knows every stripe the box holds before it goes: a device
+    # looks at records it looked at before once an hour (client.rs,
+    # KEEPS_AGAIN), which no clock here makes shorter. The writer starts again
+    # at once; what it uploads from then on is not on the box
+    if synced:
+        laptop.succeed("systemctl stop loadw", f"{load} commonty-storage sync")
+        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
     before = {k: v["gen"] or 0 for k, v in leases().items()}
     lost = {who: pieces(name, who) for who in (owner, other)}
     named[name].succeed("systemctl stop commonty-storage")
+    if synced:
+        write_load()
     rest = [n for n in named if n != name]
     count: dict[str, int] = {}
     names = frozenset(p.split("/")[-1] for ps in lost.values() for p in ps)
