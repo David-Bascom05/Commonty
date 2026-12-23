@@ -97,8 +97,11 @@ def load(path):
         return tomllib.load(f)
 
 
-def graph():
-    """{dir: name}, {dir: set of dirs it depends on (dev and build too)}"""
+KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def graph(kinds=KINDS):
+    """{dir: name}, {dir: set of dirs it depends on (dev and build too, unless kinds says)}"""
     with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
         ws = tomllib.load(f)["workspace"]
     dirs = ws["members"]
@@ -107,9 +110,9 @@ def graph():
     for d in dirs:
         t = load(d)
         names[d] = t["package"]["name"]
-        tables = [t.get(k, {}) for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+        tables = [t.get(k, {}) for k in kinds]
         for tgt in t.get("target", {}).values():
-            tables += [tgt.get(k, {}) for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+            tables += [tgt.get(k, {}) for k in kinds]
         out = set()
         for table in tables:
             for key, spec in table.items():
