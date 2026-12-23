@@ -49,6 +49,8 @@ commonty photos albums
 commonty photos album-add <album> <id>...
 commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
+commonty ai models   (the provider keys this device can use, as <key id>:<model> routes)
+commonty ai chat <key id>:<model> <message>...   (the answer as it comes; the message from standard input when none is given)
 commonty computer list
 commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
@@ -842,6 +844,71 @@ fn photos(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// The text of a streamed chat, printed as its lines arrive: a line is one JSON event
+struct Said {
+    pending: Vec<u8>,
+    errored: Option<String>,
+}
+
+impl Write for Said {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(b);
+        while let Some(at) = self.pending.iter().position(|c| *c == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=at).collect();
+            let Ok(ev) = serde_json::from_slice::<Value>(&line) else { continue };
+            match ev["type"].as_str() {
+                Some("text") => {
+                    print!("{}", safe(ev["text"].as_str().unwrap_or("")));
+                    let _ = std::io::stdout().flush();
+                }
+                Some("error") => self.errored = Some(safe(ev["error"].as_str().unwrap_or("the model failed"))),
+                _ => {}
+            }
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn ai(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("models") => {
+            let v = Client::connect(Service::Ai)?.call(&Request::AiModels { task: None })?;
+            for m in v["models"].as_array().into_iter().flatten() {
+                println!("{:<40} {} ({})", safe(m["route"].as_str().unwrap_or("")), safe(m["name"].as_str().unwrap_or("")), safe(m["provider"].as_str().unwrap_or("")));
+            }
+            if let Some(n) = v["note"].as_str() {
+                eprintln!("{}", safe(n));
+            }
+            Ok(())
+        }
+        Some("chat") => {
+            let route = args.get(1).ok_or("commonty ai chat <key id>:<model> <message>...")?;
+            let mut message = args[2..].join(" ");
+            if args.len() == 2 {
+                std::io::stdin().take(1 << 20).read_to_string(&mut message).map_err(|e| e.to_string())?;
+            }
+            if message.trim().is_empty() {
+                return Err("say something: commonty ai chat <key id>:<model> <message>...".into());
+            }
+            let req = Request::AiChat { messages: vec![json!({ "role": "user", "parts": [{ "type": "text", "text": message }] })], task: None, route: Some(route.clone()), tools: vec![], stream: true };
+            let mut c = Client::connect(Service::Ai)?;
+            c.call(&req)?;
+            let mut said = Said { pending: vec![], errored: None };
+            c.take(&mut said, 64 << 20)?;
+            println!();
+            match said.errored {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
 fn computer(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("list") => {
@@ -1132,6 +1199,7 @@ fn main() -> ExitCode {
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
+        Some("ai") => ai(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match r {
@@ -1233,6 +1301,20 @@ mod tests {
         assert_eq!(safe_name(""), "photo.jpg");
         assert_eq!(safe_name("x\u{202e}gpj.exe"), "xgpj.exe.jpg");
         assert!(!safe_name(&"a".repeat(500)).starts_with('.'));
+    }
+
+    // a chat's events arrive in pieces cut anywhere; an error line is kept, other lines are ignored
+    #[test]
+    fn a_streamed_chat_is_read_across_cuts_and_an_error_is_kept() {
+        let mut said = Said { pending: vec![], errored: None };
+        let lines = b"{\"type\":\"text\",\"text\":\"hi\"}\n{\"type\":\"error\",\"error\":\"the \\u001b[2Jmodel failed\"}\n{\"type\":\"done\"}\n";
+        for cut in lines.chunks(7) {
+            said.write_all(cut).unwrap();
+        }
+        assert!(said.pending.is_empty());
+        let e = said.errored.unwrap();
+        assert!(!e.contains('\u{1b}'), "{e:?}");
+        assert!(e.ends_with("model failed"));
     }
 
     #[test]
