@@ -439,8 +439,6 @@ const OTHER_REFUSALS: &[&str] = &[
     "type the code the box shows",
     "pause, resume or retire",
     "no camera to read the code with",
-    // a fixed public web page opened in the browser: nothing to open it here
-    "openstreetmap.org/copyright",
 ];
 
 fn open(command: &str, args: &Value) -> bool {
