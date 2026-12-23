@@ -1492,7 +1492,7 @@ impl Engine {
     /// Each member's allowance in all (compute.md, Allowance), for those with
     /// computers or servers, and `asking`: the whole of every box they added
     /// that is in the signed inventory, active and heard from within
-    /// `BOX_GRACE`, sized by its signed release
+    /// `BOX_GRACE`, sized by its signed release, never by what it reports
     fn set_allowances(&mut self, asking: Option<&[u8; 32]>, now: u64, tag: &crate::fleet::Tagger) {
         let mut members: std::collections::BTreeSet<[u8; 32]> =
             self.compute.kept.values().flat_map(|k| std::iter::once(&k.owner).chain(k.chips.keys())).filter_map(|o| hex::decode(o).ok()?.try_into().ok()).collect();
@@ -1505,7 +1505,7 @@ impl Engine {
             .filter(|n| n.seen != 0 && now.saturating_sub(n.seen) < BOX_GRACE)
             .filter_map(|n| {
                 let joined = self.fleet.boxes.get(&n.key).filter(|j| j.lifecycle == crate::fleet::Lifecycle::Active)?;
-                let size = commonty_compute_core::placement::Res { cpu_millis: n.capacity.cpu_millis, memory: n.capacity.memory_bytes };
+                let size = crate::compute::size_of(&n.capabilities)?.core();
                 Some((n.key.as_str(), joined.owner_tag.as_str(), size, n.id))
             })
             .collect();
@@ -2189,9 +2189,12 @@ mod allowance_tests {
             (6, other, true, now, Lifecycle::Active),
         ] {
             let key = hex::encode([id as u8; 32]);
+            // box 1's release says its whole size; box 2's, older, only what
+            // it gives computers. Both report far more
+            let signed: &[&str] = if id == 2 { &["compute", "compute-cpu:3000", "compute-memory:4096"] } else { &["box-cpu:4000", "box-memory:8192"] };
             let node: Node = serde_json::from_value(serde_json::json!({
-                "id": id, "epoch": 1, "key": key, "architecture": "x86_64", "capabilities": [],
-                "capacity": { "cpu_millis": 4000, "memory_bytes": 8u64 << 30, "scratch_bytes": 0, "named": [] },
+                "id": id, "epoch": 1, "key": key, "architecture": "x86_64", "capabilities": signed,
+                "capacity": { "cpu_millis": 64000, "memory_bytes": 1u64 << 40, "scratch_bytes": 0, "named": [] },
                 "headroom": { "cpu_millis": 0, "memory_bytes": 0, "scratch_bytes": 0, "named": [] },
                 "installed": {}, "release": "", "release_counter": 1, "lifecycle": "Active",
                 "sequence": 0, "seen": seen, "admission_backoff": 0,
@@ -2211,7 +2214,7 @@ mod allowance_tests {
         e.set_allowances(Some(&me), now, &tag);
         let mine = &e.compute.allowances[&hex::encode(me)];
         assert_eq!(mine.boxes, [1, 2].into());
-        assert_eq!(mine.all.core(), Res { cpu_millis: 8000, memory: 16 << 30 });
+        assert_eq!(mine.all.core(), Res { cpu_millis: 7000, memory: 12 << 30 });
         // a member with no box has the least
         e.set_allowances(Some(&[9; 32]), now, &tag);
         assert_eq!(e.compute.allowances[&hex::encode([9u8; 32])].all, e.compute_policy.always_on);

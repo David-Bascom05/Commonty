@@ -146,7 +146,9 @@ somewhere, for everything a member has added.)
   have added, summed, and never less than 2 cores and 4 GB, box or none.
 - A box counts while the controller sees it working: in the signed inventory
   (all that is genuine until boxes attest), active, and heard from within 7
-  days (proposed). Its size is its signed release's, never what it says.
+  days (proposed). Its size is its signed release's, never what it says: the
+  whole machine, or for an older release the share it gives computers (none
+  for a box that hosts none).
   When it stops counting, nothing running is stopped; new things are refused
   until what runs is under the allowance again.
 - What a member runs counts against it, on other people's boxes and on those
