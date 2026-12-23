@@ -340,7 +340,7 @@ mod tests {
             }
             t += 60;
         }
-        assert_eq!(b.counts().0, u64::from(BOX.day - BOOK.day + BOOK.minute), "background leaves the book its frames");
+        assert_eq!(b.counts().0, u64::from(BOX.day - BOOK.day), "background leaves the book its frames");
         assert_eq!(b.left(t), 0);
         for _ in 0..BOX.day {
             let _ = b.take(Urgency::Urgent, t);

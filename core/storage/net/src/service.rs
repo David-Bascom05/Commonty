@@ -260,8 +260,10 @@ struct Behind {
 const BEHIND_PAGE: usize = 512;
 const BEHIND_A_ROUND: usize = 4096;
 const MOST_TODO: usize = 8192;
-// how long a round goes on rebuilding, waiting out the relay's minutes
+// how long a round goes on beginning rebuilds, waiting out the relay's minutes
 const REBUILD_FOR: u64 = 200;
+// how long one may wait for its frames, a few minutes' caps in all
+const REBUILD_WAIT: u64 = 300;
 
 // The relay's frames shared out over a round (relay_budget.rs): stripes lost
 // first; then one stripe looked after, at random among the round's, when the
@@ -282,7 +284,9 @@ impl Frames for Shared {
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;
         if there {
-            set_work(Work::Rebuild(self.until));
+            // one begun is finished: cut short between a piece and its record,
+            // the piece is on no list, and the next round sends it again
+            set_work(Work::Rebuild(now() + REBUILD_WAIT));
         }
         there
     }

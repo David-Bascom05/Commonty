@@ -1430,8 +1430,7 @@ fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
                 throttle: &Throttle::new(0),
                 now,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
-                quiet,
-            })
+                quiet, frames: &commonty_storage::repair::Unmetered })
             .rebuilt;
         }
         quiet.save(now).unwrap();

@@ -37,6 +37,7 @@ struct Box_ {
 struct World {
     _dir: TempDir,
     boxes: Vec<Box_>,
+    listed: Arc<Listed>,
     stripes: Vec<Stripe>,
 }
 
@@ -92,12 +93,13 @@ fn world(n: usize, stripes: u32) -> World {
     }).collect()));
     let ends = Arc::new(std::sync::OnceLock::new());
     let url = relay(ends.clone());
+    // the leases of all, as the storage Worker keeps them
+    let arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
     let (mut boxes, mut served) = (vec![], HashMap::new());
     for (i, key) in box_keys.iter().enumerate() {
         let at = dir.path().join(format!("box{i}"));
         let disk = Arc::new(DirStore::create_local(&at).unwrap());
         let up = Arc::new(AtomicBool::new(true));
-        let arbiter = LocalArbiter::from_seed([42; 32]);
         let server = PieceServer::new(disk.clone(), key.clone(), &[keys.owner()], &[], &[], 1 << 30)
             .with_arbiter(arbiter.key()).with_listed(listed.clone());
         served.insert(hex(&public[i]), (server, up.clone()));
@@ -107,7 +109,7 @@ fn world(n: usize, stripes: u32) -> World {
         })).unwrap();
         let budget = Arc::new(RelayBudget::new(BOX));
         let mut repair = Repairer::new(&cfg, key, disk.clone()).unwrap().with_listed(listed.clone()).with_relay_budget(budget.clone());
-        repair.arbiter = Arc::new(arbiter);
+        repair.arbiter = arbiter.clone();
         boxes.push(Box_ { space: Scoped::new(disk.clone(), &keys.owner()), disk, up, repair, budget });
     }
     assert!(ends.set(served).is_ok());
@@ -136,17 +138,21 @@ fn world(n: usize, stripes: u32) -> World {
     }
     // a box takes nothing signed in the second it started
     skip(2);
-    World { _dir: dir, boxes, stripes: made }
+    World { _dir: dir, boxes, listed, stripes: made }
 }
 
 impl World {
     // a day of rounds from its first second on: each box's reports added up
     fn day(&self) -> Vec<Report> {
+        let boxes = self.listed.boxes();
         skip(DAY - now() % DAY);
+        self.listed.replace(boxes);
         let end = now() + DAY - ROUND;
         let mut out = vec![Report::default(); self.boxes.len()];
         while now() < end {
             let next = now() + ROUND;
+            // the signed list is read again every hour; one a day old names nobody
+            self.listed.replace(self.listed.boxes());
             for (b, sum) in self.boxes.iter().zip(&mut out).filter(|(b, _)| b.up.load(Ordering::SeqCst)) {
                 b.repair.peers.forget();
                 let r = b.repair.round();
@@ -180,10 +186,14 @@ fn a_box_lost_behind_the_relay_is_rebuilt_and_pieces_are_looked_after() {
     w.boxes[3].up.store(false, Ordering::SeqCst);
     let lost = w.missing();
     assert_eq!(lost, 30);
+    let before: Vec<u64> = w.boxes.iter().map(|b| b.budget.counts().0).collect();
     let sum = w.day();
-    let rebuilt: usize = sum.iter().map(|r| r.rebuilt).sum();
-    println!("the day after: {rebuilt} of {lost} rebuilt, {:?} frames", w.boxes.iter().map(|b| b.budget.counts().0).collect::<Vec<_>>());
-    assert_eq!((rebuilt, w.missing()), (lost, 0), "{sum:?}");
+    let rebuilt: Vec<usize> = sum.iter().map(|r| r.rebuilt).collect();
+    let frames: Vec<u64> = w.boxes.iter().zip(&before).map(|(b, n)| b.budget.counts().0 - n).collect();
+    println!("the day after: {rebuilt:?} of {lost} rebuilt, {frames:?} frames");
+    let waiting: usize = w.boxes.iter().map(|b| b.disk.list("incoming/").unwrap().len()).sum();
+    assert_eq!(waiting, 0, "pieces sent without their record");
+    assert_eq!((rebuilt.iter().sum::<usize>(), w.missing()), (lost, 0), "{sum:?}");
     // nor a frame of the book's
     for b in &w.boxes[..3] {
         assert!((0..BOOK.day).all(|i| b.budget.take(Urgency::Urgent, now() + 60 * u64::from(i / 2)).is_ok()));
