@@ -9,6 +9,7 @@
 //! Not here yet: the store over Files (only [`store::Memory`]) and the app's
 //! and a box's wiring.
 
+pub mod client;
 pub mod http;
 pub mod local;
 pub mod md5;

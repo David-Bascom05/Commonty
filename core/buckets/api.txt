@@ -1,4 +1,5 @@
 # commonty-buckets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod client
 crate: pub mod http
 crate: pub mod local
 crate: pub mod md5
@@ -8,6 +9,25 @@ crate: pub mod service
 crate: pub mod sigv4
 crate: pub mod store
 crate: pub mod xml
+crate::client: #[derive(Debug, PartialEq, Eq)] pub struct Listed
+crate::client: #[derive(Debug, PartialEq, Eq)] pub struct Listed :: pub key: String
+crate::client: #[derive(Debug, PartialEq, Eq)] pub struct Listed :: pub modified: u64
+crate::client: #[derive(Debug, PartialEq, Eq)] pub struct Listed :: pub size: u64
+crate::client: impl Default for Want
+crate::client: impl Remote
+crate::client: impl Remote :: pub fn get(&self, bucket: &str, key: &str, to: &Path, want: &Want) -> Result<u64, String>
+crate::client: impl Remote :: pub fn list(&self, bucket: &str, prefix: &str) -> Result<Vec<Listed>, String>
+crate::client: impl Remote :: pub fn new(endpoint: &str, key: Option<(String, String)>) -> Result<Remote, String>
+crate::client: impl Remote :: pub fn prune(&self, bucket: &str, prefix: &str, older: Option<Duration>, keep: Option<u64>) -> Result<Vec<String>, String>
+crate::client: impl Remote :: pub fn put(&self, bucket: &str, key: &str, file: &Path) -> Result<(), String>
+crate::client: pub const PART: usize
+crate::client: pub struct Remote
+crate::client: pub struct Want
+crate::client: pub struct Want :: pub connect: Duration
+crate::client: pub struct Want :: pub floor: u64
+crate::client: pub struct Want :: pub max: Duration
+crate::client: pub struct Want :: pub sha256: Option<String>
+crate::client: pub struct Want :: pub window: Duration
 crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May
@@ -173,11 +193,13 @@ crate::sigv4: impl<'a> Raw<'a>
 crate::sigv4: impl<'a> Raw<'a> :: pub fn header(&self, name: &str) -> Option<&'a str>
 crate::sigv4: pub const MAX_PRESIGN: u64
 crate::sigv4: pub const SKEW: u64
+crate::sigv4: pub fn amz_date(now: u64) -> String
 crate::sigv4: pub fn amz_time(s: &str) -> Option<u64>
 crate::sigv4: pub fn decode(s: &str) -> Option<String>
 crate::sigv4: pub fn encode(s: &str, slash: bool) -> String
 crate::sigv4: pub fn hash(data: &[u8]) -> String
 crate::sigv4: pub fn query(q: &str) -> Option<Vec<(String, String)>>
+crate::sigv4: pub fn sign(method: &str, host: &str, path: &str, query: &[(String, String)], payload: &str, key: &str, secret: &str, now: u64) -> Vec<(String, String)>
 crate::sigv4: pub fn signing_key(secret: &str, date: &str, region: &str) -> [u8; 32]
 crate::sigv4: pub fn verify(raw: &Raw, now: u64, secret_of: impl Fn(&str) -> Option<String>) -> Result<Signed, Bad>
 crate::sigv4: pub struct Raw<'a>

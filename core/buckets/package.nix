@@ -5,6 +5,8 @@
   runTests ? false,
   # the box's program that serves public buckets (os/services/buckets)
   forBox ? false,
+  # the command-line client, commonty-s3
+  forCli ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -51,5 +53,7 @@ if runTests then
   ]
 else if forBox then
   members.commonty-buckets-files.build.overrideAttrs { meta.mainProgram = "commonty-bucket-box"; }
+else if forCli then
+  members.commonty-buckets.build.overrideAttrs { meta.mainProgram = "commonty-s3"; }
 else
   members.commonty-buckets.build
