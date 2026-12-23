@@ -1783,6 +1783,10 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     let held: Vec<bool> = (0..3).map(|i| theirs(i).join("pieces").exists()).collect();
     assert!(held.iter().filter(|h| **h).count() >= 2, "{held:?}");
     let a_before: Vec<Vec<String>> = (0..3).map(|i| w.boxes[i].store.list("").unwrap()).collect();
+    // read from the disk: `store` sees the first owner's space alone
+    let space = owner_prefix(&other.owner());
+    let b_before: Vec<Vec<String>> = w.boxes.iter().map(|bx| bx.disk.list(&space).unwrap()).collect();
+    assert!(b_before.iter().all(|n| !n.is_empty()), "{b_before:?}");
 
     for bx in &w.boxes {
         assert_eq!(bx.removed.note(&[other.owner()], now()).unwrap(), vec![other.owner()]);
@@ -1810,12 +1814,20 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     a.put("later", &data(100_000, 33)).unwrap();
     a.sync().unwrap();
 
-    // Even with no grace, account removal is not retention expiry evidence.
+    // Even with no grace, account removal is not retention expiry evidence:
+    // with protection nothing goes. Without it the space does, theirs alone
+    let on = commonty_storage::protection::ON;
     for bx in &w.boxes {
-        assert_eq!(bx.removed.erase(bx.disk.root(), &other.owner(), now()).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let r = bx.removed.erase(bx.disk.as_ref(), &other.owner(), now());
+        if on {
+            assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        } else {
+            assert!(r.unwrap() > 0);
+        }
     }
     for (i, before) in a_before.iter().enumerate() {
-        assert!(theirs(i).exists());
+        let left = w.boxes[i].disk.list(&space).unwrap();
+        assert_eq!(left, if on { b_before[i].clone() } else { vec![] }, "box{i}");
         let now_a = w.boxes[i].store.list("").unwrap();
         // a catalog's mark is replaced by its next one, and the old taken away
         let mark = |n: &String| n.rsplit_once("index/").is_some_and(|(_, m)| m.contains('.'));
@@ -3140,7 +3152,9 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
         at += 300;
     }
     assert_eq!(found, 1, "a week of rounds never read it in full");
-    assert_eq!(w.boxes[i].store.get(&name).unwrap(),whole,"pinned archive repairs the corrupt alias");
+    if commonty_storage::protection::ON {
+        assert_eq!(w.boxes[i].store.get(&name).unwrap(),whole,"pinned archive repairs the corrupt alias");
+    }
     w.repair(&[0, 1, 2], false);
     assert_eq!(w.boxes.iter().filter(|b| b.store.get(&name).ok().as_ref() == Some(&whole)).count(), 1, "not rebuilt");
     let holder = (0..3).find(|&j| w.boxes[j].store.exists(&name).unwrap()).unwrap();
@@ -3153,7 +3167,12 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
         let live=w.boxes[holder].disk.root().join(o(&name));
         std::fs::remove_file(&live).unwrap();std::fs::write(&live,&bad).unwrap();
         assert_eq!(round(holder, none_due, t).bad_pieces, 1);
-        assert_eq!(w.boxes[holder].store.get(&name).unwrap(),whole);
+        if commonty_storage::protection::ON {
+            assert_eq!(w.boxes[holder].store.get(&name).unwrap(),whole);
+        } else {
+            // as in 0.46: with no archive to put it back from, it goes
+            assert!(!w.boxes[holder].store.exists(&name).unwrap());
+        }
         w.boxes[holder].store.put(&name, &whole).unwrap();
         for (n, b) in &records {
             w.boxes[holder].store.put(n, b).unwrap();
@@ -3227,6 +3246,7 @@ fn a_device_joins_through_a_box_kept_mailbox() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
     let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
@@ -3314,6 +3334,7 @@ fn scrub_batches_resume_after_daemon_restart_and_report_pending() {
 // authority. With the inline limit lowered, every long list (pins,
 // requirements, placements) travels as chunks, the path a large library takes.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn a_device_commits_recovery_over_the_network_inline_and_chunked() {
     let _scenario = scenario_resources();
     struct Restore;
@@ -3719,6 +3740,59 @@ fn boxes_started_together_find_each_other_within_a_minute() {
     }
 }
 
+// A round the relay's budget held back stops the clocks of that round alone. A
+// disk pulled meanwhile, which its box names no more, and a box taken off the
+// list are silent from then on like any other
+#[test]
+fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
+    use commonty_storage_core::disks::disk_place;
+    use commonty_storage_core::repair::URGENT_AFTER;
+    use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+    let (w, listed) = World::listed(3);
+    let (cf, _) = counting_relay_for(&w);
+    let b = &w.boxes[0];
+    // a second counts for longer than a piece with no spare waits
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 1000,
+    })).unwrap();
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        b.addrs.clear();
+        b
+    }).collect()));
+    let budget = Arc::new(RelayBudget::new(BOX));
+    let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(blind.clone()).with_relay_budget(budget.clone());
+    let second = || std::thread::sleep(std::time::Duration::from_millis(1100));
+    let key = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
+    let (there, leaves) = (place_id(&key(1)), place_id(&key(2)));
+    let pulled = disk_place(there, 1);
+
+    // nothing may be asked: no clock runs, however long
+    budget.refused(now(), Some(600));
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!([there, leaves, pulled].map(|p| r.silence(p, t)), [0, 0, 0]);
+    // asked: both answer, neither names a second disk
+    budget.answered();
+    r.peers = Arc::default();
+    assert!(r.fleet().places.iter().all(|p| p.up));
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(pulled, t) >= URGENT_AFTER, "a disk its box no longer names is never missed");
+    // one leaves the list, though it still answers
+    blind.replace(blind.boxes().into_iter().filter(|b| b.key != key(2)).collect());
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
+}
+
 // What a box remembers of another being away runs on the clock its silence
 // runs on. On two clocks a box back for a while was still taken for away, and
 // when the silence was long enough its pieces were rebuilt though it had them
@@ -3854,7 +3928,11 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     // nothing rebuilt, nothing removed, every piece where it was
     for x in [&rep, &again] {
         assert_eq!((x.rebuilt, x.removed, x.bad_pieces), (0, 0, 0), "{x:?}");
+        assert_eq!((x.stuck, x.missing_pieces, x.waiting, x.no_room), (0, 0, 0, 0), "{x:?}");
+        assert!(x.not_asked > 0, "{x:?}");
     }
+    let fleet = r.fleet();
+    assert!(fleet.places.iter().all(|p| p.up), "a box counts as away for a frame not sent: {:?}", fleet.places);
     assert_eq!(all_pieces_somewhere(&w), stripes);
     // and the day: however many rounds, never more than the day's cap
     let (day0, _) = budget.counts();

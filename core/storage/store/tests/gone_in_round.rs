@@ -300,6 +300,16 @@ fn a_stripe_that_takes_the_round_alone_does_not_hold_up_the_rest() {
     }
 }
 
+// Asks that fail sooner than in a minute, of a box that says it is there:
+// they add up, and at a minute it is given up on
+#[test]
+fn a_box_that_fails_again_and_again_costs_a_round_a_minute() {
+    let w = world();
+    let way = Arc::new(Way { says_free: true, ..Way::to(&w, 0, 0, GONE) });
+    let (_, n) = w.page(2, T, &[(1, &way)], 0, &mut String::new(), 32);
+    assert_eq!((n, way.in_vain.load(SeqCst)), (STRIPES as usize, 3));
+}
+
 // Two that hang cost the round one ask each, and none of its own time: every
 // stripe is looked at with the box that is well
 #[test]

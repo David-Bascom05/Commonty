@@ -280,14 +280,21 @@ class AppPlan(unittest.TestCase):
 
 
 class Apt(unittest.TestCase):
-    # every apt-get update goes through .github/apt-update.sh, which sets the
-    # runner's third-party lists aside first (one answering 403 failed them all)
-    def test_no_workflow_updates_apt_lists_itself(self):
-        workflows = os.path.join(os.path.dirname(HERE), "workflows")
-        for name in sorted(os.listdir(workflows)):
-            with open(os.path.join(workflows, name)) as f:
+    # every apt install goes through .github/apt-install.sh: it updates from
+    # Ubuntu's lists alone (a third party's answering 403 failed them all) and
+    # does not wait out a stalled mirror
+    def test_no_workflow_installs_with_apt_itself(self):
+        github = os.path.dirname(HERE)
+        files = [os.path.join(d, f) for d, _, names in os.walk(github) for f in names if f.endswith(".yml")]
+        for path in sorted(files):
+            with open(path) as f:
                 for n, line in enumerate(f, 1):
-                    self.assertNotIn("apt-get update", line, f"{name}:{n} updates apt itself, not through .github/apt-update.sh")
+                    for own in ("apt-get update", "apt-get install", "apt install"):
+                        self.assertNotIn(own, line, f"{path}:{n} runs apt itself, not through .github/apt-install.sh")
+
+    def test_a_release_never_reads_the_kept_packages(self):
+        with open(os.path.join(os.path.dirname(HERE), "workflows", "release.yml")) as f:
+            self.assertNotIn("actions/apt", f.read())
 
 class CiWindows(unittest.TestCase):
     # os.yml checks core/ci's Windows crates only when a change reaches them

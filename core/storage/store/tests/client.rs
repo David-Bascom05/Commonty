@@ -1073,6 +1073,7 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
 // counts as done: a best-effort or failed one is tried again by such a flush
 // within the hour (storage-speed-net: each try took a minute), and its
 // warning is said every time meanwhile
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
     let t = tempfile::TempDir::new().unwrap();
@@ -1257,6 +1258,7 @@ mod pins {
 
     // Once protected, newer pins that move or drop a pinned home are not
     // taken, however they are numbered and whoever of the account signed them
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn protected_homes_are_never_moved_or_dropped_by_newer_pins() {
         let t = tempfile::TempDir::new().unwrap();
@@ -1331,6 +1333,7 @@ mod pins {
     // The signed assignment of boxes to homes that cannot be read now is not
     // "none yet": nothing is signed in its place
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn an_assignment_that_cannot_be_read_is_not_begun_again() {
         let t = tempfile::TempDir::new().unwrap();
         let s = stores();
@@ -1489,6 +1492,7 @@ mod pins {
 // with the app only, who never pins a home, gets protected admission once
 // the boxes' observed homes put its boxes in three homes; and protection,
 // once established, never falls back to best effort when those homes fold.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn observed_homes_give_an_app_only_owner_protected_admission() {
     use commonty_storage::boxes::MemStore;
@@ -1591,6 +1595,7 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
 // everything else from being protected: it is on its way, said as such, and
 // covered by itself once it arrives (found on a first device that never
 // reached "protected": "recovery chunk missing").
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
     use commonty_storage::boxes::MemStore;
@@ -1650,6 +1655,7 @@ fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
 // Data stored while every box counted as one home is moved once the boxes'
 // homes are known: by the owner's own device, a part with each sync (never
 // all at once), each sync going on by itself until it is protected.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
     use commonty_storage::boxes::MemStore;
@@ -1692,6 +1698,142 @@ fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
     for n in 0..4 {
         assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
     }
+}
+
+// A file saved while one box of three did not answer is cut for two; the next
+// sync of its device cuts it anew for three and drops the old pieces. A device
+// that knows only those opens it all the same, and its own sync meets no
+// error, whichever of two such bundles is named first.
+#[test]
+fn a_file_cut_anew_by_another_device_opens_before_and_after_a_sync() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let mut orders = std::collections::BTreeSet::new();
+    for round in 0..24 {
+        let t = tempfile::TempDir::new().unwrap();
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+        let attach = |c: &mut Client| {
+            for (i, b) in boxes.iter().enumerate() {
+                c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+            }
+        };
+        let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+        attach(&mut a);
+        a.sync().unwrap();
+        let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+        attach(&mut b);
+        b.sync().unwrap();
+        boxes[2].offline.store(true, Ordering::SeqCst);
+        let (one, two) = (format!("first {round}"), format!("second {round}"));
+        a.put("one", one.as_bytes()).unwrap();
+        a.flush().unwrap();
+        let first: Vec<_> = a.cat.bundles.keys().copied().collect();
+        a.put("two", two.as_bytes()).unwrap();
+        a.sync().unwrap();
+        let second = a.cat.bundles.keys().find(|k| !first.contains(k)).copied().unwrap();
+        orders.insert(first[0] < second);
+        b.sync().unwrap();
+        boxes[2].offline.store(false, Ordering::SeqCst);
+        let report = a.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("one").unwrap(), one.as_bytes(), "before its sync");
+        let report = b.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("two").unwrap(), two.as_bytes(), "after its sync");
+        if orders.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(orders.len(), 2, "both orders of the bundles' names");
+}
+
+// The same for a flush without a sync (the app's sender): it takes the other
+// device's record over and fails on nothing.
+#[test]
+fn a_flush_takes_over_what_another_device_cut_anew() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    b.flush().unwrap();
+    assert_eq!(b.get("one").unwrap(), b"cut for two boxes");
+}
+
+fn sized() -> commonty_storage::boxes::MemStore {
+    let store = commonty_storage::boxes::MemStore::default();
+    store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    store
+}
+
+// Both records of a bundle there, the pieces of neither readable (boxes
+// away): an error, after a bounded number of requests, and no second search
+// for a file opened again until a sync takes something in.
+#[test]
+fn a_file_no_record_can_read_is_looked_for_once() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    let old: Vec<_> = boxes[..2].iter().map(|s| (s, s.list("stripes/").unwrap()))
+        .flat_map(|(s, names)| names.into_iter().map(|n| (s.clone(), s.get(&n).unwrap(), n))).collect();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    for (store, bytes, name) in &old {
+        store.put(name, bytes).unwrap();
+    }
+    for store in &boxes {
+        for name in store.list("pieces/").unwrap() {
+            store.delete(&name).unwrap();
+        }
+    }
+    let gets = || boxes.iter().map(|s| s.reads.load(Ordering::Relaxed)).sum::<u64>();
+    let open = |b: &Client| {
+        let before = gets();
+        assert!(b.get("one").is_err());
+        gets() - before
+    };
+    let first = open(&b);
+    assert!(first < 60, "{first}");
+    let again = open(&b);
+    assert!(again + 3 <= first, "looked again: {again} of {first}");
+    for _ in 0..20 {
+        assert_eq!(open(&b), again);
+    }
+    // another device's news: looked for again
+    a.put("two", b"news").unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert!(open(&b) > again);
 }
 
 // A device back after a week: a thousand small changes of another device's to
@@ -1753,6 +1895,7 @@ fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
 // Saves first, the boxes' homes heard after: the commit made without them may
 // hold everything in one house, so the next flush commits again.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;
@@ -1774,6 +1917,7 @@ fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
 // Something new arrives at every sync for a week: the checks that read back
 // are put off, and each still runs.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_checks_run_though_every_sync_takes_something_in() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;
