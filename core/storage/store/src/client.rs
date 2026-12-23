@@ -56,7 +56,7 @@ use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
 use commonty_storage_core::history::{default_policy, thin, Policy};
 use commonty_storage_core::index::{
-    conflict_name, contains_id, Version, VersionId,
+    conflict_name, contains_id, sort_ids, Version, VersionId,
 };
 use commonty_storage_core::nearest::{by_distance, nearest};
 use commonty_storage_core::order::Hash;
@@ -3107,6 +3107,7 @@ impl Client {
                 Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
+        self.take_in_own(&mut listed)?;
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 {
             return Ok(false);
@@ -3139,6 +3140,102 @@ impl Client {
             self.move_bundle(&p.bundle())?;
         }
         Ok(())
+    }
+
+    // The bundles not sent from here that `theirs` records as stored without
+    // all of what they hold here
+    fn under_other_content(&self, theirs: &Catalog) -> Vec<Hash> {
+        theirs
+            .bundles
+            .values()
+            .filter(|b| {
+                b.state == BundleState::Stored
+                    && self.cat.bundles.get(&b.id).is_some_and(|mine| {
+                        mine.state != BundleState::Stored && !(b.len >= mine.len && b.chunks.starts_with(&mine.chunks))
+                    })
+            })
+            .map(|b| b.id)
+            .collect()
+    }
+
+    // This device's own catalog as the places hold it, read before it is
+    // written over. A save of this device's there that is not here means this
+    // folder is older than what was sent from it (a disk image, a snapshot put
+    // back): what the places hold is taken in, and the counter goes on in a
+    // new range, the saves made here and not sent numbered in it. A place
+    // whose copy cannot be read is left out of `listed`, so not written over
+    fn take_in_own(&mut self, listed: &mut HashMap<u64, Vec<String>>) -> Result<(), Error> {
+        let me = self.cat.device;
+        let name = format!("index/{me:016x}");
+        let mark = |key: &str| format!("{MARKS}{me:016x}.{key}");
+        let now_mark = mark(&self.change_key());
+        let mut read = Vec::new();
+        let mut unread = Vec::new();
+        for (place, names) in listed.iter() {
+            let as_told = self.told.get(place).is_some_and(|(k, _)| names.contains(&mark(k)));
+            if as_told || names.contains(&now_mark) || !names.contains(&name) {
+                continue;
+            }
+            let Some(store) = self.stores.get(place) else { continue };
+            let Ok(sealed) = store.get(&name) else {
+                unread.push(*place);
+                continue;
+            };
+            let plain = self.ring.gens.values().rev().find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok());
+            if let Some(c) = plain.and_then(|p| Catalog::decode(&p).ok()).filter(|c| c.device == me) {
+                read.push(c);
+            }
+        }
+        for place in unread {
+            listed.remove(&place);
+        }
+        for theirs in read {
+            let here: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+            let older = theirs.index.versions.iter().any(|v| v.id.device == me && here.get(&v.id) != Some(&v));
+            if !older {
+                continue;
+            }
+            self.go_on_past(&theirs);
+            for id in self.under_other_content(&theirs) {
+                self.move_bundle(&id)?;
+            }
+            self.cat.absorb(&theirs);
+            self.told.clear();
+            self.save()?;
+            self.note_write()?;
+        }
+        Ok(())
+    }
+
+    // The counter moved a range (2^32) past both this folder's and `theirs`,
+    // and this device's saves that `theirs` does not have numbered in it
+    fn go_on_past(&mut self, theirs: &Catalog) {
+        const RANGE: u64 = 1 << 32;
+        let me = self.cat.device;
+        let mut next = (self.cat.seq.max(theirs.seq) / RANGE).saturating_add(1).saturating_mul(RANGE);
+        let sent: BTreeMap<VersionId, &Version> = theirs.index.versions.iter().map(|v| (v.id, v)).collect();
+        let mut unsent: Vec<VersionId> =
+            self.cat.index.versions.iter().filter(|v| v.id.device == me && sent.get(&v.id) != Some(&v)).map(|v| v.id).collect();
+        unsent.sort();
+        let new: BTreeMap<VersionId, VersionId> = unsent
+            .into_iter()
+            .map(|old| {
+                next += 1;
+                (old, VersionId { device: me, seq: next })
+            })
+            .collect();
+        let renumber = |id: &mut VersionId| *id = new.get(id).copied().unwrap_or(*id);
+        let renumbered = self.cat.index.versions.iter().map(|v| {
+            let mut v = v.clone();
+            renumber(&mut v.id);
+            v.parent.iter_mut().for_each(renumber);
+            v
+        });
+        self.cat.index.versions = renumbered.collect();
+        let mut forgotten = self.cat.index.forgotten.to_vec();
+        forgotten.iter_mut().for_each(renumber);
+        self.cat.index.forgotten = Arc::new(sort_ids(&forgotten));
+        self.cat.seq = next;
     }
 
     // What bundle `id` holds here under a new name, waiting to be sent; the
@@ -6065,6 +6162,7 @@ impl Client {
             }
         }
         steps.done("boxes listed");
+        self.take_in_own(&mut listed)?;
         // Published before taking anything in: a device must be known to the
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now

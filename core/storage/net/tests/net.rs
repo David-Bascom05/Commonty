@@ -4306,9 +4306,15 @@ fn two_contents_under_one_name(first: [u64; 3], second: [u64; 3], uploader: bool
         fs::create_dir_all(dir.join("cache")).unwrap();
         let mut c = Client::open(&dir).unwrap();
         w.attach(&mut c);
-        for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("three.txt", &three)] {
+        // two.txt was saved after the copy: the boxes hold this device's own
+        // catalog with it, which is read before it is written over
+        for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("two.txt", &two), ("three.txt", &three)] {
             assert_eq!(c.get(name).map_err(|e| e.to_string()).as_deref(), Ok(bytes), "{what}, round {round}: {name} on the phone");
         }
+        // three.txt, made here and not sent when the older folder was noticed,
+        // is numbered in a new range of the counter
+        let range = |name: &str| c.list().into_iter().find(|l| l.name == name).unwrap().version.seq >> 32;
+        assert_eq!((range("two.txt"), range("three.txt")), (0, 1), "{what}, round {round}");
         for f in ["cache", "keep"] {
             let kept = w.dir.path().join("laptop").join(f);
             if kept.exists() {

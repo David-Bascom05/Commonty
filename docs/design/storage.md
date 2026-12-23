@@ -204,6 +204,12 @@ independent expiry evidence.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
+- Before writing over its own catalog on a box, a device reads it, when it is
+  not the one it last wrote. A save of its own there that it does not have
+  means its folder is older than what was sent from it: it takes that catalog
+  in, moves its version counter into a new range (2^32 higher), and numbers
+  its own unsent saves there. A box holding that newer catalog has to be
+  reachable for this.
 
 ## Keys
 
