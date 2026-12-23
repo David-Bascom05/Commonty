@@ -707,6 +707,131 @@ crate::client: pub use missing::
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
 crate::client: pub use upload::
+crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read
+crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :: pub bytes: Vec<u8>
+crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :: pub newer_coming: bool
+crate::client::arrival: impl Client
+crate::client::arrival: impl Client :: pub fn on_its_way(&self, path: &str) -> bool
+crate::client::arrival: impl Client :: pub fn read(&self, name: &str) -> Result<Read, Error>
+crate::client::based: impl Client
+crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
+crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
+crate::client::based: pub fn safe_name(path: &[u8]) -> bool
+crate::client::direct: impl Cached
+crate::client::direct: impl Cached :: pub fn stored_safely(&self) -> bool
+crate::client::direct: impl Client
+crate::client::direct: impl Client :: pub fn cached_stored(&self) -> Vec<Cached>
+crate::client::direct: impl Client :: pub fn direct_abort(&mut self, d: Direct)
+crate::client::direct: impl Client :: pub fn direct_add(&mut self, d: &mut Direct, data: &[u8]) -> Result<Option<Upload>, Error>
+crate::client::direct: impl Client :: pub fn direct_add_part(&mut self, d: &mut Direct, data: &[u8]) -> Result<(usize, Option<Upload>), Error>
+crate::client::direct: impl Client :: pub fn direct_begin(&self) -> Result<Direct, Error>
+crate::client::direct: impl Client :: pub fn direct_commit(&mut self, d: Direct) -> Result<Vec<VersionId>, Error>
+crate::client::direct: impl Client :: pub fn direct_file(&self, d: &mut Direct, path: &str, size_hint: u64) -> Result<(), Error>
+crate::client::direct: impl Client :: pub fn direct_last(&mut self, d: &mut Direct) -> Option<Upload>
+crate::client::direct: impl Client :: pub fn direct_possible(&self) -> bool
+crate::client::direct: impl Client :: pub fn drop_cached(&self, c: &Cached) -> bool
+crate::client::direct: impl Client :: pub fn reclaim_cache(&mut self) -> usize
+crate::client::direct: impl Direct
+crate::client::direct: impl Direct :: pub fn size(&self) -> u64
+crate::client::direct: pub struct Cached
+crate::client::direct: pub struct Cached :: pub bundle: Hash
+crate::client::direct: pub struct Direct
+crate::client::last_word: impl Client
+crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
+crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub bundle: Hash
+crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub cached: bool
+crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub missing: Vec<u32>
+crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub rebuildable: bool
+crate::client::missing: impl Client
+crate::client::missing: impl Client :: pub fn files_not_on_boxes(&self) -> Vec<String>
+crate::client::missing: impl Client :: pub fn files_not_on_boxes_read(&self) -> Result<Vec<String>, Error>
+crate::client::missing: impl Client :: pub fn look_due(&self, unsure: bool) -> bool
+crate::client::missing: impl Client :: pub fn look_for_pieces(&self) -> Option<Look>
+crate::client::missing: impl Client :: pub fn note_look(&self, short: &[ShortBundle], all_sent: bool) -> Result<(), Error>
+crate::client::missing: impl Client :: pub fn resend(&self, s: &ShortBundle) -> Option<Resend>
+crate::client::missing: impl Client :: pub fn short_of(&self, look: &Look) -> Vec<ShortBundle>
+crate::client::missing: impl Look
+crate::client::missing: impl Look :: pub fn done(&self) -> bool
+crate::client::missing: impl Look :: pub fn step(&mut self) -> Result<bool, Error>
+crate::client::missing: impl Resend
+crate::client::missing: impl Resend :: pub fn bundle(&self) -> Hash
+crate::client::missing: impl Resend :: pub fn send(&self) -> Result<(), Error>
+crate::client::missing: pub const LOOKS_APART: u64
+crate::client::missing: pub struct Look
+crate::client::missing: pub struct Look :: pub requests: usize
+crate::client::missing: pub struct Resend
+crate::client::plan: #[derive(Default)] pub struct Plans
+crate::client::plan: impl Client
+crate::client::plan: impl Client :: pub fn plan(&self, name: &str) -> Result<Arc<FilePlan>, Error>
+crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Plans
+crate::client::plan: impl Drop for Ctx
+crate::client::plan: impl Drop for FilePlan
+crate::client::plan: impl FilePlan
+crate::client::plan: impl FilePlan :: pub fn is_empty(&self) -> bool
+crate::client::plan: impl FilePlan :: pub fn len(&self) -> u64
+crate::client::plan: impl FilePlan :: pub fn range(&self, offset: u64, len: u64) -> Result<Vec<u8>, Error>
+crate::client::plan: impl FilePlan :: pub fn stored(&self) -> bool
+crate::client::plan: impl Plans
+crate::client::plan: impl Plans :: pub fn get(&self, name: &str) -> Option<Arc<FilePlan>>
+crate::client::plan: impl Plans :: pub fn insert(&mut self, name: &str, plan: Arc<FilePlan>)
+crate::client::plan: impl Plans :: pub fn is_empty(&self) -> bool
+crate::client::plan: impl Plans :: pub fn len(&self) -> usize
+crate::client::plan: impl Plans :: pub fn remove(&mut self, name: &str)
+crate::client::plan: pub struct FilePlan
+crate::client::recovery_client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Protection
+crate::client::recovery_client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Protection :: BestEffort
+crate::client::recovery_client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Protection :: Established
+crate::client::recovery_client: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Protection :: Unknown
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub capacity_unavailable:usize
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub charged_bytes:u64
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub current_protected: bool
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub established: bool
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub granted_bytes:u64
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub on_their_way: usize
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct ProtectionStatus :: pub pending: bool
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub checked_at: u64
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub checked_versions: usize
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub cursor: usize
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub last_success: u64
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub pending: bool
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub skipped: bool
+crate::client::recovery_client: #[derive(Clone, Debug, Serialize, Deserialize, Default)] pub struct VerificationStatus :: pub success: bool
+crate::client::recovery_client: impl AuxiliaryManifest
+crate::client::recovery_client: impl Client
+crate::client::recovery_client: impl Client :: pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error>
+crate::client::recovery_client: impl Client :: pub fn holds_safely(&self) -> bool
+crate::client::recovery_client: impl Client :: pub fn homes_short(&self) -> Option<usize>
+crate::client::recovery_client: impl Client :: pub fn pin_recovery_home(&mut self, box_name: &str, region: &str, home: &str) -> Result<(), Error>
+crate::client::recovery_client: impl Client :: pub fn pinned_recovery_locations(&self) -> Result<BTreeMap<u64, (u64, u64)>, Error>
+crate::client::recovery_client: impl Client :: pub fn protection_established(&self) -> bool
+crate::client::recovery_client: impl Client :: pub fn protection_state(&self) -> Result<Protection, Error>
+crate::client::recovery_client: impl Client :: pub fn protection_status(&self) -> ProtectionStatus
+crate::client::recovery_client: impl Client :: pub fn recovery_verification_status(&self) -> VerificationStatus
+crate::client::recovery_client: impl Client :: pub fn retain_recovery_auxiliary(&self, name:&str, bytes:&[u8]) -> Result<(), Error>
+crate::client::recovery_client: impl Client :: pub fn set_recovery_time_policy(&self, policy:&crate::time_evidence::Policy) -> Result<(), Error>
+crate::client::recovery_client: impl Client :: pub fn verify_recovery_ciphertext(&self) -> Result<VerificationStatus, Error>
+crate::client::recovery_client: impl Client :: pub fn verify_recovery_sample(&self, limit:usize) -> Result<VerificationStatus, Error>
+crate::client::recovery_client: impl Client :: pub fn verify_recovery_synthetic(&self) -> Result<VerificationStatus, Error>
+crate::client::recovery_client: impl Record
+crate::client::upload: impl Client
+crate::client::upload: impl Client :: pub fn finish_upload(&mut self, p: Prepared) -> Result<Vec<String>, Error>
+crate::client::upload: impl Client :: pub fn start_upload(&mut self, p: &Prepared) -> Result<bool, Error>
+crate::client::upload: impl Client :: pub fn take_upload(&self) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn waiting_uploads(&self) -> usize
+crate::client::upload: impl Drop for Sending
+crate::client::upload: impl PlaceView
+crate::client::upload: impl Prepared
+crate::client::upload: impl Prepared :: pub fn bundle(&self) -> Hash
+crate::client::upload: impl Prepared :: pub fn send(&self) -> Result<(), Error>
+crate::client::upload: impl Sending
+crate::client::upload: impl Upload
+crate::client::upload: impl Upload :: pub fn bundle(&self) -> Hash
+crate::client::upload: impl Upload :: pub fn prepare(self) -> Result<Prepared, Error>
+crate::client::upload: pub struct Prepared
+crate::client::upload: pub struct Upload
 crate::codec: #[derive(Default)] pub struct Writer
 crate::codec: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::codec: impl Writer
