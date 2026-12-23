@@ -289,6 +289,9 @@ enum Error {
     Flush(usize),
 }
 
+// damage that costs one entry at most
+const ONE: &str = "a record of the last segment broken or dropped";
+
 const HEADER: &[u8] = b"a header";
 
 fn key(index: u64) -> [u8; 32] {
@@ -599,7 +602,7 @@ impl Device {
             }
             2 if starts.len() > 1 => {
                 b[starts[i] + 32 + stops.below(4)] ^= 1 << stops.below(8);
-                "a length"
+                if i > 0 && Some(&which) == all.last() { ONE } else { "a length" }
             }
             3 => {
                 let at = stops.below(b.len());
@@ -608,7 +611,7 @@ impl Device {
             }
             4 if starts.len() > 1 => {
                 b.drain(starts[i]..starts[i + 1]);
-                if i > 0 && Some(&which) == all.last() { "a record of the last segment dropped" } else { "a record dropped" }
+                if i > 0 && Some(&which) == all.last() { ONE } else { "a record dropped" }
             }
             5 if i + 2 < starts.len() => {
                 b[starts[i]..starts[i + 2]].rotate_left(starts[i + 1] - starts[i]);
@@ -634,7 +637,7 @@ impl Device {
         let whole = d.read().entries.len();
         let what = d.damage();
         let rb = d.read();
-        if what == "a record of the last segment dropped" && rb.entries.len() + 1 < whole {
+        if what == ONE && rb.entries.len() + 1 < whole {
             return fail("one record lost takes others along", format!(" {} of {whole}", rb.entries.len()));
         }
         let (got, r) = d.replayed(&rb);
