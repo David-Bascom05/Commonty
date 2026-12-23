@@ -833,6 +833,7 @@ crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Ve
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
 crate::inbox: pub fn saved_at(name: &str) -> u64
 crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
+crate::inbox: pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error>
 crate::kept: pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_
 crate::kept: pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()>
 crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>

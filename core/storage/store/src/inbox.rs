@@ -160,9 +160,15 @@ pub(crate) fn hold(dir: &Path, name: &str) -> Result<String, Error> {
 // The saves kept here that could not be read, for the status, no key needed:
 // how many, and when the oldest was saved
 pub fn unread(dir: &Path) -> Option<(usize, u64)> {
-    let names = items(dir).unwrap_or_default();
+    unread_read(dir).ok().flatten()
+}
+
+/// The same, and an error when the inbox cannot be listed: never "none" for
+/// "not known"
+pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error> {
+    let names = items(dir)?;
     let at: Vec<u64> = names.iter().filter(|n| is_held(n)).map(|n| saved_at(n)).collect();
-    Some((at.len(), *at.iter().min()?))
+    Ok(at.iter().min().map(|oldest| (at.len(), *oldest)))
 }
 
 // One item opened: its path and bytes
