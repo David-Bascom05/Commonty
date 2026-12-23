@@ -218,6 +218,17 @@ class NixSources(unittest.TestCase):
             (t / "app/package.nix").write_text(nix.replace("./x", "./x ../core/two/build.rs ../core/two/pages"))
             self.assertEqual(problems(t), [])
 
+    # A package's source leaves a crate's tests/ out (cargoSource takes the
+    # manifests, src/ and benches/), and Cargo reads every [[test]] a manifest
+    # names before it builds anything: one names a file that is not there, and
+    # every package with that crate fails at its first step (2026-12-23,
+    # scale_pins, os.yml rust-checks). A test gated by features gates itself
+    # in its own file, `#![cfg(feature = ...)]`
+    def test_no_manifest_names_a_test_target(self):
+        ws = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+        named = [d for d in ws["members"] if "test" in tomllib.loads((ROOT / d / "Cargo.toml").read_text())]
+        self.assertEqual(named, [], "gate the test in its own file instead of a [[test]] entry")
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
