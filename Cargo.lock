@@ -1422,9 +1422,12 @@ name = "commonty-ai-box"
 version = "0.1.0"
 dependencies = [
  "commonty-ai",
+ "commonty-transport",
+ "futures-util",
  "proptest",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

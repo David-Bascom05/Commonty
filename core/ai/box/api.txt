@@ -3,6 +3,7 @@ crate: pub mod front
 crate: pub mod owner
 crate: pub mod probe
 crate: pub mod queue
+crate: pub mod serve
 crate: pub mod shape
 crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
 crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: BadWire
@@ -72,6 +73,19 @@ crate::queue: pub struct Queue
 crate::queue: pub struct Queue :: pub cap: Cap
 crate::queue: pub struct Queue :: pub family_allowed: bool
 crate::queue: pub struct Queue :: pub limits: Limits
+crate::serve: impl Service
+crate::serve: impl Service :: pub fn held(&self) -> usize
+crate::serve: impl Service :: pub fn new(front: Front, tokens: Arc<dyn Tokens>, engine: Arc<dyn Engine>, clock: Clock) -> Arc<Service>
+crate::serve: pub async fn ask(conn: &Conn, token: &[u8], wire: &Value) -> Result<Vec<Value>, String>
+crate::serve: pub async fn serve(svc: Arc<Service>, transport: Arc<dyn Transport>)
+crate::serve: pub const ALPN: &[u8]
+crate::serve: pub fn framed(v: &Value) -> Vec<u8>
+crate::serve: pub struct Service
+crate::serve: pub trait Engine: Send + Sync + 'static
+crate::serve: pub trait Engine: Send + Sync + 'static :: fn run(&self, start: &Start, body: &Value, emit: &mut dyn FnMut(Value)) -> u32
+crate::serve: pub trait Tokens: Send + Sync + 'static
+crate::serve: pub trait Tokens: Send + Sync + 'static :: fn class(&self, token: &[u8], peer: &Peer) -> Option<Class>
+crate::serve: pub type Clock = fn() -> (u64, u32)
 crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadNumber(&'static str)
 crate::shape: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadRole

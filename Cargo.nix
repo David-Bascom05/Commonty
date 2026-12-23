@@ -5397,6 +5397,16 @@ rec {
             packageId = "commonty-ai";
           }
           {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -5404,6 +5414,11 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "sync" "time" "io-util" ];
           }
         ];
         devDependencies = [

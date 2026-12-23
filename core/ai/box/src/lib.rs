@@ -6,9 +6,12 @@
 //!
 //! - `queue`: classes, fairness, abuse limits, the owner's cap, slot pinning
 //! - `shape`: the fixed shape every request is rewritten into
+//! - `front`: a token-checked request into the queue and out to a slot
+//! - `serve`: the front over the transport, protocol `commonty/ai-box/1`
 
 pub mod front;
 pub mod owner;
 pub mod probe;
 pub mod queue;
+pub mod serve;
 pub mod shape;
