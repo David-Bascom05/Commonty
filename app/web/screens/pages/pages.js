@@ -9,7 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
-import { invoke, go, fail } from "../../app.js";
+import { invoke, go, fail, $, phone } from "../../app.js";
 import { currentSpace } from "../../space.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -165,7 +165,7 @@ function listView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name");
   const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
   return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, d, r, redraw) },
-    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
+    el("b", { text: r.cells.name || "Untitled" }), (() => { const t = rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · "); return el("span", { className: "rest", text: t, title: t }); })())));
 }
 
 // the gallery: a card a row, its first few cells on it
@@ -188,6 +188,8 @@ function calendarView(page, d, state, redraw) {
   const step = (n) => { const x = new Date(Date.UTC(yr, mo - 1 + n, 1)); state.month = x.toISOString().slice(0, 7); redraw(); };
   const on = (day) => d.rows.filter((r) => dayOf(r.cells[col.id]) === `${state.month}-${String(day).padStart(2, "0")}`);
   const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  // whole weeks: the last one is filled out, or the grid's lines show through where days are missing
+  while (cells.length % 7) cells.push(null);
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
@@ -195,14 +197,14 @@ function calendarView(page, d, state, redraw) {
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
       ...["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n) => el("div", { className: "calh", text: n })),
-      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: `calday${on(day).length ? " has" : ""}` },
         el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
           onclick: async () => {
             const id = newId();
             await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
             redraw();
           } }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
+        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", title: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -227,7 +229,9 @@ function timelineView(page, d, redraw) {
     ...dated.map(({ r, a, b }) => el("div", { className: "tlrow", style: `width:${days * PX}px` },
       el("button", { type: "button", className: "tlbar", title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
         style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, d, r, redraw) },
-      el("span", { text: r.cells.name || "Untitled" })))),
+      ),
+      // the name beside its bar: a one-day bar is too small to hold it
+      el("span", { className: "tllabel", style: `left:${(Math.round((b - lo) / DAY) + 1) * PX + 6}px`, text: r.cells.name || "Untitled" }))),
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
@@ -856,13 +860,22 @@ function pageView(page, data, spaces) {
     iconPicker(page, data.icon ?? ""), title, body, tail);
 }
 
+// the screen drawn now, for the header's back arrow
+let root = null;
+
 export const pages = {
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
   render(p) {
-    const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
+    // on a phone the page tree and a page are two screens: the tree when no page is asked for, the page
+    // (with the header's back arrow to the tree) when one is
+    const reading = Boolean(p.page || p.query);
+    const wrap = el("div", { className: `pages-screen${reading ? " reading" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" })));
+    if (phone.matches) $("header").update({ sub: reading });
+    const main_ = wrap.querySelector(".pmain");
+    root = wrap;
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
       // a shared space shows only its own pages; the person's own are not in it
@@ -878,8 +891,14 @@ export const pages = {
         wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
           el("h1", { text: `Pages matching "${p.query}"` }),
           ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
-            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
+            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet, title: h.snippet }))))
             : [el("div", { className: "empty", text: "No page matches" })])));
+        return;
+      }
+      // a phone's list of pages is only the list
+      if (phone.matches && !reading) {
+        wrap.firstChild.replaceWith(sidebar(null, spaces));
+        main_.replaceChildren();
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
@@ -907,7 +926,13 @@ export const pages = {
     });
     return wrap;
   },
-  leave() { closeSlash(); },
+  leave() { closeSlash(); root = null; $("header").update({ sub: false }); },
+  // on a phone, from a page back to the list of pages
+  back() {
+    if (!root?.classList.contains("reading")) return false;
+    go("pages");
+    return true;
+  },
   // the header's search: the pages that hold the words
   onSearch(text) { go("pages", { query: text }); },
 };

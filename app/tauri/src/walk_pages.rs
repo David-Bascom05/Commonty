@@ -67,6 +67,14 @@ fn seed(spaces: &Value) -> Pages {
         { "do": "set_cell", "row": "r1", "prop": "due", "value": { "date": today } },
         { "do": "add_row", "row": "r2" }, { "do": "set_cell", "row": "r2", "prop": "name", "value": "Paint" },
         { "do": "set_cell", "row": "r2", "prop": "cost", "value": 40 }, { "do": "set_cell", "row": "r2", "prop": "st", "value": "done" },
+        // real text: a name and notes as long as a person writes them, and a word with no spaces in it, dated
+        // within the month so every view and every size has something long to hold
+        { "do": "add_column", "column": "notes", "def": { "name": "Notes", "type": "text" } },
+        { "do": "add_row", "row": "r3" },
+        { "do": "set_cell", "row": "r3", "prop": "name", "value": "The long job of taking the old kitchen floor up and laying the new tiles before the family comes to stay for the whole week" },
+        { "do": "set_cell", "row": "r3", "prop": "notes", "value": "Ask the neighbour about the borrowed cutter, and check the Verylongwordwithoutanyspacesatalltotestwrappingofanunbrokenstringinacell first" },
+        { "do": "set_cell", "row": "r3", "prop": "cost", "value": 1250 }, { "do": "set_cell", "row": "r3", "prop": "st", "value": "todo" },
+        { "do": "set_cell", "row": "r3", "prop": "due", "value": { "date": today + 86_400_000 } },
     ] }));
     // a page in the family's space, which the person's own pages are not in
     if let Some(f) = family {

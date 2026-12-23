@@ -25,7 +25,7 @@
 .pages-screen .pbody { max-width: 760px; margin: 0 auto; padding: 48px 32px 160px; }
 .pages-screen .crumbs { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
 .pages-screen .crumbs > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.pages-screen .crumb-more { display: none; }
+.pages-screen .plain-btn.crumb-more { display: none; }
 .pages-screen .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .plain-btn:hover { background: var(--panel); color: var(--navy); }
 .pages-screen .pimport { margin-top: 18px; padding: 0 4px; display: flex; flex-direction: column; align-items: flex-start; }
@@ -55,11 +55,7 @@
   .pages-screen > .side { width: auto; border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .pages-screen .pbody { padding: 24px 16px 120px; }
   .pages-screen .ptitle { font-size: 30px; }
-  /* the page's actions are a menu on a phone */
-  .pages-screen .crumb-more { display: inline-flex; }
-  .pages-screen .crumb-acts { display: none; position: absolute; top: 100%; right: 0; z-index: 5; flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 180px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); box-shadow: 0 10px 28px rgba(22, 48, 79, .18); }
-  .pages-screen .crumbs.open .crumb-acts { display: flex; }
-  .pages-screen .crumb-acts .plain-btn { height: 40px; justify-content: flex-start; }
+}
 }
 .pages-screen .crumb-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 2px 4px; }
 .pages-screen .psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
@@ -122,8 +118,9 @@
 .pages-screen .cmsg { display: flex; flex-direction: column; font-size: 14px; }
 .pages-screen .cmsg .cat { font-size: 12px; color: var(--ink-4); }
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 720px) {
-  .pages-screen .cpanel { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+/* in a narrow window the comments are a sheet over the page, from the right (a phone's, the whole screen) */
+@media (max-width: 1100px) {
+  .pages-screen .cpanel { position: fixed; top: var(--header); right: 0; bottom: 0; z-index: 15; width: min(360px, 100vw); box-shadow: -10px 0 28px rgba(22, 48, 79, .18); }
 }
 .pages-screen .dblist { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); }
 .pages-screen .dbrow { display: flex; gap: 14px; align-items: baseline; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line-soft, var(--edge)); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
@@ -215,3 +212,37 @@
 .pages-screen .psaid { margin: 18px 4px 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: 12px; color: var(--ink-3); }
 .pages-screen .psaid summary { cursor: pointer; color: var(--danger, var(--ink-2)); }
 .pages-screen .psaid p { margin: 6px 0 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
+
+/* the page's actions are a menu in a narrow window (after the rules they replace) */
+@media (max-width: 1000px) {
+  .pages-screen .plain-btn.crumb-more { display: inline-flex; }
+  .pages-screen .crumb-acts { display: none; position: absolute; top: 100%; right: 0; z-index: 5; flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 180px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); box-shadow: 0 10px 28px rgba(22, 48, 79, .18); }
+  .pages-screen .crumbs.open .crumb-acts { display: flex; }
+  .pages-screen .crumb-acts .plain-btn { height: 40px; justify-content: flex-start; }
+}
+/* a phone: the list of pages, or a page, one at a time */
+@media (max-width: 720px) {
+  .pages-screen > .side { max-height: none; flex: 1; border-bottom: 0; }
+  .pages-screen.reading > .side { display: none; }
+  .pages-screen:not(.reading) > .pmain { display: none; }
+  .pages-screen .ptitle { font-size: 28px; }
+}
+/* a table's first column (the row's name) stays in view while the rest scrolls */
+.pages-screen .dbtable th:first-child,
+.pages-screen .dbtable td:first-child { position: sticky; left: 0; z-index: 1; min-width: 160px; background: var(--paper); }
+.pages-screen .dbtable th:first-child { background: var(--panel); }
+.pages-screen .tllabel { position: absolute; top: 9px; font-size: 13px; line-height: 20px; color: var(--ink-2); white-space: nowrap; pointer-events: none; }
+/* a phone's calendar is the month as a list: the days that hold rows, each with its rows in full */
+@media (max-width: 720px) {
+  .pages-screen .calgrid { grid-template-columns: minmax(0, 1fr); }
+  .pages-screen .calh,
+  .pages-screen .calday.blank,
+  .pages-screen .calday:not(.has) { display: none; }
+  .pages-screen .calday { min-height: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; }
+  .pages-screen .calnum { width: 36px; text-align: left; }
+  .pages-screen .calrow { flex: 1 1 140px; min-width: 0; padding: 8px 10px; font-size: 14px; }
+}
+@media (max-width: 720px) {
+  .pages-screen .cpanel { width: 100vw; border-left: 0; }
+}
+.pages-screen .cmsg { margin: 0; display: flex; flex-direction: column; gap: 2px; }

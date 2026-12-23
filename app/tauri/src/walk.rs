@@ -1717,13 +1717,13 @@ fn desktop() -> Vec<Step> {
         // the page's actions are reachable at every size: beside the title, or in the menu a phone has
         s("PagesActions", "(() => { const m = document.querySelector('.pages-screen .crumb-more'); if (m && m.getBoundingClientRect().width) m.click(); })()", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
         // a database: a table, a cell edit, and its other views
-        s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 2 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Status'"),
+        s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 3 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Notes,Status'"),
         s("PagesCellEdit", "(() => { const i = document.querySelector('.dbtable tbody tr input[aria-label=Cost]'); i.value = '350'; i.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent2 = r; }), 400); })()", "=window.__sent2?.some((b) => b.kinds.includes('set_cell'))"),
-        s("PagesBoard", "__w.click('.dbmodes button', 'Board')", "=document.querySelectorAll('.lane').length === 3 && document.querySelectorAll('.card-b').length === 2"),
-        s("PagesList", "__w.click('.dbmodes button', 'List')", "=document.querySelectorAll('.dbrow').length === 2"),
-        s("PagesGallery", "__w.click('.dbmodes button', 'Gallery')", "=document.querySelectorAll('.gcard').length === 2"),
+        s("PagesBoard", "__w.click('.dbmodes button', 'Board')", "=document.querySelectorAll('.lane').length === 3 && document.querySelectorAll('.card-b').length === 3"),
+        s("PagesList", "__w.click('.dbmodes button', 'List')", "=document.querySelectorAll('.dbrow').length === 3"),
+        s("PagesGallery", "__w.click('.dbmodes button', 'Gallery')", "=document.querySelectorAll('.gcard').length === 3"),
         s("PagesCalendar", "__w.click('.dbmodes button', 'Calendar')", "=!!document.querySelector('.calgrid') && [...document.querySelectorAll('.calrow')].some((r) => r.textContent === 'Tiles')"),
-        s("PagesTimeline", "__w.click('.dbmodes button', 'Timeline')", "=[...document.querySelectorAll('.tlbar')].some((b) => b.textContent === 'Tiles')"),
+        s("PagesTimeline", "__w.click('.dbmodes button', 'Timeline')", "=[...document.querySelectorAll('.tllabel')].some((b) => b.textContent === 'Tiles')"),
         // a page again: comments, history, search, an embed, the buttons
         s("PagesBack", "__w.click('.pages-side .pt .label', 'Welcome')", "=document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && ['Export', 'PDF', 'HTML', 'Duplicate', 'Delete', 'History', 'Comments'].every((n) => [...document.querySelectorAll('.crumb-acts button')].some((b) => b.textContent.includes(n)))"),
         s("PagesCommentsOpen", "__w.click('.crumb-acts button', 'Comments')", ".cpanel textarea[aria-label='New comment']"),
@@ -1803,6 +1803,13 @@ fn phone() -> Vec<Step> {
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
+        // Pages on a phone: the list of pages, then a page with the header's back arrow, its actions in a menu
+        s("PhonePagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]"),
+        s("PhonePages", "__w.click('.apps .app[data-key=pages]')", "=document.querySelectorAll('.pages-screen:not(.reading) .pages-side .pt').length > 0 && getComputedStyle(document.querySelector('.pages-screen .pmain')).display === 'none'"),
+        s("PhonePageOpen", "__w.click('.pages-side .ptname', 'Welcome')", "=Boolean(document.querySelector('.pages-screen.reading .ptitle')) && document.querySelector('c-header').classList.contains('sub') && getComputedStyle(document.querySelector('.pages-side')).display === 'none'"),
+        s("PhonePageActions", "__w.click('.pages-screen .crumb-more')", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
+        s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelectorAll('.pages-screen:not(.reading) .pages-side .pt').length > 0 && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePagesOff", "__w.world({ pages: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", "=!document.querySelector('.apps .app[data-key=pages]')"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
@@ -1879,6 +1886,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneMail", "mail"),
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
+    ("PhonePagesOn", "pages"),
     ("PhoneSettings", "settings"),
     ("PhoneLocked", "shell"),
 ];
