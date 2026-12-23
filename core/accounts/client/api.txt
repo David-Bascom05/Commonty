@@ -134,7 +134,7 @@ crate::users: impl Users :: pub fn hold(&self, invite: &dyn Speaker, name: &str)
 crate::users: impl Users :: pub fn http(base: &str, owner: Key, admins: Vec<String>) -> Users
 crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
-crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Users
+crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
 crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>

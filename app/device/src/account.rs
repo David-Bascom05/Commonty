@@ -176,7 +176,7 @@ impl Device {
         let owner = owner_key(&self.cfg)?;
         let u = Arc::new(
             Users::new(Box::new(self.cfg.transport.clone()), owner, self.cfg.admins.clone())
-                .kept_at(self.dir.join(USERS_LOG_FILE)),
+                .kept_at(self.dir.join(USERS_LOG_FILE))?,
         );
         u.set_names_key(self.cfg.names_key);
         *slot = Some(u.clone());

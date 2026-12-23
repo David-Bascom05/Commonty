@@ -129,6 +129,15 @@ Decided with David 2026-12-06; not implemented yet.
   - A device reads the Worker and the boxes' copy, and takes the longest
     log under a signed head. With the Worker out of reach it reads the copy
     alone, and boxes read their own copy for chains, roots and removals.
+  - A damaged log is cut to the records before the damage and read again; the
+    device decides nothing on less than it had seen: not less than its newest
+    signed head, nor than the last record it could still tell. Records that
+    came without a head (the Worker sends one with each answer; one that
+    leaves it out can be old or false) are kept in the same file: a removal
+    among them counts at once and has to outlive a restart, so it must be on
+    the disk before a head comes, and a file apart could be damaged as well.
+    So of records no head covers, the last two may be missing after damage
+    to the one before the last, until the Worker shows them again.
   - Two signed heads that do not chain are the Worker's own two histories.
     Devices and boxes compare heads over the feed; one that finds two keeps
     the proof, takes no more of the log, and every device of the fleet says
