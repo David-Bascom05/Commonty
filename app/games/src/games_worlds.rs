@@ -48,11 +48,26 @@ pub struct Index {
     pub name: String,
     pub game: String,
     pub worlds: Vec<World>,
-    /// a move not finished: kept with the worlds, so no device of the
-    /// owner's takes the new box's empty world meanwhile, and any finishes it
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub moving: Option<crate::games::Move>,
 }
+
+/// A move not finished, beside the server's worlds, so no device of the
+/// owner's takes the new box's empty world meanwhile and any can finish it.
+/// Its own file: a backup taken meanwhile writes only the index
+pub fn move_path(id: &str) -> String {
+    format!("{FOLDER}{id}/moving.json")
+}
+
+/// The note, `null` once done; one that does not read is an error, never
+/// taken as none
+pub(crate) fn read_move(src: &dyn Source, id: &str) -> Result<Option<Move>, String> {
+    match src.store_read(&move_path(id))? {
+        None => Ok(None),
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("the note of its move does not read: {e}")),
+    }
+}
+
+/// a move asked this lately may still be on its way to the controller
+const ASKED_WITHIN: u64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct World {
@@ -95,7 +110,7 @@ pub fn asked_again(game: &str, shown: &Value) -> Value {
     })
 }
 
-pub(crate) fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
+fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
     Ok(src.store_read(&index_path(id))?.and_then(|b| serde_json::from_slice(&b).ok()))
 }
 
@@ -117,7 +132,7 @@ impl Games {
         // a move the app did not finish (it was closed) is finished first
         let mut moving = self.moving();
         for id in self.owned().into_iter().take(PASS_MOST) {
-            if !moving.contains(&id) && read_index(&**src, &id).ok().flatten().is_some_and(|i| i.moving.is_some()) {
+            if !moving.contains(&id) && !matches!(read_move(&**src, &id), Ok(None)) {
                 moving.push(id);
             }
         }
@@ -148,10 +163,11 @@ impl Games {
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
-        let mut index = read_index(src, &k.id)?.unwrap_or_default();
-        if index.moving.is_some() {
+        // while a move's world is not yet put, the box's is not the server's
+        if read_move(src, &k.id)?.is_some_and(|m| !self.move_put(&k.id, m.at)) {
             return Ok(());
         }
+        let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
         let part = src.scratch()?.join(format!("{}.zip.part", k.id));
         let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
@@ -370,25 +386,40 @@ impl Games {
     fn moved(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let from = k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string();
-        let answers = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).is_ok();
-        let shown = if answers {
-            self.take(src, k).map_err(|e| format!("its latest world could not be copied, so it stays where it is: {e}"))?;
-            src.ask(&carrier, &box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null)
-        } else {
-            self.settings_heard(&k.id)
-        };
-        let version = self.newest_kept(src, &k.id)?.map(|(v, _)| v);
-        if !answers && version.is_none() {
-            return Err("no copy of its world has been made yet: it can move once its box is back".into());
+        let pending = read_move(src, &k.id)?.filter(|m| !self.move_put(&k.id, m.at));
+        if pending.as_ref().is_some_and(|m| m.from == from && src.now() < m.at + ASKED_WITHIN) {
+            return Err("a move of it is under way".into());
         }
-        self.set_move(src, &k.id, Some(Move { from: from.clone(), version, settings: asked_again(&k.game, &shown) }))?;
+        // moved before and its world not yet put there: this box holds none
+        // of it, so what was to be put is what moves on
+        let carried = pending.clone().filter(|m| m.from != from);
+        let (version, settings) = match carried {
+            Some(m) => (m.version, m.settings),
+            None => {
+                let answers = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).is_ok();
+                let shown = if answers {
+                    self.take(src, k).map_err(|e| format!("its latest world could not be copied, so it stays where it is: {e}"))?;
+                    src.ask(&carrier, &box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null)
+                } else {
+                    self.settings_heard(&k.id)
+                };
+                let version = self.newest_kept(src, &k.id)?.map(|(v, _)| v);
+                if !answers && version.is_none() {
+                    return Err("no copy of its world has been made yet: it can move once its box is back".into());
+                }
+                (version, asked_again(&k.game, &shown))
+            }
+        };
+        // a note left of a move never made stays none; one still owed stays
+        let before = pending.filter(|m| m.from != from);
+        self.set_move(src, &k.id, Some(Move { from: from.clone(), version, settings, at: src.now() }))?;
         match src.controller("game-change", &json!({ "id": k.id, "do": "move" })) {
             // what it answered is the server's box now, asked again or not
             Ok(moved) => self.heard_change(src, &moved),
             // refused, or the answer lost on its way: the list says which
             Err(e) => {
                 if self.fresh_box(src, &k.id)? == from {
-                    self.set_move(src, &k.id, None)?;
+                    self.set_move(src, &k.id, before)?;
                     return Err(crate::games::plain(e));
                 }
             }
@@ -410,13 +441,21 @@ impl Games {
     // the new box given the settings, then, once the game runs there, the world
     pub(crate) fn finish_move(&self, src: &dyn Source, id: &str) -> Result<(), String> {
         // storage's word on it: another device may have finished it
-        let Some(m) = read_index(src, id)?.and_then(|i| i.moving) else {
+        let Some(m) = read_move(src, id)? else {
             return self.set_move(src, id, None);
         };
+        // its world is there already, only the note was not cleared
+        if self.move_put(id, m.at) {
+            return self.set_move(src, id, None);
+        }
         let mut k = self.known(src, id)?;
         // never onto the box it was to leave
         if k.entry.as_ref().and_then(|c| c["boxKey"].as_str()) == Some(m.from.as_str()) {
             if self.fresh_box(src, id)? == m.from {
+                // asked a moment ago: it may still be on its way
+                if src.now() < m.at + ASKED_WITHIN {
+                    return Ok(());
+                }
                 return self.set_move(src, id, None);
             }
             k = self.known(src, id)?;
@@ -429,7 +468,7 @@ impl Games {
             }
             src.sleep(Duration::from_secs(5));
         }
-        if let Some(version) = m.version {
+        if let Some(version) = m.version.clone() {
             // installed and running first, so the install never writes over it
             let since = src.now();
             loop {
@@ -442,7 +481,13 @@ impl Games {
                 }
                 src.sleep(Duration::from_secs(5));
             }
+            // the waits above are long: another device may have finished or
+            // the owner picked a world meanwhile
+            if read_move(src, id)?.as_ref() != Some(&m) {
+                return Ok(());
+            }
             self.rolled(src, &k, Ok((id.to_string(), version)))?;
+            self.note_put(src, id, m.at);
         }
         self.set_move(src, id, None)
     }

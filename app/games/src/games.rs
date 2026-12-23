@@ -129,6 +129,8 @@ struct Kept {
     heard: BTreeMap<String, Heard>,
     #[serde(default)]
     moves: BTreeMap<String, Move>,
+    #[serde(default)]
+    put: BTreeMap<String, u64>,
 }
 
 /// A server on its way to another box, until its world is put there; kept on
@@ -142,11 +144,15 @@ pub struct Move {
     pub version: Option<String>,
     /// its settings as the box it leaves had them (no passwords)
     pub settings: Value,
+    /// when it was asked
+    #[serde(default)]
+    pub at: u64,
 }
 
 #[derive(Default)]
 struct State {
     who: String,
+    put: BTreeMap<String, u64>,
     loaded: bool,
     /// the controller's `games` answer, and when it was asked
     list: Option<Value>,
@@ -425,7 +431,7 @@ impl State {
                 o.remove("secrets");
             }
         }
-        Kept { who: self.who.clone(), list: self.list.clone(), heard, moves: self.moves.clone() }
+        Kept { who: self.who.clone(), list: self.list.clone(), heard, moves: self.moves.clone(), put: self.put.clone() }
     }
 }
 
@@ -465,6 +471,7 @@ impl Games {
             st.list = k.list;
             st.heard = k.heard;
             st.moves = k.moves;
+            st.put = k.put;
         }
     }
 
@@ -523,12 +530,9 @@ impl Games {
 
     // on this device and beside the server's worlds in storage
     pub(crate) fn set_move(&self, src: &dyn Source, id: &str, m: Option<Move>) -> Result<(), String> {
-        let index = crate::games_worlds::read_index(src, id)?;
-        if m.is_some() || index.as_ref().is_some_and(|i| i.moving.is_some()) {
-            let mut index = index.unwrap_or_default();
-            index.moving = m.clone();
-            let bytes = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
-            src.store_write(&crate::games_worlds::index_path(id), &bytes)?;
+        if m.is_some() || !matches!(crate::games_worlds::read_move(src, id), Ok(None)) {
+            let bytes = serde_json::to_vec(&m).map_err(|e| e.to_string())?;
+            src.store_write(&crate::games_worlds::move_path(id), &bytes)?;
         }
         match m {
             Some(m) => self.st().moves.insert(id.to_string(), m),
@@ -536,6 +540,17 @@ impl Games {
         };
         self.save(src);
         Ok(())
+    }
+
+    // the move asked at `at` had its world put by this device: never again,
+    // whether or not storage took the note's clearing
+    pub(crate) fn move_put(&self, id: &str, at: u64) -> bool {
+        self.st().put.get(id) == Some(&at)
+    }
+
+    pub(crate) fn note_put(&self, src: &dyn Source, id: &str, at: u64) {
+        self.st().put.insert(id.to_string(), at);
+        self.save(src);
     }
 
     pub(crate) fn heard_change(&self, src: &dyn Source, g: &Value) {

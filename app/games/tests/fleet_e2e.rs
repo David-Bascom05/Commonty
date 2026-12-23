@@ -677,6 +677,8 @@ mod fleet {
         let (other, desk) = person("david", david, 2, "david-desktop", vec![]);
         let other: Arc<dyn Source> = other;
         desk.load_for(&*other).unwrap();
+        let note = commonty_app_games::games_worlds::move_path(&id);
+        let owed = other.store_read(&note).unwrap().expect("the move is noted beside its worlds");
         desk.worlds_pass(&other, None);
         net.deaf.store(false, SeqCst);
         // the laptop, back, sees it done and lets its own note of it go
@@ -685,6 +687,16 @@ mod fleet {
         is(&id, "running");
         assert_ne!(said(&id), first, "on the other box");
         assert_eq!(until("the server answers", joined), "new-world\na tower\n", "the change is there");
+
+        // play goes on; a note that storage kept though it was cleared never
+        // puts the old world over it
+        let k = theirs.known(&*phone, "terraria.david").unwrap();
+        phone.ask(&k.carrier.unwrap(), &json!({ "node": "terraria.david", "req": { "do": "command", "line": "build a wall" } }), Duration::from_secs(30)).unwrap();
+        until("the wall is there", || joined().and_then(|w| w.contains("a wall").then_some(()).ok_or(w)));
+        other.store_write(&note, &owed).unwrap();
+        desk.worlds_pass(&other, None);
+        assert_eq!(other.store_read(&note).unwrap().unwrap(), b"null");
+        assert_eq!(joined().unwrap(), "new-world\na tower\na wall\n");
         // as the new box says them, once the laptop has asked it
         until("and its settings", || {
             let p = page(&id);

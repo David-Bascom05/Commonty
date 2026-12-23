@@ -16,6 +16,7 @@ crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struc
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub status: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub worlds: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub at: u64
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub from: String
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub settings: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub version: Option<String>
@@ -101,7 +102,6 @@ crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub game: String
-crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub moving: Option<crate::games::Move>
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub name: String
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub worlds: Vec<World>
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World
@@ -123,6 +123,7 @@ crate::games_worlds: pub const PIECE: u64
 crate::games_worlds: pub const TAKE_MOST: u64
 crate::games_worlds: pub fn asked_again(game: &str, shown: &Value) -> Value
 crate::games_worlds: pub fn index_path(id: &str) -> String
+crate::games_worlds: pub fn move_path(id: &str) -> String
 crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
 crate::games_worlds: pub fn world_path(id: &str) -> String
 crate::guests: impl GuestsExt for Device
