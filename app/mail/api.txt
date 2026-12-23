@@ -26,11 +26,11 @@ crate::mail: pub trait MailExt :: fn attach_files(&self, picked: Vec<(String, Ve
 crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>
 crate::mail: pub trait MailExt :: fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>
-crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users)
+crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn mail(&self, op: &Mail) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>
 crate::mail: pub trait MailExt :: fn mail_link(&self, id: &str, index: usize) -> Result<String, String>
-crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users)
+crate::mail: pub trait MailExt :: fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn send_member_mail(&self, account: &Key, key: Arc<dyn DeviceKey>, to: &str, subject: &str, body: &str, confirm: Option<&str>, with_draft: bool) -> Result<Sent, String>
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>

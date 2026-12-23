@@ -663,6 +663,7 @@ crate::settings: impl Default for Settings
 crate::settings: impl Settings
 crate::settings: impl Settings :: pub fn parse(bytes: &[u8]) -> Settings
 crate::settings: impl Settings :: pub fn preview_on(&self, service: &str) -> bool
+crate::settings: impl Settings :: pub fn read(bytes: &[u8]) -> Option<Settings>
 crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]
