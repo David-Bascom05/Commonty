@@ -29,6 +29,7 @@ export const KINDS = [
   { type: "file", label: "File from Files", hint: "" },
   { type: "photo", label: "Photo from Photos", hint: "" },
   { type: "pagelink", label: "Link to page", hint: "" },
+  { type: "toc", label: "Table of contents", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left
@@ -611,6 +612,17 @@ function blockEl(b, mirror, index, focusAt) {
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
   }
+  if (b.type === "toc") {
+    // the page's headings, each a way to it; kept up to date as they are typed (`refreshToc`)
+    const nav = el("nav", { className: "ptoc", ariaLabel: "Table of contents" });
+    fillToc(nav, mirror);
+    return el("div", { className: "blk tocblk", dataset: { id: b.id } }, nav,
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
   if (b.type === "pagelink") {
     // a link to another page: its title as it is now, or that it is gone
     return el("div", { className: "blk filecard linkcard", dataset: { id: b.id } },
@@ -733,6 +745,7 @@ function onInput(b, text, mirror, row) {
   b.text = value;
   b.spans = undefined;
   send({ do: "set_text", block: b.id, text: value });
+  if (/^h[123]$/.test(b.type)) refreshToc(mirror);
   if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
 }
@@ -744,6 +757,17 @@ function caret(text) {
   r.selectNodeContents(text);
   r.setEnd(sel.anchorNode, sel.anchorOffset);
   return r.toString().length;
+}
+
+// the headings of a page as a list, each one a button that takes the caret to it
+function fillToc(nav, mirror) {
+  const heads = mirror.blocks.filter((x) => /^h[123]$/.test(x.type) && (x.text ?? "").trim());
+  nav.replaceChildren(...(heads.length ? heads.map((h) => el("button", { type: "button", className: `ptocitem ${h.type}`, text: h.text, title: h.text,
+    onclick: () => { const t = document.querySelector(`.pages-screen [data-id="${CSS.escape(h.id)}"] .txt`); t?.focus(); t?.scrollIntoView({ block: "center" }); } }))
+    : [el("span", { className: "empty", text: "Headings will be listed here" })]));
+}
+function refreshToc(mirror) {
+  for (const nav of document.querySelectorAll(".pages-screen .ptoc")) fillToc(nav, mirror);
 }
 
 // a block one place up or down: the page here and in the command, the caret where it was

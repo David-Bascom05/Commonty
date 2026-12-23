@@ -261,3 +261,9 @@
 @media (hover: none) {
   .pages-screen .blk:focus-within .bmv { display: flex; }
 }
+.pages-screen .tocblk { align-items: flex-start; gap: 6px; }
+.pages-screen .ptoc { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 4px; border-left: 3px solid var(--edge); }
+.pages-screen .ptocitem { border: 0; background: none; padding: 3px 10px; text-align: left; font: 14px var(--sans); color: var(--ink-3); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .ptocitem:hover { color: var(--navy); text-decoration: underline; }
+.pages-screen .ptocitem.h2 { padding-left: 26px; }
+.pages-screen .ptocitem.h3 { padding-left: 42px; }
