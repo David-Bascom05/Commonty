@@ -1263,6 +1263,67 @@ mod pins {
         laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
     }
 
+    // The list of homes on this device that cannot be read now is not an empty
+    // one, and a damaged one comes back from the boxes, never from nothing
+    #[test]
+    fn pins_that_do_not_read_are_never_replaced_by_fewer() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        let (pins, on_box) = (t.path().join("laptop/recovery-homes"), s[0].get("recovery/homes").unwrap());
+        let whole = std::fs::read(&pins).unwrap();
+        // there, and not to be read
+        std::fs::rename(&pins, t.path().join("held")).unwrap();
+        std::fs::create_dir(&pins).unwrap();
+        assert!(laptop.pin_recovery_home("box2", "eu", "home2").is_err());
+        assert_eq!(s[0].get("recovery/homes").unwrap(), on_box);
+        std::fs::remove_dir(&pins).unwrap();
+        std::fs::rename(t.path().join("held"), &pins).unwrap();
+        assert_eq!(std::fs::read(&pins).unwrap(), whole);
+        // damaged, and no box has them: refused, left as it is
+        std::fs::write(&pins, &whole[..whole.len() / 2]).unwrap();
+        for b in &s {
+            b.delete("recovery/homes").unwrap();
+        }
+        assert!(laptop.pin_recovery_home("box2", "eu", "home2").is_err());
+        assert_eq!(std::fs::read(&pins).unwrap(), &whole[..whole.len() / 2]);
+        // a box is back with them: whole again, and the new one beside them
+        s[1].put("recovery/homes", &on_box).unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        assert_eq!(laptop.pinned_recovery_locations().unwrap().len(), 3);
+        assert_eq!(std::fs::read(t.path().join("laptop/recovery-homes.unreadable-1")).unwrap(), &whole[..whole.len() / 2]);
+    }
+
+    // The signed assignment of boxes to homes that cannot be read now is not
+    // "none yet": nothing is signed in its place
+    #[test]
+    fn an_assignment_that_cannot_be_read_is_not_begun_again() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        for i in 0..3 {
+            laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+        laptop.put("a", b"one").unwrap();
+        laptop.sync().unwrap();
+        laptop.commit_recovery().unwrap();
+        let (at, held) = (t.path().join("laptop/recovery-assignment"), t.path().join("held"));
+        let whole = std::fs::read(&at).unwrap();
+        std::fs::rename(&at, &held).unwrap();
+        std::fs::create_dir(&at).unwrap();
+        laptop.put("b", b"two").unwrap();
+        assert!(laptop.sync().and_then(|_| laptop.commit_recovery()).is_err());
+        std::fs::remove_dir(&at).unwrap();
+        std::fs::rename(&held, &at).unwrap();
+        laptop.commit_recovery().unwrap();
+        assert_eq!(std::fs::read(&at).unwrap(), whole, "the same assignment, at its own epoch");
+    }
+
     // Pins below any this device ever took are a replay, never taken, even
     // when the pins it holds were signed by a device revoked since
     #[test]

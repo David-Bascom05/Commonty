@@ -415,6 +415,7 @@ impl Device {
         // `standing` fetched and checked the log: the root to stand on before
         // the first sync (none if it could not: a device's hand-over waits)
         client.root_anchor = self.root_anchor_seen();
+        self.sender.opened(client.damaged_at(), now());
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
