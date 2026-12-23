@@ -13,7 +13,8 @@ SHARDS = 3
 # seconds each section took in one whole walk (app.yml run 51147653520), to
 # share them out evenly; only the balance depends on these
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192,
-           "settings": 213, "games": 40, "computers": 59, "org": 92}
+           "settings": 213, "games": 40, "computers": 59, "org": 92,
+           "passwords": 15}  # passwords: a guess from its eight steps, not measured yet
 # walked together, on one machine: organisations' steps start from Settings
 # and expect Home as Settings' steps arranged it (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
