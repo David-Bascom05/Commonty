@@ -96,7 +96,7 @@ impl Spaces for Call<'_> {
         }
         r
     }
-    fn new_thing(&self) -> Result<String, String> {
+    fn new_thing(&self, _: &str, _: &str) -> Result<String, String> {
         Ok(THING.into())
     }
     fn own_get(&self, path: &str, base: Option<VersionId>) -> Result<Vec<u8>, StoreError> {
