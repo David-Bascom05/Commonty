@@ -234,7 +234,9 @@ def lose(name, synced=True):
         return {who: lost[who] - set().union(*(pieces(n, who) for n in rest)) for who in lost}
 
     try:
-        until(f"the pieces of {name} rebuilt", lambda: not any(missing().values()))
+        # with no sync some are expected to find no room: what can be rebuilt is
+        # by then (the synced losses print how long theirs take)
+        until(f"the pieces of {name} rebuilt", lambda: not any(missing().values()), timeout=300 if synced else 150)
     except Exception:
         for bundle in sorted({p.split("/")[-1].split(".")[0] for ps in missing().values() for p in ps}):
             print(f"  not rebuilt, a piece of {bundle}")

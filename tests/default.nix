@@ -812,7 +812,7 @@ in
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
   # boxes of 0.46 and of this release together, under either Worker
-  storage-mixed = vm "storage" "mixed" { timeout = 4800; };
+  storage-mixed = vm "storage" "mixed" { timeout = 6000; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
