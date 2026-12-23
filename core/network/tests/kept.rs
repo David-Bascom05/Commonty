@@ -569,6 +569,113 @@ fn an_old_invite_list_is_stale_when_its_server_is_placed_again() {
     assert_eq!(again.take(&[old], now()).1, vec![Refused::Stale]);
 }
 
+// The kept records damaged at any place, or the marks: what was held is held,
+// and an older record is still known for one. Only with the newest file
+// damaged is the last change missing: what it replaced is refused, and it is
+// taken when it is sent again, as all is on every new link between boxes. A file that cannot be read now is left as it is
+#[test]
+fn damage_to_what_is_kept_forgets_nothing() {
+    use commonty_storage::kept as files;
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    let list = |v: u64| kept::sign_invites(w.alice.device(), &kept::Invites { thing: craft.clone(), version: v, managers: vec![], invited: vec![] }).encode();
+    {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), now());
+        k.take(&[game_place(&w, &w.alice.id(), "craft", BOX2), list(1)], now());
+        k.take(&[list(2)], now());
+        k.take(&[list(3)], now());
+    }
+    let marks = files::twins(&path.with_extension("marks"));
+    let last = dir.path().join("network-records.json.last");
+    let names = [&path, &last, &marks[0], &marks[1]];
+    let whole: Vec<Vec<u8>> = names.iter().map(|n| std::fs::read(n).unwrap()).collect();
+    let open = || Keeper::new(w.signers.clone(), Some(path.clone()));
+    let held = open().all().len();
+    for (n, name) in names.iter().enumerate() {
+        let step = (whole[n].len() / 12).max(1);
+        for bad in files::every_damage(&whole[n]).step_by(step) {
+            for (n, w) in names.iter().zip(&whole) {
+                std::fs::write(n, w).unwrap();
+            }
+            std::fs::write(name, bad).unwrap();
+            let k = open();
+            let there = k.all().len();
+            assert!(there == held || (n == 0 && there == held - 1), "damage to {}: {there} of {held}", name.display());
+            assert_eq!(k.take(&[list(2)], now()).1, vec![Refused::Stale], "damage to {}", name.display());
+            assert_eq!(k.take(&[list(3)], now()).1.is_empty(), there < held);
+            assert!(k.all().len() == held && k.all().contains(&list(3)));
+        }
+    }
+    // not to be read now: nothing is written there, and it is read once it can be
+    std::fs::rename(&path, dir.path().join("away")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let k = open();
+    k.take(&w.all(), now());
+    assert!(path.is_dir());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.path().join("away"), &path).unwrap();
+    k.take(&[game_place(&w, &w.bob.id(), "other", BOX2)], now());
+    assert!(k.all().len() > held);
+    assert_eq!(open().take(&[list(2)], now()).1, vec![Refused::Stale]);
+}
+
+// A node that starts before its disk can be read takes what comes; when the
+// disk is read after all, nothing older than either comes to stand
+#[test]
+fn records_read_late_are_judged_by_every_number_seen() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let t = now();
+    let place = |seq: u64, on: u8| {
+        let p = Placement {
+            owner: hex::encode(w.alice.id()),
+            name: "craft".into(),
+            kind: "game-server".into(),
+            carrier: hex::encode(public(&key(on))),
+            thing: commonty_accounts_guests::game_thing(&w.alice.id(), "craft"),
+            until: t + 3600,
+            seq,
+            gone: false,
+        };
+        Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+    };
+    let before = {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), t);
+        k.take(&[place(10, BOX1)], t);
+        k.all().len()
+    };
+    for (seq, stands) in [(9, 10), (11, 11)] {
+        let hide = |on: bool| {
+            for f in ["network-records.json", "network-records.json.last", "network-records.marks.twin", "network-records.marks.kept"] {
+                let (at, away) = (dir.path().join(f), dir.path().join(format!("away-{f}")));
+                if on {
+                    std::fs::rename(&at, &away).unwrap();
+                    std::fs::create_dir(&at).unwrap();
+                } else {
+                    std::fs::remove_dir(&at).unwrap();
+                    std::fs::rename(&away, &at).unwrap();
+                }
+            }
+        };
+        hide(true);
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        assert!(k.take(&[place(seq, BOX2)], t).1.is_empty(), "nothing newer is known yet");
+        hide(false);
+        // the next change reads the disk first
+        k.take(&w.all(), t);
+        assert_eq!(k.all().len(), before);
+        for older in 1..stands {
+            assert_eq!(k.take(&[place(older, BOX2)], t).1, vec![Refused::Stale], "{older} after {stands}");
+        }
+        assert!(k.all().contains(&place(stands, if stands == 10 { BOX1 } else { BOX2 })), "{stands} stands");
+    }
+}
+
 fn game_place(w: &World, owner: &Key, name: &str, on: u8) -> Vec<u8> {
     let t = now();
     let p = Placement {

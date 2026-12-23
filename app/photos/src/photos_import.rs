@@ -113,7 +113,7 @@ pub trait PhotosImportExt {
     fn photos_import_failed(&self, why: &str);
     fn photos_import_plan(&self, source: &str, key: Option<Zeroizing<String>>) -> Result<Vec<Found>, String>;
     fn photos_send_one(&self, f: Found) -> Result<(), String>;
-    fn pending_read(&self) -> Vec<Pending>;
+    fn pending_read(&self) -> Result<Vec<Pending>, String>;
     fn pending_write(&self, list: &[Pending]);
     fn photos_pending(&self) -> usize;
     fn photos_import_run(&self, found: Vec<Found>);
@@ -231,28 +231,30 @@ impl PhotosImportExt for Device {
         match self.photos_bring(vec![one])?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
 
-    fn pending_read(&self) -> Vec<Pending> {
-        crate::photos::library_of(self).ok()
-            .and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(PENDING))
-            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    fn pending_read(&self) -> Result<Vec<Pending>, String> {
+        let p = crate::photos::library_of(self)?;
+        let kept = p.read().unwrap_or_else(|e| e.into_inner()).local(PENDING)?;
+        kept.map_or(Ok(Vec::new()), |b| serde_json::from_slice(&b).map_err(|e| format!("the list of files still to import does not read: {e}")))
     }
 
     fn pending_write(&self, list: &[Pending]) {
         let Ok(p) = crate::photos::library_of(self) else { return };
+        // never over a list that does not read now
+        if let Err(e) = self.pending_read() { return eprintln!("photos: the import's list is left as it is: {e}"); }
         let bytes = serde_json::to_vec(list).unwrap_or_default();
         let kept = p.read().unwrap_or_else(|e| e.into_inner()).put_local(PENDING, &bytes);
         if let Err(e) = kept { eprintln!("photos: the import's list was not kept: {e}"); }
     }
 
     /// How many files an import still has to bring in.
-    fn photos_pending(&self) -> usize { self.pending_read().len() }
+    fn photos_pending(&self) -> usize { self.pending_read().map_or(0, |l| l.len()) }
 
     /// Bring planned files in, a few at a time so the library is never held
     /// long; files too large to hold are streamed. Albums join by name at
     /// the end. Every failure is listed; the rest goes on. What the boxes
     /// could not take waits, listed, and goes on later (`photos_resume`).
     fn photos_import_run(&self, found: Vec<Found>) {
-        let mut list = self.pending_read();
+        let mut list = self.pending_read().unwrap_or_else(|e| { eprintln!("photos: {e}"); Vec::new() });
         let fresh: Vec<Pending> = found.iter().filter_map(Pending::of).filter(|p| !list.iter().any(|q| q.path == p.path)).collect();
         list.extend(fresh);
         self.pending_write(&list);
@@ -265,7 +267,7 @@ impl PhotosImportExt for Device {
     fn photos_resume(&self) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
         if progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|p| p.running) { return; }
-        let list = self.pending_read();
+        let list = match self.pending_read() { Ok(l) => l, Err(e) => return eprintln!("photos: {e}") };
         if list.is_empty() { return; }
         self.photos_import_pending(list, "Going on with the import");
     }
