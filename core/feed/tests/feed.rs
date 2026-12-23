@@ -181,6 +181,24 @@ async fn a_change_reaches_a_follower_at_once_and_only_one_that_follows() {
     assert_eq!(b.wakes.requests(), 0);
 }
 
+// a change is not signalled back to the device that made it
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_is_not_told_of_its_own_change() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let (laptop, phone) = (key(10), key(11));
+    let mine = space(1);
+    w.rules.allow(&laptop, &mine);
+    w.rules.allow(&phone, &mine);
+    let (fl, mut rl) = follow(w.device(&laptop), &laptop, &[&b], own(&mine), b"");
+    let (fp, mut rp) = follow(w.device(&phone), &phone, &[&b], own(&mine), b"");
+    connected(&fl).await;
+    connected(&fp).await;
+    assert!(b.hub.stored_by(&format!("{mine}index/laptop.1"), b"x", &laptop.verifying_key().to_bytes()));
+    assert!(next_change(&mut rp, Duration::from_secs(1)).await.is_some(), "the other device heard");
+    assert!(next_change(&mut rl, Duration::from_millis(300)).await.is_none(), "told of its own change");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_space_the_device_may_not_read_is_refused() {
     let w = World::new();
@@ -579,4 +597,94 @@ async fn records_do_not_go_round_the_boxes() {
     assert_eq!(taken(), settled, "records still going round");
     // each box hears each record from at most each other link, once
     assert!(settled <= 100, "{settled} records taken");
+}
+
+// A carry that can take a "chain" only after the "head" (as the box's keeper
+// takes an account chain only once the signed head counts its account), and
+// asks for everything again when one came first
+#[derive(Default)]
+struct NeedsHead {
+    head: std::sync::atomic::AtomicBool,
+    chains: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_feed::hub::Carry for NeedsHead {
+    fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.take_from(recs, &[0; 32]).0
+    }
+    fn take_from(&self, recs: Vec<Vec<u8>>, _: &Key) -> (Vec<Vec<u8>>, bool) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut kept = vec![];
+        let mut again = false;
+        for r in recs {
+            match r.as_slice() {
+                b"head" if !self.head.swap(true, SeqCst) => kept.push(r),
+                b"chain" if self.head.load(SeqCst) => {
+                    self.chains.fetch_add(1, SeqCst);
+                    kept.push(r)
+                }
+                b"chain" => again = true,
+                _ => {}
+            }
+        }
+        (kept, again)
+    }
+    fn all(&self) -> Vec<Vec<u8>> {
+        vec![]
+    }
+    fn for_device(&self, _: &Key) -> Vec<Vec<u8>> {
+        vec![]
+    }
+}
+
+// A box that holds a head and a chain, but had none when the link began
+#[derive(Default)]
+struct Source {
+    ready: std::sync::atomic::AtomicBool,
+    alls: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_feed::hub::Carry for Source {
+    fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        recs
+    }
+    fn all(&self) -> Vec<Vec<u8>> {
+        self.alls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
+            vec![b"head".to_vec(), b"chain".to_vec()]
+        } else {
+            vec![]
+        }
+    }
+    fn for_device(&self, _: &Key) -> Vec<Vec<u8>> {
+        vec![]
+    }
+}
+
+// A record a linked box passed on before what it needs (its chain before its
+// head, as a box's concurrent takes forwarded them on 2026-12-22) is not lost:
+// the box that could not take it asks for everything again, and gets the
+// head and the chain in order, within seconds, with the link kept
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_that_got_a_record_too_early_asks_for_everything_again() {
+    let w = World::new();
+    let keys = [key(1), key(2)];
+    let addrs: Vec<NodeAddr> = keys.iter().map(|k| NodeAddr::new(nk(k))).collect();
+    let boxes: Vec<BoxNode> = keys.iter().map(|k| w.boxed(k, addrs.clone())).collect();
+    let lacks = Arc::new(NeedsHead::default());
+    let source = Arc::new(Source::default());
+    boxes[0].hub.set_carry(lacks.clone());
+    boxes[1].hub.set_carry(source.clone());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // the chain alone, passed on before the head
+    source.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    let h = boxes[1].hub.clone();
+    tokio::task::spawn_blocking(move || h.offer(vec![b"chain".to_vec()])).await.unwrap();
+    let t = std::time::Instant::now();
+    while lacks.chains.load(std::sync::atomic::Ordering::SeqCst) == 0 && t.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(lacks.chains.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the chain never came again");
+    assert!(t.elapsed() < commonty_feed::hub::AGAIN_EVERY * 2, "{:?}", t.elapsed());
+    assert!(lacks.head.load(std::sync::atomic::Ordering::SeqCst));
 }

@@ -133,6 +133,8 @@ let
       "-p"
       "commonty-app-computers"
       "-p"
+      "commonty-app-passwords"
+      "-p"
       "commonty-app-games"
       "-p"
       "commonty-app-updater"

@@ -7,7 +7,7 @@
 //! (`cargo build -p commonty` first).
 use crate::device::Device;
 use crate::signin::Config;
-use commonty_accounts::transport::Http;
+use commonty_accounts::transport::{Http, Transport};
 use commonty_accounts_core::log::Key;
 use commonty_app_authn::{Authenticator, Fake, Unlocked};
 use commonty_app_keystore::FileStore;
@@ -52,12 +52,17 @@ pub struct World {
 
 impl World {
     pub fn device(&self, name: &str) -> Device {
+        self.device_over(name, Arc::new(Http::new(&self.url)))
+    }
+
+    /// A device that reaches the users service through `transport`
+    pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
             Box::new(FileStore::new(dir.join("keys"))),
             Config {
-                transport: Arc::new(Http::new(&self.url)),
+                transport,
                 owner: Some(self.owner),
                 admins: self.admins.clone(),
                 boxes: self.boxes.clone(),

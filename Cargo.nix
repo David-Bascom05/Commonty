@@ -233,6 +233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-passwords" = rec {
+      packageId = "commonty-app-passwords";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-passwords";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-photos" = rec {
       packageId = "commonty-app-photos";
       build = internal.buildRustCrateWithFeatures {
@@ -547,6 +557,16 @@ rec {
       packageId = "commonty-pages-engine";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-pages-engine";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-passwords" = rec {
+      packageId = "commonty-passwords";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-passwords";
       };
 
       # Debug support which might change between releases.
@@ -3921,7 +3941,7 @@ rec {
           "xchacha" = [ "cipher" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "cipher" "legacy" "rng" "zeroize" ];
+        resolvedDefaultFeatures = [ "cipher" "default" "legacy" "rng" "zeroize" ];
       };
       "chacha20 0.9.1" = rec {
         crateName = "chacha20";
@@ -5160,6 +5180,10 @@ rec {
             packageId = "commonty-app-org";
           }
           {
+            name = "commonty-app-passwords";
+            packageId = "commonty-app-passwords";
+          }
+          {
             name = "commonty-app-photos";
             packageId = "commonty-app-photos";
           }
@@ -6310,6 +6334,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -6568,6 +6596,56 @@ rec {
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-passwords" = rec {
+        crateName = "commonty-app-passwords";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/passwords; };
+        libName = "commonty_app_passwords";
+        dependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
+            name = "commonty-passwords";
+            packageId = "commonty-passwords";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+        devDependencies = [
           {
             name = "tempfile";
             packageId = "tempfile";
@@ -8570,6 +8648,110 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-passwords" = rec {
+        crateName = "commonty-passwords";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/passwords; };
+        libName = "commonty_passwords";
+        dependencies = [
+          {
+            name = "aes";
+            packageId = "aes 0.9.4";
+          }
+          {
+            name = "argon2";
+            packageId = "argon2";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "cbc";
+            packageId = "cbc";
+            features = [ "alloc" "block-padding" ];
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+          }
+          {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            rename = "getrandom-sys";
+            features = [ "sys_rng" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.13.0";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+          }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.11.0";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+          }
+          {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

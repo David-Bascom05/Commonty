@@ -323,9 +323,8 @@ workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
-retried. A queue run leaves out only what main's nightly run passed as the
-very same derivation ([ci.md](ci.md), VM tests of this repository); the
-nightly run runs every test and opens an issue when it fails. [check.yml](../../.github/workflows/check.yml)
+retried. A queue run leaves out only what is the very same derivation at
+main's head ([ci.md](ci.md), VM tests of this repository). [check.yml](../../.github/workflows/check.yml)
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
@@ -359,6 +358,34 @@ request runs them like any other workflow; no workflow uses
 `pull_request_target`, and `.github/tests/test_workflows.py` (run by
 vm.yml's `list` job) checks that, and that no workflow names a self-hosted
 runner.
+
+### VM tests' builds
+
+A VM test builds its machines from an empty store, so most of its time is
+compiling Rust. There are two builds of the same code:
+
+- **shipped**: what a box, a member and a release get;
+- **test** ([core/test-build](../../core/test-build/default.nix)):
+  third-party crates at opt-level 1, every crate in 16 codegen units, wrkflw
+  without LTO, and one feature set for the crates the binaries share, so a job
+  compiles each once rather than once for each binary. It is an overlay on the
+  test's package set; nothing shipped is built through it.
+
+A test uses the test build unless [tests/default.nix](../../tests/default.nix)
+lists it in `shipped`, with the reason: the install and releases tests, one
+storage test, one CI test, the full Ubuntu image's test (the image it boots is
+the one a box builds), every test that holds something to a time (the
+`vm` helper refuses one that asserts a time on the test build), and the
+security tests whose proof is who is refused or what stays sealed or
+isolated. No budget differs between the two.
+
+What the test build must not do to a security test, and what holds it:
+
+- a feature that accepts more (`hazmat`, `legacy`, `insecure`, a test hook)
+  reaching a binary that did not ask for it: such features are never shared
+  between binaries (the `vm-builds` check);
+- the packages a test-build machine takes drifting from the flake's: the
+  `vm-builds` check compares them.
 
 GitHub hands a job an Intel or an AMD machine, about half each (two runs of
 2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
@@ -407,12 +434,9 @@ egress rules; storage access from a computer.
 
 What changes in coverage:
 
-- A queue run may leave such a test out on the nightly's result like any
-  other, though the runner's image may have changed since: no change under
-  test can alter it, GitHub does so for every pull request alike, and the
-  next nightly tests it. The signed list records the image, kernel and ZFS
-  module the nightly's containers ran on; a run that leaves one out prints
-  them beside its own.
+- A queue run may leave such a test out like any other, though the runner's
+  image may have changed since main's head was tested: no change under test
+  can alter it, and GitHub does so for every pull request alike.
 - The box's kernel is the runner's (Ubuntu's, 7.0 in December 2026), not
   the box's NixOS kernel, and its ZFS module is Ubuntu's (2.4.1 under the
   box's 2.4.3 tools). The box's own kernel, initrd, boot and kernel

@@ -6,21 +6,9 @@ name: vm
 # checks (.github/queue.py); every other run keeps GitHub's own name
 run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
+# No run on main and none at night (David, 2026-12-22): the merge queue's run
+# and a run by hand are all there is
 on:
-  push:
-    branches: [main]
-  # every VM test on main once a night, none left out: the list of what it
-  # passed, signed, is all a queue run trusts (.github/vm-plan.py). At 22:23
-  # UTC: about 100 minutes long at eight tests at a time, so even a run GitHub
-  # starts an hour late ends before app.yml's daily run (01:30) and the
-  # release window (04:15 to 07:15), and the two nightly runs never share the
-  # account's twenty jobs; the queue keeps twelve meanwhile
-  schedule:
-    - cron: "23 22 * * *"
-    # and once in the evening, after the day's merges: what a queue run may
-    # leave out is what the newest run passed, so the night's queue has a
-    # fresh list. Added 2026-12-23 with releases held; a release night moves it
-    - cron: "33 2 * * *"
   workflow_dispatch:
     inputs:
       base:
@@ -31,10 +19,10 @@ on:
 permissions:
   contents: read
 
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end, and the nightly run is its own
+# A merge queue branch built again (queue/<n>) replaces its older run. Every
+# other dispatch keeps its own run to the end
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.event_name == 'schedule' && 'nightly' || github.sha }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
@@ -97,10 +85,10 @@ jobs:
           echo "tree $tree: proven $proven, its base proven $base_proven"
           { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
 
-  # What main's last nightly run passed, and the tests' last times. The
-  # scripts are main's own copies, the token reads only, and nothing of the
-  # change is evaluated here. Only a queue run asks for a baseline, and only
-  # one whose .github is main's: any other run runs every test
+  # What a queue run compares with: main's head. Empty, and every test runs,
+  # for any other run and for a change whose .github is not main's. And the
+  # tests' last times. The token reads only, and nothing of the change is
+  # evaluated here
   baseline:
     needs: changes
     if: needs.changes.outputs.vm == 'true'
@@ -108,10 +96,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-      attestations: read
     outputs:
-      mode: ${{ steps.baseline.outputs.mode }}
-      tests: ${{ steps.baseline.outputs.tests }}
+      base: ${{ steps.baseline.outputs.base }}
       times: ${{ steps.baseline.outputs.times }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,28 +109,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
-          NIGHTLY: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
           git fetch -q origin main
-          mkdir "$RUNNER_TEMP/main"
-          for f in vm-order.py vm-plan.py; do
-            git show "origin/main:.github/$f" > "$RUNNER_TEMP/main/$f" || rm "$RUNNER_TEMP/main/$f"
-          done
-          mode=full tests='{"run":"","tests":{}}'
-          if [ "$NIGHTLY" = true ]; then
-            mode=nightly
-          elif [ "$QUEUE" = true ]; then
+          base=""
+          if [ "$QUEUE" = true ]; then
             if git diff --quiet origin/main HEAD -- .github; then
-              mode=skip
-              tests=$(python3 -I "$RUNNER_TEMP/main/vm-plan.py" baseline)
+              base=$(git rev-parse origin/main)
             else
               echo "this change's .github is not main's: every test runs"
             fi
           fi
           # only the order hangs on the times
-          times=$(python3 -I "$RUNNER_TEMP/main/vm-order.py" times) || times='{}'
-          { echo "mode=$mode"; echo "tests=$tests"; echo "times=$times"; } >> "$GITHUB_OUTPUT"
+          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
+          times=$(python3 -I "$RUNNER_TEMP/vm-order.py" times) || times='{}'
+          { echo "base=$base"; echo "times=$times"; } >> "$GITHUB_OUTPUT"
 
   # the VM tests' names, which of them start at once and which are
   # evaluated first. This evaluates the change's flake: read only, no token
@@ -182,8 +161,7 @@ jobs:
       - id: list
         shell: bash
         env:
-          MODE: ${{ needs.baseline.outputs.mode }}
-          BASELINE: ${{ needs.baseline.outputs.tests }}
+          BASE: ${{ needs.baseline.outputs.base }}
           TIMES: ${{ needs.baseline.outputs.times }}
         run: |
           set -euo pipefail
@@ -205,15 +183,14 @@ jobs:
           git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
           ordered=$(python3 -I "$RUNNER_TEMP/vm-order.py" "$checks" "$TIMES") || ordered=$checks
           { echo "checks=$ordered"; echo "windows=$windows"; } >> "$GITHUB_OUTPUT"
-          if [ "$MODE" = skip ] || [ "$MODE" = nightly ]; then
+          if [ -n "$BASE" ]; then
             git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
-            python3 -I "$RUNNER_TEMP/vm-plan.py" split "$MODE" "$ordered" "$BASELINE" >> "$GITHUB_OUTPUT"
+            python3 -I "$RUNNER_TEMP/vm-plan.py" split "$ordered" >> "$GITHUB_OUTPUT"
           else
             { echo "early=$ordered"; echo "candidates=[]"; } >> "$GITHUB_OUTPUT"
           fi
 
-  # the tests that run whatever their drv (new, not passed last night, a box
-  # container, or a run that leaves none out): at once
+  # a run that leaves no test out: every test, at once
   early:
     name: vm (${{ matrix.check }})
     needs: [changes, list]
@@ -240,11 +217,11 @@ jobs:
         with:
           check: ${{ matrix.check }}
 
-  # each candidate's drv, in a few jobs: one process takes about 13 s a test,
-  # and more than three tests a process runs out of memory. The change's own
-  # code: read only, no token
+  # each candidate's drv at main's head, then at the change, in a few jobs: one
+  # process takes about 13 s a test, and more than three tests a process runs
+  # out of memory. Read only, no token
   eval:
-    needs: [changes, list]
+    needs: [changes, baseline, list]
     if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -260,11 +237,29 @@ jobs:
       shard2: ${{ steps.eval.outputs.shard2 }}
       shard3: ${{ steps.eval.outputs.shard3 }}
       shard4: ${{ steps.eval.outputs.shard4 }}
+      base0: ${{ steps.base.outputs.base0 }}
+      base1: ${{ steps.base.outputs.base1 }}
+      base2: ${{ steps.base.outputs.base2 }}
+      base3: ${{ steps.base.outputs.base3 }}
+      base4: ${{ steps.base.outputs.base4 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # main's head first, by main's own copy of the script, so that its
+      # answer is recorded before anything of the change is evaluated
+      - id: base
+        env:
+          BASE: ${{ needs.baseline.outputs.base }}
+          SHARD: ${{ matrix.shard }}
+          CHECKS: ${{ needs.list.outputs[format('shard{0}', matrix.shard)] }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$BASE"
+          git show "$BASE:.github/vm-plan.py" > "$RUNNER_TEMP/vm-plan.py"
+          drvs=$(python3 -I "$RUNNER_TEMP/vm-plan.py" eval "$CHECKS" "$BASE")
+          echo "base$SHARD=$drvs" >> "$GITHUB_OUTPUT"
       - id: eval
         env:
           SHARD: ${{ matrix.shard }}
@@ -275,7 +270,7 @@ jobs:
           echo "shard$SHARD=$drvs" >> "$GITHUB_OUTPUT"
 
   # which candidates run after all. An eval job that failed leaves its tests
-  # to run (the nightly run fails instead: it lists every test)
+  # to run
   plan:
     needs: [changes, baseline, list, eval]
     if: always() && !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true'
@@ -285,32 +280,26 @@ jobs:
     outputs:
       rest: ${{ steps.plan.outputs.rest }}
       skipped: ${{ steps.plan.outputs.skipped }}
-      drvs: ${{ steps.plan.outputs.drvs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      # the box containers' machine, printed beside last night's: the module
-      # they would use here
-      - if: needs.baseline.outputs.mode == 'skip'
-        run: sudo modprobe zfs || true
       - id: plan
         env:
-          MODE: ${{ needs.baseline.outputs.mode }}
-          BASELINE: ${{ needs.baseline.outputs.tests }}
+          BASE: ${{ needs.baseline.outputs.base }}
           CANDIDATES: ${{ needs.list.outputs.candidates }}
           SHARDS: ${{ toJSON(needs.eval.outputs) }}
         run: |
           set -euo pipefail
           if [ "$CANDIDATES" = '[]' ]; then
-            { echo 'rest=[]'; echo 'skipped={}'; echo 'drvs={}'; } >> "$GITHUB_OUTPUT"
+            { echo 'rest=[]'; echo 'skipped={}'; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch -q origin main
           git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
-          python3 -I "$RUNNER_TEMP/vm-plan.py" combine "$MODE" "$CANDIDATES" "$SHARDS" "$BASELINE" >> "$GITHUB_OUTPUT"
+          python3 -I "$RUNNER_TEMP/vm-plan.py" combine "$CANDIDATES" "$SHARDS" "$BASE" >> "$GITHUB_OUTPUT"
 
   vm:
     name: vm (${{ matrix.check }})
@@ -320,9 +309,8 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # the nightly run eight, leaving the queue twelve jobs; a queue run six
-      # beside the four above, and all ten when nothing started above
-      max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' && 10 || 6 }}
+      # six beside the four above, and all ten when nothing started above
+      max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.rest) }}
     steps:
@@ -337,10 +325,9 @@ jobs:
   vm-windows:
     needs: list
     # not on the merge queue's runs: the queue waits for a whole run, and a
-    # hung Windows guest would hold it for hours. Nor on the nightly run,
-    # which must end before the release window: every push to main runs them,
-    # and nothing ever leaves them out on a baseline
-    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}
+    # hung Windows guest would hold it for hours. A run by hand runs them,
+    # and nothing ever leaves them out
+    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
@@ -359,38 +346,6 @@ jobs:
         with:
           check: ${{ matrix.check }}
 
-  # The nightly run's list, signed: tests {check: drv} from the plan job's
-  # output, which no other job can change, and hosts {check: the machine a box
-  # container ran on}, which is only ever printed. This job runs no code of
-  # the repository at all. Whether each test passed is GitHub's own job data
-  sign:
-    needs: [changes, list, plan, early, vm]
-    if: always() && !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
-    runs-on: ubuntu-24.04
-    permissions:
-      id-token: write
-      attestations: write
-      actions: read
-    steps:
-      - env:
-          DRVS: ${{ needs.plan.outputs.drvs }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir "$RUNNER_TEMP/hosts"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/hosts" \
-            --pattern "vm-host-$GITHUB_RUN_ATTEMPT-*" || echo "::warning::no record of the box containers' machines"
-          hosts=$(find "$RUNNER_TEMP/hosts" -name vm-host.json -exec cat {} + | jq -sc 'add // {}') || hosts='{}'
-          jq -n --argjson tests "$DRVS" --argjson hosts "$hosts" '{tests: $tests, hosts: $hosts}' > "$RUNNER_TEMP/vm-baseline.json"
-          jq -e '.tests | length > 0' "$RUNNER_TEMP/vm-baseline.json"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/vm-baseline.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: vm-baseline-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/vm-baseline.json
-          retention-days: 7
-
   vm-required:
     if: always()
     needs: [changes, baseline, list, early, plan, vm]
@@ -402,7 +357,7 @@ jobs:
           PROVEN: ${{ needs.changes.outputs.proven }}
           BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
-          MODE: ${{ needs.baseline.outputs.mode }}
+          BASE: ${{ needs.baseline.outputs.base }}
           LIST: ${{ needs.list.result }}
           PLAN: ${{ needs.plan.result }}
           EARLY: ${{ needs.early.result }}
@@ -432,11 +387,11 @@ jobs:
             exit 0
           fi
           test "$PLAN" = success
-          # each test once: started at once, planned, or passed last night
+          # each test once: started at once, planned, or unchanged
           jq -en --argjson total "$TOTAL" --argjson early "$EARLY_RAN" --argjson rest "$REST" --argjson skipped "$SKIPPED" \
             '($early + [$rest[].check] + ($skipped | keys) | sort) == ($total | sort)'
-          jq -rn --argjson skipped "$SKIPPED" '$skipped | to_entries[] | "passed last night as this very derivation: \(.key) (\(.value))"'
-          if [ "$MODE" != skip ]; then
+          jq -rn --argjson skipped "$SKIPPED" '$skipped | to_entries[] | "unchanged since main: \(.key) (\(.value))"'
+          if [ -z "$BASE" ]; then
             test "$(jq -n --argjson s "$SKIPPED" '$s | length')" = 0
           fi
           if [ "$EARLY_RAN" = '[]' ]; then test "$EARLY" = skipped; else test "$EARLY" = success; fi
@@ -446,26 +401,3 @@ jobs:
       - name: proven vm
         if: steps.gate.outputs.prove == 'true'
         run: echo "every VM test stands for this tree"
-
-  # the nightly run failed: loud, an issue for whoever looks next. Until a
-  # later one passes, what it did not pass runs in the queue
-  nightly-failed:
-    needs: [vm-required, sign]
-    if: always() && github.event_name == 'schedule' && (needs.vm-required.result != 'success' || needs.sign.result != 'success')
-    runs-on: ubuntu-24.04
-    permissions:
-      issues: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          echo "::error title=nightly VM tests failed::main at $GITHUB_SHA: $URL"
-          title="Nightly VM tests failed on main"
-          body="Every VM test on main at $GITHUB_SHA, or signing what passed, failed: $URL"
-          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-          if [ -n "$n" ]; then
-            gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
-          fi
