@@ -38,7 +38,7 @@ let
       ]
       (rust.workspace {
         commonty-git-core = crate ./core [ ./core/tests ];
-        commonty-git = crate ./remote [ ];
+        commonty-git = crate ./remote [ ./remote/tests ];
         commonty-git-testing = crate ./testing [ ./testing/tests ];
         commonty-agent = crate ../../app/agent [ ];
         commonty-git-view = crate ./view [ ./view/tests ];
