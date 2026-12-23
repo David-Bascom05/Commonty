@@ -577,7 +577,7 @@ impl Job {
                 }
                 if r.trashed.is_none() {
                     self.shut_down(&r, 90);
-                    fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                    moved(&self.dirs().disks, &self.config.state.join("trash").join(self.id()))?;
                     r.running = false;
                     r.asleep = false;
                     r.trashed = Some(now());
@@ -586,7 +586,7 @@ impl Job {
             }
             Order::Restore { .. } => {
                 let mut r = self.known()?;
-                fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
+                moved(&self.config.state.join("trash").join(self.id()), &self.dirs().disks)?;
                 r.trashed = None;
                 r.closing_start = None;
                 Ok((Change::Set(r), json!({"restored": self.id()})))
@@ -601,7 +601,7 @@ impl Job {
                         return Err("signed time is not 90 days past the close yet".into());
                     }
                 }
-                fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                gone(fs::remove_dir_all(self.config.state.join("trash").join(self.id())))?;
                 let _ = fs::remove_file(self.key());
                 Ok((Change::Remove, json!({"purged": self.id()})))
             }
@@ -848,6 +848,10 @@ impl Job {
         let d = self.stage(r.uid)?;
         let made = (|| {
             let old = d.disks.join("root.qcow2.old");
+            // none beside it: the one set aside is the computer's
+            if fs::symlink_metadata(d.root()).is_err() && fs::symlink_metadata(&old).is_ok() {
+                fs::rename(&old, d.root()).map_err(|e| e.to_string())?;
+            }
             let _ = fs::remove_file(&old);
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
             if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
@@ -857,7 +861,7 @@ impl Job {
             }
             fs::remove_file(&old).map_err(|e| e.to_string())?;
             if wipe {
-                fs::remove_file(d.home()).map_err(|e| e.to_string())?;
+                gone(fs::remove_file(d.home()))?;
                 self.make_home(&r.settings, &d, r.uid)?;
             }
             Ok(())
@@ -875,6 +879,22 @@ impl Job {
             return self.start(r).map(|(c, _)| (c, answer));
         }
         Ok((Change::Set(r), answer))
+    }
+}
+
+/// A computer's disks moved: done already is done
+fn moved(from: &Path, to: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(from).is_err() && fs::symlink_metadata(to).is_ok() {
+        return Ok(());
+    }
+    fs::rename(from, to).map_err(|e| e.to_string())
+}
+
+/// Something removed: gone already is removed
+fn gone(removed: std::io::Result<()>) -> Result<(), String> {
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
     }
 }
 
