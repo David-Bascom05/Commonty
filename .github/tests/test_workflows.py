@@ -33,19 +33,20 @@ class Workflows(unittest.TestCase):
 
     def test_every_vm_test_runs_once_on_its_own_runner(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
-        for name in ("early", "vm"):
-            job = js[name]
-            self.assertIn("name: vm (${{ matrix.check }})", job)
-            self.assertIn("runs-on: ubuntu-24.04", job)
-            self.assertIn("fail-fast: false", job)
-            self.assertIn("timeout-minutes: 150", job)
+        job = js["vm"]
+        self.assertIn("name: vm (${{ matrix.check }})", job)
+        self.assertIn("runs-on: ubuntu-24.04", job)
+        self.assertIn("fail-fast: false", job)
+        self.assertIn("timeout-minutes: 150", job)
         # a bounded share of the account's twenty jobs, so the queue's other
-        # workflows and main's are not starved: ten between the two
-        self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
-        self.assertIn("max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}", js["vm"])
-        self.assertIn("max-parallel: 1", js["vm-windows"])
-        self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
-        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.rest) }}", js["vm"])
+        # workflows are not starved
+        self.assertIn("max-parallel: 10\n", job)
+        self.assertIn("max-parallel: 1\n", js["vm-windows"])
+        self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
+        # nothing is planned first: the tests wait for seconds of work, no nix
+        self.assertEqual(sorted(js), ["changes", "vm", "vm-required", "vm-windows"])
+        self.assertIn("needs: changes\n", job)
+        self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
         action = (GITHUB / "actions/vm-test/action.yml").read_text()
         self.assertIn('KERNEL=="kvm"', action)
@@ -55,14 +56,11 @@ class Workflows(unittest.TestCase):
     def test_vm_required_fails_for_anything_but_success(self):
         required = jobs((WORKFLOWS / "vm.yml").read_text())["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [changes, baseline, list, early, plan, vm]", required)
+        self.assertIn("needs: [changes, vm]", required)
         self.assertIn('test "$CHANGES" = success', required)
-        # only a change no VM test reads passes without them, and never on main
-        self.assertIn('if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then', required)
-        self.assertIn("MAIN: ${{ github.ref == 'refs/heads/main' }}", required)
-        self.assertIn('else test "$VM" = success; fi', required)
-        self.assertIn('else test "$EARLY" = success; fi', required)
-        self.assertIn('test "$LIST" = success', required)
+        # only a change no VM test reads passes without them
+        self.assertIn('if [ "$NEEDED" != true ]; then', required)
+        self.assertIn('test "$VM" = success', required)
 
     # The Windows guest tests run in a job of their own that vm-required does
     # not wait for, until their guest stops hanging in its firmware on
@@ -70,14 +68,12 @@ class Workflows(unittest.TestCase):
     def test_only_the_windows_guest_tests_stand_outside_vm_required(self):
         text = (WORKFLOWS / "vm.yml").read_text()
         js = jobs(text)
-        self.assertIn("check: ${{ fromJSON(needs.list.outputs.windows) }}", js["vm-windows"])
-        self.assertIn('select(startswith("ci-vm-windows"))', js["list"])
-        self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
+        self.assertIn("check: ${{ fromJSON(needs.changes.outputs.windows) }}", js["vm-windows"])
         self.assertNotIn("vm-windows", js["vm-required"])
-        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}",
+        self.assertIn("if: needs.changes.outputs.vm == 'true' && !startsWith(github.ref, 'refs/heads/queue/')\n",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
-        for name in ("early", "vm", "vm-windows"):
+        for name in ("vm", "vm-windows"):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
             self.assertNotIn("run:", js[name].split("steps:")[1], name)
 
@@ -99,17 +95,23 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("actions/checkout", label)
 
     # every workflow the queue gates on carries its base in the run name the
-    # queue checks, and the vm changes job runs the workflows' and the
-    # queue's own tests on every run
+    # queue checks, and os.yml runs the workflows' and the queue's own tests,
+    # once a queue run and on every change
     def test_the_gated_workflows_name_their_base_and_run_the_rules(self):
         for name in ["app.yml", "os.yml", "proofs.yml", "deps.yml", "storage.yml", "vm.yml"]:
             text = (WORKFLOWS / name).read_text()
             self.assertIn("run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}", text, name)
             self.assertNotIn("draft", text, name)
-        changes = jobs((WORKFLOWS / "vm.yml").read_text())["changes"]
-        self.assertNotIn("\n    if:", changes)
-        self.assertIn("python3 -m unittest discover -s .github/tests -p 'test_*.py'", changes)
-        self.assertIn("bash tests/ci/queue.sh", changes)
+        checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
+        self.assertNotIn("\n    if:", checks)
+        self.assertIn("python3 -B -m unittest discover -s .github/tests -p 'test_*.py'", checks)
+        self.assertIn(".#checks.x86_64-linux.merge-queue", checks)
+        # once: no other workflow runs them again
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            # what a workflow does, not what its comments say
+            text = "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("#"))
+            self.assertEqual(text.count("discover -s .github/tests"), 1 if path.name == "os.yml" else 0, path.name)
+            self.assertNotRegex(text, r"\.github/tests/test_\w+\.py|bash tests/ci/queue\.sh", path.name)
 
     def test_what_a_dispatch_by_hand_asks_for_is_not_asked_of_the_queue(self):
         # the queue dispatches too, with a base: storage's readiness step,
@@ -133,36 +135,26 @@ class Workflows(unittest.TestCase):
         for text in (action, (WORKFLOWS / "check.yml").read_text()):
             self.assertNotIn("skip", text.lower())
 
-    # A VM test does not run on two grounds only (.github/vm-plan.py,
-    # test_vm_plan.py; .github/proven.py): the derivation is the one at main's
-    # head, or main's own run of a tree the queue passed
+    # A VM test does not run on one ground only (actions/vm-test,
+    # test_vm_plan.py): its derivation is the one at main's head
     def test_what_may_leave_a_vm_test_out(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
-        for name in ("early", "eval", "plan"):
-            self.assertIn("needs.changes.outputs.proven != 'true'", js[name], name)
-        self.assertIn('if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$EARLY" = skipped ] && '
-                      '[ "$VM" = skipped ]; then', js["vm-required"])
-        self.assertIn('if [ "$MAIN" = true ]; then\n            proven=$(python3 .github/proven.py "$tree" vm vm)',
-                      js["changes"])
         # only a queue run with main's own .github compares with main
-        self.assertIn('if [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
-                      js["baseline"])
-        self.assertIn("startsWith(github.ref, 'refs/heads/queue/')", js["baseline"])
+        self.assertIn('if [ "$QUEUE" = true ]; then\n            git fetch -q origin main\n            '
+                      'if git diff --quiet origin/main HEAD -- .github; then', js["changes"])
+        self.assertIn("startsWith(github.ref, 'refs/heads/queue/')", js["changes"])
+        self.assertIn("base: ${{ needs.changes.outputs.base }}", js["vm"])
+        self.assertNotIn("base:", js["vm-windows"].split("steps:")[1])
 
-    def test_the_plan_is_mains_and_the_changes_code_holds_no_token(self):
+    def test_the_changes_code_holds_no_token(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
-        for name in ("baseline", "list", "plan"):
-            run = js[name]
-            for script in re.findall(r"python3 (?:-I )?(\S+vm-(?:plan|order)\.py\S*) (?!flake)", run):
-                self.assertIn("RUNNER_TEMP", script, f"{name} runs the change's own {script}")
-        # the token reads, and evaluates nothing
-        self.assertNotIn("nix ", js["baseline"].split("steps:")[1])
-        for name in ("list", "eval", "early", "vm", "vm-windows", "plan"):
+        for name in ("changes", "vm", "vm-windows"):
             self.assertNotIn("GH_TOKEN", js[name], name)
             self.assertNotIn("github.token", js[name], name)
             self.assertNotRegex(js[name], r": write\b", name)
-        for name in ("list", "eval", "plan"):
-            self.assertIn("permissions:\n      contents: read\n    ", js[name], name)
+        # the one job with a token reads the run's jobs and checks nothing out
+        self.assertNotIn("checkout", js["vm-required"])
+        self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
         for name, job in js.items():
             self.assertNotRegex(job, r"persist-credentials: true", name)
 
