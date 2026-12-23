@@ -417,12 +417,14 @@ async function historyPopup(page) {
   } });
   list.replaceChildren(...(h.versions.length ? h.versions.map((v, i) => el("button", { type: "button", className: "hitem", ariaPressed: "false",
     onclick: async (ev) => {
+      // the button, taken before the wait: an event's `currentTarget` is gone after it
+      const here = ev.currentTarget;
       try {
         const r = await ask({ do: "history_view", page, peer: v.peer, counter: v.counter });
         chosen = v;
         restore.disabled = false;
         for (const b of list.children) b.ariaPressed = "false";
-        ev.currentTarget.ariaPressed = "true";
+        here.ariaPressed = "true";
         preview.replaceChildren(...(r.blocks.length ? r.blocks.map((b) => el("p", { className: `hblock ${b.type}`, text: b.type === "divider" ? "———" : (b.text || " ") })) : [el("div", { className: "empty", text: "The page was empty" })]));
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
