@@ -54,6 +54,7 @@ crate: pub mod repair
 crate: pub mod retention
 crate: pub mod retention_lifecycle
 crate: pub mod retention_rpc
+crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
 crate: pub mod spot
@@ -837,6 +838,7 @@ crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Ve
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
 crate::inbox: pub fn saved_at(name: &str) -> u64
 crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
+crate::inbox: pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error>
 crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>
 crate::kept: pub fn set_aside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf>
 crate::kept: pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()>
@@ -1644,7 +1646,7 @@ crate::repair: pub fn piece_id(fingerprint: &Hash) -> Hash
 crate::repair: pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String
 crate::repair: pub fn run_box(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers) -> Report
 crate::repair: pub fn run_box_batch(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, after: &str, limit: usize, read_budget: u64) -> std::io::Result<(Report, String, bool, u64, usize)>
-crate::repair: pub fn run_box_names(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, names: &[String]) -> Report
+crate::repair: pub fn run_box_names(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, names: &[String]) -> (Report, usize)
 crate::repair: pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool
 crate::repair: pub struct Fleet
 crate::repair: pub struct Fleet :: pub places: Vec<Place>
@@ -1837,6 +1839,22 @@ crate::retention_rpc: pub fn record_namespace(value:&serde_json::Value) -> Optio
 crate::retention_rpc: pub struct Disk
 crate::retention_rpc: pub struct Disk :: pub reserve_bytes: u64
 crate::retention_rpc: pub struct Disk :: pub store: Arc<DirStore>
+crate::round: #[derive(Clone)] pub struct Round
+crate::round: impl PieceStore for Watched
+crate::round: impl Round
+crate::round: impl Round :: pub const MOST: Duration
+crate::round: impl Round :: pub const VAIN: Duration
+crate::round: impl Round :: pub fn new(most: Duration) -> Round
+crate::round: impl Round :: pub fn over(&self) -> bool
+crate::round: impl Round :: pub fn timed(most: Duration, clock: Clock) -> Round
+crate::round: impl Round :: pub fn watch(&self, store: Arc<dyn PieceStore>) -> Arc<dyn PieceStore>
+crate::round: impl Watched
+crate::round: impl std::error::Error for Away
+crate::round: impl std::error::Error for Over
+crate::round: impl std::fmt::Display for Away
+crate::round: impl std::fmt::Display for Over
+crate::round: pub fn is_away(e: &io::Error) -> bool
+crate::round: pub fn is_over(e: &io::Error) -> bool
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers

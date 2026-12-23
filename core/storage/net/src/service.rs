@@ -201,6 +201,8 @@ pub struct Repairer {
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Arc<Throttle>,
+    // how long a round asks the others: Round::MOST, or a test's
+    pub round_most: Duration,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
@@ -391,6 +393,7 @@ impl Repairer {
             worker: worker_for(key),
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
+            round_most: commonty_storage::round::Round::MOST,
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
@@ -591,6 +594,11 @@ impl Repairer {
 
     pub fn my_place(&self) -> u64 {
         self.places[0].id
+    }
+
+    // how long a place has been silent at `t`, as of the last `fleet`
+    pub fn silence(&self, place: u64, t: u64) -> u64 {
+        self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(self.cfg.time_scale.max(1))
     }
 
     // which boxes answer, and with how much room, asked all at once
@@ -861,7 +869,16 @@ impl Repairer {
         self.bind();
         self.learn_removals();
         self.relocate();
-        let fleet = self.fleet();
+        let mut fleet = self.fleet();
+        // the other boxes, asked for as long as a round may take and while
+        // they answer (round.rs)
+        let asks = commonty_storage::round::Round::new(self.round_most);
+        let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
+        for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
+            if !own.contains(&p.id) {
+                *s = s.take().map(|s| asks.watch(s));
+            }
+        }
         let t = now();
         // Persist only completed batches. Restarting resumes its lexical
         // cursor; two startup cycle boundaries cover a partially resumed cycle
@@ -885,10 +902,7 @@ impl Repairer {
             since: if self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0 { 0 } else { scan.completed_since },
             every: WEEK,
         };
-        let scale = self.cfg.time_scale.max(1);
-        let silence = |place: u64| -> u64 {
-            self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(scale)
-        };
+        let silence = |place: u64| self.silence(place, t);
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
         // a removed owner's space is left as it is until it is erased
@@ -903,7 +917,7 @@ impl Repairer {
             at: Default::default(),
             until: t + REBUILD_FOR,
         };
-        self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &mut r);
+        self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
         // the regular scan, a stripe of it asked after over the relay
         let mut pick = [0u8; 1];
         let _ = getrandom::getrandom(&mut pick);
@@ -915,7 +929,7 @@ impl Repairer {
             let owner_name = hex(owner);
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
-            if left == 0 { complete_cycle = false; break; }
+            if left == 0 || asks.over() { complete_cycle = false; break; }
             let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
@@ -984,7 +998,7 @@ impl Repairer {
 impl Repairer {
     // The stripes that miss a piece since a box went, by this box's records,
     // and as many of those it is to rebuild as there is time and frames for
-    fn rebuild_first(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, r: &mut Report) {
+    fn rebuild_first(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) {
         let me = fleet.places[0].id;
         let places: Vec<u64> = self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).places().collect();
         let any = places.into_iter().any(|p| p != me && silence(p) >= URGENT_AFTER);
@@ -1049,7 +1063,12 @@ impl Repairer {
         while let Some((owner, name)) = behind.todo.pop_first() {
             let space = scoped(fleet, &owner);
             let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
-            let mut part = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
+            let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
+            // not looked at, the round is over: the next begins with it
+            if part.stripes == 0 && asks.over() {
+                behind.todo.insert((owner, name));
+                break;
+            }
             part.stripes = 0;
             refused += part.lease_refused;
             r.add(&part);

@@ -3719,6 +3719,82 @@ fn boxes_started_together_find_each_other_within_a_minute() {
     }
 }
 
+// A round the relay's budget held back stops the clocks of that round alone. A
+// disk pulled meanwhile, which its box names no more, and a box taken off the
+// list are silent from then on like any other
+#[test]
+fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
+    use commonty_storage_core::disks::disk_place;
+    use commonty_storage_core::repair::URGENT_AFTER;
+    use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+    let (w, listed) = World::listed(3);
+    let (cf, _) = counting_relay_for(&w);
+    let b = &w.boxes[0];
+    // a second counts for longer than a piece with no spare waits
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 1000,
+    })).unwrap();
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        b.addrs.clear();
+        b
+    }).collect()));
+    let budget = Arc::new(RelayBudget::new(BOX));
+    let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(blind.clone()).with_relay_budget(budget.clone());
+    let second = || std::thread::sleep(std::time::Duration::from_millis(1100));
+    let key = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
+    let (there, leaves) = (place_id(&key(1)), place_id(&key(2)));
+    let pulled = disk_place(there, 1);
+
+    // nothing may be asked: no clock runs, however long
+    budget.refused(now(), Some(600));
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!([there, leaves, pulled].map(|p| r.silence(p, t)), [0, 0, 0]);
+    // asked: both answer, neither names a second disk
+    budget.answered();
+    r.peers = Arc::default();
+    assert!(r.fleet().places.iter().all(|p| p.up));
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(pulled, t) >= URGENT_AFTER, "a disk its box no longer names is never missed");
+    // one leaves the list, though it still answers
+    blind.replace(blind.boxes().into_iter().filter(|b| b.key != key(2)).collect());
+    r.fleet();
+    second();
+    r.fleet();
+    let t = now();
+    assert_eq!(r.silence(there, t), 0);
+    assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
+}
+
+// An owner whose turn comes when the round is over: its stripes are not begun,
+// and its first is the first of the next round
+#[test]
+fn an_owner_whose_turn_comes_too_late_begins_the_next_round() {
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..3 {
+        c.put(&format!("movie{i}.mkv"), &data(17_000_000, 40 + i)).unwrap();
+    }
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let mut r = w.repairer(0, &listed);
+    let all = r.round().stripes;
+    assert!(all >= 3, "{all}");
+    r.round_most = std::time::Duration::ZERO;
+    for _ in 0..2 {
+        let rep = r.round();
+        assert_eq!((rep.stripes, rep.rebuilt, rep.scrub_pending), (0, 0, true), "{rep:?}");
+    }
+    r.round_most = commonty_storage::round::Round::MOST;
+    assert_eq!(r.round().stripes, all, "one was passed over");
+}
+
 // A box OS rollout, 2026-12-20: the first box on the new release (the
 // reach book's, 0.46) asked the old boxes (0.45) for the book, which they
 // do not know, and read none of the addresses the old storage Worker still

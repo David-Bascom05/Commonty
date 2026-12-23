@@ -446,7 +446,10 @@ function storageTab() {
   }) : null;
   const lost = status.notOnBoxes ?? [];
   const one = lost.length === 1;
-  const notOnBoxes = lost.length ? el("c-row", {
+  const notOnBoxes = status.notOnBoxesUnknown ? el("c-row", {
+    icon: "file", title: "Files not on your boxes", badge: "Not known", badgeTone: "amber",
+    meta: "The list of missing files could not be read.",
+  }) : lost.length ? el("c-row", {
     icon: "file", title: one ? "1 file is not on your boxes" : `${lost.length.toLocaleString()} files are not on your boxes`,
     badge: "Missing", badgeTone: "amber",
     meta: `${lost.slice(0, 20).join(", ")}${lost.length > 20 ? ` and ${(lost.length - 20).toLocaleString()} more` : ""}. Add ${one ? "it" : "them"} again if you still have ${one ? "it" : "them"}.`,
@@ -459,7 +462,10 @@ function storageTab() {
       : "Your boxes are in two homes. Add a box in a third home to protect your files.",
   }) : null;
   const kept = status.unreadSaves;
-  const unread = kept ? el("c-row", {
+  const unread = status.unreadSavesUnknown ? el("c-row", {
+    icon: "file", title: "Saves kept here", badge: "Not known", badgeTone: "amber",
+    meta: "The saves kept on this device could not be read.",
+  }) : kept ? el("c-row", {
     icon: "file", title: kept.count === 1 ? "1 save could not be read" : `${kept.count.toLocaleString()} saves could not be read`,
     badge: "Kept here", badgeTone: "amber",
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,

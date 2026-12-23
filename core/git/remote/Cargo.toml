@@ -18,6 +18,7 @@ gix = { version = "0.91", default-features = false, features = ["sha1"] }
 # a pack taken in without git, on phones (gixops.rs)
 gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1"] }
 commonty-storage = { path = "../../storage/store" }
+commonty-held = { path = "../../held" }
 commonty-storage-core = { path = "../../storage/core" }
 commonty-accounts-keys = { path = "../../accounts/keys" }
 # the Commonty app's agent: the commands reach it, the app answers through serve.rs

@@ -26,28 +26,76 @@ pub trait Order: Send + Sync {
 }
 
 // by the storage owner whose repositories it orders: one process may hold
-// devices of several owners (the app's tests do), and none takes another's
-static ORDER: Mutex<BTreeMap<[u8; 32], Arc<dyn Order>>> = Mutex::new(BTreeMap::new());
+// devices of several owners (the app's tests do), and none takes another's.
+// Each with the number of the app's sitting it is for
+type Ways = BTreeMap<[u8; 32], (u64, Arc<dyn Order>)>;
+static ORDER: Mutex<Ways> = Mutex::new(BTreeMap::new());
+// whether this process is the app, which has a way to the Worker while
+// unlocked: without one it writes nothing in the clear
+static EXPECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn ways() -> std::sync::MutexGuard<'static, Ways> {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Said once by the app as it starts
+pub fn expect() {
+    EXPECTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 pub fn set(owner: &[u8; 32], o: Option<Arc<dyn Order>>) {
-    let mut m = ORDER.lock().unwrap_or_else(|e| e.into_inner());
     match o {
         Some(o) => {
-            m.insert(*owner, o);
+            ways().insert(*owner, (0, o));
         }
         None => {
-            m.remove(owner);
+            ways().remove(owner);
         }
     }
 }
 
-// every owner's way taken away (the app locked)
-pub fn clear() {
-    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clear();
+// The same for one sitting of the app, `still` giving its number while it
+// stands, asked with the ways held: none is put in after its lock
+pub fn set_for(owner: &[u8; 32], o: Arc<dyn Order>, still: impl Fn() -> Option<u64>) {
+    let mut m = ways();
+    if let Some(sitting) = still() {
+        m.insert(*owner, (sitting, o));
+    }
 }
 
+// the app locked, ending the sitting `ended`: its ways are taken away, and
+// none of a later sitting's, however late this comes
+pub fn forget(ended: u64) {
+    ways().retain(|_, (sitting, _)| *sitting > ended);
+}
+
+// whether the owner's way is there
+pub fn is_set(owner: &[u8; 32]) -> bool {
+    ways().contains_key(owner)
+}
+
+// The owner's way. In the app, when there is none, one that refuses: what
+// was decided before records were ordered (`Fresh`) is for a repository the
+// Worker says has no ordered record, never for a missing answer
 pub fn get(owner: &[u8; 32]) -> Option<Arc<dyn Order>> {
-    ORDER.lock().unwrap_or_else(|e| e.into_inner()).get(owner).cloned()
+    let way = ways().get(owner).map(|(_, o)| o.clone());
+    way.or_else(|| EXPECTED.load(std::sync::atomic::Ordering::SeqCst).then(|| Arc::new(NotThere) as Arc<dyn Order>))
+}
+
+struct NotThere;
+
+pub const NOT_THERE: &str = "Git is not ready to publish yet: try again in a moment, or lock Commonty and unlock it";
+
+impl Order for NotThere {
+    fn current(&self, _: &[u8; 32]) -> Result<(Option<Head>, bool), String> {
+        Err(NOT_THERE.into())
+    }
+    fn order(&self, _: &[u8; 32], _: u64, _: &[u8; 32], _: bool) -> Result<Head, String> {
+        Err(NOT_THERE.into())
+    }
+    fn migrated(&self) -> Result<(), String> {
+        Err(NOT_THERE.into())
+    }
 }
 
 pub const REPO_CONTEXT: &[u8] = b"commonty git repository v1\0";

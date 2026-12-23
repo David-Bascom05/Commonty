@@ -6,11 +6,12 @@
 use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, Unmetered, WEEK};
+use commonty_storage::round::Round;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
 use std::io;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
@@ -109,9 +110,15 @@ fn world(houses: &[u8], n: u32, (k, m): (u32, u32)) -> World {
 }
 
 impl World {
-    // every box's rounds for `rounds` times five minutes, as the service
-    // builds them (Repairer::fleet); `gone` answers nobody from the start
     fn run(&self, rounds: u64, gone: Option<usize>) -> Report {
+        self.run_with(rounds, gone, None, None)
+    }
+
+    // every box's rounds for `rounds` times five minutes, as the service
+    // builds them (Repairer::fleet); `gone` answers nobody from the start,
+    // `left` is on no box's list from the round given, though it is up, and
+    // every box starts again in round `restart`
+    fn run_with(&self, rounds: u64, gone: Option<usize>, left: Option<(usize, u64)>, restart: Option<u64>) -> Report {
         if let Some(g) = gone {
             self.boxes[g].offline.store(true, SeqCst);
         }
@@ -125,13 +132,17 @@ impl World {
         for r in 0..rounds {
             let now = T0 + r * ROUND;
             for (me, (allowance, throttle, quiet, silences, after)) in own.iter_mut().enumerate() {
-                if gone == Some(me) {
+                let out = |i: usize| left.is_some_and(|(b, from)| b == i && r >= from);
+                if gone == Some(me) || out(me) {
                     continue;
+                }
+                if restart == Some(r) {
+                    *silences = Silences::new(now);
                 }
                 allowance.lock().unwrap().now = now;
                 silences.begin();
                 let (mut places, mut stores) = (vec![], vec![]);
-                for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me)) {
+                for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me && !out(*i))) {
                     let s: Arc<dyn PieceStore> = if self.houses[i] == self.houses[me] {
                         self.boxes[i].clone()
                     } else {
@@ -200,6 +211,63 @@ fn a_box_that_is_gone_is_still_found_out() {
     let r = w.run(20, Some(3));
     assert_eq!(r.rebuilt, 30, "{r:?}");
     assert_eq!(w.copies(), (1, 1));
+}
+
+// A round's watch on the others (round.rs) lets this box's own refusal
+// through as it is: the box is not asked besides whether it is there, loses
+// no time by it, and is asked again when there are frames
+#[test]
+fn a_refusal_of_our_own_makes_no_box_away_for_the_round() {
+    struct Spent(AtomicUsize, Mutex<Vec<&'static str>>);
+    impl Spent {
+        fn ask<T>(&self, op: &'static str, v: T) -> io::Result<T> {
+            self.1.lock().unwrap().push(op);
+            if self.0.load(SeqCst) == 0 { Ok(v) } else { self.0.fetch_sub(1, SeqCst); Err(unasked("relay budget".into())) }
+        }
+    }
+    impl PieceStore for Spent {
+        fn put(&self, _: &str, _: &[u8]) -> io::Result<()> { self.ask("put", ()) }
+        fn get(&self, _: &str) -> io::Result<Vec<u8>> { self.ask("get", vec![1]) }
+        fn get_range(&self, _: &str, _: u64, _: u64) -> io::Result<Vec<u8>> { self.ask("get_range", vec![1]) }
+        fn exists(&self, _: &str) -> io::Result<bool> { self.ask("exists", true) }
+        fn delete(&self, _: &str) -> io::Result<()> { self.ask("delete", ()) }
+        fn list(&self, _: &str) -> io::Result<Vec<String>> { self.ask("list", vec![]) }
+        fn list_page(&self, _: &str, _: &str, _: usize) -> io::Result<Vec<String>> { self.ask("list_page", vec![]) }
+        fn free(&self) -> io::Result<u64> { self.ask("free", 1) }
+        fn space(&self) -> io::Result<(u64, u64)> { self.ask("space", (1, 1)) }
+        fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.ask("disks", vec![]) }
+        fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+        commonty_storage::no_retention!();
+    }
+    let s = Arc::new(Spent(3.into(), Mutex::default()));
+    let time = Arc::new(Mutex::new(std::time::Duration::ZERO));
+    let clock = time.clone();
+    // half of what a box may cost in vain passes at every look at the clock
+    let round = Round::timed(Round::MOST, Arc::new(move || {
+        let mut t = clock.lock().unwrap();
+        *t += Round::VAIN / 2;
+        *t
+    }));
+    let w = round.watch(s.clone());
+    assert!(not_asked(&w.get_range("pieces/a", 0, 1).unwrap_err()));
+    assert!(not_asked(&w.get("pieces/a").unwrap_err()));
+    assert!(not_asked(&w.put("pieces/a", &[]).unwrap_err()));
+    assert_eq!(w.get("pieces/a").unwrap(), [1]);
+    assert_eq!(*s.1.lock().unwrap(), ["get_range", "get", "put", "get"], "asked besides");
+}
+
+// A box taken off the list answered to the last: its pieces come back though
+// nobody asks for it again, and also when the others start again meanwhile
+#[test]
+fn a_box_no_longer_on_the_list_is_silent_from_then() {
+    for restart in [None, Some(4)] {
+        let w = world(&[1, 1, 1, 1], 40, (2, 1));
+        let r = w.run_with(4, None, Some((3, 3)), restart);
+        assert_eq!(r.rebuilt, 0, "{restart:?}: not due yet: {r:?}");
+        let w = world(&[1, 1, 1, 1], 40, (2, 1));
+        let r = w.run_with(20, None, Some((3, 3)), restart);
+        assert_eq!(r.rebuilt, 30, "{restart:?}: {r:?}");
+    }
 }
 
 #[test]
