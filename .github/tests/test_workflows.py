@@ -76,7 +76,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # not on the nightly run either, which ends before the release window
-        self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("early", "vm", "vm-windows"):
@@ -272,6 +272,54 @@ class Advisory(unittest.TestCase):
         floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
         self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
                          "the release gates count every failed job of the floor's runs")
+
+
+class Skipped(unittest.TestCase):
+    """GitHub skips a job whose condition names no status function when any job
+    before it was skipped, however far back. linux-clean (needs bundle, needs
+    platforms, needs the skipped mac-window) never ran that way, and the gate
+    was red with every test passed (#350, 2026-12-23)."""
+
+    def jobs(self, text):
+        body = text[text.index("\njobs:\n") + 7:]
+        parts = re.split(r"(?m)^  ([\w-]+):\n", body)[1:]
+        out = {}
+        for name, job in zip(parts[::2], parts[1::2]):
+            needs = re.search(r"(?m)^    needs: *(.+)$", job)
+            cond = re.search(r"(?m)^    if: *((?:.|\n)*?)(?=\n    [\w-]+:|\n      -|\Z)", job)
+            out[name] = (re.findall(r"[\w-]+", needs.group(1)) if needs else [], cond.group(1) if cond else None)
+        return out
+
+    def silent(self, jobs):
+        def before(name, seen):
+            for n in jobs[name][0]:
+                if n not in seen:
+                    seen.add(n)
+                    before(n, seen)
+            return seen
+        for name, (needs, cond) in jobs.items():
+            if needs and not re.search(r"(always|cancelled|failure|success)\(\)", cond or ""):
+                yield from ((name, far) for far in sorted(before(name, set()) - set(needs)) if jobs[far][1])
+
+    def test_no_job_is_skipped_for_one_further_back_than_it_names(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertEqual(list(self.silent(self.jobs(path.read_text()))), [], path.name)
+
+    def test_the_rule_sees_the_case_it_is_for(self):
+        text = """
+jobs:
+  window:
+    if: false
+    steps: []
+  platforms:
+    needs: [window]
+    if: ${{ !cancelled() }}
+    steps: []
+  clean:
+    needs: [platforms]
+    steps: []
+"""
+        self.assertEqual(list(self.silent(self.jobs(text))), [("clean", "window")])
 
 
 class Macs(unittest.TestCase):

@@ -278,6 +278,10 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    # the flake's checks that no other workflow runs (os.yml, rust-checks)
+    # build every crate and more: any file but notes and proofs
+    out["rust_checks"] = files is None or any(
+        needs([f], SHARED + [".github/workflows/os.yml"]) or not needs([f], VM_UNREAD + [".github"]) for f in files)
     out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 
