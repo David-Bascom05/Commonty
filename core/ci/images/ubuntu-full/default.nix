@@ -245,6 +245,9 @@ let
       bash ${./replay-test.sh} > $out
   '';
 in
+# Cloud Hypervisor opens ten files beneath a job's disk: the base, a layer a
+# stage and ours are this many (core/ci/executor, backing_chain)
+assert source.stages + 2 <= 10;
 {
   inherit record seed payload base python image layers replayTest;
   inherit testImage recipe;

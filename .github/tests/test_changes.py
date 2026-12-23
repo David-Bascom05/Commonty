@@ -9,6 +9,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import changes  # noqa: E402
+import units  # noqa: E402
 
 PURE = "core/photos/core"  # stands for a crate with no code for one system
 SYSTEM_CRATE = "core/storage/store"
@@ -287,6 +288,21 @@ class Apt(unittest.TestCase):
             with open(os.path.join(workflows, name)) as f:
                 for n, line in enumerate(f, 1):
                     self.assertNotIn("apt-get update", line, f"{name}:{n} updates apt itself, not through .github/apt-update.sh")
+
+class CiWindows(unittest.TestCase):
+    # os.yml checks core/ci's Windows crates only when a change reaches them
+    def test_only_a_change_that_reaches_core_ci_s_windows_crates(self):
+        names, deps = units.graph()
+        self.assertTrue(changes.ci_windows(None, deps))
+        self.assertTrue(changes.ci_windows(["core/ci/executor/src/vm.rs"], deps))
+        self.assertTrue(changes.ci_windows(["Cargo.lock"], deps))
+        self.assertTrue(changes.ci_windows([".github/workflows/os.yml"], deps))
+        # a crate the executor depends on
+        dep = sorted(deps["core/ci/executor"])[0]
+        self.assertTrue(changes.ci_windows([f"{dep}/src/lib.rs"], deps), dep)
+        self.assertFalse(changes.ci_windows(["app/web/screens/home.js", "docs/design/ci.md"], deps))
+        self.assertFalse(changes.ci_windows(["core/photos/core/src/lib.rs"], deps))
+
 
 if __name__ == "__main__":
     unittest.main()

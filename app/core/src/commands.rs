@@ -74,6 +74,9 @@ pub struct Status {
     /// the last unlock found this device's key gone (its TPM cleared): sign
     /// in another way to set it up again
     pub key_gone: bool,
+    /// the app ended itself at the last lock: what did not finish locking
+    /// (the device's hooks.rs), until the next unlock
+    pub ended_for: Vec<String>,
     /// where the device key is kept, in words
     pub key_store: String,
     pub version: String,
@@ -117,12 +120,25 @@ pub struct Status {
     pub users_forked: Option<String>,
     /// Separate from personal storage: every shared namespace needs its own admission.
     pub shared_protection: Option<SharedProtection>,
+    /// files whose pieces are on no box and in no cache here, by two looks a
+    /// day apart (storage's missing.rs)
+    pub not_on_boxes: Vec<String>,
     /// the boxes are in only this many homes (one or two), so the files are
     /// not protected against losing a home
     pub homes_short: Option<usize>,
+    /// saves kept on this device that could not be read (inbox::unread)
+    pub unread_saves: Option<UnreadSaves>,
     /// crash reports waiting for the person to send or not (crash reports
     /// on and Always send off; docs/design/app.md, Crash reports)
     pub crash_waiting: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadSaves {
+    pub count: usize,
+    /// when the oldest was saved, seconds
+    pub oldest: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -144,6 +160,9 @@ pub struct Uploads {
     pub error: Option<String>,
     /// nothing of this account is on a box yet, and has not been for a while
     pub unstored: bool,
+    /// the newest saves on this device were found damaged in the last week:
+    /// one may be missing
+    pub damaged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

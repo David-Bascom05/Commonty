@@ -317,6 +317,23 @@ object Phone {
         return JSONObject().put("locked", locked).toString()
     }
 
+    // The app closes itself (hooks.rs, end_app). The window goes first: a
+    // process that ends with one in front is started again by the system
+    @JvmStatic
+    fun leave(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        context.stopService(Intent(context, UnlockedService::class.java))
+        MainActivity.activity()?.let { a ->
+            val gone = java.util.concurrent.CountDownLatch(1)
+            a.runOnUiThread {
+                a.finishAndRemoveTask()
+                gone.countDown()
+            }
+            gone.await(1, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        android.os.Process.killProcess(android.os.Process.myPid())
+        return ok()
+    }
+
     // Unlocked: the window is kept out of recents' snapshots and screenshots
     @Volatile
     var unlocked = false

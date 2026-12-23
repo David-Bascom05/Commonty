@@ -400,6 +400,7 @@ crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub bytes: Vec<u8>
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub conflict: Option<String>
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub name: String
+crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub version: Option<String>
 crate::vault: #[derive(Debug, Default)] pub struct Vault
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub copies: BTreeMap<String, Copy>
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub folders: BTreeMap<String, Value>
@@ -410,6 +411,7 @@ crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub sends: BTreeMap<
 crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub skipped: Vec<String>
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Bad(String)
+crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Changed
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Conflict
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: NotFound
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Stale
@@ -432,6 +434,8 @@ crate::vault: impl Vault :: pub fn partial(&mut self, store: &dyn Store, id: &st
 crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn purge_old(&mut self, store: &dyn Store) -> usize
 crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn reread(&mut self, store: &dyn Store) -> bool
+crate::vault: impl Vault :: pub fn same_versions(&self, other: &Vault) -> bool
 crate::vault: impl Vault :: pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn save_grant(&mut self, store: &dyn Store, record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn save_send(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
@@ -451,6 +455,8 @@ crate::vault: pub struct Buffered<'a>
 crate::vault: pub trait Store: Send + Sync
 crate::vault: pub trait Store: Send + Sync :: fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete(&self, name: &str) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String>
 crate::vault: pub trait Store: Send + Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn put_on(&self, name: &str, bytes: &[u8], _made_from: Option<&str>) -> Result<Option<String>, String>

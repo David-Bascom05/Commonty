@@ -4,9 +4,11 @@ start_all()
 box.wait_for_unit("multi-user.target")
 box.succeed("test -c /dev/kvm")
 box.wait_for_unit("commonty-ci-transport.service")
-internet.wait_for_unit("web80.service")
-lan.wait_for_unit("web80.service")
-box.wait_for_unit("web8080.service")
+# a simple service is active once started, before Python listens, and an
+# address is set by its own unit: wait for both, never for the unit alone
+for m, port in ((internet, 80), (lan, 80), (box, 8080)):
+    m.wait_for_unit("network-addresses-eth1.service")
+    m.wait_for_open_port(port)
 # the box itself reaches both: only the job's sockets are held back
 box.succeed("curl -sf --max-time 5 http://81.2.0.9/ok && curl -sf --max-time 5 http://192.168.1.7/ok")
 box.succeed("mkdir -p /tmp/owner /tmp/source/.commonty/workflows")
@@ -31,7 +33,9 @@ box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=
             "&& git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
 box.succeed(f"COMMONTY_CI_FIXTURE_NETWORK=Outbound COMMONTY_CI_FIXTURE_TIMEOUT=300 commonty-ci-fixture prepare /tmp/owner /tmp/source {image_hash}")
-box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
+# an attempt that died is not waited for (its unit's log says why)
+box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'", timeout=360)
+box.succeed("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'")
 box.succeed("commonty-ci-fixture verify /tmp/owner")
 box.succeed(f"journalctl --no-pager | grep -F 'runs on {nix['engine']}'")
 # what the job asked of the box and its LAN never arrived (a refused

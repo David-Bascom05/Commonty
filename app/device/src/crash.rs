@@ -193,6 +193,23 @@ fn hook() {
     }));
 }
 
+/// The app ended itself because these services did not finish locking
+/// (hooks.rs): a report like a panic's, to wait for the next start
+pub fn unfinished_lock(services: &[&'static str]) {
+    if !ON.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = waiting_here() {
+        let _ = w.keep(&unfinished_report(services), nanos());
+    }
+}
+
+fn unfinished_report(services: &[&'static str]) -> Report {
+    let mut r = template();
+    r.message = crash::scrub(&format!("the app ended itself: did not finish locking: {}", services.join(" ")), true);
+    r
+}
+
 fn panicked(info: &std::panic::PanicHookInfo) {
     let Some(w) = waiting_here() else { return };
     let r = panic_report(info.payload(), info.location().map(|l| (l.file(), l.line(), l.column())), frames());

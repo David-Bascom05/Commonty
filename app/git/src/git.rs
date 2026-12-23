@@ -156,6 +156,7 @@ pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>;
     fn order_git(&self);
+    fn order_ready(&self);
 }
 
 impl GitExt for Device {
@@ -170,7 +171,7 @@ impl GitExt for Device {
             return self.shared_git_route(record, action);
         }
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("this device is not signed in to an account")?;
-        let local = local(&self.dir.join("git"), &me);
+        let local = local(self, &self.dir.join("git"), &me);
         if let Action::Public { path, query } = &action {
             // the site's public reads need no key, so the device is not held
             // while the site answers, nor waited for; still only while unlocked
@@ -182,6 +183,9 @@ impl GitExt for Device {
             return answer;
         }
         let sync = wants_sync(&action);
+        if changes(&action) {
+            self.order_ready();
+        }
         // the number counter, for a new issue or pull request: the users
         // Worker, asked by this device for its account
         let users = self.users().ok();
@@ -200,12 +204,12 @@ impl GitExt for Device {
             let local = match (&users, account) {
                 (Some(u), Some(a)) => {
                     let counter = Counter { users: u.clone(), account: a, device: c.device_key() };
-                    crate::git::local(&self.dir.join("git"), &me).with_counter(std::sync::Arc::new(counter), names_key)
+                    crate::git::local(self, &self.dir.join("git"), &me).with_counter(std::sync::Arc::new(counter), names_key)
                 }
                 // no counter: nothing new is opened, but what others opened
                 // still reads, checked against the counter's key
                 _ => {
-                    let mut l = crate::git::local(&self.dir.join("git"), &me);
+                    let mut l = crate::git::local(self, &self.dir.join("git"), &me);
                     l.names_key = names_key;
                     l
                 }
@@ -217,12 +221,21 @@ impl GitExt for Device {
             local.run(c, action)
         })
     }
+    /// The way there before a change, should the unlock not have come to it
+    /// yet: without one nothing is written in the clear (commonty_git::order)
+    fn order_ready(&self) {
+        if self.with_client(|c| Ok(commonty_git::order::is_set(&c.owner()))) == Ok(false) {
+            self.order_git();
+        }
+    }
+
     /// Git's way to the users Worker's order of records, while unlocked (lock
     /// takes it away again)
     fn order_git(&self) {
+        let Some(sitting) = self.this_sitting() else { return };
         let (Ok(users), Ok(account)) = (self.users(), self.account_key()) else { return };
         let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
-        commonty_git::order::set(&owner, Some(std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() })));
+        commonty_git::order::set_for(&owner, std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() }), || sitting.stands());
     }
 }
 
