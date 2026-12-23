@@ -128,12 +128,20 @@ impl<R: Recogniser> Ears<R> {
         // came at once that the next words are already here
         let pause = audio::pause(&self.pcm, threshold, self.pause_ms);
         let upto = pause.unwrap_or(self.pcm.len());
-        let last = pause.is_some() || end || self.pcm.len() * 1000 / RATE >= self.most_ms;
         // silence since the last words changes none of them
         let spoken = audio::speech_end(&self.pcm[..upto], threshold).unwrap_or(0);
+        // the longer someone goes on, the shorter a breath ends the segment,
+        // so that the longest is seldom reached, in the middle of a word
+        let (long, quiet) = (upto * 1000 / RATE, (upto - spoken) * 1000 / RATE);
+        let breath = match long * 10 / self.most_ms.max(1) {
+            0..5 => self.pause_ms,
+            5..8 => self.pause_ms / 2,
+            _ => self.pause_ms / 4,
+        };
+        let last = pause.is_some() || end || long >= self.most_ms || quiet >= breath.max(1);
         let heard = match self.heard.take() {
             Some((heard, at)) if spoken <= at => heard,
-            _ => self.asr.recognise(self.segment, &self.pcm[..upto])?,
+            _ => self.asr.recognise(self.segment, &self.pcm[..upto], last)?,
         };
         let from = heard.lang.unwrap_or_else(|| text::detect(&heard.text));
         let phrase = Phrase { segment: self.segment, from, text: heard.text.clone(), last };
@@ -222,7 +230,10 @@ impl<T: Translator> Interpreter<T> {
             let made = self.mt.translate(from, to, &source, &committed, last)?;
             let sure = text::units(made.text.get(..made.sure).unwrap_or_default()).len();
             new = self.committer.offer(self.settings.policy, &made.text, keep, sure, last);
-            draft = made.text.strip_prefix(&self.committer.committed()).map(str::to_string);
+            // where the engine says what it is sure of, only that is shown open
+            let open = if made.sure > 0 { made.text.get(..made.sure).unwrap_or_default() } else { &made.text };
+            let solid = self.committer.committed();
+            draft = Some(open.strip_prefix(&solid).unwrap_or_default().to_string());
             self.translated = source;
         }
         let mine = from == self.settings.mine;
@@ -292,7 +303,7 @@ pub(crate) mod tests {
     pub struct Script(pub &'static str);
 
     impl Recogniser for Script {
-        fn recognise(&mut self, _: u64, pcm: &[i16]) -> Result<Heard, String> {
+        fn recognise(&mut self, _: u64, pcm: &[i16], _: bool) -> Result<Heard, String> {
             let threshold = audio::Noise::of(pcm);
             let end = audio::speech_end(pcm, 0.001_f32.max(threshold)).unwrap_or(0);
             let start = audio::speech_start(pcm, 0.001_f32.max(threshold)).unwrap_or(0);
@@ -334,7 +345,7 @@ pub(crate) mod tests {
     fn silence_is_heard_once() {
         struct Counting(usize);
         impl Recogniser for Counting {
-            fn recognise(&mut self, _: u64, _: &[i16]) -> Result<Heard, String> {
+            fn recognise(&mut self, _: u64, _: &[i16], _: bool) -> Result<Heard, String> {
                 self.0 += 1;
                 Ok(Heard { text: "hello".into(), lang: Some(Lang::En) })
             }
@@ -361,6 +372,18 @@ pub(crate) mod tests {
         assert!(done(&s.step(false).unwrap()));
         assert!(!s.held().is_empty(), "the next words are kept");
         assert!(done(&s.step(true).unwrap()));
+    }
+
+    #[test]
+    fn a_breath_ends_a_long_segment() {
+        let ends_after = |ms: usize| {
+            let mut s = Session::new(Settings::default(), Script("我们明天早上九点见面好吗"), Echo);
+            s.push(&tone(ms));
+            s.push(&vec![0; RATE * 2 / 5]);
+            s.step(false).unwrap().iter().any(|e| matches!(e, Event::Done { .. }))
+        };
+        assert!(!ends_after(2000), "400 ms is no pause early on");
+        assert!(ends_after(6000));
     }
 
     fn sinks(events: &[Event]) -> Vec<Sink> {
@@ -421,7 +444,7 @@ pub(crate) mod tests {
         /// Fails if a segment's audio is not the last call's and more
         struct Growing(u64, Vec<i16>, usize);
         impl Recogniser for Growing {
-            fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+            fn recognise(&mut self, segment: u64, pcm: &[i16], _: bool) -> Result<Heard, String> {
                 if segment != self.0 {
                     (self.0, self.1) = (segment, Vec::new());
                 }

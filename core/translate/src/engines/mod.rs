@@ -16,8 +16,9 @@ pub struct Heard {
 pub trait Recogniser {
     /// The words of the current segment's audio so far. Called again with
     /// more of the same segment; `segment` changes when a new one starts, so
-    /// a streaming recogniser can feed only what is new.
-    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String>;
+    /// a streaming recogniser can feed only what is new. `last`: the segment
+    /// is over, and what it holds back to hear more is to come out.
+    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

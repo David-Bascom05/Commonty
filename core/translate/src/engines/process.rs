@@ -4,7 +4,8 @@
 //! at full speed, so loading is not counted as thinking:
 //!
 //! - recognise: `{"segment": 3, "from": 0, "pcm": "<base64 s16le>"}` gives
-//!   `{"text": "...", "lang": "zh"}`; `pcm` is what is new since `from`
+//!   `{"text": "...", "lang": "zh"}`; `pcm` is what is new since `from`,
+//!   and with `"last": true` the segment is over
 //! - translate: `{"from": "zh", "to": "en", "source": "...", "committed": "...",
 //!   "last": false}` gives `{"text": "...", "sure": 12}`, starting with `committed`, and the bytes of it
 //!   it is sure of, if it can tell; unless
@@ -77,13 +78,13 @@ impl Drop for Process {
 }
 
 impl Recogniser for Process {
-    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
         if segment != self.segment {
             (self.segment, self.sent) = (segment, 0);
         }
         let from = self.sent.min(pcm.len());
         let bytes: Vec<u8> = pcm[from..].iter().flat_map(|s| s.to_le_bytes()).collect();
-        let v = self.ask(json!({"segment": segment, "from": from, "pcm": B64.encode(bytes)}))?;
+        let v = self.ask(json!({"segment": segment, "from": from, "pcm": B64.encode(bytes), "last": last}))?;
         self.sent = pcm.len();
         let text = v["text"].as_str().ok_or("no text")?.to_string();
         Ok(Heard { text, lang: serde_json::from_value(v["lang"].clone()).ok() })

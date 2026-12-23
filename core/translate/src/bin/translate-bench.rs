@@ -69,7 +69,7 @@ impl Oracle {
 }
 
 impl Recogniser for Oracle {
-    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+    fn recognise(&mut self, segment: u64, pcm: &[i16], _: bool) -> Result<Heard, String> {
         if segment != self.segment {
             (self.segment, self.before, self.shown) = (segment, self.before + self.shown, 0);
         }
@@ -88,11 +88,11 @@ enum Asr {
 }
 
 impl Recogniser for Asr {
-    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
         match self {
-            Asr::Oracle(e) => e.recognise(segment, pcm),
-            Asr::Server(e) => e.recognise(segment, pcm),
-            Asr::Program(e) => e.recognise(segment, pcm),
+            Asr::Oracle(e) => e.recognise(segment, pcm, last),
+            Asr::Server(e) => e.recognise(segment, pcm, last),
+            Asr::Program(e) => e.recognise(segment, pcm, last),
         }
     }
 }
@@ -118,8 +118,8 @@ impl<E> Timed<E> {
 }
 
 impl<E: Recogniser> Recogniser for Timed<E> {
-    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
-        self.time(|e| e.recognise(segment, pcm))
+    fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
+        self.time(|e| e.recognise(segment, pcm, last))
     }
 }
 
@@ -160,6 +160,8 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
         "median_first_text_ms": median(of.iter().filter_map(|(_, r)| r.first_text_ms).collect()),
         "median_first_audio_ms": median(of.iter().filter_map(|(_, r)| r.first_audio_ms).collect()),
         "median_text_lag_ms": lag(false),
+        "median_seen_lag_ms": median(of.iter().filter_map(|(i, r)| metrics::laal(&r.seen_at, r.speech_ms, text::units(&i.reference).len())).collect()),
+        "open_words": of.iter().map(|(_, r)| r.open).sum::<usize>(), "open_changed": of.iter().map(|(_, r)| r.changed).sum::<usize>(),
         "median_voice_lag_ms": lag(true),
         "median_voice_tail_ms": median(of.iter().filter_map(|(_, r)| r.voice_tail_ms).collect()),
         "real_time_factor": (compute / audio * 1000.0).round() / 1000.0,
@@ -296,8 +298,8 @@ mod tests {
         pcm.extend(vec![3000; 160_000]);
         let source = "one two three four five six seven eight nine ten";
         let mut oracle = Oracle::new(source, &pcm);
-        let first = oracle.recognise(0, &pcm[8000..88_000]).unwrap().text;
-        let second = oracle.recognise(1, &pcm[88_000..]).unwrap().text;
+        let first = oracle.recognise(0, &pcm[8000..88_000], false).unwrap().text;
+        let second = oracle.recognise(1, &pcm[88_000..], false).unwrap().text;
         assert_eq!(format!("{first} {second}"), source);
     }
 

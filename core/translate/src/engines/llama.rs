@@ -110,7 +110,7 @@ impl Asr {
 }
 
 impl Recogniser for Asr {
-    fn recognise(&mut self, _segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+    fn recognise(&mut self, _segment: u64, pcm: &[i16], _last: bool) -> Result<Heard, String> {
         let body = json!({
             "messages": [{"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": B64.encode(wav(pcm)), "format": "wav"}}]}],
             "temperature": 0,

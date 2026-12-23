@@ -6,6 +6,7 @@
 use crate::audio::{self, RATE};
 use crate::engines::{Recogniser, Translator};
 use crate::session::{Ears, Event, Interpreter, Phrase, Settings};
+use crate::sim::Sight;
 use crate::{metrics, text};
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
@@ -110,9 +111,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
             let mut interpreter = Interpreter::new(Settings { voice: false, ..settings }, mt);
             let (mut times, mut taken_back) = (Vec::new(), 0);
             let (mut segment, mut place, mut shown) = (u64::MAX, 0, String::new());
-            // the segment's units in sight, solid and open, and the times each place was first filled
-            let (mut sight, mut first): (Vec<String>, Vec<f64>) = Default::default();
-            let (mut open, mut changed) = (0, 0);
+            let mut sight = Sight::default();
             loop {
                 let (phrase, upto) = {
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
@@ -121,7 +120,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             break next;
                         }
                         if w.over {
-                            return Ok((said, times, taken_back, open, changed));
+                            return Ok((said, times, taken_back, sight.open, sight.changed));
                         }
                         w = more.wait(w).map_err(|_| poisoned)?;
                     }
@@ -131,8 +130,6 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                     segment = phrase.segment;
                     place = said.iter().rposition(|s| s.from <= ms(upto)).unwrap_or(0);
                     shown.clear();
-                    sight.clear();
-                    first.clear();
                 }
                 let from = now();
                 let events = interpreter.take(&phrase)?;
@@ -144,16 +141,9 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             shown += &new;
                             said[place].at.extend(text::units(&new).iter().map(|_| at));
                         }
-                        Event::Draft { text, .. } => {
-                            let now_in_sight = text::units(&format!("{shown}{text}"));
-                            changed += sight.iter().enumerate().filter(|(i, u)| now_in_sight.get(*i).map(|n| text::key(n)) != Some(text::key(u))).count();
-                            open += now_in_sight.len().saturating_sub(sight.len());
-                            first.resize(first.len().max(now_in_sight.len()), at);
-                            sight = now_in_sight;
-                        }
+                        Event::Draft { text, .. } => sight.show(&format!("{shown}{text}"), at),
                         Event::Done { source, translation, .. } => {
-                            first.truncate(text::units(&translation).len());
-                            said[place].seen.append(&mut first);
+                            said[place].seen.append(&mut sight.close(&translation));
                             taken_back += usize::from(shown != translation);
                             let s = &mut said[place];
                             for (all, part) in [(&mut s.heard, source), (&mut s.translation, translation)] {

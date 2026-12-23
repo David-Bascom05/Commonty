@@ -20,6 +20,11 @@ pub struct Run {
     pub first_audio_ms: Option<f64>,
     /// the time of each translated unit on screen, from the first sound
     pub text_at: Vec<f64>,
+    /// when a unit was first seen in each place, though it may have changed
+    pub seen_at: Vec<f64>,
+    /// open words shown, and places in them that changed
+    pub open: usize,
+    pub changed: usize,
     /// the time each translated unit starts to be heard
     pub voice_at: Vec<f64>,
     /// from the last sound to the end of the translated speech
@@ -29,6 +34,38 @@ pub struct Run {
     pub worst_step_ms: f64,
     pub source: String,
     pub translation: String,
+}
+
+/// A segment's words in sight, solid and still open, and how steady the
+/// open ones are
+#[derive(Debug, Clone, Default)]
+pub struct Sight {
+    units: Vec<String>,
+    /// when each place was first filled
+    pub first: Vec<f64>,
+    /// words shown while still open, and how many places then changed
+    pub open: usize,
+    pub changed: usize,
+}
+
+impl Sight {
+    /// `text`: all that is in sight from `at` on
+    pub fn show(&mut self, text: &str, at: f64) {
+        let units = text::units(text);
+        let same = |i: usize, u: &str| units.get(i).is_some_and(|n| text::key(n) == text::key(u));
+        self.changed += self.units.iter().enumerate().filter(|(i, u)| !same(*i, u)).count();
+        self.open += units.len().saturating_sub(self.units.len());
+        self.first.resize(self.first.len().max(units.len()), at);
+        self.units = units;
+    }
+
+    /// The segment is over: the times of the places its translation fills
+    pub fn close(&mut self, translation: &str) -> Vec<f64> {
+        self.units.clear();
+        let mut first = std::mem::take(&mut self.first);
+        first.truncate(text::units(translation).len());
+        first
+    }
 }
 
 /// How a voice is timed where none is run: a fixed delay to the first sound
@@ -64,6 +101,7 @@ pub fn run<R: Recogniser, T: Translator>(
     all.extend(std::iter::repeat_n(0, (session.settings.pause_ms + chunk_ms) * RATE / 1000));
     let mut run = Run { speech_ms: end - start, audio_ms: pcm.len() as f64 * 1000.0 / RATE as f64, ..Run::default() };
     let (mut now, mut fed, mut voice_free) = (0.0f64, 0usize, 0.0f64);
+    let (mut sight, mut solid) = (Sight::default(), String::new());
     while fed < all.len() {
         // the next chunk's end, or everything that came while we worked
         now = now.max((fed + chunk).min(all.len()) as f64 * 1000.0 / RATE as f64);
@@ -82,6 +120,7 @@ pub fn run<R: Recogniser, T: Translator>(
                     let at = now - start;
                     run.first_text_ms.get_or_insert(at);
                     run.text_at.extend(text::units(&new).iter().map(|_| at));
+                    solid += &new;
                 }
                 Event::Say { lang, text, .. } => {
                     let spoken = voice.speak(lang, &text)?;
@@ -95,7 +134,10 @@ pub fn run<R: Recogniser, T: Translator>(
                     run.voice_at.extend((0..units).map(|i| begins - start + lasts * i as f64 / units as f64));
                     run.voice_tail_ms = Some(voice_free - end);
                 }
+                Event::Draft { text, .. } => sight.show(&format!("{solid}{text}"), now - start),
                 Event::Done { source, translation, .. } => {
+                    run.seen_at.append(&mut sight.close(&translation));
+                    solid.clear();
                     for (all, part) in [(&mut run.source, source), (&mut run.translation, translation)] {
                         if !all.is_empty() {
                             all.push(' ');
@@ -103,10 +145,11 @@ pub fn run<R: Recogniser, T: Translator>(
                         all.push_str(part.trim());
                     }
                 }
-                Event::Heard { .. } | Event::Draft { .. } => {}
+                Event::Heard { .. } => {}
             }
         }
     }
+    (run.open, run.changed) = (sight.open, sight.changed);
     Ok(run)
 }
 
@@ -122,9 +165,9 @@ mod tests {
     struct Costs<E>(E, Rc<Cell<f64>>, f64);
 
     impl<E: Recogniser> Recogniser for Costs<E> {
-        fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+        fn recognise(&mut self, segment: u64, pcm: &[i16], last: bool) -> Result<Heard, String> {
             self.1.set(self.1.get() + self.2);
-            self.0.recognise(segment, pcm)
+            self.0.recognise(segment, pcm, last)
         }
     }
 
