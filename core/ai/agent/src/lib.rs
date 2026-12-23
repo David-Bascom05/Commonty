@@ -8,6 +8,7 @@ pub mod command;
 pub mod filetools;
 pub mod folder;
 pub mod net;
+pub mod nettool;
 pub mod runtool;
 pub mod toolbox;
 use commonty_ai::rules::{check, Decision, Mode, Request, Rules};

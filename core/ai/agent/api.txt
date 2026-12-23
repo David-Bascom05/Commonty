@@ -14,6 +14,7 @@ crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
 crate: pub mod net
+crate: pub mod nettool
 crate: pub mod runtool
 crate: pub mod toolbox
 crate: pub struct Session<'a>
@@ -75,6 +76,11 @@ crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotHttps
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Port
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Userinfo
 crate::net: pub fn domain(url: &str) -> Result<Resource, Refused>
+crate::nettool: impl<F: Fetch> Tools for NetTools<F>
+crate::nettool: pub struct NetTools<F: Fetch>
+crate::nettool: pub struct NetTools<F: Fetch> :: pub fetch: F
+crate::nettool: pub trait Fetch
+crate::nettool: pub trait Fetch :: fn get(&mut self, url: &str) -> Result<String, String>
 crate::runtool: impl<S: Sandbox> Tools for RunTools<S>
 crate::runtool: pub const MAX_COMMAND: usize
 crate::runtool: pub const MAX_OUTPUT: usize
