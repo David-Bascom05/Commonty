@@ -1,0 +1,257 @@
+# commonty-storage-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const OPS_PER_YEAR: u64
+crate: pub fn run_seed(seed: u64, cfg: &Config) -> Outcome
+crate: pub mod boxes
+crate: pub mod content
+crate: pub mod durable
+crate: pub mod real
+crate: pub mod remote
+crate: pub mod script
+crate: pub mod shared
+crate: pub mod silent
+crate: pub mod world
+crate: pub type Outcome = commonty_sim::Outcome<Kind>
+crate: pub use script::
+crate: pub use world::
+crate::boxes: #[derive(Clone, Copy, Debug)] pub struct Boxes
+crate::boxes: #[derive(Clone, Copy, Debug)] pub struct Boxes :: pub steps: u32
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Panic
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Repair
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unreadable
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Wrong
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Cut { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Keep { on: u8 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Leave { on: u8 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Lose { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Put { name: u8, size: u32 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Repair
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restart
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Return
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rot { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Stale { on: u8 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Wipe { on: u8 }
+crate::boxes: impl Default for Boxes
+crate::boxes: impl Model for Boxes
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub id: u64
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub len: u64
+crate::content: impl Content
+crate::content: impl Content :: pub fn bytes(self) -> Vec<u8>
+crate::content: impl Content :: pub fn hash(self) -> Hash
+crate::content: impl Content :: pub fn of_hash(h: &Hash) -> Option<Content>
+crate::content: impl Content :: pub fn of_token(t: &[u8]) -> Option<Content>
+crate::content: impl Content :: pub fn token(self) -> Vec<u8>
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub full: bool
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub steps: u32
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub stop: bool
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault :: Full
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault :: Stop
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Back
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: History
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Open
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Panic
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unreadable
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Delete { name: u8, fail: Option<(Fault, u8)> }
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Flush
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Put { name: u8, size: u32, fail: Option<(Fault, u8)> }
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restart
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restore { name: u8, which: u8, fail: Option<(Fault, u8)> }
+crate::durable: impl Default for Durable
+crate::durable: impl Model for Durable
+crate::durable: impl World
+crate::real: impl Default for Real
+crate::real: impl Files for Real
+crate::real: impl Real
+crate::real: impl Real :: pub fn new() -> Real
+crate::real: impl<S: DriveStore> DriveStore for Kept<'_, S>
+crate::real: pub struct Real
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Down(u32)
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Lost(u32)
+crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: None
+crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica
+crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub device: u64
+crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub index: Index
+crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub now: u64
+crate::remote: impl DriveStore for Own<'_>
+crate::remote: impl Files for Replica
+crate::remote: impl Replica
+crate::remote: impl Replica :: pub fn forget(&mut self, ids: &[VersionId])
+crate::remote: impl Replica :: pub fn list_files(&self) -> Listing
+crate::remote: impl Replica :: pub fn new(device: u64) -> Replica
+crate::remote: impl Replica :: pub fn resolve(&self, name: &str) -> Option<&Version>
+crate::remote: impl Replica :: pub fn rows(&self) -> impl Iterator<Item = (String, &Version, bool)>
+crate::remote: impl Replica :: pub fn save(&mut self, path: &str, content: Content, base: Option<VersionId>) -> VersionId
+crate::remote: impl Replica :: pub fn take_in(&mut self, other: &Index)
+crate::remote: impl Trouble
+crate::remote: impl Trouble :: pub fn call(&mut self) -> (bool, bool)
+crate::remote: impl<S: DriveStore + ?Sized> DriveStore for Faulty<'_, S>
+crate::remote: impl<S: DriveStore + ?Sized> Faulty<'_, S>
+crate::remote: pub struct Faulty<'a, S: ?Sized>
+crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub inner: &'a mut S
+crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub lost: &'a mut u64
+crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub trouble: &'a mut Trouble
+crate::remote: pub trait Files
+crate::remote: pub trait Files :: fn content(&self, version: VersionId) -> Option<Content>
+crate::remote: pub trait Files :: fn files(&self) -> Vec<(String, Content, bool)>
+crate::remote: pub trait Files :: fn generation(&self) -> u64
+crate::remote: pub trait Files :: fn holds(&self, content: Content) -> bool
+crate::remote: pub trait Files :: fn listing(&self) -> Listing
+crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
+crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
+crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
+crate::remote: pub trait Files :: fn trash(&self) -> Vec<(String, VersionId, Content)>
+crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub boxes: bool
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub clocks: bool
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub crash: bool
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub down: bool
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub lost: bool
+crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub midway: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Answer { dev: u8, delete: bool }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Box { which: u8, what: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Bulk { dev: u8, dir: u32, count: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Close { dev: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Crash { dev: u8, calls: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Delete { dev: u8, file: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: DeleteDir { dev: u8, dir: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: EditorSave { dev: u8, file: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: MakeDir { dev: u8, dir: u32, space: bool }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Open { dev: u8, file: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rename { dev: u8, file: u32, name: u32, space: bool }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: RenameDir { dev: u8, dir: u32, to: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restore { dev: u8, which: u32 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { dev: u8, name: u32, space: bool }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Settle { dev: u8, secs: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Share { dev: u8, rung: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Skew { dev: u8, by: i16 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Sync { dev: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Thin { dev: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Trouble { dev: u8, what: Trouble }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble :: Down(u8)
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Trouble :: Lost(u8)
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub bulk: u32
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub devices: u8
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub dirs: u32
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub faults: Faults
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub names: u32
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub only_loss: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub renames: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub share: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub space: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub steps: u32
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script :: pub devices: u8
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script :: pub dirs: u32
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script :: pub names: u32
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script :: pub seed: u64
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script :: pub steps: Vec<Step>
+crate::script: impl Default for Config
+crate::script: impl Faults
+crate::script: impl Faults :: pub const ALL: Faults
+crate::script: impl Faults :: pub const NONE: Faults
+crate::script: impl Step
+crate::script: impl Step :: pub fn is_user_op(&self) -> bool
+crate::script: pub fn generate(seed: u64, cfg: &Config) -> Script
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub changes: u64
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub files: BTreeMap<String, Content>
+crate::shared: impl SharedFiles for Open<'_, '_>
+crate::shared: impl Spaces for Call<'_>
+crate::shared: pub const RECORD: &str
+crate::shared: pub const THING: &str
+crate::shared: pub struct Call<'a>
+crate::shared: pub struct Call<'a> :: pub lost: RefCell<&'a mut u64>
+crate::shared: pub struct Call<'a> :: pub now: u64
+crate::shared: pub struct Call<'a> :: pub own: RefCell<&'a mut dyn Files>
+crate::shared: pub struct Call<'a> :: pub removed: RefCell<Vec<(String, Content)>>
+crate::shared: pub struct Call<'a> :: pub rung: Option<Rung>
+crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
+crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
+crate::silent: #[derive(Clone, Copy, Debug)] pub struct Silent
+crate::silent: #[derive(Clone, Copy, Debug)] pub struct Silent :: pub steps: u32
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: After
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Busy
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Landed
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Late
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Lost
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Refused
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Away { on: u8 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Back
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Clean
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: NoArbiter { len: u8 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Pass { secs: u32 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rounds
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { name: u8, size: u32 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Silent(Silence)
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Sync
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub calls: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub from: Option<u8>
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub how: How
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub len: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub names: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub on: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: CalledBad
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Copied
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: CopiedFromSilent
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Deleted
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: LastCopy
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Panic
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: SignedAway
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Unreadable
+crate::silent: impl Arbiter for Arbitration
+crate::silent: impl Arbitration
+crate::silent: impl Default for Silent
+crate::silent: impl Disk for MemStore
+crate::silent: impl Model for Silent
+crate::silent: impl PieceStore for Seen
+crate::silent: impl Seen
+crate::silent: impl Sim
+crate::silent: impl World
+crate::silent: pub const DEVICE: u8
+crate::silent: pub const KEEPS: u8
+crate::silent: pub const LOOKS: u8
+crate::silent: pub const OTHERS: u8
+crate::silent: pub const PIECES: u8
+crate::silent: pub const READS: u8
+crate::silent: pub const RETENTION: u8
+crate::silent: pub const STRIPES: u8
+crate::silent: pub const WRITES: u8
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differs
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Disagree
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Retention
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stuck
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Trash
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unseen
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub devices: u8
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub dirs: u32
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub names: u32
+crate::world: impl Boxed
+crate::world: impl Kind
+crate::world: impl Kind :: pub fn is_loss(self) -> bool
+crate::world: impl Model for Storage
+crate::world: impl<'r> World<'r>

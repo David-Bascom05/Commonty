@@ -21,6 +21,10 @@ pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 mod based;
 pub use based::safe_name;
 use based::Base;
+#[path = "drive.rs"]
+mod drive;
+pub use drive::StagedSpace;
+use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -95,6 +99,8 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
+    // where it was: the path asked for, or an earlier name before a rename
+    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -991,6 +997,12 @@ impl Client {
     // later; those after it are still taken. Only the device's own trouble (a
     // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
+        Ok(self.take_inbox_items()? + self.take_staged()?)
+    }
+
+    /// The inbox's small items alone: the drive takes its staged saves in
+    /// itself, in order with the changes they belong to
+    pub fn take_inbox_items(&mut self) -> Result<usize, Error> {
         let mut n = 0;
         for name in inbox::items(&self.dir)? {
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
@@ -3843,6 +3855,7 @@ impl Client {
         let mut taken: HashSet<String> =
             rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
         rows.into_iter()
+            .filter(|e| !is_folder_entry(&idx.versions[e.at as usize].path))
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4505,11 +4518,14 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
+        let here = &self.cat.index.versions[self.path_range(&path)];
+        let mut out: Vec<HistoryEntry> = here
             .iter()
+            .chain(self.renamed_from(here))
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
+                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -6193,7 +6209,10 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: listing(&self.cat.index).len(),
+            files: listing(&self.cat.index)
+                .iter()
+                .filter(|e| !is_folder_entry(&self.cat.index.versions[e.at as usize].path))
+                .count(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

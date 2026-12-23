@@ -1,0 +1,17 @@
+[package]
+name = "commonty-storage-sim"
+description = "Deterministic simulator of people and devices using files, over the real storage and drive decision code (docs/design/storage-sim.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+commonty-storage-core = { path = "../core" }
+commonty-storage = { path = "../store" }
+commonty-drive = { path = "../../drive" }
+commonty-sim = { path = "../../sim" }
+commonty-accounts-core = { path = "../../accounts/core" }
+blake3 = "1"
+tempfile = "3"

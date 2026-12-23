@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/drive",
+    "core/sim",
+    "core/storage/sim",
     "core/ci/core",
     "core/ci/client",
     "core/ci/workflow",

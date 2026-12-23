@@ -2022,6 +2022,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-drive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-photos-core",
+ "commonty-storage",
+ "commonty-storage-core",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [
@@ -2553,6 +2569,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-sim"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [
@@ -2627,6 +2647,19 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+]
+
+[[package]]
+name = "commonty-storage-sim"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-drive",
+ "commonty-sim",
+ "commonty-storage",
+ "commonty-storage-core",
+ "tempfile",
 ]
 
 [[package]]
