@@ -16,9 +16,17 @@ repository; taking either in is David's decision. Part of the live translator
 - **The sound is never cut.** A streaming recogniser is worst at a beginning.
   Starting it afresh at every pause gave 35.3% errors on half an hour of real
   conversation; one unbroken stream over the same sound gives 18.7%
-  (`session::Follower`). Live on the phone, ten minutes: 18.3%, a word's
-  translation solid 0.99 s after the word was written (90th percentile 1.5 s,
-  at most 2.5 s).
+  (`session::Follower`).
+- **It holds for half an hour.** Live on the phone, 30 minutes: 19.0% errors,
+  a word's translation solid 0.95 s after the word was written (90th
+  percentile 1.5 s, at most 3.5 s; the longest wait for new words 5.0 s). By
+  minute the median stays between 0.85 and 1.05 s, and errors do not grow:
+  13.4% in the first five minutes, 15.7% in the last. The skin settled near
+  41 C and reached 41.5 C.
+- **Without a charger it draws 764 mA**, measured over 12 minutes with the
+  screen on: about 17% an hour of this phone's battery (4,393 mAh when full).
+- **Memory is the narrow place.** Free memory fell to 269 MB once in that half
+  hour, below the 300 MB we want to leave to the rest of the phone.
 - **Only its words are cut**, at a pause, at a mark once a segment is long, or
   at 48 words (or characters).
 - **Solid words are never taken back.** Words still open are not shown: with
@@ -63,6 +71,14 @@ Three ways, from the least to the most work:
   own headset misses or mishears about 7% of his words where he is talked over
   for more than half the time, against 59% from the table. Overall errors would
   fall from 18.7% to roughly 9 to 10%.
+- **What a ready filter wins.** WeSep's BSRNN (not causal, 115 MB, its weights'
+  licence unconfirmed, so for measuring only) was given ten seconds of each
+  person's voice and ten minutes of the table's sound, then the same
+  recogniser. Against one person's own transcript, all errors fall from 82.0 to
+  58.7% and from 99.2 to 54.8%. That is not enough: where he is talked over for
+  more than half the time, the other person's words still come through (added:
+  166 to 116% and 174 to 78% of his characters). It takes 0.32 to 0.35 s for a
+  second of sound and person on five laptop threads.
 - **More microphones.** The Pixel 9 lists two inputs, the bottom microphones
   and the back ones. Both offer 48 kHz sound with 3 and with 4 channels side by
   side (channel index masks 0x7 and 0xf, read from Android's audio policy on

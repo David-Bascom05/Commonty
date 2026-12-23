@@ -98,7 +98,7 @@ pub fn run<R: Recogniser, T: Translator>(
     let end = audio::speech_end(pcm, threshold).unwrap_or(0) as f64 * 1000.0 / RATE as f64;
     // silence after, so the last pause is heard as it would be
     let mut all = pcm.to_vec();
-    all.extend(std::iter::repeat_n(0, (session.settings.pause_ms + chunk_ms) * RATE / 1000));
+    all.extend(std::iter::repeat_n(0, (session.settings.pause_ms.min(600) + chunk_ms) * RATE / 1000));
     let mut run = Run { speech_ms: end - start, audio_ms: pcm.len() as f64 * 1000.0 / RATE as f64, ..Run::default() };
     let (mut now, mut fed, mut voice_free) = (0.0f64, 0usize, 0.0f64);
     let (mut sight, mut solid) = (Sight::default(), String::new());
