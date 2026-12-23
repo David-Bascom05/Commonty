@@ -25,6 +25,8 @@ mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod walk_backups;
+mod backups;
 mod walk_movies;
 
 // the device and the services, each a crate of its own (services.rs), by
@@ -98,6 +100,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::backups,
         commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -390,6 +393,12 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                });
+                // device backups' schedule (backups.rs)
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(backups::EVERY);
+                    backups::BackupsExt::backups_tick(&*handle.state::<Device>(), &handle);
                 });
             }
 

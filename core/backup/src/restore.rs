@@ -1,0 +1,411 @@
+// Restore planning (device-backups.md, Restoring a computer): what is written
+// in which order, what is read back, the partition table with every id
+// kept, the firmware boot entry made again, the refusal while the source
+// disk is attached, and shrinking onto a smaller disk per filesystem.
+
+use crate::bytes::{RangeSet, ReadAt, WriteAt};
+use crate::image::{read_back, restore_volume, Layer, VolumeImage};
+use crate::parttable::{guid_text, PartitionTable, TableKind, ESP_TYPE};
+use crate::snapshot::Snapshot;
+use crate::store::BackupStore;
+use crate::usedmap::FsKind;
+use crate::{Error, Result};
+
+const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
+
+#[derive(Clone, Debug)]
+pub struct TargetDisk {
+    pub serial: String,
+    pub model: String,
+    pub size: u64,
+}
+
+// another disk attached to the machine being restored, by its table's ids
+#[derive(Clone, Debug)]
+pub struct AttachedDisk {
+    pub name: String,
+    pub disk_guid: [u8; 16],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShrinkTool {
+    Ntfsresize,
+    Resize2fs,
+    BtrfsResize,
+}
+
+impl ShrinkTool {
+    pub fn for_fs(fs: FsKind) -> std::result::Result<ShrinkTool, &'static str> {
+        match fs {
+            FsKind::Ntfs => Ok(ShrinkTool::Ntfsresize),
+            FsKind::Ext(_) => Ok(ShrinkTool::Resize2fs),
+            FsKind::Btrfs => Ok(ShrinkTool::BtrfsResize),
+            FsKind::Xfs => Err("XFS cannot shrink"),
+            FsKind::Lvm2 => Err("LVM volumes are not shrunk in this version"),
+            FsKind::Luks(_) => Err("encrypted (LUKS) partitions are not shrunk in this version"),
+            FsKind::Zfs => Err("ZFS is not shrunk in this version"),
+            FsKind::Swap => Err("swap is made again, not shrunk"),
+            _ => Err("this partition's filesystem cannot be shrunk"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BootAction {
+    // efibootmgr: a new entry with the source's label and loader on the same ESP
+    Create { label: String, partition: [u8; 16], loader: String },
+    // the firmware's fallback path; copied from the source's loader when it is not there
+    Fallback { copy_from: Option<String> },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Step {
+    WriteTable { regions: Vec<(u64, u64)> },
+    // a volume at `start` on the target; a shrinking one onto a join of its
+    // new place and `overflow` bytes in memory, at its old size
+    WriteVolume { volume: usize, start: u64, len: u64, overflow: u64 },
+    // the member types the old passphrase; the content goes through the mapping
+    OpenLuks { volume: usize, uuid: String },
+    WriteInner { volume: usize },
+    ReadBack { volume: usize },
+    Shrink { volume: usize, tool: ShrinkTool, new_len: u64 },
+    FsCheck { volume: usize, fs: FsKind },
+    BootEntry(BootAction),
+}
+
+#[derive(Clone, Debug)]
+pub struct RestorePlan {
+    pub steps: Vec<Step>,
+    pub table: Vec<(u64, Vec<u8>)>,
+    pub new_lens: Vec<(u32, u64)>,
+    // space after the last partition the restored machine can grow into
+    pub free_after: u64,
+    pub overflow: u64,
+}
+
+// the smallest a shrunk filesystem may be: its used blocks, a tenth more and 16 MiB
+pub fn min_size(v: &VolumeImage) -> u64 {
+    (v.used + v.used / 10 + 16 * MIB).div_ceil(MIB) * MIB
+}
+
+fn volume_name(v: &VolumeImage, t: &PartitionTable) -> String {
+    let p = v.partition.and_then(|i| t.parts.iter().find(|p| p.index == i));
+    match p {
+        Some(p) if !p.name.is_empty() => format!("partition {} ({}, {})", p.index + 1, p.name, v.fs.name()),
+        Some(p) => format!("partition {} ({})", p.index + 1, v.fs.name()),
+        None => format!("the {} volume", v.fs.name()),
+    }
+}
+
+// the boot entry to make again: the one the source booted from (else the
+// first in its order) when its ESP is on this disk; else the fallback path
+pub fn boot_action(snap: &Snapshot, table: &PartitionTable, esp_has_fallback: bool) -> BootAction {
+    let src = &snap.source;
+    let here = |g: &[u8; 16]| table.parts.iter().any(|p| p.guid == *g && p.type_guid == ESP_TYPE);
+    let order = src.boot_current.into_iter().chain(src.boot_order.iter().copied());
+    for n in order {
+        if let Some(e) = src.boot_entries.iter().find(|e| e.number == n && here(&e.partition)) {
+            return BootAction::Create { label: e.label.clone(), partition: e.partition, loader: e.loader.clone() };
+        }
+    }
+    let loader = src.boot_entries.iter().find(|e| here(&e.partition)).map(|e| e.loader.clone());
+    BootAction::Fallback { copy_from: if esp_has_fallback { None } else { loader } }
+}
+
+pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[AttachedDisk], memory: u64, esp_has_fallback: bool) -> Result<RestorePlan> {
+    let src = snap.source.disks.get(disk).ok_or_else(|| Error::Refused("the backup has no such disk".into()))?;
+    let t = &src.table;
+    if t.kind != TableKind::None {
+        if let Some(a) = attached.iter().find(|a| a.disk_guid == t.disk_guid) {
+            return Err(Error::Refused(format!(
+                "the disk this backup was taken from ({}, {}) is attached: two disks with one id would confuse the system. Detach it first.",
+                a.name,
+                guid_text(&t.disk_guid)
+            )));
+        }
+    }
+    let mut vols: Vec<(usize, &VolumeImage)> = snap.volumes.iter().enumerate().filter(|(_, v)| v.disk == disk as u32).collect();
+    vols.sort_by_key(|(_, v)| v.start);
+    let ss = t.sector as u64;
+    // a GPT's backup copy takes the last 33 sectors
+    let tail = if t.kind == TableKind::Gpt { 33 * ss } else { 0 };
+    let usable_end = target.size.saturating_sub(tail) / MIB * MIB;
+    let shrinking = target.size < src.size;
+    let mut new_lens = Vec::new();
+    let mut overflow = 0;
+    let mut steps = Vec::new();
+    let mut deferred = Vec::new();
+    if shrinking {
+        for (_, v) in &vols {
+            let end = v.start + v.size;
+            if end <= target.size.saturating_sub(tail) {
+                continue;
+            }
+            let name = volume_name(v, t);
+            if v.start + MIB > usable_end {
+                return Err(Error::Refused(format!("{name} starts past the end of the smaller disk; a disk of at least {} is needed", crate::permit::shown_size(src.size))));
+            }
+            let tool = ShrinkTool::for_fs(v.fs).map_err(|why| {
+                let needed = src.size;
+                Error::Refused(format!("{name}: {why}. A disk of at least {} is needed.", crate::permit::shown_size(needed)))
+            })?;
+            let new_len = usable_end - v.start;
+            let min = min_size(v);
+            if new_len < min {
+                let needed = src.size - (v.size - min);
+                return Err(Error::Refused(format!("{name} holds too much to fit. A disk of at least {} is needed.", crate::permit::shown_size(needed))));
+            }
+            // what lies past the new end is kept in memory until the shrink moves it
+            let mut past = v.covered().intersect(new_len, v.size);
+            past.union(&v.dropped_ranges().intersect(new_len, v.size));
+            overflow += past.total();
+            let idx = v.partition.ok_or_else(|| Error::Refused(format!("{name} has no partition to resize")))?;
+            new_lens.push((idx, new_len));
+            deferred.push((idx, tool, new_len));
+        }
+        if overflow > memory.saturating_sub(GIB) {
+            return Err(Error::Refused(format!(
+                "shrinking needs {} of memory for what lies past the new ends; {} is missing",
+                crate::permit::shown_size(overflow),
+                crate::permit::shown_size(overflow - memory.saturating_sub(GIB))
+            )));
+        }
+    }
+    let table = t.layout_for(target.size, &new_lens)?;
+    let regions: Vec<(u64, u64)> = table.iter().map(|(o, b)| (*o, b.len() as u64)).collect();
+    if !shrinking {
+        steps.push(Step::WriteTable { regions: regions.clone() });
+    }
+    for (i, v) in &vols {
+        let shrink = deferred.iter().find(|(idx, _, _)| Some(*idx) == v.partition);
+        let ov = if let Some(&(_, _, new_len)) = shrink {
+            let mut past = v.covered().intersect(new_len, v.size);
+            past.union(&v.dropped_ranges().intersect(new_len, v.size));
+            past.total()
+        } else {
+            0
+        };
+        steps.push(Step::WriteVolume { volume: *i, start: v.start, len: v.size, overflow: ov });
+        if v.inner.is_some() {
+            let uuid = String::from_utf8_lossy(&v.fs_uuid).into_owned();
+            steps.push(Step::OpenLuks { volume: *i, uuid });
+            steps.push(Step::WriteInner { volume: *i });
+        }
+        steps.push(Step::ReadBack { volume: *i });
+        if let Some(&(_, tool, new_len)) = shrink {
+            steps.push(Step::Shrink { volume: *i, tool, new_len });
+            steps.push(Step::FsCheck { volume: *i, fs: v.fs });
+        }
+    }
+    if shrinking {
+        steps.push(Step::WriteTable { regions });
+    }
+    steps.push(Step::BootEntry(boot_action(snap, t, esp_has_fallback)));
+    let last_end = vols.iter().map(|(_, v)| v.start + v.size).max().unwrap_or(0);
+    let free_after = if shrinking { 0 } else { target.size.saturating_sub(tail).saturating_sub(last_end.max(src.size.saturating_sub(tail))) };
+    Ok(RestorePlan { steps, table, new_lens, free_after, overflow })
+}
+
+// both a write target and its read-back
+pub trait Disk: ReadAt + WriteAt {}
+impl<T: ReadAt + WriteAt> Disk for T {}
+
+struct Window<'a> {
+    disk: &'a mut dyn Disk,
+    start: u64,
+    len: u64,
+}
+
+impl WriteAt for Window<'_> {
+    fn write_at(&mut self, off: u64, data: &[u8]) -> std::io::Result<()> {
+        if off + data.len() as u64 > self.len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "past the partition"));
+        }
+        self.disk.write_at(self.start + off, data)
+    }
+    fn size(&self) -> u64 {
+        self.len
+    }
+}
+
+impl ReadAt for Window<'_> {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if off + buf.len() as u64 > self.len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "past the partition"));
+        }
+        ReadAt::read_at(&*self.disk, self.start + off, buf)
+    }
+    fn size(&self) -> u64 {
+        self.len
+    }
+}
+
+// what `run` leaves to the caller: steps needing a passphrase, a tool or the firmware
+pub struct Pending {
+    pub steps: Vec<Step>,
+    pub written: RangeSet,
+}
+
+// runs the steps that are ours alone (the table, volumes, read-back) on a
+// disk the member confirmed; stops at the first mismatch
+pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &mut dyn Disk) -> Result<Pending> {
+    let mut pending = Vec::new();
+    let mut written = RangeSet::new();
+    for step in &plan.steps {
+        match step {
+            Step::WriteTable { .. } => {
+                for (o, b) in &plan.table {
+                    disk.write_at(*o, b)?;
+                    written.insert(*o, *o + b.len() as u64);
+                }
+            }
+            Step::WriteVolume { volume, start, len, overflow } => {
+                if *overflow > 0 {
+                    pending.push(step.clone());
+                    continue;
+                }
+                let v = &snap.volumes[*volume];
+                if v.layer != Layer::Partition {
+                    return Err(Error::Corrupt("a top-level volume inside a mapping".into()));
+                }
+                let mut w = Window { disk: &mut *disk, start: *start, len: *len };
+                for (a, b) in restore_volume(store, v, &mut w)?.iter() {
+                    written.insert(start + a, start + b);
+                }
+            }
+            Step::ReadBack { volume } => {
+                let v = &snap.volumes[*volume];
+                let w = Window { disk: &mut *disk, start: v.start, len: v.size };
+                let bad = read_back(store, v, &w)?;
+                if !bad.is_empty() {
+                    return Err(Error::Refused(format!("{} chunks read back different from the disk", bad.len())));
+                }
+            }
+            other => pending.push(other.clone()),
+        }
+    }
+    Ok(Pending { steps: pending, written })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parttable::{read_table, tests::make_gpt};
+    use crate::snapshot::{BackupKind, BootEntry, Disk as SrcDisk};
+
+    const LINUX: [u8; 16] = crate::parttable::guid_bytes("0FC63DAF-8483-4772-8E79-3D69D8477DE4");
+
+    fn snap_with(fs: FsKind, used: u64) -> Snapshot {
+        let size = 64 * MIB;
+        let disk = make_gpt(size, &[(2048, 4095, ESP_TYPE, [1; 16]), (4096, (size / 512) - 34, LINUX, [2; 16])], [9; 16]);
+        let table = read_table(&disk, 512).unwrap();
+        let mut s = Snapshot::new("pc", "t", BackupKind::Computer);
+        s.source.disks.push(SrcDisk { serial: "S".into(), model: "M".into(), size, table: table.clone() });
+        for p in &table.parts {
+            let mut v = VolumeImage::empty(if p.index == 0 { FsKind::Fat(32) } else { fs }, p.len);
+            v.partition = Some(p.index);
+            v.guid = p.guid;
+            v.start = p.start;
+            v.used = if p.index == 0 { MIB / 2 } else { used };
+            // its used blocks spread to the end
+            if p.index == 1 {
+                v.extents.push(crate::image::Extent { stream: 0, stream_off: 0, vol_off: 0, len: used / 2 });
+                v.extents.push(crate::image::Extent { stream: 0, stream_off: used / 2, vol_off: p.len - used / 2, len: used / 2 });
+            }
+            s.volumes.push(v);
+        }
+        s.source.boot_entries = vec![
+            BootEntry { number: 3, label: "USB".into(), partition: [7; 16], loader: "\\EFI\\BOOT\\BOOTX64.EFI".into() },
+            BootEntry { number: 1, label: "ubuntu".into(), partition: [1; 16], loader: "\\EFI\\ubuntu\\shimx64.efi".into() },
+        ];
+        s.source.boot_order = vec![3, 1];
+        s
+    }
+
+    fn target(size: u64) -> TargetDisk {
+        TargetDisk { serial: "T".into(), model: "New".into(), size }
+    }
+
+    #[test]
+    fn restore_keeps_disk_and_partition_ids() {
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        for size in [64 * MIB, 128 * MIB] {
+            let p = plan(&s, 0, &target(size), &[], 8 * GIB, true).unwrap();
+            let mut disk = vec![0u8; size as usize];
+            for (o, b) in &p.table {
+                disk[*o as usize..*o as usize + b.len()].copy_from_slice(b);
+            }
+            let t = read_table(&disk, 512).unwrap();
+            assert_eq!(t.disk_guid, [9; 16]);
+            assert_eq!(t.parts.iter().map(|p| (p.guid, p.start, p.len)).collect::<Vec<_>>(), s.source.disks[0].table.parts.iter().map(|p| (p.guid, p.start, p.len)).collect::<Vec<_>>());
+            assert!(matches!(p.steps[0], Step::WriteTable { .. }));
+            if size > 64 * MIB {
+                assert_eq!(p.free_after, 64 * MIB);
+            }
+        }
+    }
+
+    #[test]
+    fn restore_refuses_while_source_attached() {
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let other = AttachedDisk { name: "sdb".into(), disk_guid: [9; 16] };
+        let err = plan(&s, 0, &target(64 * MIB), &[other], 8 * GIB, true).unwrap_err();
+        assert!(err.to_string().contains("attached"));
+        plan(&s, 0, &target(64 * MIB), &[AttachedDisk { name: "usb".into(), disk_guid: [4; 16] }], 8 * GIB, true).unwrap();
+    }
+
+    #[test]
+    fn restore_recreates_boot_entry() {
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let t = &s.source.disks[0].table;
+        // the USB entry's ESP is not on this disk: the next in order
+        assert_eq!(boot_action(&s, t, true), BootAction::Create { label: "ubuntu".into(), partition: [1; 16], loader: "\\EFI\\ubuntu\\shimx64.efi".into() });
+        let mut none = s.clone();
+        none.source.boot_entries.retain(|e| e.number == 3);
+        assert_eq!(boot_action(&none, t, true), BootAction::Fallback { copy_from: None });
+        let mut no_order = s.clone();
+        no_order.source.boot_order.clear();
+        // no order recorded: still the loader of an entry on this disk, through the fallback
+        assert_eq!(boot_action(&no_order, t, false), BootAction::Fallback { copy_from: Some("\\EFI\\ubuntu\\shimx64.efi".into()) });
+        let p = plan(&s, 0, &target(64 * MIB), &[], 8 * GIB, true).unwrap();
+        assert!(matches!(p.steps.last(), Some(Step::BootEntry(BootAction::Create { .. }))));
+    }
+
+    #[test]
+    fn shrink_plan_per_filesystem() {
+        let s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let p = plan(&s, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap();
+        assert_eq!(p.new_lens.len(), 1);
+        let (idx, len) = p.new_lens[0];
+        assert_eq!(idx, 1);
+        assert_eq!(2 * MIB + len, 47 * MIB);
+        // the part past the new end overflows into memory
+        assert_eq!(p.overflow, 2 * MIB);
+        // written at its old size onto the join, shrunk by its own tool, checked, then the table
+        let kinds: Vec<&Step> = p.steps.iter().collect();
+        assert!(matches!(kinds.last().unwrap(), Step::BootEntry(_)));
+        assert!(matches!(kinds[kinds.len() - 2], Step::WriteTable { .. }));
+        assert!(p.steps.contains(&Step::Shrink { volume: 1, tool: ShrinkTool::Resize2fs, new_len: len }));
+        assert!(p.steps.contains(&Step::FsCheck { volume: 1, fs: FsKind::Ext(4) }));
+        // the overflow must fit in memory less 1 GiB
+        let err = plan(&s, 0, &target(48 * MIB), &[], GIB + MIB, true).unwrap_err();
+        assert!(err.to_string().contains("missing"), "{err}");
+        // too full to fit
+        let full = snap_with(FsKind::Ext(4), 40 * MIB);
+        let err = plan(&full, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap_err();
+        assert!(err.to_string().contains("at least"), "{err}");
+        for fs in [FsKind::Ntfs, FsKind::Btrfs] {
+            plan(&snap_with(fs, 4 * MIB), 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap();
+        }
+    }
+
+    #[test]
+    fn shrink_refused_for_xfs() {
+        for (fs, why) in [(FsKind::Xfs, "XFS cannot shrink"), (FsKind::Lvm2, "LVM"), (FsKind::Luks(2), "LUKS"), (FsKind::Zfs, "ZFS")] {
+            let s = snap_with(fs, 4 * MIB);
+            let err = plan(&s, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap_err().to_string();
+            assert!(err.contains(why) && err.contains("partition 2") && err.contains("at least"), "{err}");
+        }
+    }
+}
