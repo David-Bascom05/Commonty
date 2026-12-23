@@ -941,6 +941,13 @@ impl Client {
         for p in &mut eligible {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
+        // where an earlier part of this move already put them
+        for (id, rec) in &mut snapshot.catalog.bundles {
+            let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
+            if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
+                rec.stripe = Some(now.clone());
+            }
+        }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
         for (id, holders) in checked.holders {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
@@ -993,13 +1000,34 @@ impl Client {
             // again, and the next commit writes it back (storage-expiry)
             let keep=self.last_keep(st).0;
             let candidates:Vec<(u64,u64)>=eligible.iter().filter(|p|p.up && p.home!=0 && p.free>=size).map(|p|(p.id,p.home)).collect();
+            let spread=next_holders.clone();
             respect_let_go(&mut next_holders,keep.as_ref(),&candidates,&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
+            // but the spread wins over the old record: it may let go the very
+            // copy that now goes to another house, and the record signed below
+            // keeps that one, so its box does not drop it
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){next_holders=spread;}
             if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
-            for holder in &next.holders {
-                // a verified copy already there is not written again
-                if holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place) {continue;}
+            // a verified copy already there (pinned, or written for another
+            // record of the same stripe) is not written again
+            let to_write:Vec<&Holder>=next.holders.iter().filter(|holder|
+                !holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place)
+                && crate::repair::good_piece(self.stores[&holder.place].as_ref(),st,holder.piece as u32).is_none()).collect();
+            // at least one group a commit, then no longer than a flush's
+            // budget: the rest with the next one, so a whole store is never
+            // moved at once
+            if !to_write.is_empty() {
+                match (self.respread_began, self.flush_budget) {
+                    (None, _) => self.respread_began = Some(std::time::Instant::now()),
+                    (Some(began), Some(budget)) if began.elapsed() >= budget => {
+                        self.respread_left = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            for holder in to_write {
                 let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
                 eprintln!("commonty-storage: placing {name} again at place {} for home-loss spread",holder.place);
                 recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
@@ -1026,6 +1054,10 @@ impl Client {
             self.put_keep(&next,&kept,top.saturating_add(1),seen);
             self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
+        }
+        if self.respread_left {
+            self.save()?;
+            return Err(Error::Refused("stored data is still being moved to other homes; the next flush goes on".into()));
         }
         Ok(())
     }
@@ -1297,6 +1329,8 @@ impl Client {
     }
 
     fn commit_recovery_inner(&mut self) -> Result<ProtectionStatus, Error> {
+        self.respread_began = None;
+        self.respread_left = false;
         if self.account.links.is_empty() { return Ok(self.protection_status()); }
         self.cat.check_encoded_budget(recovery::MAX_METADATA)?;
         // unknown waits as protected does, but marks and latches nothing
