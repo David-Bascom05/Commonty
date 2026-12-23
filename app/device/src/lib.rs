@@ -42,3 +42,5 @@ mod e2e_recovery;
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
+#[cfg(all(test, unix))]
+mod e2e_upgrade;

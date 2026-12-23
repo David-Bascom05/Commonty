@@ -46,8 +46,8 @@ Lost data and lost keys first.
   hardware. Only real hardware finds a new one; what was learned can be held
   by evaluating the box's settings (built: `early-boot`).
 - **Three app updates, 2026-12-11, broke accounts on upgrade**: new code on
-  data an older release wrote. No test opens an older release's data folder
-  with the new app (item 6).
+  data an older release wrote. No test opened an older release's data folder
+  with the new app (now item 6).
 - **A box handed the index from before a release** (fixed in 1dd68951): VM
   tests serve files from one local server, which has no cache.
 
@@ -118,7 +118,7 @@ Ranked by faults caught for the work and the seconds. Times are from a
 | 3 | Signed files as deployed boxes read them: no new field in the index or a rollback order | A release that stops every box updating for good | queue, under 1 s | built |
 | 4 | The boot settings real hardware needed, asserted by evaluation | The AMD boot failures coming back | queue, seconds | built |
 | 5 | Old agent, then new, a power cut at every step (`sim.py --from`) | Versions side by side over one state | on demand, 12 s after building the old agent | built |
-| 6 | Data folders the last three releases wrote, opened by the new app: the account is there, unlocks, and reads what it held | The 2026-12-11 class | queue, seconds | to build |
+| 6 | Data folders the last three releases wrote at sign-up, opened by the new app, the users service away and answering: signed in, unlocks, the account is there | The 2026-12-11 class | queue, under 2 s once built | built |
 | 7 | An installed app updates itself to the new build and starts, per system | An update that does not install or start | the app's bundle jobs, minutes | not built: needs macOS and Windows runners |
 
 The first two run in `os.yml`, not as a Nix check: they need mounts of their
