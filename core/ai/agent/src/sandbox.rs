@@ -28,12 +28,15 @@ pub struct ProcessSandbox {
     pub seconds: u64,
     pub memory: u64,
     pub network: Network,
+    /// where the command finds its programs; the app's own PATH is not the command's
+    pub path: String,
 }
 
 /// Whether this system lets an unprivileged process make a user and network namespace
 pub fn can_cut_network() -> bool {
     // in a child, so the test does not change this process
-    let mut c = Command::new("/bin/true");
+    let mut c = Command::new("/bin/sh");
+    c.arg("-c").arg(":");
     // SAFETY: only async-signal-safe calls between fork and exec
     unsafe {
         c.pre_exec(|| if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
@@ -68,7 +71,7 @@ impl Sandbox for ProcessSandbox {
     fn exec(&mut self, command: &str) -> Result<Outcome, String> {
         let (seconds, memory, cut) = (self.seconds, self.memory, self.network == Network::Cut);
         let mut c = Command::new("/bin/sh");
-        c.arg("-c").arg(command).current_dir(&self.folder).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &self.folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.arg("-c").arg(command).current_dir(&self.folder).env_clear().env("PATH", &self.path).env("HOME", &self.folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: only async-signal-safe calls (setsid, unshare, setrlimit) between fork and exec
         unsafe {
             c.pre_exec(move || {
@@ -130,7 +133,8 @@ mod tests {
         d
     }
     fn sbx(folder: PathBuf, network: Network) -> ProcessSandbox {
-        ProcessSandbox { folder, seconds: 5, memory: 1 << 30, network }
+        // the programs of the machine running the test (a build sandbox has them elsewhere than /usr/bin)
+        ProcessSandbox { folder, seconds: 5, memory: 1 << 30, network, path: std::env::var("PATH").unwrap_or_default() }
     }
 
     #[test]

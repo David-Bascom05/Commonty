@@ -102,6 +102,7 @@ crate::sandbox: pub struct ProcessSandbox
 crate::sandbox: pub struct ProcessSandbox :: pub folder: PathBuf
 crate::sandbox: pub struct ProcessSandbox :: pub memory: u64
 crate::sandbox: pub struct ProcessSandbox :: pub network: Network
+crate::sandbox: pub struct ProcessSandbox :: pub path: String
 crate::sandbox: pub struct ProcessSandbox :: pub seconds: u64
 crate::toolbox: #[derive(Default)] pub struct Toolbox
 crate::toolbox: impl Toolbox
