@@ -629,11 +629,14 @@ in
     assert (settings big).installed.maximum_scratch_bytes == 64 * gib;
     assert (settings small).installed.maximum_scratch_bytes == 64 * gib;
     # remote computers on every box that qualifies (os/services/compute/
-    # capability.nix): a quarter of its cores and memory, its images built
+    # capability.nix): three quarters of its cores and memory, 6 GiB at least
+    # left, its images built
     # by the box itself, and the release says so to the controller
     assert big.commonty.compute.enable;
-    assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
-    assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
+    assert big.commonty.compute.capacity == { cpuMillis = 6000; memory = 10 * gib; };
+    assert builtins.elem "compute-memory:10240" big.commonty.control.capabilities;
+    assert map (g: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { cpus = 8; memoryGiB = g; }) [ 12 16 32 64 ]
+      == map (g: { cpuMillis = 6000; memoryMiB = 1024 * g; }) [ 6 10 24 48 ];
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
@@ -670,6 +673,13 @@ in
       kept windows-lean cannot "the box has no Windows licence of its own"
       jq -e '.state == "cannot"' builds/ci-windows-lean.json
       [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+      # a build waits for memory only while computers run
+      echo "MemAvailable: 4194304 kB" > mem
+      systemctl() { return 0; }
+      MEMINFO=mem room 3
+      if MEMINFO=mem room 4; then exit 1; fi
+      systemctl() { return 3; }
+      MEMINFO=mem room 40
       touch $out
     '';
 

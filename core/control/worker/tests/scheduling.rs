@@ -2698,3 +2698,49 @@ fn slow_mode_reaches_the_plan_and_writes_nothing_optional() {
     let r = normal.report(&c, &envelope(&c, 1, 11, 2, 7300, &quiet()), 7300, &key(1)).unwrap();
     assert!(!r.payload.contains("slow_until"));
 }
+
+// computers and CI jobs share the room a box gives computers: a job waits
+// while computers hold it, the computers are left running, and the job is
+// placed once one is stopped
+#[test]
+fn a_ci_job_waits_while_computers_hold_the_room() {
+    use commonty_control_worker::compute::{Ask, Candidate};
+    let (mut e, c) = setup();
+    let owner = [1u8; 32];
+    for (id, node) in e.state.nodes.iter_mut() {
+        node.capabilities = vec!["compute".into(), "compute-cpu:1000".into(), "compute-memory:2304".into()];
+        let on = Candidate {
+            id: *id,
+            key: node.key.clone(),
+            name: node.name.clone(),
+            active: true,
+            ours: true,
+            genuine: true,
+            capabilities: node.capabilities.clone(),
+            kvm: true,
+            images: vec!["nixos".into()],
+            jobs: Default::default(),
+        };
+        let ask = Ask {
+            id: format!("{id:016x}"),
+            name: format!("dev{id}"),
+            os: "nixos".into(),
+            image: None,
+            cpu_millis: 1000,
+            memory: 2 << 30,
+            root_bytes: 8 << 30,
+            home_bytes: 1 << 30,
+            place: "any".into(),
+            user: "dana".into(),
+            ssh_keys: vec![format!("ssh-ed25519 {}", "A".repeat(68))],
+        };
+        e.compute.create(&owner, "David", &ask, &on, 100).unwrap();
+    }
+    submit(&mut e, &c, 60, 100);
+    assert_eq!(job_box(&e, 60), None);
+    assert!(e.compute.kept.values().all(|k| k.running), "none is stopped for a job");
+    e.compute.change(&owner, &format!("{:016x}", 2), "stop", 101).unwrap();
+    e.reconcile(101).unwrap();
+    assert_eq!(job_box(&e, 60), Some(2));
+    assert_eq!(e.compute.kept.values().filter(|k| k.running).count(), 2);
+}

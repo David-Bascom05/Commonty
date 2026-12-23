@@ -107,6 +107,7 @@ crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub capabilities
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub genuine: bool
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub id: u64
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub images: Vec<String>
+crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub jobs: Res
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub key: String
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub kvm: bool
 crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub name: String
@@ -214,6 +215,7 @@ crate::compute: pub fn image_of(k: &Kept) -> String
 crate::compute: pub fn image_os(id: &str) -> Option<&'static str>
 crate::compute: pub fn label(s: &str) -> String
 crate::compute: pub fn member_network(account: &[u8; 32]) -> String
+crate::compute: pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res>
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Ci
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: PublicGit
@@ -1171,6 +1173,7 @@ crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Sta
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub assignments: BTreeMap<u64, Assignment>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_revision: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub authority_until: u64
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub computers: BTreeMap<u64, crate::compute::Res>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub entitlements: BTreeMap<String, crate::entitlement::Entitlement>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub epoch: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub event: u64
@@ -1201,6 +1204,7 @@ crate::scheduler: impl State :: pub fn cancel_job(&mut self, id: &str) -> Result
 crate::scheduler: impl State :: pub fn check_invariants(&self) -> Result<(), String>
 crate::scheduler: impl State :: pub fn demand(&mut self, service: u64, demand: u64, now: u64) -> Result<(), String>
 crate::scheduler: impl State :: pub fn exclude(&mut self, box_id: u64, epoch: u64, revision: u64, lifecycle: Lifecycle) -> Result<(), String>
+crate::scheduler: impl State :: pub fn jobs_on(&self, box_id: u64) -> crate::compute::Res
 crate::scheduler: impl State :: pub fn new(epoch: u64, now: u64) -> Result<Self, String>
 crate::scheduler: impl State :: pub fn observe(&mut self, box_id: u64, observed: crate::protocol::Observed) -> Result<(), String>
 crate::scheduler: impl State :: pub fn pressure(&mut self, box_id: u64, emergency: bool, alternatives_exhausted: bool, now: u64, lost_progress: u64) -> Result<(), String>

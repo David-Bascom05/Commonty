@@ -221,6 +221,11 @@ pub struct State {
     pub authority_revision: u64,
     pub authority_until: u64,
     pub nodes: BTreeMap<u64, Node>,
+    /// What members' computers running on each box take (compute.rs), of the
+    /// room CI jobs share with them. Not state of its own: the engine sets it
+    /// before it places anything
+    #[serde(skip)]
+    pub computers: BTreeMap<u64, crate::compute::Res>,
     pub services: BTreeMap<u64, Service>,
     pub resources: BTreeMap<String, NamedResource>,
     pub assignments: BTreeMap<u64, Assignment>,
@@ -248,6 +253,7 @@ impl State {
             recovery_until: now.saturating_add(120),
             authority_revision: 0,
             authority_until: 0,
+            computers: Default::default(),
             nodes: BTreeMap::new(),
             services: BTreeMap::new(),
             resources: BTreeMap::new(),
@@ -347,6 +353,11 @@ impl State {
         }
         if core::reserve_resources(self.remaining(node.id)?, scalar(request)).is_none() {
             return Err("cpu/memory/scratch capacity or headroom".into());
+        }
+        // a job (only one has a scope) is not placed where computers hold the
+        // room: none of them is ever stopped for it
+        if scope.is_some() {
+            self.beside_computers(node, request)?;
         }
         for use_ in &request.named {
             let resource = self
@@ -505,6 +516,26 @@ impl State {
             });
         }
         Ok(())
+    }
+    /// Whether `request` fits, beside the jobs already on the box, in what
+    /// its running computers leave of the room it gives computers
+    fn beside_computers(&self, node: &Node, request: &ResourceRequest) -> Result<(), String> {
+        let (Some(held), Some(room)) = (self.computers.get(&node.id), crate::compute::room_of(&node.capabilities)) else {
+            return Ok(());
+        };
+        let jobs = self.jobs_on(node.id);
+        let asked = crate::compute::Res { cpu_millis: request.cpu_millis, memory: request.memory_bytes };
+        if !held.add(jobs).add(asked).within(room) {
+            return Err("its running computers hold the room a job would take".into());
+        }
+        Ok(())
+    }
+    /// What the CI jobs placed on a box take
+    pub fn jobs_on(&self, box_id: u64) -> crate::compute::Res {
+        self.assignments
+            .values()
+            .filter(|a| a.box_id == box_id && a.job.is_some())
+            .fold(Default::default(), |r: crate::compute::Res, a| r.add(crate::compute::Res { cpu_millis: a.resources.cpu_millis, memory: a.resources.memory_bytes }))
     }
     fn candidate(
         &self,

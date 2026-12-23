@@ -298,15 +298,22 @@ pub struct Candidate {
     pub capabilities: Vec<String>,
     pub kvm: bool,
     pub images: Vec<String>,
+    /// what CI jobs placed there take, of the same room
+    pub jobs: Res,
+}
+/// The room a box's release gives computers, and CI jobs beside them, if it
+/// hosts computers
+pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res> {
+    if !capabilities.clone().into_iter().any(|c| c == "compute") {
+        return None;
+    }
+    let num = |p: &str| capabilities.clone().into_iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
+    Some(Res { cpu_millis: num("compute-cpu:")?, memory: num("compute-memory:")?.checked_mul(1 << 20)? })
 }
 impl Candidate {
     /// What its release gives computers, if it hosts them
     pub fn capacity(&self) -> Option<Res> {
-        if !self.capabilities.iter().any(|c| c == "compute") {
-            return None;
-        }
-        let num = |p: &str| self.capabilities.iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
-        Some(Res { cpu_millis: num("compute-cpu:")?, memory: num("compute-memory:")?.checked_mul(1 << 20)? })
+        room_of(&self.capabilities)
     }
 }
 
@@ -432,6 +439,24 @@ impl Computers {
         self.kept.iter().filter(move |(_, k)| k.owner == owner)
     }
 
+    /// Whether a stopped computer (or game server) has room to run again on
+    /// its box, beside what runs there now. One that runs already, or a box
+    /// that names no room, is left to the box
+    pub(crate) fn may_start(&self, id: &str, boxes: &[Candidate]) -> Result<(), String> {
+        let Some(k) = self.kept.get(id).filter(|k| !k.running && k.trashed == 0) else { return Ok(()) };
+        let Some((cap, jobs)) = boxes.iter().find(|b| b.id == k.box_id).and_then(|b| Some((b.capacity()?, b.jobs))) else { return Ok(()) };
+        let need = Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD };
+        if !self.running_on(k.box_id).add(jobs).add(need).within(cap) {
+            return Err("its box has no room to run it right now".into());
+        }
+        Ok(())
+    }
+
+    /// What runs on each box that has a computer running
+    pub(crate) fn held_by_box(&self) -> std::collections::BTreeMap<u64, Res> {
+        self.kept.values().filter(|k| k.running && k.trashed == 0).map(|k| (k.box_id, self.running_on(k.box_id))).collect()
+    }
+
     /// What runs on a box now (the member's word), the QEMU's own included
     pub(crate) fn running_on(&self, box_id: u64) -> Res {
         self.kept
@@ -466,7 +491,7 @@ impl Computers {
                 why = "no box that may run it has that OS image ready";
                 continue;
             }
-            let used = self.running_on(b.id);
+            let used = self.running_on(b.id).add(b.jobs);
             if !used.add(need).within(cap) {
                 why = "no box that may run it has room for it now";
                 continue;
@@ -510,7 +535,7 @@ impl Computers {
             if !b.active || !(b.ours || (!mine_only && b.genuine)) || !b.kvm || !b.images.iter().any(|i| i == os) {
                 continue;
             }
-            let mut free = less(cap, self.running_on(b.id));
+            let mut free = less(cap, self.running_on(b.id).add(b.jobs));
             free.memory = free.memory.saturating_sub(OVERHEAD);
             if mine_only && b.ours {
                 let pinned = self
@@ -989,7 +1014,33 @@ pub(crate) mod tests {
             capabilities: vec!["compute".into(), "compute-cpu:2000".into(), "compute-memory:3072".into()],
             kvm: true,
             images: vec!["nixos".into()],
+            jobs: Res::default(),
         }
+    }
+
+    // what CI jobs placed on a box hold is no computer's to have; a box whose
+    // room shrank keeps its computers running and takes no new one
+    #[test]
+    fn computers_and_jobs_share_one_room() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let me = hex::encode([1; 32]);
+        let mut on = cand(1, true, false);
+        on.jobs = Res { cpu_millis: 1000, memory: 2 * GIB };
+        let a = ask("0123456789abcdef", "dev");
+        assert_eq!(c.choose(&me, &a, std::slice::from_ref(&on), &p).map(|b| b.id), Err("no box that may run it has room for it now".into()));
+        on.jobs = Res::default();
+        c.create(&[1; 32], "Alice", &a, &on, 100).unwrap();
+        assert_eq!(c.held_by_box()[&1], Res { cpu_millis: 1000, memory: 2 * GIB + OVERHEAD });
+        on.capabilities = vec!["compute".into(), "compute-cpu:500".into(), "compute-memory:1024".into()];
+        assert!(c.choose(&me, &ask("1123456789abcdef", "two"), std::slice::from_ref(&on), &p).is_err());
+        assert!(c.kept["0123456789abcdef"].running);
+        assert!(c.room(&me, false, "nixos", std::slice::from_ref(&on), &p).is_none());
+        // stopped, it starts again only where there is room for it
+        let id = "0123456789abcdef";
+        c.change(&[1; 32], id, "stop", 101).unwrap();
+        assert!(c.may_start(id, std::slice::from_ref(&on)).is_err());
+        assert!(c.may_start(id, &[cand(1, true, false)]).is_ok());
     }
 
     #[test]

@@ -623,6 +623,7 @@ mod tests {
             capabilities: vec!["compute".into(), "compute-cpu:16000".into(), "compute-memory:65536".into()],
             kvm: true,
             images: vec!["games".into(), "nixos".into()],
+            jobs: Default::default(),
         }
     }
 

@@ -668,8 +668,10 @@ Built:
 
 - Which boxes host computers (`os/services/compute/capability.nix`,
   decided by David 2026-12-12: from a box's facts, never by hand): an x86
-  box with 12 GiB or more. Computers get a quarter of its cores and of its
-  memory. The release names it in the box's signed capabilities (`compute`,
+  box with 12 GiB or more. Computers get three quarters of its cores and of
+  its memory (David, 2026-12-23), less where that would leave under 6 GiB of
+  memory for storage and the system: of 12, 16, 32 and 64 GiB, 6, 10, 24 and
+  48. The release names it in the box's signed capabilities (`compute`,
   `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
   it has built the box reports as what it sees on itself
   (`Observed.compute_images`).
@@ -683,6 +685,15 @@ Built:
   goes once the next is in, since each computer's disk has its own copy.
   Move the pin when the image recipe or what the guest expects of the seed
   changes.
+- Who gives way (David, 2026-12-23). Computers and CI jobs share that room:
+  the controller places neither on what the other holds, so a job waits and
+  no computer is stopped for one, and a box's image builds wait while its
+  computers leave too little memory free. A box whose room shrinks, or that
+  updates later than others, keeps what runs; only new placements see its
+  room. Under pressure storage wins: each computer runs in
+  `commonty-computers.slice`, inside the services' slice, with less CPU and
+  IO than storage, and is what systemd-oomd and the kernel take before it (a
+  CI job before a computer).
 - The controller's placement (`core/control/worker`, compute.rs): a
   member's device asks `computer-create` (the app's settings, an id it
   made, a name on the private network, the login and SSH keys). The

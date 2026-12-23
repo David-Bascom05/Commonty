@@ -92,3 +92,34 @@ with subtest("tried again hourly, and well again once it runs"):
     box.succeed("systemctl stop commonty-hog.service")
     report()
     assert "well again: shed" in mail(), mail()
+
+with subtest("under pressure a member's computer gives way to storage: CPU, then memory"):
+    # stand-ins: one unit where storage runs, one as core/compute/box starts
+    # a computer's (qemu.rs)
+    busy = "/run/current-system/sw/bin/bash -c 'while :; do :; done'"
+    storage = "--slice=commonty-storage.slice --property=ManagedOOMPreference=avoid --property=OOMScoreAdjust=200"
+    computer = "--slice=commonty-computers.slice --property=OOMScoreAdjust=600"
+    box.succeed("systemctl set-property --runtime commonty-storage.slice CPUWeight=50")
+    for name, props in [("standin-storage", storage), ("standin-computer", computer)]:
+        box.succeed(f"systemd-run --unit={name} {props} --property=AllowedCPUs=0 {busy}")
+
+    def used(unit):
+        return int(show(unit, "CPUUsageNSec"))
+
+    before = used("standin-storage"), used("standin-computer")
+    box.sleep(20)
+    got = used("standin-storage") - before[0], used("standin-computer") - before[1]
+    # weights 50 and 20 on the one core both want
+    assert got[0] > 2 * got[1], got
+    box.succeed("systemctl stop standin-storage standin-computer")
+
+    python = box.succeed("systemctl show -p ExecStart --value commonty-hog | grep -o 'path=[^ ;]*' | cut -d= -f2").strip()
+    box.succeed(f"systemd-run --unit=standin-storage {storage} /run/current-system/sw/bin/sleep infinity")
+    pid = show("standin-storage", "MainPID")
+    # a computer that takes all it can
+    box.succeed(f"systemd-run --unit=standin-computer {computer} {python}")
+    box.wait_until_succeeds(
+        "journalctl -u standin-computer -o cat | grep -qE \"systemd-oomd killed|result 'oom-kill'\"", timeout=300
+    )
+    assert show("standin-storage", "MainPID") == pid and show("standin-storage", "ActiveState") == "active"
+    box.succeed("systemctl stop standin-storage")

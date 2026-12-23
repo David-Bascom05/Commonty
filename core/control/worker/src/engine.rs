@@ -434,6 +434,7 @@ impl Engine {
                             capabilities: n.capabilities.clone(),
                             kvm: n.observed.kvm,
                             images: n.observed.compute_images.clone(),
+                            jobs: engine.state.jobs_on(n.id),
                         }).collect();
                         // the member's name on the networks
                         let member = || accounts.names.accounts.iter().find(|a| a.key == account)
@@ -476,6 +477,9 @@ impl Engine {
                                     _ => return Err(refuse(400, "bad-request", "a resize names cores, memory and disk")),
                                 };
                                 let policy = engine.compute_policy.clone();
+                                if matches!(c.what.as_str(), "start" | "restart") {
+                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
+                                }
                                 let k = engine.compute.change_game(&account, &member, &c.id, &c.what, size, &boxes, &policy, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the networks; back, on them again
                                 match c.what.as_str() {
@@ -551,6 +555,9 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
+                                if matches!(c.what.as_str(), "start" | "restart") {
+                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
+                                }
                                 let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the network; back, on it again
                                 match c.what.as_str() {
@@ -1599,6 +1606,7 @@ impl Engine {
     }
     pub fn reconcile(&mut self, now: u64) -> Result<(), String> {
         self.transaction(|engine| {
+            engine.state.computers = engine.compute.held_by_box();
             engine
                 .state
                 .withdrawals
@@ -1650,6 +1658,7 @@ impl Engine {
             }
             engine.forget(now);
             let generation = engine.state.generation;
+            engine.state.computers = engine.compute.held_by_box();
             engine.state.reconcile(now)?;
             let replacements: Vec<_> = engine
                 .state

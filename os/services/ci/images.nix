@@ -53,6 +53,10 @@ let
       echo "windows: the builder did not build"
       builder=""
     fi
+    if [ -n "$builder" ] && ! room ${toString img.memoryGiB}; then
+      echo "windows: not built now, computers hold the memory"
+      builder=""
+    fi
     if [ -n "$builder" ] && [ "$builder" != "$(readlink "$roots/windows/builder" 2>/dev/null)" ]; then
       work=$roots/windows/work
       rm -rf "$work"
@@ -114,6 +118,11 @@ let
     fi
     if [ -n "$lean" ] && [ "$lean" = "$(readlink "$roots/windows-lean/builder" 2>/dev/null)" ]; then
       say windows-lean ready
+    fi
+    if [ -n "$lean" ] && ! room ${toString img.memoryGiB}; then
+      echo "windows-lean: not built now, computers hold the memory"
+      kept windows-lean waiting "the computers running here hold the memory"
+      lean=""
     fi
     if [ -n "$lean" ] && [ "$lean" != "$(readlink "$roots/windows-lean/builder" 2>/dev/null)" ]; then
       say windows-lean building
@@ -194,6 +203,11 @@ let
         if (( (avail - disk) * 4 < size )); then
           echo "$name: not built, it would leave less than a quarter of the disk free"
           kept "$name" waiting "it would leave less than a quarter of the disk free"
+          continue
+        fi
+        if ! room ${toString img.memoryGiB}; then
+          echo "$name: not built now, computers hold the memory"
+          kept "$name" waiting "the computers running here hold the memory"
           continue
         fi
         say "$name" building

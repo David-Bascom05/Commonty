@@ -6,10 +6,15 @@
 rec {
   # an x86 box with the memory for storage, CI and computers beside each other
   hosts = { system, memoryGiB }: system == "x86_64-linux" && memoryGiB >= 12;
-  # computers get a quarter of its cores and of its memory
+  # what storage and the system keep of the memory, whatever the box's size
+  # (a guest's memory is really taken)
+  keptMemoryGiB = 6;
+  # computers get three quarters of its cores and of its memory, less if
+  # that would leave under keptMemoryGiB. CI jobs share this room: the
+  # controller places neither on what the other holds (core/control/worker)
   capacity = { cpus, memoryGiB }: {
-    cpuMillis = 1000 * lib.max 1 (cpus / 4);
-    memoryMiB = 1024 * memoryGiB / 4;
+    cpuMillis = 1000 * lib.max 1 (cpus * 3 / 4);
+    memoryMiB = lib.min (1024 * memoryGiB * 3 / 4) (1024 * (memoryGiB - 6));
   };
   # the image's build: one core, at idle priority, in this much memory
   imageBuildMemoryGiB = 3;
