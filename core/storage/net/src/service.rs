@@ -200,6 +200,8 @@ pub struct Repairer {
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Arc<Throttle>,
+    // how long a round asks the others: Round::MOST, or a test's
+    pub round_most: Duration,
     started: u64,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
@@ -348,6 +350,7 @@ impl Repairer {
             worker: worker_for(key),
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
+            round_most: commonty_storage::round::Round::MOST,
             started: now(),
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
@@ -555,12 +558,13 @@ impl Repairer {
     pub fn fleet(&self) -> Fleet {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
+        let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
             if *i == 0 { return (st.free().ok(), None); }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
-            self.peers.observe((*key, route_id), || {
+            self.peers.observe((*key, route_id), hold, || {
                 let free = st.free().ok();
                 let disks = if free.is_some() { st.disks().ok() } else { None };
                 (free, disks)
@@ -787,7 +791,16 @@ impl Repairer {
         self.bind();
         self.learn_removals();
         self.relocate();
-        let fleet = self.fleet();
+        let mut fleet = self.fleet();
+        // the other boxes, asked for as long as a round may take and while
+        // they answer (round.rs)
+        let asks = commonty_storage::round::Round::new(self.round_most);
+        let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
+        for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
+            if !own.contains(&p.id) {
+                *s = s.take().map(|s| asks.watch(s));
+            }
+        }
         let t = now();
         // Persist only completed batches. Restarting resumes its lexical
         // cursor; two startup cycle boundaries cover a partially resumed cycle
@@ -833,7 +846,7 @@ impl Repairer {
             let owner_name = hex(owner);
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
-            if left == 0 { complete_cycle = false; break; }
+            if left == 0 || asks.over() { complete_cycle = false; break; }
             let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,

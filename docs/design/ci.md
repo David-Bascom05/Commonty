@@ -307,6 +307,9 @@ engines).
     the qcow2 headers, and only in the Nix store or the image's own folder;
     ten files beneath a job's disk is Cloud Hypervisor's limit
     (`cloud_hypervisor_reads_every_layer_of_an_image`).
+    A guest image starts its job on either engine: the request comes on a
+    disk here and through fw_cfg on QEMU, and the full Ubuntu image's unit
+    takes either (`.github/tests/test_guest_units.py`).
   - Devices: virtio-blk disks, one virtio-net only for an outbound job,
     vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
     vDPA, user devices or a second NIC; `ch::check` refuses each.
