@@ -320,6 +320,49 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
     Some(data.to_vec())
 }
 
+// the system's own numbers for a block that cannot be read back: they mean
+// other things elsewhere (5 is "access denied" on Windows), and one not
+// listed for this system is no answer
+#[cfg(target_os = "linux")]
+const DAMAGED: &[i32] = &[EIO, EBADMSG, EUCLEAN];
+#[cfg(target_os = "linux")]
+const EIO: i32 = 5;
+// what file systems say of a block, and of a structure, that fails its check
+#[cfg(target_os = "linux")]
+const EBADMSG: i32 = 74;
+#[cfg(target_os = "linux")]
+const EUCLEAN: i32 = 117;
+#[cfg(target_os = "macos")]
+const DAMAGED: &[i32] = &[EIO];
+#[cfg(target_os = "macos")]
+const EIO: i32 = 5;
+#[cfg(windows)]
+const DAMAGED: &[i32] = &[ERROR_CRC, ERROR_READ_FAULT, ERROR_FILE_CORRUPT, ERROR_DISK_CORRUPT];
+#[cfg(windows)]
+const ERROR_CRC: i32 = 23;
+#[cfg(windows)]
+const ERROR_READ_FAULT: i32 = 30;
+#[cfg(windows)]
+const ERROR_FILE_CORRUPT: i32 = 1392;
+#[cfg(windows)]
+const ERROR_DISK_CORRUPT: i32 = 1393;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+const DAMAGED: &[i32] = &[];
+
+// whether a store holds the piece whole; None when it did not say, which is
+// no word that the piece is gone. A disk that cannot read its block is one:
+// nothing whole can be read there
+pub fn held_whole(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+    let fp = st.fingerprints.get(piece as usize)?;
+    match store.get(&piece_name(&st.bundle, st.k, st.m, piece)) {
+        Ok(file) => Some(piece::verify(&file, fp).is_ok_and(|(head, _)| {
+            head.len == st.piece_len && head.index == piece && head.bundle == st.bundle
+        })),
+        Err(e) if crate::boxes::says_absent(&e) || e.raw_os_error().is_some_and(|n| DAMAGED.contains(&n)) => Some(false),
+        Err(_) => None,
+    }
+}
+
 // A piece's header checked against the signed fingerprint, and its length:
 // what a round checks of a box's own piece whose full read is not due, and
 // what a device asks of every piece before it lets its cached copy go
@@ -544,13 +587,13 @@ impl Quiet {
         q
     }
 
-    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+    pub(crate) fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
         format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
     }
 
     // the holder did not serve its piece now: how long it has not, counted
     // from the first time
-    fn unanswered(&self, key: String, now: u64) -> u64 {
+    pub(crate) fn unanswered(&self, key: String, now: u64) -> u64 {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         let e = m.entry(key).or_insert((now, now));
         e.1 = now.max(e.1);
@@ -559,7 +602,7 @@ impl Quiet {
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
-    fn answered(&self, key: &str) {
+    pub(crate) fn answered(&self, key: &str) {
         let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         if m.remove(key).is_some() {
             self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -844,14 +887,28 @@ fn run_box_names(
             (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
         };
         let mut own_good: BTreeSet<u32> = BTreeSet::new();
+        // my own copies my store said nothing of (its authority busy): kept
+        // as they are, and silent like a sibling's until it does
+        let mut own_silent: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
-            if !mine.exists(&pname).unwrap_or(false) {
-                continue;
+            match mine.exists(&pname) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(_) => {
+                    own_silent.insert(i);
+                    continue;
+                }
             }
             let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
             let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
-                good_piece(mine.as_ref(), &st, i).is_some()
+                match held_whole(mine.as_ref(), &st, i) {
+                    Some(good) => good,
+                    None => {
+                        own_silent.insert(i);
+                        continue;
+                    }
+                }
             } else {
                 true
             };
@@ -863,7 +920,7 @@ fn run_box_names(
                 // verified archive instead of removing it. A bad copy it keeps
                 // (its archive damaged too) is evidence, not a holder: it
                 // leaves the record, so another box rebuilds the piece
-                if good_piece(mine.as_ref(), &st, i).is_none() {
+                if held_whole(mine.as_ref(), &st, i) != Some(true) {
                     let before = st.holders.len();
                     st.holders.retain(|h| !(h.piece == i as u64 && h.place == my_place));
                     changed |= st.holders.len() != before;
@@ -888,9 +945,9 @@ fn run_box_names(
         // a box holding nothing of the stripe (its copies went bad, or were
         // moved) has only an old record: it drops it and leaves the stripe to
         // the boxes that hold pieces
-        let holds_any = (0..st.n()).any(|i| {
+        let holds_any = !own_silent.is_empty() || (0..st.n()).any(|i| {
             mine.exists(&piece_name(&st.bundle, st.k, st.m, i))
-                .unwrap_or(false)
+                .unwrap_or(true)
         });
         if !holds_any {
             // the keep record stays: it shows the Worker the piece moved away
@@ -907,7 +964,7 @@ fn run_box_names(
                     // silent, as a box away is: rebuilding then made a copy
                     // the upload in flight was still writing
                     let present = if h.place == my_place {
-                        Some(own_good.contains(&(h.piece as u32)))
+                        (!own_silent.contains(&(h.piece as u32))).then(|| own_good.contains(&(h.piece as u32)))
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32)
                     };

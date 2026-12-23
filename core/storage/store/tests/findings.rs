@@ -1431,3 +1431,148 @@ fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
     assert!(rounds(t0 + RELAXED_AFTER + 1, &quiet) > 0, "a piece a live box never serves is never rebuilt");
     assert_eq!(held(), 2, "the refused piece is held again by another box");
 }
+
+// a box that is there and does not say: every read of a piece or a record
+// fails, as a busy box's or authority's does, while `on` is set
+struct NotSaying {
+    inner: Arc<MemStore>,
+    on: std::sync::atomic::AtomicBool,
+    // it still says which names it has
+    names: std::sync::atomic::AtomicBool,
+}
+impl NotSaying {
+    fn said(&self) -> std::io::Result<()> {
+        if self.on.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("unavailable"));
+        }
+        Ok(())
+    }
+}
+impl PieceStore for NotSaying {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.inner.put(name, bytes) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.said()?; self.inner.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.said()?; self.inner.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        if !self.names.load(Ordering::SeqCst) { self.said()?; }
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+}
+
+// A failed read says nothing of the piece: a box whose own store did not
+// answer deleted its good copy, and the next box rebuilt it
+#[test]
+fn a_box_whose_own_store_does_not_answer_deletes_and_rebuilds_nothing() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 91)).unwrap();
+    c.sync().unwrap();
+    let st = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let owner = c.signers();
+    let mine = st.holders[0];
+    let name = piece_name(&st.bundle, st.k, st.m, mine.piece as u32);
+    let record = stripe_name(&st.bundle, st.k, st.m);
+    let mut fleet = c.fleet();
+    let me = fleet.places.iter().position(|p| p.id == mine.place).unwrap();
+    // the record can be read, and nothing after it
+    struct AfterTheRecord(NotSaying, String);
+    impl PieceStore for AfterTheRecord {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { if n == self.1 { self.0.inner.get(n) } else { self.0.get(n) } }
+        fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    }
+    let inner = honest[mine.place as usize - 1].clone();
+    let silent = Arc::new(AfterTheRecord(NotSaying { inner: inner.clone(), on: true.into(), names: false.into() }, record.clone()));
+    fleet.stores[me] = Some(silent.clone());
+    let quiet = commonty_storage::repair::Quiet::default();
+    let round = |now: u64| {
+        run_box(&fleet, me, &owner, &|_| 0, &Helpers {
+            arbiter: c.arbiter.as_ref(),
+            throttle: &Throttle::new(0),
+            now,
+            full: commonty_storage::repair::FullCheck::ALWAYS,
+            quiet: &quiet,
+        })
+    };
+    // nothing said at all, then the name but not the bytes
+    for names in [false, true] {
+        silent.0.names.store(names, Ordering::SeqCst);
+        let r = round(2_000_000);
+        assert!(inner.exists(&name).unwrap(), "its good copy is still there");
+        assert!(inner.exists(&record).unwrap(), "and its record");
+        assert_eq!((r.bad_pieces, r.rebuilt), (0, 0), "{r:?}");
+    }
+    // it answers again: nothing had changed
+    silent.0.on.store(false, Ordering::SeqCst);
+    let r = round(2_000_010);
+    assert_eq!((r.bad_pieces, r.rebuilt, r.missing_pieces), (0, 0, 0), "{r:?}");
+    // a copy that reads and is damaged still goes, and is rebuilt
+    let mut bad = inner.get(&name).unwrap();
+    let last = bad.len() - 1;
+    bad[last] ^= 1;
+    inner.put(&name, &bad).unwrap();
+    assert_eq!(round(2_000_020).bad_pieces, 1);
+}
+
+// A piece an earlier upload left goes only once its box said its record does
+// not list it: repair may have put it back there since
+#[test]
+fn a_stray_is_kept_while_its_box_does_not_say_what_it_lists() {
+    let dir = TempDir::new().unwrap();
+    let (honest, mut stores) = mem(4);
+    let silent: Vec<Arc<NotSaying>> = honest.iter().map(|b| Arc::new(NotSaying { inner: b.clone(), on: false.into(), names: false.into() })).collect();
+    for (s, n) in stores.iter_mut().zip(&silent) { *s = n.clone(); }
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 92)).unwrap();
+    c.sync().unwrap();
+    let id = *c.cat.bundles.keys().next().unwrap();
+    let mut st = c.cat.bundles[&id].stripe.clone().unwrap();
+    // repair put piece 0 on the free box, and only the boxes know
+    let free = (1..=4u64).find(|p| !st.holders.iter().any(|h| h.place == *p)).unwrap();
+    let from = st.holders.iter().find(|h| h.piece == 0).unwrap().place;
+    let name = piece_name(&st.bundle, st.k, st.m, 0);
+    honest[free as usize - 1].put(&name, &honest[from as usize - 1].get(&name).unwrap()).unwrap();
+    st.holders.push(Holder { piece: 0, place: free, gen: 1 });
+    st.rev += 1;
+    honest[free as usize - 1].put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+    c.cat.strays.push(commonty_storage::catalog::Stray { bundle: st.bundle, k: st.k, m: st.m, piece: 0, place: free });
+    silent[free as usize - 1].on.store(true, Ordering::SeqCst);
+    assert_eq!(c.clean_strays(), 0);
+    assert!(honest[free as usize - 1].exists(&name).unwrap(), "kept while its box does not say");
+    assert_eq!(c.cat.strays.len(), 1, "and looked at again");
+    silent[free as usize - 1].on.store(false, Ordering::SeqCst);
+    assert_eq!(c.clean_strays(), 0);
+    assert!(honest[free as usize - 1].exists(&name).unwrap(), "its record lists it");
+    // a record that is not the owner's, or another stripe's, says nothing
+    let record = stripe_name(&st.bundle, st.k, st.m);
+    let mut forged = st.clone();
+    forged.holders.retain(|h| h.place != free);
+    forged.signature = [7; 64];
+    let mut other = st.clone();
+    other.holders.retain(|h| h.place != free);
+    other.fingerprints.swap(0, 1);
+    other.sign(c.device_key().as_ref());
+    for bytes in [forged.encode(), other.encode(), b"not a record".to_vec()] {
+        honest[free as usize - 1].put(&record, &bytes).unwrap();
+        assert_eq!(c.clean_strays(), 0);
+        assert!(honest[free as usize - 1].exists(&name).unwrap());
+        assert_eq!(c.cat.strays.len(), 1);
+    }
+    // the owner's record without it there: then it goes
+    let mut without = st.clone();
+    without.holders.retain(|h| h.place != free);
+    honest[free as usize - 1].put(&record, &without.encode()).unwrap();
+    assert_eq!(c.clean_strays(), 1);
+    assert!(!honest[free as usize - 1].exists(&name).unwrap());
+}

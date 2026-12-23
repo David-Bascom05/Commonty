@@ -348,17 +348,25 @@ struct InterruptedAuthority {
     inner:Arc<MemStore>,
     hidden:std::sync::Mutex<Option<String>>,
     reject_final:std::sync::atomic::AtomicBool,
+    // there, and too busy to serve a piece
+    busy:std::sync::atomic::AtomicBool,
+}
+impl InterruptedAuthority {
+    fn said(&self)->std::io::Result<()>{if self.busy.load(Ordering::SeqCst){Err(std::io::Error::other("unavailable"))}else{Ok(())}}
 }
 impl PieceStore for InterruptedAuthority {
     fn put(&self,n:&str,b:&[u8])->std::io::Result<()>{self.inner.put(n,b)}
-    fn get(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.get(n)}
+    fn get(&self,n:&str)->std::io::Result<Vec<u8>>{
+        if n.starts_with("pieces/"){self.said()?;}
+        self.inner.get(n)
+    }
     fn get_range(&self,n:&str,o:u64,l:u64)->std::io::Result<Vec<u8>>{self.inner.get_range(n,o,l)}
     fn exists(&self,n:&str)->std::io::Result<bool>{self.inner.exists(n)}
     fn delete(&self,n:&str)->std::io::Result<()>{self.inner.delete(n)}
     fn list(&self,p:&str)->std::io::Result<Vec<String>>{self.inner.list(p).map(|v|v.into_iter().filter(|n|self.hidden.lock().unwrap().as_ref()!=Some(n)).collect())}
     fn free(&self)->std::io::Result<u64>{self.inner.free()}
     fn space(&self)->std::io::Result<(u64,u64)>{self.inner.space()}
-    fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+    fn retention_capability(&self)->std::io::Result<bool>{self.said()?;self.inner.retention_capability()}
     fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
     fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
     fn latch_protection(&self,n:&str)->std::io::Result<()>{self.inner.latch_protection(n)}
@@ -379,7 +387,7 @@ impl PieceStore for InterruptedAuthority {
 #[test]
 fn hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible() {
     let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
-    let authority=Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(false)});
+    let authority=Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(false),busy:Default::default()});
     client.attach(100,"region","home0","box0",authority.clone());
     client.put("old",b"retained before growth").unwrap();client.flush().unwrap();
     let old=authority.list(recovery::PREFIX).unwrap().pop().unwrap();
@@ -399,7 +407,7 @@ fn hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible() {
 #[test]
 fn interrupted_final_publication_resumes_after_anchor_latch_without_downgrading() {
     let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
-    let stores:Vec<_>=(0..3).map(|_|Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(true)})).collect();
+    let stores:Vec<_>=(0..3).map(|_|Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(true),busy:Default::default()})).collect();
     client.attach(100,"region","home0","box0",stores[0].clone());
     client.put("old",b"survives an interrupted transition").unwrap();client.flush().unwrap();
     for (i,store) in stores.iter().enumerate().take(3).skip(1){client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());}
@@ -425,4 +433,52 @@ fn failed_retained_history_revalidation_invalidates_ack_even_when_live_state_is_
     assert!(client.protection_status().established);assert!(!client.protection_status().current_protected);
     for (i,store) in stores.into_iter().enumerate(){store.offline.store(false,Ordering::SeqCst);client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store);}
     client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
+}
+
+// A box too busy to serve its piece has not lost it: the commit then signed a
+// placement without that box, and wrote the piece to another
+#[test]
+fn a_box_too_busy_to_serve_a_piece_is_not_placed_around() {
+    use commonty_storage::stripe::{stripe_name,Stripe};
+    let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores:Vec<_>=(0..4).map(|_|Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:Default::default(),busy:Default::default()})).collect();
+    let join=|client:&mut Client|for (i,store) in stores.iter().enumerate(){client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());};
+    join(&mut client);
+    client.set_ratio("/",2,1).unwrap();
+    client.put("kept",&vec![7u8;300_000]).unwrap();client.flush().unwrap();
+    client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
+    let st=client.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let name=stripe_name(&st.bundle,st.k,st.m);
+    let placed=||->std::collections::BTreeSet<(u64,u64)>{
+        let newest=stores.iter().filter_map(|s|Stripe::decode(&s.inner.get(&name).ok()?).ok()).max_by_key(|s|s.rev).unwrap();
+        newest.holders.iter().map(|h|(h.piece,h.place)).collect()
+    };
+    let pieces=||stores.iter().map(|s|s.inner.list("pieces/").unwrap().len()).collect::<Vec<_>>();
+    let (was,held)=(placed(),pieces());
+    // a device just started has checked nothing yet
+    drop(client);let mut client=Client::open(dir.path()).unwrap();join(&mut client);
+    let busy=st.holders[0].place as usize-100;
+    stores[busy].busy.store(true,Ordering::SeqCst);
+    let _=client.commit_recovery();
+    assert_eq!(placed(),was,"no placement signed around the busy box");
+    assert_eq!(pieces(),held,"and no piece written elsewhere");
+    stores[busy].busy.store(false,Ordering::SeqCst);
+    client.commit_recovery().unwrap();
+    assert!(client.protection_status().current_protected);
+    assert_eq!(placed(),was);
+    assert_eq!(client.get("kept").unwrap(),vec![7u8;300_000]);
+    // One that never answers holds a commit back for repair's ten minutes and
+    // no longer, a device started again meanwhile or not: the piece goes to
+    // another box, and the silent copy stays in the owner's record
+    stores[busy].busy.store(true,Ordering::SeqCst);
+    let began=2_000_000u64;
+    for (after,done) in [(0,false),(599,false),(600,true)] {
+        drop(client);client=Client::open(dir.path()).unwrap();client.clock=Some(began+after);join(&mut client);
+        let committed=client.commit_recovery().is_ok();
+        assert_eq!((after,committed,placed()==was),(after,done,!done));
+    }
+    assert!(client.protection_status().current_protected);
+    let keep=commonty_storage::stripe::keep_name(&st.bundle,st.k,st.m);
+    let kept=stores.iter().filter_map(|s|commonty_storage::stripe::Keep::decode(&s.inner.get(&keep).ok()?).ok()).max_by_key(|k|k.rev).unwrap();
+    assert!(kept.kept.iter().any(|h|h.piece==st.holders[0].piece&&h.place==st.holders[0].place),"the silent copy is still kept");
 }
