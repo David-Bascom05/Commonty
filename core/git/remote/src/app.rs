@@ -233,6 +233,38 @@ pub enum Action {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    // a comment on a line of a pull request's change, or a reply in such a
+    // conversation (`reply`, its first comment's id; path and line unused)
+    LineComment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        start: Option<u32>,
+        #[serde(default)]
+        old: bool,
+        text: String,
+        #[serde(default)]
+        reply: Option<String>,
+    },
+    // a pull request's change as a diff, from the member's own copy
+    PullDiff { repo: String, number: u64 },
+    // the merge queue (git.md, Merge queue): a pull request in or out, one
+    // pass of it, and its setting (the depth; left out, off)
+    Queue { repo: String, number: u64, on: bool },
+    QueuePass { repo: String },
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -886,6 +918,7 @@ impl Local {
         let wrote_in = match &a {
             Action::NewIssue { owner: Some(o), repo, .. }
             | Action::Comment { owner: Some(o), repo, .. }
+            | Action::LineComment { owner: Some(o), repo, .. }
             | Action::Review { owner: Some(o), repo, .. }
             | Action::SetIssue { owner: Some(o), repo, .. } => Some((o.clone(), repo.clone())),
             _ => None,
@@ -1110,6 +1143,52 @@ impl Local {
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
                 Ok(Value::Null)
             }
+            Action::LineComment { owner, repo, number, path, line, start, old, text, reply } => {
+                use commonty_git_core::collab::{Body, Place};
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+                if t.locked != 0 && !h.mine {
+                    return Err("this conversation is locked".into());
+                }
+                let rev = t.revisions.len() as u64;
+                if rev == 0 {
+                    return Err("not a pull request with a revision".into());
+                }
+                let (at, reply) = match reply {
+                    Some(id) => (None, Some(crate::collabapp::ref_of(&id)?)),
+                    None => (Some(Place { path: path.into_bytes(), line, start: start.unwrap_or(line), new_side: !old }), None),
+                };
+                if reply.is_some_and(|r| !t.comments.iter().any(|c| c.at == r && c.line.is_some())) {
+                    return Err("no such conversation on a line".into());
+                }
+                let body = Body::Line { thread: number, rev, at, reply, text: text.into_bytes() };
+                if !body.shape_ok() {
+                    return Err("not a comment on a line: the line range or text is not one it takes".into());
+                }
+                crate::collabapp::write(c, &h, &repo, &[body])?;
+                Ok(Value::Null)
+            }
+            Action::PullDiff { repo, number } => {
+                let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+                let rev = t.revisions.last().ok_or("not a pull request with a revision")?;
+                self.fill(c, &repo)?;
+                let out = Git::at(&self.bare(&repo))
+                    .cmd()
+                    .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", &format!("{}...{}", crate::record::hex(&rev.base), crate::record::hex(&rev.head))])
+                    .output()
+                    .map_err(|e| format!("git: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!("git diff: {}", String::from_utf8_lossy(&out.stderr).trim()));
+                }
+                const MOST: usize = 4 << 20;
+                Ok(json!({
+                    "rev": rev.n,
+                    "diff": String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(MOST)]),
+                    "truncated": out.stdout.len() > MOST,
+                }))
+            }
             Action::SetIssue { owner, repo, number, field, key, value } => {
                 use commonty_git_core::collab::Field;
                 let owner = owner.unwrap_or_else(|| self.username.clone());
@@ -1163,6 +1242,9 @@ impl Local {
                 let m = crate::collabapp::method(&method)?;
                 crate::collabapp::merge(c, self, &h, &repo, number, m)
             }
+            Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
+            Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
+            Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),

@@ -1623,6 +1623,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-ci-workflow",
  "commonty-git",
  "commonty-storage",
  "ed25519-dalek 2.2.0",

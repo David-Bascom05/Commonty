@@ -1042,6 +1042,16 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let local = crate::gitlocal::local(&self.dir.join("git"), &me);
         let at = now();
+        // the merge queues, on what a sync brought: the records and the
+        // copies only, nothing asked of the controller (git.md, Merge queue)
+        if scan {
+            let repos: Vec<String> = self.with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            for repo in repos {
+                if let Err(e) = self.with_client_mut(|c| commonty_git::queue::run(c, &local, &repo)) {
+                    eprintln!("merge queue of {repo}: {e}");
+                }
+            }
+        }
         // the scan asks the controller and reads the names log, each a
         // Cloudflare request: at most every SCAN_EVERY, with a sync
         // (docs/internal/cloudflare-budget.md)

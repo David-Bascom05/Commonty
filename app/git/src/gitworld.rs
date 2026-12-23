@@ -158,6 +158,32 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+
+    /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
+    /// the right parents, the wrong tree
+    pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-B", "forged", "main"])?;
+        self.stock_git(&work, &["merge", "--quiet", "--no-ff", "--no-commit", branch])?;
+        std::fs::write(work.join(path), "nobody reviewed this\n").map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "Merge"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
+    }
+
+    /// A commit writing `path` on `branch`, pushed
+    pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", branch])?;
+        let to = work.join(path);
+        std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+        std::fs::write(to, text).map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", path])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
 }
 
 /// How long each request to one of the world's boxes takes, in ms (the

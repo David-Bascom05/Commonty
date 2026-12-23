@@ -5166,6 +5166,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "commonty-app-games";
             packageId = "commonty-app-games";
           }
