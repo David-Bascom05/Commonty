@@ -876,12 +876,30 @@ mod tests {
         c.save().unwrap();
     }
 
+    // one request: its head, then as much body as the head says
+    fn whole_request(from: &mut impl std::io::Read) -> String {
+        let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+        loop {
+            let text = String::from_utf8_lossy(&got).into_owned();
+            if let Some(head) = text.find("\r\n\r\n") {
+                let body: usize = text[..head].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                if got.len() >= head + 4 + body {
+                    return text;
+                }
+            }
+            match from.read(&mut buf) {
+                Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                _ => return text,
+            }
+        }
+    }
+
     // A Worker that refuses, drops or is away when a new account is first
     // sent is asked again until it takes it, and not after; the first file
     // is on the box for a second device all along
     #[test]
     fn a_refused_new_account_is_sent_again_until_taken() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -895,9 +913,10 @@ mod tests {
         std::thread::spawn(move || {
             for c in listener.incoming() {
                 let Ok(mut c) = c else { continue };
-                let mut buf = vec![0u8; 1 << 16];
-                let n = c.read(&mut buf).unwrap_or(0);
-                if !String::from_utf8_lossy(&buf[..n]).starts_with("POST /storage/account") {
+                // the whole request, or closing with some of it unread would
+                // reset the connection and lose the answer
+                let request = whole_request(&mut c);
+                if !request.starts_with("POST /storage/account") {
                     continue;
                 }
                 let i = seen.fetch_add(1, Ordering::SeqCst);
