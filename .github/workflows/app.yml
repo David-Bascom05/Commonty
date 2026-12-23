@@ -83,6 +83,16 @@ jobs:
       contents: read
       actions: read
     steps:
+      # a run's base is a full commit id or none (the merge queue's, or a full
+      # run by hand); anything else is refused, never measured against
+      - name: The base, a full commit id or none
+        env:
+          BASE_IN: ${{ inputs.base }}
+        run: |
+          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base must be a full commit id, not $BASE_IN"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -160,6 +170,9 @@ jobs:
           PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
           ANDROID_PROVEN: ${{ steps.proven.outputs.android_proven }}
           OFF_MAIN: ${{ github.ref != 'refs/heads/main' }}
+          # main's builds of the caches run no test; a full run by hand (a
+          # dispatch on main with no base) runs every one
+          TESTS: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
           APP_TAG: ${{ startsWith(github.ref, 'refs/tags/app-v') }}
           DISPATCH: ${{ (github.event_name == 'workflow_dispatch' && inputs.base == '') || github.event_name == 'schedule' }}
           QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.base != '' }}
@@ -174,9 +187,10 @@ jobs:
             # section is to be walked
             echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
             # the walk is a test: never on main, which only builds the caches
-            echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$OFF_MAIN")"
+            echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$TESTS")"
             echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
-            echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
+            # a full run by hand leaves out nothing, not even a proven Android
+            echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && [ "$DISPATCH" != true ] && echo false || echo true)")"
             # a change to the packaging bundles Linux's for linux-clean in the
             # queue's run of it, the one run a pull request gets
             if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$QUEUE" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
@@ -212,6 +226,7 @@ jobs:
           NEED_ANDROID: ${{ needs.changes.outputs.android }}
           NEED_PACKAGING: ${{ needs.changes.outputs.packaging }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
+          NO_TEST: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
         run: |
           fail=0
           if [ "$CHANGES" != success ]; then echo "::error::changes: $CHANGES"; fail=1; fi
@@ -229,7 +244,7 @@ jobs:
           check "windows and macos" "$PLATFORMS" "$RUN_PLATFORMS"
           check android "$ANDROID" "$RUN_ANDROID"
           check bundle "$BUNDLE" "$RUN_BUNDLE"
-          check linux-clean "$LINUX_CLEAN" "$([ "$MAIN" = true ] && echo false || echo "$RUN_BUNDLE")"
+          check linux-clean "$LINUX_CLEAN" "$([ "$NO_TEST" = true ] && echo false || echo "$RUN_BUNDLE")"
           if [ "$MAIN" = true ]; then
             for need in "app:$NEED_APP" "platforms:$NEED_PLATFORMS" "android:$NEED_ANDROID" "packaging:$NEED_PACKAGING"; do
               if [ "${need#*:}" != true ]; then echo "::error::a push to main must run everything, and ${need%%:*} was left out"; fail=1; fi
@@ -288,11 +303,11 @@ jobs:
     # line tables are enough for a test's backtrace; full debug info only made
     # the build, the link and the cache bigger
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
       # cache mode builds what the tests build, the same commands, and runs nothing
-      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      NORUN: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '--no-run' || '' }}
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     runs-on: ubuntu-24.04
@@ -426,7 +441,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_walk == 'true'
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     runs-on: ubuntu-24.04
@@ -551,10 +566,10 @@ jobs:
       (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
-      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
+      NORUN: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '--no-run' || '' }}
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     strategy:
@@ -648,7 +663,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
     defaults:
       run:
         working-directory: app
@@ -777,7 +792,7 @@ jobs:
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from
       - name: One of each Linux package
-        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux' && github.ref != 'refs/heads/main')
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')))
         working-directory: target/${{ env.PROFILE }}/bundle
         run: |
           for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
@@ -796,7 +811,7 @@ jobs:
       # Info.plist's 10.13 and no binary newer than the system's floor, as
       # 0.12 shipped: a newer SDK or runner image never raises it unseen
       - name: The oldest macOS it runs on
-        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'macOS' && github.ref != 'refs/heads/main')
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'macOS' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')))
         working-directory: target/${{ env.PROFILE }}/bundle/macos
         env:
           FLOOR: ${{ matrix.platform == 'darwin-aarch64' && '11.0' || '10.13' }}
@@ -821,7 +836,7 @@ jobs:
     # said, not left to the default: GitHub skips a job without a condition
     # when any job before it was skipped, however far back (mac-window)
     # a test: never on main
-    if: ${{ !cancelled() && needs.bundle.result == 'success' && github.ref != 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

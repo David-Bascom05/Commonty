@@ -60,11 +60,31 @@ def facts():
             "queue": {"sha": QUEUE, "tree": TREE, "parents": [BASE, HEAD],
                       "message": f"queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n"},
             "runs": [run(p, i + 1) for i, p in enumerate(gate.FLOOR)],
-            "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)],
+            "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)] + [check_run("tests", 50, id=50_002)],
             # each run's one attempt, as GitHub's job data has it
             "jobs": {(i + 1, 1): [job(n, id=(i + 1) * 1000 + 1)] for i, n in enumerate(names)},
         }],
+        "full": None,
+        # main before it: a commit with a full run, where the chain ends
+        "before": fully_tested(BASE, "9" * 40),
     }
+
+
+FULL_NAMES = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]
+
+
+def full_runs(sha, first=101):
+    """Every floor workflow dispatched by hand on main at sha, no base: passed"""
+    runs = [run(p, first + i, head_sha=sha, head_branch="main", triggering_actor={"login": "David-Bascom05"},
+                display_title=p.rsplit("/", 1)[-1][:-4]) for i, p in enumerate(gate.FLOOR)]
+    checks = [dict(check_run(n, (first + i) * 10), head_sha=sha) for i, n in enumerate(FULL_NAMES)]
+    checks.append(dict(check_run("tests", (first + 4) * 10, id=(first + 4) * 1000 + 2), head_sha=sha))
+    jobs = {(first + i, 1): [job(n, id=(first + i) * 1000 + 1)] for i, n in enumerate(FULL_NAMES)}
+    return {"runs": runs, "check_runs": checks, "jobs": jobs}
+
+
+def fully_tested(sha, parent):
+    return {"merge": {"sha": sha, "tree": "8" * 40, "parents": [parent]}, "candidates": [], "full": full_runs(sha)}
 
 
 def attempts(f, *said):
@@ -218,7 +238,7 @@ class Gate(unittest.TestCase):
             f["candidates"][0]["runs"][0] = run(gate.FLOOR[0], 1, status, conclusion)
             self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
         f = facts()
-        f["candidates"][0]["check_runs"].pop()
+        f["candidates"][0]["check_runs"] = [k for k in f["candidates"][0]["check_runs"] if k["name"] != "storage-required"]
         self.assertIn("storage-required: no run", gate.judge(f, REV))
 
     def test_only_the_queues_own_dispatch_of_its_commit_counts(self):
@@ -253,6 +273,71 @@ class Gate(unittest.TestCase):
             change(f)
             self.assertIsNotNone(gate.judge(f, REV), name)
         self.assertIsNone(gate.judge(facts(), REV))
+
+    def test_an_admin_merge_before_a_green_queue_merge_breaks_the_chain(self):
+        f = facts()
+        f["before"] = {"merge": {"sha": BASE, "tree": "8" * 40, "parents": ["9" * 40, "7" * 40]},
+                       "candidates": [], "full": None, "before": fully_tested("9" * 40, "6" * 40)}
+        why = gate.judge(f, REV)
+        self.assertIn(f"breaks at {BASE}", why)
+        self.assertIn("gh workflow run $w.yml --ref main", why)
+        # a full run of the very commit released closes it
+        f["full"] = full_runs(REV)
+        self.assertIsNone(gate.judge(f, REV))
+        # a full run of another commit does not
+        f["full"] = full_runs("9" * 40)
+        self.assertIsNotNone(gate.judge(f, REV))
+        # nor a run on main at it that names a base, or is not on main
+        for over in [{"display_title": f"app queue/base {BASE}"}, {"head_branch": "queue/7"}, {"event": "push"},
+                     {"head_repository": {"full_name": "someone/Commonty"}}]:
+            f["full"] = full_runs(REV)
+            for r in f["full"]["runs"]:
+                r.update(over)
+            self.assertIsNotNone(gate.judge(f, REV), over)
+
+    def test_no_fully_tested_commit_refuses(self):
+        f = facts()
+        f["before"] = None
+        self.assertIn("no fully tested commit", gate.judge(f, REV))
+        # a chain that is not main's first parents
+        f = facts()
+        f["before"] = fully_tested(HEAD, "9" * 40)
+        self.assertIsNotNone(gate.judge(f, REV))
+
+    def test_a_base_that_is_not_a_full_commit_id_is_refused(self):
+        for base in ("main", BASE[:12], BASE.upper()):
+            f = facts()
+            q = f["candidates"][0]["queue"]
+            q["message"] = q["message"].replace(f"Queue-Base: {BASE}", f"Queue-Base: {base}")
+            for r in f["candidates"][0]["runs"]:
+                r["display_title"] = r["display_title"].replace(BASE, base)
+            self.assertIsNotNone(gate.judge(f, REV), base)
+        # the title exactly: nothing before or after it
+        for title in (f"app queue/base {BASE} ", f"xapp queue/base {BASE}", f"app  queue/base {BASE}"):
+            f = facts()
+            f["candidates"][0]["runs"][0]["display_title"] = title
+            self.assertIsNotNone(gate.judge(f, REV), title)
+
+    def test_a_skipped_floor_job_counts_only_in_a_chain_beside_changes(self):
+        def skipped(f, changes=True):
+            c = f["candidates"][0]
+            for k in c["check_runs"]:
+                if k["name"] == "tests":
+                    k["conclusion"] = "skipped"
+            if changes:
+                c["check_runs"].append(check_run("changes", 50, id=50_003))
+            return f
+        self.assertIsNone(gate.judge(skipped(facts()), REV))
+        self.assertIsNotNone(gate.judge(skipped(facts(), changes=False), REV), "no changes job")
+        f = skipped(facts())
+        f["before"] = {"merge": {"sha": BASE, "tree": "8" * 40, "parents": ["9" * 40]}, "candidates": [], "full": None}
+        self.assertIsNotNone(gate.judge(f, REV), "no chain")
+        # a full run leaves out nothing
+        f = facts()
+        f["before"]["full"]["check_runs"] = [dict(k, conclusion="skipped") if k["name"] == "tests" else k
+                                             for k in f["before"]["full"]["check_runs"]]
+        f["before"]["full"]["check_runs"].append(dict(check_run("changes", 1050, id=1050_003), head_sha=BASE))
+        self.assertIsNotNone(gate.judge(f, REV), "a full run that skipped a floor job")
 
     def test_one_bound_queue_commit_that_passed_is_enough(self):
         f = facts()

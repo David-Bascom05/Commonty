@@ -1,5 +1,11 @@
-//! GitHub is the gate: a release is signed only for a commit on main on which
-//! every required check, run for the push to main, finished and passed.
+//! GitHub is the gate: a release is signed only for a commit on main that
+//! GitHub's own run records prove tested whole. Main runs no CI
+//! (docs/design/ci.md): a commit's tests are the merge queue's run of it, and
+//! a queue run tests only what differs from the main it was built on. So the
+//! gate proves a chain, back along main's first parents, of merges the queue
+//! made whose runs passed, to a commit with a full run (every floor workflow
+//! dispatched by hand on main at that commit with no base). An admin merge
+//! breaks it; only a full run of the released commit itself closes it then.
 //! Pending, failed, cancelled or missing all refuse
 //! (docs/design/repository-ci.md)
 use super::github::Client;
@@ -35,10 +41,17 @@ pub const FLOOR_CHECKS: &[&str] = &[
 /// merge is allowed), so it is not asked of them
 pub const QUEUE_CHECKS: &[&str] = &["queue-tested"];
 
-/// Jobs of a floor workflow that must have run and passed in main's run, not
-/// been skipped: a gate passes over a skipped job (a pull request that does
-/// not touch it), and its success says nothing about the released tree then
+/// Jobs of a floor workflow that must have run and passed, not been skipped:
+/// a gate passes over a skipped job (a change that does not touch it). In a
+/// queue run of the chain a skipped one counts beside a `changes` job that
+/// passed; a full run leaves out nothing
 pub const MUST_RUN: &[(&str, &[&str])] = &[(".github/workflows/storage.yml", &["tests"])];
+
+/// First parents walked back to a fully tested commit, at most
+pub const CHAIN: usize = 100;
+
+/// Who dispatches the merge queue's runs
+pub const QUEUE_BOT: &str = "github-actions[bot]";
 
 #[derive(clap::Args)]
 pub struct Checks {
@@ -67,12 +80,27 @@ pub struct Facts {
     /// the merge queue's commits of that tree (main runs no CI: a main
     /// commit's tests are the queue's run of it, docs/design/ci.md)
     pub candidates: Vec<Candidate>,
+    /// rev's own runs dispatched on main with no base, if any
+    pub full: Option<Candidate>,
+    /// the chain on, read as far as it holds: rev's first parent's, its
+    /// first parent's, and so on
+    pub before: Vec<Link>,
 }
 
-/// One queue commit of a main commit's tree, and the queue's runs of it
+/// One commit of the chain
+pub struct Link {
+    pub merge: Value,
+    pub candidates: Vec<Candidate>,
+    pub full: Option<Candidate>,
+}
+
+/// One queue commit of a main commit's tree and the queue's runs of it, or
+/// (full) a main commit and its runs dispatched by hand with no base
 pub struct Candidate {
-    /// `git/commits/<queue commit>`: sha, tree, parents, message
+    /// `git/commits/<queue commit>`: sha, tree, parents, message; for a full
+    /// run only the commit's sha
     pub queue: Value,
+    pub full: bool,
     /// `actions/runs?head_sha=<queue commit>`
     pub runs: Vec<Value>,
     /// `commits/<queue commit>/check-runs?filter=all`: every attempt's,
@@ -148,6 +176,41 @@ pub fn passed(rev: &str) -> Result<()> {
     if !full_id(head) {
         bail!("GitHub named no commit for the branch main. Nothing is signed");
     }
+    let contexts = contexts_of(&main["protection"])?;
+    // the chain, read as far as it holds
+    let mut links = Vec::new();
+    let mut sha = rev.to_string();
+    for _ in 0..CHAIN {
+        let link = link_of(&github, &repo, &sha)?;
+        let closed = link.full.as_ref().is_some_and(|f| judge_runs(f, &contexts, true).is_ok());
+        let holds = judge_link(&link.merge, &link.candidates, &contexts).is_ok();
+        let next = link.merge["parents"][0].as_str().unwrap_or_default().to_string();
+        links.push(link);
+        if closed || !holds || !full_id(&next) {
+            break;
+        }
+        sha = next;
+    }
+    let first = links.remove(0);
+    let facts = Facts {
+        protection: main["protection"].clone(),
+        tags: github
+            .get(&format!("{repo}/git/matching-refs/tags/main"))?
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        compared: github.get(&format!("{repo}/compare/{rev}...{head}?per_page=1"))?,
+        merge: first.merge,
+        candidates: first.candidates,
+        full: first.full,
+        before: links,
+    };
+    judge(&facts, rev)
+}
+
+/// What GitHub says of one commit of the chain: its merge, the queue's
+/// commits of its tree and their runs, and any full run of it
+fn link_of(github: &Client, repo: &str, rev: &str) -> Result<Link> {
     let c = github.get(&format!("{repo}/git/commits/{rev}"))?;
     let merge = commit_of(&c);
     // the queue's commits of this very tree, from each floor workflow's last
@@ -155,9 +218,9 @@ pub fn passed(rev: &str) -> Result<()> {
     let at = c["committer"]["date"].as_str().unwrap_or_default().to_string();
     let mut shas: Vec<String> = Vec::new();
     for path in REQUIRED {
-        let wf = path.trim_start_matches(".github/workflows/");
         let listed = github.get(&format!(
-            "{repo}/actions/workflows/{wf}/runs?event=workflow_dispatch&created=%3C%3D{at}&per_page=100"
+            "{repo}/actions/workflows/{}.yml/runs?event=workflow_dispatch&created=%3C%3D{at}&per_page=100",
+            name_of(path)
         ))?;
         for r in listed["workflow_runs"].as_array().into_iter().flatten() {
             let sha = r["head_sha"].as_str().unwrap_or_default();
@@ -169,39 +232,54 @@ pub fn passed(rev: &str) -> Result<()> {
     let mut candidates = Vec::new();
     for sha in shas {
         let queue = commit_of(&github.get(&format!("{repo}/git/commits/{sha}"))?);
-        if !bound(&merge, &queue) {
-            continue;
+        if bound(&merge, &queue) {
+            candidates.push(runs_of(github, repo, queue, false)?);
         }
-        let mut candidate = Candidate {
-            runs: github.listed(&format!("{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch"), "workflow_runs")?,
-            check_runs: github.listed(&format!("{repo}/commits/{sha}/check-runs?filter=all"), "check_runs")?,
-            jobs: BTreeMap::new(),
-            queue,
-        };
-        let newest: Vec<(u64, u64)> = newest_runs(&candidate.runs, &candidate.queue)
-            .values()
-            .filter_map(|r| Some((r["id"].as_u64()?, r["run_attempt"].as_u64().unwrap_or(1))))
-            .collect();
-        for (id, attempts) in newest {
-            for a in 1..=attempts {
-                let jobs = github.listed(&format!("{repo}/actions/runs/{id}/attempts/{a}/jobs"), "jobs")?;
-                candidate.jobs.insert((id, a), jobs);
-            }
-        }
-        candidates.push(candidate);
     }
-    let facts = Facts {
-        protection: main["protection"].clone(),
-        tags: github
-            .get(&format!("{repo}/git/matching-refs/tags/main"))?
-            .as_array()
-            .cloned()
-            .unwrap_or_default(),
-        compared: github.get(&format!("{repo}/compare/{rev}...{head}?per_page=1"))?,
-        merge,
-        candidates,
+    let full = Some(runs_of(github, repo, serde_json::json!({ "sha": rev }), true)?);
+    Ok(Link { merge, candidates, full })
+}
+
+/// A commit's dispatched runs, every attempt's jobs of each newest one that
+/// counts, and every check run (filter=all: never only the latest of a name)
+fn runs_of(github: &Client, repo: &str, queue: Value, full: bool) -> Result<Candidate> {
+    let sha = queue["sha"].as_str().unwrap_or_default().to_string();
+    let mut candidate = Candidate {
+        runs: github.listed(&format!("{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch"), "workflow_runs")?,
+        check_runs: github.listed(&format!("{repo}/commits/{sha}/check-runs?filter=all"), "check_runs")?,
+        jobs: BTreeMap::new(),
+        queue,
+        full,
     };
-    judge(&facts, rev)
+    let newest: Vec<(u64, u64)> = newest_runs(&candidate)
+        .values()
+        .filter_map(|r| Some((r["id"].as_u64()?, r["run_attempt"].as_u64().unwrap_or(1))))
+        .collect();
+    for (id, attempts) in newest {
+        for a in 1..=attempts {
+            let jobs = github.listed(&format!("{repo}/actions/runs/{id}/attempts/{a}/jobs"), "jobs")?;
+            candidate.jobs.insert((id, a), jobs);
+        }
+    }
+    Ok(candidate)
+}
+
+/// The checks asked of a commit's runs: what main's protection names but the
+/// queue's own check, and the floor's gate jobs
+fn contexts_of(protection: &Value) -> Result<BTreeSet<String>> {
+    let mut contexts = required_contexts(protection)?;
+    contexts.retain(|c| !QUEUE_CHECKS.contains(&c.as_str()));
+    contexts.extend(FLOOR_CHECKS.iter().map(|c| c.to_string()));
+    Ok(contexts)
+}
+
+fn full_run_needed(rev: &str) -> String {
+    let names: Vec<&str> = REQUIRED.iter().map(|p| name_of(p)).collect();
+    format!(
+        "Only a full run of {rev} itself closes the chain: with main at {rev}, start each floor workflow by hand \
+         with no base, then ask the gate again:\n  for w in {} vm; do gh workflow run $w.yml --ref main; done",
+        names.join(" ")
+    )
 }
 
 pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
@@ -213,24 +291,51 @@ pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
         bail!("a tag named main exists: main is ambiguous. Nothing is signed");
     }
     on_main(&facts.compared, rev)?;
-    let mut contexts = required_contexts(&facts.protection)?;
-    contexts.retain(|c| !QUEUE_CHECKS.contains(&c.as_str()));
-    contexts.extend(FLOOR_CHECKS.iter().map(|c| c.to_string()));
-    if facts.merge["parents"].as_array().map_or(0, Vec::len) != 2 {
-        bail!("{rev} is not a merge the queue made: nothing is released from it by itself. Nothing is signed");
+    let contexts = contexts_of(&facts.protection)?;
+    let first = (&facts.merge, &facts.candidates, &facts.full);
+    let links = std::iter::once(first).chain(facts.before.iter().map(|l| (&l.merge, &l.candidates, &l.full)));
+    let mut parent: Option<String> = None;
+    for (merge, candidates, full) in links {
+        let sha = merge["sha"].as_str().unwrap_or_default();
+        // each link is the first parent of the one before it
+        if parent.as_ref().is_some_and(|p| p != sha) {
+            bail!("{rev} is not proven: the chain read is not main's first parents. Nothing is signed");
+        }
+        if full.as_ref().is_some_and(|f| f.queue["sha"].as_str() == Some(sha) && judge_runs(f, &contexts, true).is_ok()) {
+            return Ok(());
+        }
+        if let Err(e) = judge_link(merge, candidates, &contexts) {
+            bail!(
+                "{rev} is not proven: the chain back to a fully tested commit breaks at {sha}: {e}. {}. Nothing is signed",
+                full_run_needed(rev)
+            );
+        }
+        parent = merge["parents"][0].as_str().map(String::from);
     }
-    let found: Vec<&Candidate> = facts.candidates.iter().filter(|c| bound(&facts.merge, &c.queue)).collect();
+    bail!(
+        "{rev} is not proven: no fully tested commit on its first parents read. {}. Nothing is signed",
+        full_run_needed(rev)
+    )
+}
+
+/// The commit is a merge the queue made, and one bound queue commit's runs
+/// passed
+fn judge_link(merge: &Value, candidates: &[Candidate], contexts: &BTreeSet<String>) -> Result<()> {
+    if merge["parents"].as_array().map_or(0, Vec::len) != 2 {
+        bail!("not a merge the queue made");
+    }
+    let found: Vec<&Candidate> = candidates.iter().filter(|c| !c.full && bound(merge, &c.queue)).collect();
     if found.is_empty() {
-        bail!("{rev} is not a merge the queue made (no queue commit of its tree and both its parents). Nothing is signed");
+        bail!("not a merge the queue made (no queue commit of its tree and both its parents)");
     }
     let mut whys = Vec::new();
     for c in found {
-        match judge_queue(c, &contexts) {
+        match judge_runs(c, contexts, false) {
             Ok(()) => return Ok(()),
             Err(e) => whys.push(e.to_string()),
         }
     }
-    bail!("GitHub has not passed {rev}: {}", whys.join("; "))
+    bail!("{}", whys.join("; "))
 }
 
 /// The parts of a `git/commits` answer the gate binds
@@ -259,6 +364,7 @@ fn said(queue: &Value, name: &str) -> Option<String> {
 fn bound(merge: &Value, queue: &Value) -> bool {
     let parents = merge["parents"].as_array().cloned().unwrap_or_default();
     parents.len() == 2
+        && parents.iter().all(|p| p.as_str().is_some_and(sha1))
         && queue["tree"] == merge["tree"]
         && queue["parents"].as_array().cloned().unwrap_or_default() == parents
         && said(queue, "Base").as_deref() == parents[0].as_str()
@@ -266,11 +372,22 @@ fn bound(merge: &Value, queue: &Value) -> bool {
         && said(queue, "PR").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The queue's run of its commit passed whole
-fn judge_queue(c: &Candidate, contexts: &BTreeSet<String>) -> Result<()> {
+/// A full commit id as git writes it: forty lowercase hex digits
+fn sha1(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A workflow's name from its file: app from .github/workflows/app.yml
+fn name_of(path: &str) -> &str {
+    path.trim_start_matches(".github/workflows/").trim_end_matches(".yml")
+}
+
+/// The runs that count passed whole. strict (a full run): MUST_RUN's jobs
+/// ran; else a skipped one counts beside a `changes` job that passed
+fn judge_runs(c: &Candidate, contexts: &BTreeSet<String>, strict: bool) -> Result<()> {
     let rev = c.queue["sha"].as_str().unwrap_or_default();
     let set_aside = attempts(c, rev)?;
-    let suites = verdict(&c.runs, &c.queue)?;
+    let suites = verdict(c)?;
     // an earlier attempt given no machine leaves its jobs' failed checks
     // behind; they, and nothing else, are set aside
     let kept: Vec<Value> = c
@@ -280,7 +397,7 @@ fn judge_queue(c: &Candidate, contexts: &BTreeSet<String>) -> Result<()> {
         .cloned()
         .collect();
     let check_runs = &kept;
-    ran(check_runs, &suites, rev)?;
+    ran(check_runs, &suites, rev, strict)?;
     let all = suites.values().copied().collect();
     checked(check_runs, contexts, &all, rev)
 }
@@ -324,29 +441,53 @@ pub fn on_main(compared: &Value, rev: &str) -> Result<()> {
 }
 
 /// The queue's run of its commit: GitHub Actions' own dispatch on
-/// queue/<Queue-PR> of exactly that commit, with that base in its name, in
-/// this repository. A push, a pull request's, a fork's or anybody's dispatch
-/// by hand does not count
+/// queue/<Queue-PR> of exactly that commit, titled exactly
+/// "<workflow> queue/base <Queue-Base>", in this repository. A push, a pull
+/// request's, a fork's or anybody's dispatch by hand does not count
 fn of_queue(run: &Value, queue: &Value) -> bool {
     let (Some(pr), Some(base)) = (said(queue, "PR"), said(queue, "Base")) else {
         return false;
     };
-    run["head_sha"] == queue["sha"]
+    let path = run["path"].as_str().unwrap_or_default();
+    sha1(&base)
+        && run["head_sha"] == queue["sha"]
         && run["event"].as_str() == Some("workflow_dispatch")
         && run["head_branch"].as_str() == Some(format!("queue/{pr}").as_str())
-        && run["triggering_actor"]["login"].as_str() == Some("github-actions[bot]")
-        && run["display_title"].as_str().is_some_and(|t| t.ends_with(&format!("queue/base {base}")))
+        && run["triggering_actor"]["login"].as_str() == Some(QUEUE_BOT)
+        && run["display_title"].as_str() == Some(format!("{} queue/base {base}", name_of(path)).as_str())
         && run["head_repository"]["full_name"].as_str() == Some(REPO)
         && run["repository"]["full_name"].as_str().is_none_or(|r| r == REPO)
 }
 
-/// Each workflow of the floor's newest run of the queue commit, by file
-pub fn newest_runs<'a>(runs: &'a [Value], queue: &Value) -> BTreeMap<&'static str, &'a Value> {
+/// A full run of a commit: dispatched on main at exactly that commit with no
+/// base (titled by its workflow alone), in this repository
+fn of_full(run: &Value, commit: &Value) -> bool {
+    let path = run["path"].as_str().unwrap_or_default();
+    run["head_sha"] == *commit
+        && run["event"].as_str() == Some("workflow_dispatch")
+        && run["head_branch"].as_str() == Some("main")
+        && run["display_title"].as_str() == Some(name_of(path))
+        && run["head_repository"]["full_name"].as_str() == Some(REPO)
+        && run["repository"]["full_name"].as_str().is_none_or(|r| r == REPO)
+}
+
+/// Whether a run counts for the candidate: the queue's, or a full run
+fn counts(run: &Value, c: &Candidate) -> bool {
+    if c.full {
+        of_full(run, &c.queue["sha"])
+    } else {
+        of_queue(run, &c.queue)
+    }
+}
+
+/// Each workflow of the floor's newest run of those that count, by file
+pub fn newest_runs(c: &Candidate) -> BTreeMap<&'static str, &Value> {
     REQUIRED
         .iter()
         .filter_map(|path| {
-            runs.iter()
-                .filter(|r| r["path"].as_str() == Some(path) && of_queue(r, queue))
+            c.runs
+                .iter()
+                .filter(|r| r["path"].as_str() == Some(path) && counts(r, c))
                 .max_by_key(|r| (r["run_number"].as_u64(), r["run_attempt"].as_u64()))
                 .map(|r| (*path, r))
         })
@@ -360,7 +501,7 @@ pub fn newest_runs<'a>(runs: &'a [Value], queue: &Value) -> BTreeMap<&'static st
 pub fn attempts(facts: &Candidate, rev: &str) -> Result<BTreeSet<u64>> {
     let mut wrong = Vec::new();
     let mut set_aside = BTreeSet::new();
-    for (path, r) in newest_runs(&facts.runs, &facts.queue) {
+    for (path, r) in newest_runs(facts) {
         let name = path.trim_start_matches(".github/workflows/");
         let gate = REQUIRED
             .iter()
@@ -393,18 +534,16 @@ pub fn attempts(facts: &Candidate, rev: &str) -> Result<BTreeSet<u64>> {
     Ok(set_aside)
 }
 
-/// For each workflow of the floor, its newest run for the push to main must
-/// have finished with success. Returns the check suite of each newest run,
-/// by workflow file
-pub fn verdict(runs: &[Value], queue: &Value) -> Result<BTreeMap<&'static str, u64>> {
-    let rev = queue["sha"].as_str().unwrap_or_default();
+/// For each workflow of the floor, its newest run that counts must have
+/// finished with success. Returns the check suite of each newest run, by
+/// workflow file
+pub fn verdict(c: &Candidate) -> Result<BTreeMap<&'static str, u64>> {
+    let rev = c.queue["sha"].as_str().unwrap_or_default();
     let mut wrong = Vec::new();
     let mut suites = BTreeMap::new();
+    let newest_of = newest_runs(c);
     for path in REQUIRED {
-        let newest = runs
-            .iter()
-            .filter(|r| r["path"].as_str() == Some(path) && of_queue(r, queue))
-            .max_by_key(|r| (r["run_number"].as_u64(), r["run_attempt"].as_u64()));
+        let newest = newest_of.get(path);
         let name = path.trim_start_matches(".github/workflows/");
         match newest {
             None => wrong.push(format!("{name}: no run")),
@@ -431,9 +570,10 @@ pub fn verdict(runs: &[Value], queue: &Value) -> Result<BTreeMap<&'static str, u
     Ok(suites)
 }
 
-/// Each job of MUST_RUN ran in its workflow's run for main and passed: a
-/// skipped one refuses, whatever the run's gate said
-pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str) -> Result<()> {
+/// Each job of MUST_RUN ran in its workflow's run and passed: skipped
+/// counts only where not strict (a queue run of the chain) and the run's
+/// `changes` job passed, whatever the run's gate said
+pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str, strict: bool) -> Result<()> {
     let mut wrong = Vec::new();
     for (path, jobs) in MUST_RUN {
         let name = path.trim_start_matches(".github/workflows/");
@@ -441,6 +581,11 @@ pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str
             wrong.push(format!("{name}: no run"));
             continue;
         };
+        let mine = |c: &&Value| c["head_sha"].as_str() == Some(rev) && c["check_suite"]["id"].as_u64() == Some(*suite);
+        let changed = check_runs
+            .iter()
+            .filter(mine)
+            .any(|c| c["name"].as_str() == Some("changes") && c["conclusion"].as_str() == Some("success"));
         for job in *jobs {
             let runs: Vec<&Value> = check_runs
                 .iter()
@@ -452,6 +597,11 @@ pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str
                 wrong.push(format!("{name} {job}: no run"));
             }
             for c in runs {
+                // a queue run leaves out what its change does not need, its
+                // changes job having said so; a full run leaves out nothing
+                if !strict && changed && c["conclusion"].as_str() == Some("skipped") {
+                    continue;
+                }
                 if c["status"].as_str() != Some("completed") || c["conclusion"].as_str() != Some("success") {
                     wrong.push(format!("{name} {job}: {}", c["conclusion"].as_str().unwrap_or("not finished")));
                 }
@@ -551,6 +701,52 @@ mod tests {
             compared: json!({ "status": "ahead" }),
             merge: json!({ "sha": REV, "tree": TREE, "parents": [BASE, HEAD] }),
             candidates: vec![candidate()],
+            full: None,
+            // main before it: a commit with a full run, where the chain ends
+            before: vec![fully_tested(BASE, &"9".repeat(40))],
+        }
+    }
+
+    /// Every floor workflow dispatched by hand on main at sha, no base: passed
+    fn full_runs(sha: &str) -> Candidate {
+        let runs = REQUIRED
+            .iter()
+            .zip(101..)
+            .map(|(p, i)| {
+                let mut r = run(p, i, "completed", Some("success"));
+                r["head_sha"] = json!(sha);
+                r["head_branch"] = json!("main");
+                r["triggering_actor"]["login"] = json!("David-Bascom05");
+                r["display_title"] = json!(name_of(p));
+                r
+            })
+            .collect();
+        let on = |mut c: Value| {
+            c["head_sha"] = json!(sha);
+            c
+        };
+        Candidate {
+            queue: json!({ "sha": sha }),
+            full: true,
+            runs,
+            check_runs: (101..=105)
+                .map(|i| on(check(i * 10, "completed", Some("success"))))
+                .chain(FLOOR_CHECKS.iter().zip(101..).map(|(n, i)| on(job(n, i * 10, "completed", Some("success")))))
+                .chain([on(job("tests", 1050, "completed", Some("success")))])
+                .collect(),
+            jobs: FLOOR_CHECKS
+                .iter()
+                .zip(101..)
+                .map(|(n, i)| ((i, 1), vec![attempt_job(n, "success", true, i * 1000 + 1)]))
+                .collect(),
+        }
+    }
+
+    fn fully_tested(sha: &str, parent: &str) -> Link {
+        Link {
+            merge: json!({ "sha": sha, "tree": "8".repeat(40), "parents": [parent] }),
+            candidates: vec![],
+            full: Some(full_runs(sha)),
         }
     }
 
@@ -558,6 +754,7 @@ mod tests {
         Candidate {
             queue: json!({ "sha": QUEUE, "tree": TREE, "parents": [BASE, HEAD],
                            "message": format!("queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n") }),
+            full: false,
             runs: green(),
             check_runs: (1..=5)
                 .map(|i| check(i * 10, "completed", Some("success")))
@@ -698,6 +895,117 @@ mod tests {
         let at = f.candidates[0].check_runs.len() - 1;
         f.candidates[0].check_runs[at] = job("tests", 77, "completed", Some("success"));
         assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn an_admin_merge_before_a_green_queue_merge_breaks_the_chain() {
+        let mut f = facts();
+        f.before = vec![
+            Link {
+                merge: json!({ "sha": BASE, "tree": "8".repeat(40), "parents": ["9".repeat(40), "7".repeat(40)] }),
+                candidates: vec![],
+                full: None,
+            },
+            fully_tested(&"9".repeat(40), &"6".repeat(40)),
+        ];
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains(&format!("breaks at {BASE}")), "{e}");
+        assert!(e.contains("gh workflow run $w.yml --ref main"), "{e}");
+        // a full run of the very commit released closes it
+        f.full = Some(full_runs(REV));
+        judge(&f, REV).unwrap();
+        // a full run of another commit does not
+        f.full = Some(full_runs(&"9".repeat(40)));
+        assert!(judge(&f, REV).is_err());
+        let mut other = full_runs(REV);
+        for r in other.runs.iter_mut() {
+            r["head_sha"] = json!("9".repeat(40));
+        }
+        f.full = Some(other);
+        assert!(judge(&f, REV).is_err());
+        // nor a run at it that names a base, is not on main, not a dispatch, or a fork's
+        let overs: Vec<(&str, Value)> = vec![
+            ("display_title", json!(format!("app queue/base {BASE}"))),
+            ("head_branch", json!("queue/7")),
+            ("event", json!("push")),
+            ("head_repository", json!({ "full_name": "someone/Commonty" })),
+        ];
+        for (k, v) in overs {
+            let mut full = full_runs(REV);
+            for r in full.runs.iter_mut() {
+                r[k] = v.clone();
+            }
+            f.full = Some(full);
+            assert!(judge(&f, REV).is_err(), "{k}");
+        }
+    }
+
+    #[test]
+    fn no_fully_tested_commit_refuses() {
+        let mut f = facts();
+        f.before.clear();
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains("no fully tested commit"), "{e}");
+        // a chain that is not main's first parents
+        let mut f = facts();
+        f.before = vec![fully_tested(HEAD, &"9".repeat(40))];
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn a_base_that_is_not_a_full_commit_id_is_refused() {
+        let short = &BASE[..12];
+        let upper = BASE.to_uppercase();
+        for base in ["main", short, upper.as_str()] {
+            let mut f = facts();
+            let m = f.candidates[0].queue["message"].as_str().unwrap().replace(&format!("Queue-Base: {BASE}"), &format!("Queue-Base: {base}"));
+            f.candidates[0].queue["message"] = json!(m);
+            for r in f.candidates[0].runs.iter_mut() {
+                let t = r["display_title"].as_str().unwrap().replace(BASE, base);
+                r["display_title"] = json!(t);
+            }
+            assert!(judge(&f, REV).is_err(), "{base}");
+        }
+        // the title exactly: nothing before or after it
+        for title in [format!("app queue/base {BASE} "), format!("xapp queue/base {BASE}"), format!("app  queue/base {BASE}")] {
+            let mut f = facts();
+            f.candidates[0].runs[0]["display_title"] = json!(title);
+            assert!(judge(&f, REV).is_err(), "{title}");
+        }
+    }
+
+    #[test]
+    fn a_skipped_floor_job_counts_only_in_a_chain_beside_changes() {
+        let skipped = |changes: bool| {
+            let mut f = facts();
+            let c = &mut f.candidates[0];
+            for k in c.check_runs.iter_mut() {
+                if k["name"] == "tests" {
+                    k["conclusion"] = json!("skipped");
+                }
+            }
+            if changes {
+                c.check_runs.push(job("changes", 50, "completed", Some("success")));
+            }
+            f
+        };
+        judge(&skipped(true), REV).unwrap();
+        assert!(judge(&skipped(false), REV).is_err(), "no changes job");
+        let mut f = skipped(true);
+        f.before = vec![Link { merge: json!({ "sha": BASE, "tree": "8".repeat(40), "parents": ["9".repeat(40)] }), candidates: vec![], full: None }];
+        assert!(judge(&f, REV).is_err(), "no chain");
+        // a full run leaves out nothing
+        let mut f = facts();
+        let full = f.before[0].full.as_mut().unwrap();
+        for k in full.check_runs.iter_mut() {
+            if k["name"] == "tests" {
+                k["conclusion"] = json!("skipped");
+            }
+        }
+        let mut changes = job("changes", 1050, "completed", Some("success"));
+        changes["head_sha"] = json!(BASE);
+        full.check_runs.push(changes);
+        assert!(judge(&f, REV).is_err(), "a full run that skipped a floor job");
     }
 
     #[test]

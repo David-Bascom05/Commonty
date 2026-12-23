@@ -31,6 +31,13 @@ def outcome():
 
 
 def runs(sha, state):
+    if sha == BASE:
+        # main before: fully tested, every floor workflow dispatched by hand
+        # on main at that commit with no base, where the gate's chain ends
+        return [dict(r, head_sha=BASE, head_branch="main", display_title=r["path"].split("/")[-1].removesuffix(".yml"),
+                     triggering_actor={"login": "David-Bascom05"}, head_commit={"id": BASE, "tree_id": "c" * 40},
+                     id=r["id"] + 100, check_suite_id=r["check_suite_id"] + 1000)
+                for r in runs(QUEUE, "success")]
     out = []
     for number, name in enumerate(WORKFLOWS, 1):
         if state == "missing" and name == "storage":
@@ -81,6 +88,9 @@ class GitHub(BaseHTTPRequestHandler):
         found = re.fullmatch(r"/git/commits/([0-9a-f]+)", path)
         if found:
             sha = found.group(1)
+            if sha == BASE:
+                return self.answer({"sha": BASE, "tree": {"sha": "c" * 40}, "parents": [{"sha": "9" * 40}],
+                                    "committer": {"date": "2026-12-21T00:00:00Z"}, "message": "a fully tested commit"})
             if sha == QUEUE:
                 return self.answer({"sha": QUEUE, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}],
                                     "committer": {"date": "2026-12-22T00:00:00Z"},
@@ -112,7 +122,8 @@ class GitHub(BaseHTTPRequestHandler):
                 return self.send_error(404)
             listed = [{"id": c["id"], "name": c["name"], "conclusion": c["conclusion"], "status": c["status"],
                        "runner_name": "GitHub Actions 1", "steps": [{"started_at": "2026-12-22T00:00:00Z"}]}
-                      for c in checks(QUEUE, state) if c["check_suite"]["id"] == run_id * 10]
+                      for c in checks(QUEUE, state) + checks(BASE, state)
+                      if c["check_suite"]["id"] in (run_id * 10, (run_id - 100) * 10 + 1000)]
             return self.answer({"total_count": len(listed), "jobs": listed})
         self.send_error(404)
 
