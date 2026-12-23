@@ -397,6 +397,8 @@ in
     assert !(storageOf service place storesOnly).commonty.mail.enable;
     assert !(storageOf service { } both).commonty.mail.enable;
     assert settings.accounts_file == box.sops.secrets.mail-accounts.path;
+    # with a users service nothing is written by hand
+    assert (storageOf (service // { usersOwner = "4444444444444444444444444444444444444444444444444444444444444444"; usersUrl = "https://users.invalid"; }) place storesOnly).commonty.mail.enable;
     assert box.sops.secrets.mail-accounts.owner == "commonty-storage";
     assert settings.worker == "https://mail.invalid" && settings.data == "/data/storage";
     assert box.systemd.services.commonty-mail.serviceConfig.User == "commonty-storage";

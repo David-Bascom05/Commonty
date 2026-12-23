@@ -133,7 +133,13 @@ function drawFolders() {
     item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"));
 }
 
+// the list from the device at once, then new mail behind it
 async function load() {
+  await read();
+  if (screen) takeIn();
+}
+
+async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
   let l;
   try { l = await invoke("mail", { action: { do: "list", filter: filter(screen.query) } }); }
@@ -147,6 +153,24 @@ async function load() {
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
   drawFolders();
   drawList();
+}
+
+// new mail taken in behind the list already drawn, one at a time; drawn
+// again only if something came
+let taking = false;
+async function takeIn() {
+  if (taking) return;
+  taking = true;
+  try {
+    const t = await invoke("mail", { action: { do: "takeIn" } });
+    if (!screen) return;
+    if (t.changed) await read();
+    if (screen && t.warning) { screen.protection.hidden = false; screen.protection.textContent = t.warning; }
+  } catch {
+    // offline or away: the list stands, and the next look takes it in
+  } finally {
+    taking = false;
+  }
 }
 
 function drawList() {
@@ -301,6 +325,8 @@ function drawReader() {
   const notes = [];
   if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
   if (m.note) notes.push(m.note);
+  // why Reply is off, said on the page and not only in the button's tip
+  if (!e.canReply && !e.sent && m.noReply) notes.push(m.noReply);
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(el("div", { className: "phone-acts" },
     e.canReply ? el("c-button", { label: "Reply", onclick: reply }) : null,

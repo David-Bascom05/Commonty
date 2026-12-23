@@ -408,8 +408,11 @@ pub enum Manage {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Mail {
-    /// what the boxes hold is taken in first, then the list
+    /// the list as this device has it, waiting for nothing
     List { filter: MailFilter },
+    /// what the boxes hold, taken in, and the addresses asked for again: the
+    /// screen calls it behind the list it has drawn
+    TakeIn,
     Open { id: String },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     Label { id: String, label: String, on: bool },

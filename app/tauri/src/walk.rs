@@ -82,6 +82,8 @@ struct World {
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
+    // no account known (the users service never heard from)
+    no_account: bool,
     password: bool,
     offline: bool,
     space: Option<String>,
@@ -106,6 +108,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    no_account: false,
     password: true,
     offline: false,
     git_slow_ms: 0,
@@ -151,7 +154,7 @@ fn status_now() -> Value {
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1 },
         "crashWaiting": crate::walk_crash::waiting(),
-        "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
+        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": commonty_app_device::signin::qr(CODE) })),
         "username": w.set_up.then_some("david"),
@@ -569,6 +572,13 @@ fn manage(action: Value) -> Result<Value, String> {
 
 fn mail(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
+        // slowed like anything from the network; dead when the walk says so
+        "takeIn" => {
+            if world().offline {
+                return Err("the mail service did not answer".into());
+            }
+            Ok(json!({ "changed": false, "warning": null }))
+        }
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
@@ -856,6 +866,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         if let Some(on) = value["photosImport"].as_bool() {
@@ -1136,6 +1147,10 @@ fn desktop() -> Vec<Step> {
         s("MoviesOpenFails", "__w.world({ moviesOpenMs: 0, moviesOpenFails: true, moviesEmpty: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=[...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && document.querySelector('.mv-status span')?.textContent === 'The library did not open: locked' && [...document.querySelectorAll('.mv-status button')].some((b) => b.textContent === 'Try again') && !document.querySelector('.mv-empty')"),
         s("MoviesEmpty", "__w.world({ moviesOpenFails: false }).then(() => __w.click('.mv-status button', 'Try again'))", "=document.querySelector('.mv-empty')?.textContent === 'Nothing here yet. Import films and shows.' && [...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && !document.querySelector('.mv-status') && !document.querySelector('.mv-card')"),
         s("MoviesFull", "__w.world({ moviesEmpty: false }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); return import('./app.js'); }).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
+        // an entry that did not come: said, the rest shown, and asked for
+        // again by itself until it comes
+        s("MoviesUnread", "__w.world({ moviesUnread: 1 }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=document.querySelector('.mv-status')?.textContent.startsWith('One entry could not be read yet. The rest of the library is up to date.') && document.querySelectorAll('.mv-card').length > 8"),
+        s("MoviesUnreadCame", "__w.world({ moviesUnread: 0 })", "=!document.querySelector('.mv-status') && document.querySelectorAll('.mv-card').length > 8"),
         // Add to Movies (David 2026-12-14): a popup over the library, the
         // library drawn behind it, the header above the veil and working;
         // Esc closes it
@@ -1613,10 +1628,18 @@ fn desktop() -> Vec<Step> {
         s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
         s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        // and with the mail service dead: the same list, within the same time
+        s("DrawsFromDeviceMailDead", "(async () => { const m = await import('./app.js'); await __w.world({ offline: true }); m.go('home'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMailBack", "__w.world({ offline: false })", ".mail .items"),
         s("DrawsFromDevicePhotos", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('photos'); const look = () => { if (document.querySelector('.ph-sizer .ph-row .ph-tile, .ph-sizer .empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMovies", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('movies'); const look = () => { if (document.querySelector('.mv-main .mv-hero, .mv-main .mv-shelf, .mv-main .mv-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceGit", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('git'); const look = () => { if (document.querySelector('.git-home .main-col') && !document.querySelector('.git-home .main-col').textContent.includes('Loading')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceFast", "__w.world({ netSlow: 0 })", ".git-home"),
+        // an account learnt behind an unlock is drawn with no lock and unlock
+        s("AccountUnknown", "__w.world({ noAccount: true }).then(() => import('./app.js')).then((m) => m.refresh()).then(() => __w.click('c-header .home'))",
+          "=document.querySelector('.home-page .apps') && ![...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
+        s("AccountLearnt", "__w.world({ noAccount: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-account')))",
+          "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),

@@ -58,7 +58,15 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
         });
         rx.recv_timeout(STANDING_WAIT).unwrap_or(Ok(()))
     };
+    let before = device.users_answered();
     device.unlock_now(pin.as_ref().map(|p| p.as_str()), &standing)?;
+    // not answered yet: asked again, and the window told once it is
+    let asker = app.clone();
+    std::thread::spawn(move || {
+        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep) {
+            crate::tell::account(&asker);
+        }
+    });
     // the boxes, behind Home
     let uploader = app.clone();
     std::thread::spawn(move || app.state::<Device>().after_unlock());

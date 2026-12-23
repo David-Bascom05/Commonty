@@ -184,6 +184,7 @@ async function readStatus() {
 export async function refresh() {
   const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
+  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
@@ -191,9 +192,22 @@ export async function refresh() {
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
+
+// the account read otherwise than before (learnt behind an unlock, or changed
+// on another device): Home draws it, and Settings when its tabs come with it,
+// never over a form being filled
+function accountRead(was) {
+  if (JSON.stringify(status.account ?? null) === was) return;
+  const came = (was === "null") !== !status.account;
+  if (current?.name === "home" || (came && current?.name === "settings")) go(current.name, current.params);
+}
+
+// the users service answered after an unlock it had not
+window.addEventListener("commonty-account", () => { refresh().catch(fail); });
 
 // a service does not answer: the app says when, and when it is back
 let offline = false;
@@ -404,6 +418,7 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
