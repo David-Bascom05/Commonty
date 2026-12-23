@@ -113,7 +113,7 @@ export function go(name, params = {}) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "", searchMonty: screen.searchMonty ?? "",
+      placeholder: screen.placeholder ?? "", searchMonty: screen.searchMark?.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
   }
   renderBanner();
