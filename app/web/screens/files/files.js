@@ -81,7 +81,8 @@ export const files = {
   frame: "app",
   service: "Files",
   placeholder: "Search files",
-  searchMonty: "files.search",
+  // Monty points at the header's search field (the header carries the mark)
+  searchMark: { monty: "files.search" },
   sub: (p) => Boolean(p.sel) || ["recent", "shared", "kept", "trash", "errors", "search"].includes(p.view),
   onSearch(q) { go("files", { view: "search", query: q }); },
   render(p) {

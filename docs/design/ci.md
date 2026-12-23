@@ -55,6 +55,60 @@ Walls hit so far:
   (no `${{` or `}}`) go there; every value is in its process environment.
   Upstream: an event-file option.
 
+## Jobs that depend on jobs
+
+The device that dispatches a run holds its job graph
+(`commonty_ci_workflow::graph`); no box does. A box is given one job and one
+matrix leg at a time.
+
+- The device evaluates what has to be known before a job is placed, with
+  GitHub's rules (`commonty_ci_workflow::expr`): `needs`, a job's `if:` (the
+  status functions included), `strategy.matrix` (lists, `include`, `exclude`,
+  or a list or whole matrix from a job's output through `fromJSON`),
+  `max-parallel`, `fail-fast`, `runs-on`, `environment`, `timeout-minutes`,
+  `continue-on-error`.
+- What a job cannot know travels in its signed input (`resolved`: `needs`,
+  `matrix`, `inputs`). The guest derives the workflow it runs from the signed
+  one (`commonty_ci_workflow::resolve`): that job alone, its one leg, those
+  contexts filled in, and every secret it was not given read as empty, as
+  GitHub reads it. A secret it was given is never written into the file.
+  A job with `needs` or a matrix and no `resolved` is refused.
+- A filled-in value is data. One holding `${{` or `}}` is refused, so a job's
+  output can never become an expression that reads the next job's secrets.
+- Outputs and the step summary: the guest adds a last step that writes them
+  into the job's sealed artifacts (`commonty_ci_workflow::report`), as the
+  engine reports neither. Annotations are read from the log.
+- A job can report a leg only once, and only a leg that was sent.
+
+### The run and the sender
+
+The dispatcher keeps a run beside its queue (`<app dir>/ci/runs/`,
+`core/git/remote/src/runs.rs`) and queues each leg once what it needs is
+done. The app's sender takes the queue:
+
+- A public repository's Linux job that needs nothing of the owner's goes to
+  any box. Every other approved job (a private repository, Windows, Android,
+  minutes used up) goes to one of the owner's own boxes that has its image
+  ready, one at a time per box. A job that needs a secret, an OIDC token or
+  an environment waits in the queue: the sender cannot give those yet.
+- Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
+  labels for this, so these are Commonty's), else GitHub's standard runner,
+  and never more than the box's owner gives one job: the box publishes its
+  limits beside its CI key. A box that publishes none is asked for 1 CPU
+  and 1.5 GiB.
+- Time is the job's `timeout-minutes`: else 6 hours on the owner's box and
+  30 minutes on others', where it is at most 6 hours (the minutes are
+  reserved from the account's month).
+- A Windows job uses the box's own licence and its one Windows slot.
+- A box the job was sent to signs its check, for own boxes as for public
+  jobs, so a required check can pass on either.
+- A box silent for a day has failed the job. `fail-fast` stops the legs not
+  yet sent; one already on a box runs out.
+
+`tests/ci/plan-repository.sh` works out every Linux, Windows and Android job
+of this repository's workflows (not `release.yml`) and has the pinned engine
+plan each one as written.
+
 ## Where jobs run
 
 - Your own hardware: your boxes, and your computers running the app.
@@ -190,7 +244,8 @@ Walls hit so far:
 
 - One microVM per job, made for the job and destroyed after.
 - Its disk is throwaway and encrypted with a key made for the job and
-  dropped at its end, so nothing is readable after.
+  dropped at its end, so nothing is readable after (by QEMU on QEMU, and by
+  ZFS on the attempt's dataset on either engine: VM engines).
 - Its disk is a thin overlay on the shared, read-only image (David's
   decision, 2026-12-11): nothing is reserved for the image's virtual size,
   and the guest sees at least that size. The job's scratch caps what it
@@ -210,6 +265,121 @@ Walls hit so far:
 - On a stranger's box this protects the box from the job and jobs from each
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
+
+## VM engines
+
+Decided by David, 2026-12-22: Cloud Hypervisor beside QEMU, the default for
+Linux; QEMU stays fully supported, and Windows stays on it until Windows
+passes its VM tests on Cloud Hypervisor on Intel and AMD runners. The same
+choice covers remote computers, game servers and sites (compute.md, VM
+engines).
+
+- One engine type for CI and compute (`core/vmm`, `commonty_vmm::Engine`:
+  `qemu`, `cloud-hypervisor`). A box's choice per OS is `Engines`
+  (`commonty.ci.engines` in its OS: Linux `cloud-hypervisor`, Windows
+  `qemu`). Each job gets its engine when its attempt starts
+  (`vm::Installed::engine`, logged as `runs on <engine>`): the box's choice
+  for the image's OS, if the image boots there and the box has the engine,
+  else QEMU. No job or workflow names its engine.
+- An image says which engines it boots on (`engines` in the catalog, from
+  the `engines.json` its build leaves beside the disk, `core/ci/image.nix`);
+  one without names QEMU only, so a box with images built before this runs
+  them on QEMU until its images are rebuilt from a pin that has it. Images
+  boot on both: a hybrid disk (GPT with a BIOS boot partition and an EFI
+  system partition), GRUB for both, no menu wait. The full Ubuntu image
+  and the Windows images name QEMU only for now.
+- Cloud Hypervisor comes from nixpkgs (`cloud-hypervisor`, with
+  `OVMF-cloud-hypervisor`'s `CLOUDHV.fd` as its firmware and `passt` for
+  its network), a new system component on every CI box (approved by David).
+  No new Rust library: the launch is a command line, and a job's VM is
+  never talked to (no API socket).
+- How each launch property maps (`commonty_vmm::ch`, checked by
+  `ch::check` on every command it builds and in each crate's tests):
+  - QEMU's `-nodefaults -display none -monitor none`: Cloud Hypervisor has
+    no display or monitor; its console is `off`, its serial port `null`
+    (output discarded, never a file; `off` leaves a guest spinning on a
+    missing UART, measured), no debug port, and no API socket for a job.
+  - Sandboxing: seccomp on (`--seccomp true`), and Landlock on, limiting it
+    to the files its configuration names plus the overlay's backing image,
+    read-only (`--landlock-rules ...,access=r`; nothing else is allowed).
+    An image in layers (the full Ubuntu image: a base, one per build stage
+    and ours) has each named too, read-only, as the executor finds them in
+    the qcow2 headers, and only in the Nix store or the image's own folder;
+    ten files beneath a job's disk is Cloud Hypervisor's limit
+    (`cloud_hypervisor_reads_every_layer_of_an_image`).
+  - Devices: virtio-blk disks, one virtio-net only for an outbound job,
+    vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
+    vDPA, user devices or a second NIC; `ch::check` refuses each.
+  - `-no-reboot`: Cloud Hypervisor has none. A guest that reboots drops
+    its result stream, so the attempt fails and its VM is killed, as on
+    QEMU; nothing of the job runs before the guest opens that stream.
+  - CPU: the host's model without VMX or SVM (`nested=off`); QEMU's job VM
+    has its default model, also without them.
+  - Memory: the same 256 MiB of the job's admission left to the VMM, under
+    the same unit cap. Always shared (a memfd mapped shared): unshared,
+    Cloud Hypervisor 52 maps its memfd privately, and every page the guest
+    touches is charged twice to the unit (measured: anon and shmem each the
+    guest's size), so a job writing hard was killed by its cap below its
+    own memory (`ci-vm-thin` found it; `ch::check` refuses unshared memory).
+- The request, source and result (Linux guests): QEMU's fw_cfg and
+  virtio-serial do not exist there, so the request is a read-only raw disk
+  in the runtime directory (in memory, as fw_cfg's file was), named by its
+  serial (`cmtci-request`) and its first sector, as a Windows guest's is;
+  the source is the next disk (`cmtci-source`, still `/dev/vdb`); the
+  result goes over vsock to the host, port 1027 (`vm::RESULT_PORT`), which
+  Cloud Hypervisor hands to the Unix socket `vsock.sock_1027` the executor
+  listens on in the attempt's runtime directory. That vsock is the VM's own
+  Unix socket, not the host-wide vhost-vsock: the guest reaches only the
+  socket files that exist there. The guest tells the engines apart by the
+  request disk (`guest.rs`, `cloud_hypervisor`); what host and guest
+  exchange is unchanged (guest protocol 3).
+- Networking, preserved exactly: QEMU's user-mode stack is replaced by
+  passt (`commonty_vmm::passt`), a user-mode stack too, behind the VM's
+  vhost-user NIC, started per job as the CI user. Every connection the
+  guest makes is a socket of the CI user, so the egress firewall by socket
+  owner (`os/services/ci`) holds unchanged. As QEMU's: IPv4 only, the guest
+  at 10.0.2.15 behind 10.0.2.2, nothing forwarded in. Tighter: the gateway
+  is not the box's loopback (`--no-map-gw`; QEMU's is, refused by the
+  firewall), and no DNS relay (guests use public resolvers). passt
+  sandboxes itself in namespaces of its own, which needs a host that lets an
+  unprivileged user make one: a box does (NixOS restricts none, and the
+  attempt's unit sets only `NoNewPrivileges` and `ProtectHome`); Ubuntu's
+  AppArmor does not, so GitHub's runners lift that before the tests
+  (repository-ci.md, VM tests). Its sandbox is never turned off. A passt that
+  ends before the guest connects fails the attempt at once, saying so
+  (`a_network_that_ended_is_said_at_once`). The
+  `ci-egress` tests check the network on both engines: the internet is reached, the
+  box's own addresses, its LAN, the gateway and the metadata address are
+  not.
+- Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
+  backing files included, but not qcow2's LUKS encryption, and refuses an
+  encrypted image (measured on 52.0). dm-crypt would need a loop device and
+  a block-device overlay per job, made by root. Instead the attempt's ZFS
+  dataset (Job isolation) is now its own encryption root: AES-256-GCM under
+  a raw key made for the attempt and given to `zfs create` on a pipe,
+  written nowhere, gone when the dataset is destroyed or the box restarts.
+  On Cloud Hypervisor the job's disk is a plain qcow2 overlay on it; on QEMU
+  it stays QEMU-encrypted as before, on the encrypted dataset. Every job
+  disk is already on a box pool encrypted at rest (os.md, Disks).
+- Windows on Cloud Hypervisor is not built: no Windows image boots there
+  yet. Cloud Hypervisor has only virtio devices, and Windows has no virtio
+  drivers of its own (its disks are NVMe and its NIC e1000e on QEMU), and
+  its firmware has no SMM, which OVMF's Secure Boot needs, while Windows 11
+  requires Secure Boot and a TPM (swtpm would work: `--tpm`). The switch
+  exists (`engines.windows`), and a Windows job on a box set to Cloud
+  Hypervisor is refused, never run differently, until an image declares
+  it.
+- Measured on the laptop (Ryzen, KVM, bare metal, 2026-12-22; medians):
+  - a CI job's VM (the NixOS guest, 2 cores, 768 MiB, an outbound NIC):
+    launch to its CI unit run and the VM gone, QEMU 5.6 s, Cloud Hypervisor
+    6.0 s (5 runs each; UEFI firmware where QEMU boots SeaBIOS); the VMM's
+    peak memory, QEMU 430 MiB, Cloud Hypervisor 386 MiB and passt 16 MiB;
+  - a computer's VM (the NixOS computer image, 2 cores, 2 GiB, root and
+    home disks): launch to its login prompt, QEMU 14.4 s, Cloud Hypervisor
+    14.3 s (3 runs each); the VMM's memory 30 s after, QEMU 523 MiB, Cloud
+    Hypervisor 465 MiB plus passt's 16 MiB;
+  - nested in the VM test box, the `ci-vm` job reached its result in about
+    16 s on Cloud Hypervisor against 23 s on QEMU.
 
 ## Triggers
 
@@ -287,6 +457,133 @@ Decided 2026-12-07 (David):
   `owner_mode_home`; that every decision passes
   the executor's placement check is tested over every request).
 
+## Nested virtualization
+
+A Linux job can run virtual machines of its own (this repository's VM tests
+do) only on the box of the owner whose job it is: the executor gives the
+guest the CPU's VMX or SVM when the job is private (which start.rs admits
+only under the box owner's own permit), is not a fork's, and the box's
+installed configuration leaves `nested_virtualization` on (the default).
+QEMU gets `-cpu host`; Cloud Hypervisor `nested=on`. The sender never
+carries a job whose text names KVM as a public job. A job that needs
+virtualization without saying so is not found by that, and runs elsewhere
+without it.
+
+Threats: a stranger's job attacks the host kernel's nested KVM code, the
+largest surface nesting opens: it gets no virtualization
+(`launch_has_no_console`, which also checks the CPU given per job and
+owner's switch). The owner's own workflow can, as their own code on their
+own box.
+
+## Android emulator jobs
+
+A job whose step uses `reactivecircus/android-emulator-runner` runs on the
+`android` image on the owner's own box (it needs nested KVM), and that step
+is replaced by one that boots the image's own emulator, runs each line of
+`script` as the action does, and stops it. The action is not fetched, and its
+other inputs (`api-level` among them) are ignored: the image has one system.
+This repository's workflows do not use the action; not run on an emulator
+yet (needs a box).
+
+## Failing at once
+
+A run has failed the moment a job that counts has: not when its last job
+ends. The job is named and the rest counted ("failed, 3 still running").
+"Counts": every job but one with `continue-on-error`; a job that is to be
+tried again counts only once it has reported. It holds for steps too: the
+box tells the owner's device as soon as a step fails the job, and the job
+goes on to its clean-up steps.
+
+What the run says:
+
+- `commonty git runs` lists runs still going first, with those words.
+- The device notifies once, naming the job.
+- The merge queue reads the same state (`Runs::live`, `failed`) as it reads a
+  failed check, and takes the pull request out while other jobs still run.
+
+What happens to the other jobs is the workflow's choice, else the
+repository's (`commonty git on-failure <repo> finish|stop|default`), else by
+the event: the merge queue stops, everything else finishes. A workflow says
+it in a comment above its first key, since GitHub refuses a workflow with a
+key it does not know:
+
+    # commonty: on-failure=stop
+
+Stopping ends the jobs still running (their boxes are free at once) and never
+starts those waiting. Each is recorded as `stopped`, "stopped, because <job>
+failed", never cancelled or failed. A job whose `if:` uses `always()`,
+`failure()` or `cancelled()` still runs, and the failed job itself runs out.
+Within a matrix, GitHub's `fail-fast` alone says what happens to the other
+legs.
+
+Threats: a box lies that a step failed (it could as well report the job
+failed; it changes only its own job's run); another account stops a job
+(`job-stop` takes the box owner's proof, as `job-send`); a stopped box's late
+result (the job is no longer waited for, and a leg reports once).
+
+Deploy the controller before the app: an older one refuses the `failing`
+report and `job-stop`. A box on an older release reports only at the end and
+does not stop a job it has taken.
+
+## Caches on the owner's box
+
+Built, for queued jobs on the owner's own boxes. Each job of a repository's
+workflows has, for each runner image, a cache disk on the box (`ci.cachesDir`,
+at most `ci.cacheGiB` on disk in all, 64 by default): a matrix's legs share
+their job's, so jobs running side by side do not replace each other's, and a
+job with none yet starts from the one the repository's other jobs wrote last.
+What one job built reaches another only that way. A job gets a thin
+copy-on-write overlay of its disk,
+mounted at `/var/cache/commonty`: the engine keeps what `actions/cache` saves
+there (so a cargo target saved by one run is there for the next), and Nix
+reads what earlier runs built as a local binary cache before fetching. Only a
+passing push, schedule or dispatch run of the default branch keeps its
+overlay, which then is the disk; every other job's is thrown away with the
+job. Over the limit, the guest drops the oldest saved entries, and the box
+the disks written longest ago. The disks are plain on the owner's box, under
+whatever its pool is encrypted with. Windows jobs, public jobs and jobs sent
+by hand have no cache.
+
+Threats, and the test for each:
+
+- A pull request poisons what the default branch reads: its overlay is never
+  kept (`only_a_kept_overlay_becomes_the_base_and_the_oldest_go_first`; the
+  sender's write bit in `sender_tests`).
+- A run replaces the disk while another job reads it: each job's overlay is
+  over its own name for the disk it started on (the same test).
+- A fork's, tag's or release run reads it: it is given none (`sender_tests`),
+  and input naming a cache for a public or fork job is refused.
+- A stranger's job touches it: it has no cache field (same refusal).
+
+Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
+
+## Speed of a full queue run
+
+Not measured on a Commonty box. GitHub's side is measured (the queue's run of
+#363, 2026-12-22): Linux and Windows jobs took about 830 job-minutes, of which
+44 VM tests took 729; the longest VM test 57 minutes; wall clock 109 minutes,
+set by the macOS jobs, which stay on GitHub. The estimates below assume a box
+as fast per job as GitHub's runner, running one job at a time. The owner's
+device now sends a box jobs while their sizes fit what it says it has (its
+cores, its memory less 4 GiB, at most `ci.jobsAtOnce`, 4 by default, one of
+them Windows), so a box with room for four divides the one-box column by up to
+four; not measured. The host's computers and services share that memory and
+are not counted beyond the 4 GiB.
+
+| Case | What runs | One box | Four boxes |
+|---|---|---|---|
+| Empty store | everything, as GitHub's empty runners do | about 14 h | about 4 h |
+| Widely used crate, warm store | everything that depends on it: most VM tests; third-party crates and unchanged images come from the cache | about 10 to 14 h | about 3 to 4 h |
+| Small change, warm store | unchanged test results come from the cache; each job still boots and checks | about 2 h | about 40 min |
+
+The warm figures are the least certain. They need the default branch's runs
+to have saved the results and caches large enough for them (64 GiB by
+default may not be, since each job's disk holds its own copy of what jobs
+share). Of a matrix's legs saving at once, only the last one's additions stay.
+
+What would help most, in order: one store that jobs add to, not a disk per
+job; then faster boxes.
+
 ## Secrets
 
 - Secrets per repository and per environment, as GitHub has. Environments
@@ -349,6 +646,66 @@ Decided 2026-12-07 (David):
   (`with: audience:`), or the default (`https://git.commonty.org/<owner>`);
   at most 20 tokens, each with its own `jti`. A grant is material like a
   secret: it follows the mode.
+
+### Artifacts between a run's jobs
+
+The sender keeps what each finished job uploaded while the run is going,
+and hands it to the jobs after it: a second commit in the sealed source
+bundle, a folder an artifact, named by the signed input. The guest lays it
+out and uploads it again before the job's steps, so `download-artifact`
+finds it. A job with artifacts to take goes to the owner's own box: another's
+box builds a public job from the public repository alone. An artifact name
+holding characters a shell reads is not carried (checked by
+`earlier_artifacts_are_uploaded_again_before_the_jobs_steps`), and nothing
+but regular files under an artifact's folder is kept, so an uploading job
+cannot write outside it (`what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends`).
+
+A run also shows `summary.md` beside its log and artifacts: the log's
+annotations (GitHub's `::error`, `::warning`, `::notice`, at most 50), the
+job's outputs and its step summary. Read it with `commonty git run-output
+<repo> <run> summary.md`. In the app, a run of the member's own repository
+shows it under **Summary**, drawn by the README's renderer, which never reads
+markup, with links left as text (a job writes it, a stranger's too); at most
+256 KiB. Runs still going are listed first, failed as soon as a job is. The
+repository's settings set and delete its secrets and choose what a failed job
+does to the others. A shared repository's are its owner's alone
+(`a_shared_repositorys_secrets_and_ci_settings_are_refused`).
+
+### Repository secrets on queued jobs
+
+Built: `commonty git secret-set <repo> <NAME>` (the value on stdin), with
+`--branches` and `--workflows` to hold it to some; `secrets` lists names,
+never values; `secret-delete`. Each secret is one signed record in the
+owner's private storage (never beside a public repository), its value sealed
+to a key kept with it. When a queued job is sent, the device takes the names
+the job's text reads (the job and the workflow's `env`), keeps those the
+run's ref and workflow may have, and puts them in the sealed delivery to the
+owner's own box; the signed input names each by a random reference. Such a
+job goes only to the owner's hardware: this is the broker and owner's
+hardware modes; "no restrictions", environments' secrets and OIDC on queued
+jobs are not built.
+
+Threats, and the test for each:
+
+- A pull request from a fork reads a secret. A fork's job is given none
+  (`secrets_stay_the_owners_and_follow_their_repository`), and the box's
+  client refuses fork input with secrets.
+- A stranger's box is given one. A job that reads secrets is never carried as
+  a public job, and the client sends secret material only to the owner's
+  hardware (`sender_tests`).
+- A branch other than the ones a secret is held to reads it, or a tag or
+  pull request with a branch's name does: the same storage test.
+- A secret reaches a box in the clear outside a job: records are only in
+  private storage, checked for the value in every box file by the same test.
+- A job names a secret it was not meant to have: it gets only the names its
+  text reads, not the repository's others
+  (`a_job_reads_only_the_secrets_it_names`). Whoever can push a workflow to
+  an allowed branch can read its secrets, as on GitHub.
+- A secret leaves in a log, an output, a summary or an artifact: the guest
+  masks the log as it is written and the device again before storing it; an
+  output holding one is not passed on; artifacts and summaries holding one
+  as written are not kept. A job that encodes a secret gets past this, as on
+  GitHub.
 
 ## Logs
 
@@ -512,6 +869,15 @@ Decided 2026-12-07 (David):
     `/etc/environment`, through the engine (wrkflw), not GitHub's runner:
     its walls (Engine) apply, and a job asking for another OS in its matrix
     is refused rather than run as Linux.
+- `ubuntu-24.04` and `ubuntu-latest` ask for the full image, which no box
+  declares (120 GiB to build). The slim one stands in: on the owner's own
+  boxes when none free carries the full image, and for public jobs always.
+  A job that needs the full image asks for `ubuntu-full`. So that this
+  repository's jobs run on the stand-in, it also carries the Android NDK the
+  app is built with (at `ANDROID_NDK_LATEST_HOME`) and the guest's Nix, on
+  the steps' PATH through the guest's daemon. The slim image is
+  declared per box (`fleet/boxes/*.json`), pinned (`images/pin.json`) and
+  rebuilt from dated snapshots when the pin moves.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
   and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those, `android` and
   `windows-lean`. Jobs get at most 2 cores and 4 GiB on home1, and 4 cores
@@ -721,11 +1087,24 @@ every merge restarts every other pull request's run; a Mac or Windows run a
 change does not need, or one a Linux failure makes pointless, holds a scarce
 runner for nothing.
 
-- Linux first. In `app.yml` Linux's cargo tests (`linux`), the walk (`walk`)
-  and the Android build (`android`) start at once, side by side. Windows and
-  the two Macs (`platforms`) `needs:` all three and start only if they
-  passed. The walk failed 12 of the 14 failed pull request runs of
-  2026-12-18 to 20, and Windows and the Macs ran to the end for nothing.
+- Everything at once (David, 2026-12-22: "the rate of development is what
+  we need to strive to match"). In `app.yml` Linux's cargo tests (`linux`),
+  the walk (`walk`), Android (`android`), Windows and the Macs (`platforms`,
+  `platforms-lint`) all start when the changes job ends. The old order, Mac
+  and Windows runners only after Linux passed, was for dozens of pull request
+  runs competing for them; one run goes at a time now, and waiting for Linux
+  cost 23 minutes on every run that needed them.
+- A required job that fails ends its run: the `stop` job (`.github/stop.py`)
+  looks every 20 seconds and cancels the run, so the Macs are free again.
+  GitHub has no way to cancel one job of a run, so all end together. The
+  failed job stays failed though the run ends as cancelled, and the merge
+  queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
+  no failed job is asked for again (27). A job GitHub
+  never gave a machine does not count, and on main nothing is cancelled, since
+  the other jobs still build what later runs restore. A run started by hand
+  outside `queue/` with `keep_going` set sees every job to its end (to see
+  Linux, Windows, the Macs and every walk at once); the queue never sets it. The job builds nothing;
+  its token can cancel runs.
 - A queue run runs `platforms` only when `.github/changes.py` says the
   change needs it (`platforms=true`).
 - **Main runs no CI, only CD** (David, 2026-12-22): the merge queue tested
@@ -738,12 +1117,46 @@ runner for nothing.
   no bundle check; `storage.yml` and `proofs.yml` run no test, audit or
   coverage. Their gate jobs report only the queue's runs. A queue branch's
   run (`queue/<n>`, with a base and `CHANGES_TREE`) picks its jobs as before;
-  tags and dispatches by hand run everything. `vm.yml` is another session's
-  to bring in line. `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds
-  all of this.
-- Releases and the Workers' deploy wait for the release gates to read the
-  queue's run of a commit's tree: until then `gate.py` finds no runs for a
-  main commit and releases nothing (release.yml is disabled meanwhile).
+  tags and dispatches by hand run everything: a dispatch on main with no
+  base is a full run, tests and all, not a cache build. Every gated workflow
+  refuses a `base` that is not a full commit id (40 lowercase hex digits),
+  `vm.yml` too; `vm.yml` has no run on main at all.
+  `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds all of this.
+- Releases and the Workers' deploy read the queue's runs
+  (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`, alike;
+  docs/design/repository-ci.md); `release.yml` starts on every merge to
+  main, the queue's run being over by then. A queue run tests only what
+  differs from the main it was built on, so the gate proves a chain: from
+  the released commit back along main's first parents, every commit is a
+  merge the queue made (bound to its queue commit: the merge's tree and both
+  parents, `Queue-Base`, `Queue-Head` as full commit ids, `Queue-PR`), whose
+  floor runs are GitHub Actions' own dispatches on `queue/<Queue-PR>` titled
+  exactly `<workflow> queue/base <Queue-Base>` and passed, until a commit
+  with a full run: every floor workflow dispatched on main at exactly that
+  commit with no base, all required checks passed, `MUST_RUN`'s jobs run
+  (a skipped one counts only in a queue run of the chain, its `changes` job
+  passed). The floor is `app`, `os`, `proofs`, `deps`, `storage` and `vm`:
+  `vm-required` of every link's queue run and of the closing full run. A
+  queue run's VM test "same as main" is a passed job, right in a chain; a
+  full run has no base, so every VM test runs, and at least one `vm (…)`
+  job must have run, all passed. A queue run whose `changes` says no VM test
+  reads the change is right only in a chain. `vm-windows` stays advisory:
+  `ADVISORY` in `gate.py` (the queue reads it from there) and in `checks.rs`
+  leaves its jobs out. At most 100 first parents are walked, so about every
+  hundred merges a full run is needed anyway; the refusal says so. The
+  chain does not yet end at the last released commit: that needs the gate
+  to verify the release's signed record, not built.
+- An admin merge (or any commit the queue did not make) breaks the chain,
+  and then only a full run of the released commit itself closes it, started
+  by hand at release time with main at that commit; the refusal prints it:
+
+  ```
+  for w in app os proofs deps storage vm; do gh workflow run $w.yml --ref main; done
+  ```
+
+  Tonight's admin merges (#497, #499, #500, #502, #504, and #440 with #466,
+  2026-12-22) are such breaks: the first release after them needs that full
+  run.
 - Proven trees are per job: each passing job of a queue run runs a step
   `proven <job>` in `app-required` (`linux`, `walk`, `platforms`, `android`;
   `.github/proven.py` reads it from GitHub). Main's runs test nothing and
@@ -824,31 +1237,43 @@ currently on main, and update when PRs merge to main so that they always
 build against most recent", and "an hour for an app build is insane".
 
 - One cargo cache a job and system (`.github/actions/cargo-cache`):
-  `linux-test` (Linux's tests and the walk's window), `platforms` (Windows
-  and each Mac), `android`, `bundle` (each system's packages). It holds the
-  registry and the whole target folder, so the third-party crates come
-  prebuilt and so do this repository's own. Its key ends in a hash of the
-  Rust sources (every `.rs`, `Cargo.toml`, `build.rs`, `Cargo.lock`, the
-  toolchain file, `app/web` and `app/isolation`), not the commit: main looks
-  its key up first (`lookup-only`) and builds and saves only when it is not
-  there (`CARGO_CACHE_FRESH`), so a merge that changed no Rust builds
-  nothing. Main's build is the tests compiled, none run. The queue's runs
-  restore main's newest and never save.
+- One cargo cache a job and system (`.github/actions/cargo-cache`):
+  `linux-test` (Linux's tests and the walk), `platforms` (Windows and each
+  Mac), `android`. It holds the registry and the whole target folder, so the
+  third-party crates come prebuilt and so do this repository's own. Its key
+  ends in a hash of the Rust sources (every `.rs`, `Cargo.toml`, `build.rs`,
+  `Cargo.lock`, the toolchain file, `app/web` and `app/isolation`), not the
+  commit: main looks its key up first (`lookup-only`) and builds and saves
+  only when it is not there (`CARGO_CACHE_FRESH`), so a merge that changed no
+  Rust builds nothing. Main's build is the tests compiled, none run, and it
+  saves as soon as that is done: a queue run's `linux` does the same before
+  its tests. The queue's runs restore main's newest and never save. A tag
+  restores none: what a release ships (and anything signed for boxes or
+  people) is built from its own commit alone, never from a cache, whose
+  contents nothing checks.
+- The packages have no cargo cache (2026-12-22). No test read them, a tag
+  restores none, and four of about 1.1 GB each pushed Windows' and the Intel
+  Mac's out of the 10 GB. Main therefore bundles nothing on a merge; the
+  daily schedule bundles every system.
 - The other caches main builds, each only when its key is new: storage's
   dependency cache (Swatinem's `storage-feedback`, looked up by
   `cache-lookup`, built by `cache` with the tests compiled and none run),
   proofs' elan, `lake build` of the models and of the code, and the Aeneas
   package (keys on their Lean sources), and Tauri's command (keyed on its
   version). Per Rust-changing merge: about 7 to 10 minutes on Linux and 20 on
-  Windows; the Macs' caches and bundles daily (01:30 UTC); storage only
-  after a `Cargo.lock` or toolchain change; Lean only when its sources
-  change. A merge of docs or CI alone builds nothing.
-  A tag restores none: what a release ships (and anything signed for boxes
-  or people) is built from its own commit alone, never from a cache, whose
-  contents nothing checks. App.yml's `caches` job, on main only and the only
-  job allowed to delete caches, then deletes the ones they replace, and
-  what no workflow writes any more, so the 10 GB holds one cache a job and
-  system.
+  Windows (measured with the earlier dependency profile); the Macs' caches
+  daily (01:30 UTC); storage only after a `Cargo.lock` or toolchain change;
+  Lean only when its sources change. A merge of docs or CI alone builds
+  nothing.
+- The replaced entry is deleted as soon as the job that saved its successor
+  ends (`caches-linux`, `caches-android`), and the rest at the end of the run
+  (`caches`), so both are held only for minutes. These jobs, on main only,
+  are the only ones allowed to delete caches, and build nothing.
+- The room (`cache.py`, `BUDGET`): GitHub keeps 10 GB and drops the least
+  recently used beyond it. Each entry has a line, the lines stay under 9 GB
+  (`.github/tests/test_cache.py`), and `tidy` warns when an entry outgrows
+  its line. Every job says whether it got a cache (a warning when it got
+  none), how old it was and how many crates it compiled.
 - Cargo decides what to rebuild of our own crates by file times, and a
   checkout makes every file new: that rebuilt all of them on every run, so
   the old caches held the dependencies alone. The restore now sets each
@@ -857,9 +1282,11 @@ build against most recent", and "an hour for an app build is insane".
   rebuilds only the crates a change touches and the crates above them.
   Third-party crates are not keyed by time, so they always come from the
   cache.
-- Left out of a saved cache: incremental state, test and program
-  executables, and the packages a bundle made; all are made again in
-  seconds from what is kept.
+- Left out of a saved cache: incremental state and packaged bundles. Test
+  and program executables stay: they are 4.3 GB of a 10 GB target and 0.48 GB
+  stored, and linking them again took 213 s on four cores against about
+  14 s to restore them. The save is compressed with zstd 10 (9% smaller than
+  the default 3 for 24 s once a merge; restoring takes the same).
 - Not sccache or a Nix binary cache on GitHub's cache: both write one cache
   entry a compiled crate or store path, thousands of them, which the 10 GB
   cannot hold and which pushed main's own caches out. `check.yml` (ghbuild's
@@ -868,18 +1295,55 @@ build against most recent", and "an hour for an app build is insane".
   David's choice of where.
 - Packages: what ships to other people, a public release (`app-v*` tags),
   is built with `profile.app` (whole-program optimisation, one codegen unit,
-  never cached). Everything else, the packages of every pull request and
-  every push to main and `nix build .#commonty-app` on our own computers,
+  never cached). Everything else, the packages the queue and the daily
+  schedule bundle and `nix build .#commonty-app` on our own computers,
   uses `profile.quick` (release optimisation, 16 codegen units, no
-  whole-program optimisation), from main's `bundle` cache. Nothing built
-  from a cache is signed for boxes or published to people. Main bundles
-  Linux and Windows when their sources changed and every system daily, so
-  each system's cache is main's newest.
-  Tauri's command is built once a version and system and kept
+  whole-program optimisation). Nothing of theirs is signed for boxes or
+  published to people. Tauri's command is built once a version and system and kept
   (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).
 - A run that restores no cache (the first after a toolchain or
   `Cargo.lock` change falls back to the newest of its job, then to nothing)
   builds everything, and main's next save is warm again.
+
+### One build a job
+
+A job chooses its packages once. `.github/app-build.sh` builds the window,
+the bundled commands and the test agent with every app crate selected, in the
+tests' profile, and the walk, Linux's tests, Windows and the Macs all start
+with it: cargo then works out one set of features and the tests reuse what the
+commands built. Before, four selections built four sets: 1,801 compilations
+on Windows against 1,298 now (cargo's unit graph, 2026-12-22).
+
+Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
+reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
+for both; no app crate has code for one Mac's processor
+(`.github/tests/test_units.py`). Linux lints in its own job.
+
+A `cargo test` of other packages is another set of features, and with it
+another build of every crate above the first that differs. So the device's
+recovery tests, run by themselves against a software TPM, name the same
+packages and filter (`--lib e2e_recovery`).
+
+A lock file change that only adds or moves crates costs those crates and
+what is built on them. One that turns a new feature on in a crate low down
+(`zeroize`, `serde_json`, `chacha20`) costs everything built on it, once for
+each set of features the job builds (clippy, the app, the tests), until
+main's cache holds it: cargo has no other way.
+
+### Debug information and optimisation
+
+`Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
+build` and `cargo test` on our own computers get the same (release, app,
+quick and worker profiles are unchanged):
+
+- Our crates keep line tables only: a panic and a backtrace name the file and
+  line; a debugger shows no variables. Dependencies and build scripts carry no
+  debug information.
+- Dependencies are built at opt-level 1, not 3, except ciphers, hashes, key
+  derivation, signatures, compression, pictures and video, listed there one
+  by one. Measured on four cores (2026-12-22), building the app's crates and
+  their tests: 856 s against 1,004 s, 9.5 GB of `target` against 10.0, and the
+  app's tests took the same time.
 
 ## Merge queue of this repository
 
@@ -970,7 +1434,7 @@ How it works:
   commit's `Queue-Base` in its run name (each gated workflow's `run-name`
   carries its `base` input), from this repository. A run anyone else
   dispatches on the branch, with another base or by hand, counts for
-  nothing. A cancelled run is asked for again: a cancel is not a result.
+  nothing. A cancelled run with no failed job is asked for again: a cancel is not a result.
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
@@ -1067,12 +1531,9 @@ How it works:
   run of that workflow of that tree was main's own (head on the same history)
   or the queue's dispatch, and its gate job ran the step `proven <job>`. A
   pull request's own runs prove nothing: they test a merge GitHub made.
-- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
-  push run of a tree the queue proved runs the list and the Windows tests but
-  no VM test, and its `vm-required` passes on the proof, which is what the
-  release gate reads. A queue run whose change no VM test reads proves its
-  tree only when the main it was built on was proven (vm.yml is another
-  session's to bring under main-runs-no-CI). Storage is not proven this way.
+- The VM tests keep no proof: `vm.yml` never runs for main, and a queue run
+  compares with main's head (VM tests of this repository). Storage is not
+  proven this way.
 - After merging, main's cache builds: merges by GitHub's own token start no
   push runs, so the driver dispatches `app.yml`, `storage.yml` and
   `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.
@@ -1197,7 +1658,22 @@ before the queue:
   environment open to main only, with main's protection pinning that app.
   Not built: a new GitHub App is David's decision.
 - The owner, an administrator, can merge past protection; that is outside
-  what the queue guards.
+  what the queue guards, and such a merge is never released by itself.
+- The release gates read the queue's runs back to a full run (main runs no
+  CI). What can still make a release of an untested tree: somebody with
+  write access, plus an admin merge of that very tree. Write access lets a
+  workflow of their own (`pull_request`, `actions: write`) dispatch a
+  passing run on a branch named `queue/<n>`, which GitHub records as GitHub
+  Actions' own dispatch; the gates bind it to the queue's commit of that
+  tree, both the merge's parents and its message, so it counts only for a
+  merge the queue made of exactly that tree, or one an administrator made
+  that looks so. Taking `actions: write` from `queue-label.yml` would not
+  close it: a branch can add a workflow of its own.
+- What would close this class: the queue's dispatches made by a GitHub App
+  identity of our own (its key in an environment open to main only), and
+  the gates asking that `triggering_actor` be that app, not
+  `github-actions[bot]`, which any workflow of the repository can act as.
+  The same app would post `queue-tested`. David creates it; not now.
 
 ## VM tests of this repository
 
@@ -1209,15 +1685,22 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
-A queue run evaluates each VM test at main's head and at the change, and
-runs those whose derivation differs; nothing is stored or signed
-(`.github/vm-plan.py`). A change to `.github`, a test the change adds, and an
-evaluation that fails all run. Box containers are left out the same way: the
-runner's kernel, KVM and ZFS are GitHub's. `vm.yml` runs on no push and on no
-schedule (David, 2026-12-22); what a derivation does not show (the runner, the
-time, the network) is checked when a test next runs. An admin merge goes round the queue, so
-what it changed is not tested by the next queue run either: an allowed blind
-spot (David, 2026-12-22).
+Each VM test has a job of its own from the start of the run; nothing is
+planned first (David, 2026-12-22: it should take seconds). Its names are read
+from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
+`checks` holds them to nix's own), longest first by the time each took in
+vm.yml's last five runs (GitHub's job records), else `.github/vm-times.json`'s
+minutes, updated by hand now and then. Sixteen run at once. In a queue run each job evaluates its
+test at main's head and at the change, side by side, and ends green without a
+build when the derivation is the same; otherwise it runs it. Nothing is stored
+or signed. A change to `.github`, a test the change adds, and an evaluation of
+main's head that fails all run. `vm-required` asks for a passed job for every
+test. Box containers are left out the same way: the runner's kernel, KVM and
+ZFS are GitHub's. `vm.yml` runs on no push and on no schedule (David,
+2026-12-22); what a derivation does not show (the runner, the time, the
+network) is checked when a test next runs. An admin merge goes round the
+queue, so what it changed is not tested by the next queue run either: an
+allowed blind spot (David, 2026-12-22).
 
 ## Units and their promises
 
@@ -1255,8 +1738,8 @@ when PRs merge to main so that they always build against most recent."
   - the walk's sections of what it touches (below);
   - everything, when it changes the workspace's `Cargo.toml` or
     `Cargo.lock`, or CI's own rules.
-- Main runs everything on every push, and the release gate keeps requiring
-  every system green on the released commit. A pull request that ran less
+- The merge queue's run of a change is its test, and the release gate
+  proves the chain of such runs back to a full run (above). A pull request that ran less
   than everything proves nothing for the merge: only a full run's
   `proven <job>` step runs (`.github/proven.py`).
 - An internal change that breaks a dependent anyway is a promise that was
@@ -1289,6 +1772,15 @@ itself, so it holds alone; `NEEDS` names the one that relies on another's
 steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
 `units.py`: the device is `settings` and `files`, app-core every section)
 and its pages (`SCREENS`).
+
+#### The walk side by side
+
+A step waits 1.4 s before it is first looked at, and each screen is then laid
+out at six sizes, so the whole walk takes about 17 minutes however fast the
+machine. `.github/walk-shards.py` splits the sections asked for over up to
+three machines of about equal time (`org` with `settings`); each walks the
+shell and its share, one of them also the agent test. No step, wait or budget
+differs.
 
 ## Required proofs
 
@@ -1627,9 +2119,16 @@ Built (`core/ci`, `os/services/ci`):
   `package-publish` (an `npm pack` tarball, a wheel or sdist, a `.crate`,
   an OCI image layout's tar), `package-download` and `package-delete`; the
   app's Git pages gain Packages (versions, files, install line, delete).
+- Running a repository's workflows on the owner's boxes: jobs that depend on
+  jobs, matrices, sizes and labels, secrets, artifacts, summaries, failing at
+  once, the cache disk, nested virtualization, and stand-ins for
+  `ubuntu-24.04` and GitHub's emulator action (their sections above). Run
+  with tests and the pinned engine; not yet on a real box.
 
 Not yet:
 
+- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
+  sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

@@ -283,7 +283,16 @@ export function warm() {
     const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
     const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
-    for (const e of (o.first?.entries ?? []).slice(0, cols * rows)) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
+    const first = (o.first?.entries ?? []).slice(0, cols * rows);
+    for (const e of first) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
+    // and what the first opening would otherwise load on the page's own
+    // thread, from disk: the words for dates (a month's heading) and the
+    // window's media engine, by readying the first video on screen as the
+    // grid would (readyVideos). After a moment, so Home draws first
+    monthName(202001);
+    const video = first.find((e) => e.media === 1);
+    const at = base;
+    if (video) setTimeout(() => { if (base === at) readyVideos([video.id]); }, 500);
   }, () => { warmedAt = -Infinity; });
 }
 

@@ -75,7 +75,7 @@ fn a_repository_opens_cold_from_its_copy_without_storage() {
     let listed = ask(&w, json!({ "do": "refresh" }));
     assert!(listed.as_array().unwrap().iter().any(|c| c["name"] == "quick-orchard"), "{listed}");
 
-    commonty_git::app::forget_all();
+    commonty_git::app::forget_all(u64::MAX);
     let local = w.local();
     // storage cannot be reached: only the device's copy can answer
     std::fs::rename(w.storage(), tmp.path().join("away")).unwrap();
@@ -144,7 +144,7 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
     // nothing of Git's in memory (as after a lock, or another test's
     // forget_all), the kept list gone: the copy opened first is not the list
-    commonty_git::app::forget_all();
+    commonty_git::app::forget_all(u64::MAX);
     local.forget_cards();
     // read again: mirrored from storage, as pushed
     let tree = ask(&w, json!({ "do": "tree", "repo": "old-orchard" }));

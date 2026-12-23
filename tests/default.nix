@@ -353,6 +353,18 @@ in
     touch $out
   '';
 
+  # what a box needs before its disks open: a machine whose early boot lacked
+  # a GPU's driver and firmware did not boot (docs/design/os.md, Unlock). The
+  # VM tests turn firmware off, having no hardware, so none of them can see it
+  early-boot =
+    let
+      box = storageOf { } { initrdModules = [ "amdgpu" ]; } null;
+    in
+    assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
+    assert box.hardware.enableRedistributableFirmware;
+    assert box.hardware.cpu.amd.updateMicrocode;
+    pkgs.runCommand "early-boot" { } "touch $out";
+
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./docs-links.py} ${self} > $out || { cat $out; exit 1; }
@@ -704,6 +716,7 @@ in
         cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
         cp ${../workers/storage/socket.mjs} storage/socket.mjs
         cp ${../workers/storage/socket.test.mjs} storage/socket.test.mjs
+        cp ${../core/storage/store/tests/chains.json} storage/chains.json
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
@@ -777,6 +790,8 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # released 0.46's boxes and client beside this tree's, on the same disks
+  storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
@@ -1076,10 +1091,16 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # boxes of 0.46 and of this release together, under either Worker
+  storage-mixed = vm "storage" "mixed" { timeout = 2400; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
+  # four boxes in two NAT homes, no Worker and no controller: copies placed in
+  # different homes, a site kept up through any front door while a copy's box
+  # is stopped, copies beating with the Cloudflare relay blocked
+  transport-copies = vm "transport" "copies" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
@@ -1098,11 +1119,39 @@ in
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  # the box's git service sees only what it serves
+  git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
+  # the released controller opens the state this one writes, and carries on:
+  # the way back when this one is broken (docs/design/addresses.md, Mixed
+  # releases). The released code with one test of ours put beside its own
+  control-way-back =
+    let
+      released = "${inputs.released}/core";
+      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
+        mkdir -p $out/tests
+        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
+        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
+      '';
+    in
+    (rust.tested
+      (rust.workspace {
+        commonty-control-core = "${released}/control/core";
+        commonty-control-worker = worker;
+      }).workspaceMembers.commonty-control-worker
+    ).test;
+  # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
+  # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" { timeout = 900; script = "ci-vm"; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
   ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { timeout = 1200; script = "ci-vm-thin"; };
+  # an outbound job reaches the internet and nothing of the box or its LAN
+  ci-egress = vm "ci" "ci-egress" { timeout = 900; };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" { timeout = 900; script = "ci-egress"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
@@ -1134,7 +1183,7 @@ in
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/ubuntu.nix;
-    diskSize = 14336;
+    diskSize = 20480;
     name = "commonty-ci-ubuntu-slim";
   };
   # GitHub's full ubuntu-24.04, replayed from its lock (core/ci/images/ubuntu-full)

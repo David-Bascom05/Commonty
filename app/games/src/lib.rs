@@ -19,6 +19,14 @@ pub mod prelude {
 struct Games;
 
 impl Service for Games {
+    fn keep_keys(&self, dir: &std::path::Path, client: &commonty_storage::client::Client, _: u64) {
+        if let Err(e) = games::seal_before(dir, client.device_key().as_ref()) {
+            eprintln!("games: the earlier list is not taken over yet: {e}");
+        }
+    }
+    fn forget(&self, _: &Device, ended: u64) {
+        games::live().forget(ended);
+    }
     // the covers' share of the recently viewed budget
     fn held(&self, device: &Device) -> u64 {
         games_covers::held(device)

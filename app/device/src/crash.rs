@@ -193,6 +193,23 @@ fn hook() {
     }));
 }
 
+/// The app ended itself because these services did not finish locking
+/// (hooks.rs): a report like a panic's, to wait for the next start
+pub fn unfinished_lock(services: &[&'static str]) {
+    if !ON.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = waiting_here() {
+        let _ = w.keep(&unfinished_report(services), nanos());
+    }
+}
+
+fn unfinished_report(services: &[&'static str]) -> Report {
+    let mut r = template();
+    r.message = crash::scrub(&format!("the app ended itself: did not finish locking: {}", services.join(" ")), true);
+    r
+}
+
 fn panicked(info: &std::panic::PanicHookInfo) {
     let Some(w) = waiting_here() else { return };
     let r = panic_report(info.payload(), info.location().map(|l| (l.file(), l.line(), l.column())), frames());
@@ -416,43 +433,53 @@ mod native {
     }
 
     /// Where the app's own program is in memory, and how long
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn module() -> Option<(usize, usize)> {
+        // from the headers the loader mapped it by, not from the memory map:
+        // there a page of nothing may lie between the program's parts (by
+        // the linker, and its size), and its file may be mapped again
+        struct Find {
+            inside: usize,
+            found: Option<(usize, usize)>,
+        }
+        unsafe extern "C" fn each(info: *mut libc::dl_phdr_info, _: libc::size_t, find: *mut c_void) -> libc::c_int {
+            // SAFETY: dl_iterate_phdr hands each loaded object's own headers,
+            // and `find` back as it was given
+            let (info, find) = unsafe { (&*info, &mut *find.cast::<Find>()) };
+            let headers = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum as usize) };
+            let loaded = headers.iter().filter(|h| h.p_type == libc::PT_LOAD).map(|h| (h.p_vaddr as usize, h.p_memsz as usize));
+            find.found = super::loaded_range(info.dlpi_addr as usize, loaded, find.inside);
+            find.found.is_some() as libc::c_int
+        }
+        let mut find = Find { inside: module as *const () as usize, found: None };
+        unsafe { libc::dl_iterate_phdr(Some(each), (&mut find as *mut Find).cast()) };
+        find.found
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     pub fn module() -> Option<(usize, usize)> {
         let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
         if unsafe { libc::dladdr(module as *const () as *const c_void, &mut info) } == 0 || info.dli_fbase.is_null() {
             return None;
         }
-        let base = info.dli_fbase as usize;
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            // its mappings, from the first on: the program's file, and the
-            // memory right after it
-            let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-            let mut file: Option<String> = None;
-            let mut end = 0usize;
-            for line in maps.lines() {
-                let mut f = line.split_whitespace();
-                let (s, e) = f.next()?.split_once('-')?;
-                let (s, e) = (usize::from_str_radix(s, 16).ok()?, usize::from_str_radix(e, 16).ok()?);
-                let path = f.nth(4).unwrap_or("").to_string();
-                match &file {
-                    None if s == base => {
-                        file = Some(path);
-                        end = e;
-                    }
-                    Some(p) if s == end && (&path == p || path.is_empty()) => end = e,
-                    Some(_) if s >= end => break,
-                    _ => {}
-                }
-            }
-            file.map(|_| (base, end - base))
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            let name = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) };
-            let size = std::fs::metadata(std::ffi::OsStr::from_bytes(name.to_bytes())).ok()?.len() as usize;
-            Some((base, size))
-        }
+        let name = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) };
+        let size = std::fs::metadata(std::ffi::OsStr::from_bytes(name.to_bytes())).ok()?.len() as usize;
+        Some((info.dli_fbase as usize, size))
     }
+}
+
+/// From a loaded object's segments (address in the file, length in memory)
+/// and where it was put: its whole range, first to last, if `inside` is in one
+/// of them
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn loaded_range(at: usize, segments: impl Iterator<Item = (usize, usize)>, inside: usize) -> Option<(usize, usize)> {
+    let (mut first, mut last, mut ours) = (usize::MAX, 0, false);
+    for (address, len) in segments {
+        first = first.min(address);
+        last = last.max(address + len);
+        ours |= inside >= at + address && inside - (at + address) < len;
+    }
+    ours.then(|| (at + first, last - first))
 }
 
 #[cfg(windows)]
@@ -757,6 +784,54 @@ mod tests {
         assert_eq!(r.message, "SIGSEGV");
         assert_eq!(r.frames, vec!["+0x234", "+0x1"], "only frames in the app's own program");
         assert_eq!(r.app, t.app);
+    }
+
+    // the segments of Android's built library (app-v0.12): between the first
+    // and the code lie three pages of 4 KB that hold nothing
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn the_programs_range_reaches_over_gaps() {
+        let library = [(0, 0xf4c818), (0xf50840, 0x1863db0), (0x27b85f0, 0xeda10), (0x28a9868, 0x62c0)];
+        let at = 0x7000_0000;
+        let whole = Some((at, 0x28a9868 + 0x62c0));
+        // wherever in it the question comes from
+        for (start, len) in library {
+            assert_eq!(loaded_range(at, library.into_iter(), at + start), whole);
+            assert_eq!(loaded_range(at, library.into_iter(), at + start + len - 1), whole);
+        }
+        // not this program's: in a gap, past the end, before it
+        for elsewhere in [at + 0xf4e000, at + 0x28a9868 + 0x62c0, at - 1] {
+            assert_eq!(loaded_range(at, library.into_iter(), elsewhere), None);
+        }
+    }
+
+    // this test program itself: every part of it that runs is in the range,
+    // and a second mapping of its file (as reading symbols makes) moves nothing
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_range_is_the_programs_own_mappings() {
+        use std::os::fd::AsRawFd;
+        let (base, size) = native::module().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let mut code = 0;
+        for line in maps.lines() {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.get(5).map(std::path::Path::new) != Some(exe.as_path()) || !f[1].contains('x') {
+                continue;
+            }
+            let (s, e) = f[0].split_once('-').unwrap();
+            let (s, e) = (usize::from_str_radix(s, 16).unwrap(), usize::from_str_radix(e, 16).unwrap());
+            assert!(s >= base && s < base + size && e <= base + size + 0x1_0000, "{line}: outside {base:x}+{size:x}");
+            code += 1;
+        }
+        assert!(code > 0, "no code of this program in the map");
+        let file = std::fs::File::open(&exe).unwrap();
+        let len = file.metadata().unwrap().len() as usize;
+        let again = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
+        assert_ne!(again, libc::MAP_FAILED);
+        assert_eq!(native::module(), Some((base, size)));
+        unsafe { libc::munmap(again, len) };
     }
 
     #[test]

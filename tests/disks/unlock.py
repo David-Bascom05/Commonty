@@ -60,6 +60,14 @@ with subtest("at home it restarts by itself, from both halves"):
     unlocked_by("both halves")
     box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
 
+with subtest("an enrolment cut short after the key changed still opens"):
+    # the pool is left naming a key file that only that run had
+    box.succeed("zfs set keylocation=file:///run/commonty/gone tank/enc")
+    power_cycle()
+    up()
+    unlocked_by("both halves")
+    box.succeed("zfs set keylocation=file:///run/commonty/tank.key tank/enc")
+
 with subtest("with the service unreachable it waits, then comes up by itself"):
     worker.succeed("systemctl kill -s STOP unlock.service")
     power_cycle()

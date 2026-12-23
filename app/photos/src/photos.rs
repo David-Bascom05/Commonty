@@ -13,6 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
+use commonty_storage::merged;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -103,9 +104,10 @@ pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, ep
     });
 }
 
-/// The device locked, by any way: the kept keys go.
-pub fn forget_keys(dir: &std::path::Path) {
+/// The device locked, by any way: the kept keys of the sitting `ended` go.
+pub fn forget_keys(dir: &std::path::Path, ended: u64) {
     let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
     k.0.remove(dir);
     k.1 += 1;
 }
@@ -123,11 +125,14 @@ pub fn close_library(device: &Device) {
 }
 
 /// Forget the open library (the device locked).
-pub fn forget(device: &Device) {
-    forget_keys(&device.dir);
+pub fn forget(device: &Device, ended: u64) {
+    forget_keys(&device.dir, ended);
     crate::photos_albums::forget();
     crate::photos_agent::forget();
-    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    crate::photos_import::forget(&device.dir);
+    crate::photos_backup::forget(&device.dir);
+    let open = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    if let Some(o) = open { o.fitted.close(); }
     hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     crate::map::forget(device);
 }
@@ -167,6 +172,11 @@ impl Blobs for Store<'_> {
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+    }
+    // read, changed and written with the client held, so nothing arrives between
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
@@ -232,6 +242,7 @@ impl Blobs for Sending<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Store(self.d).get(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { Store(self.d).put(name, bytes) }
     fn delete(&self, name: &str) -> Result<(), String> { Store(self.d).delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Store(self.d).update(name, join, change) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Store(self.d).list(prefix) }
     fn age(&self) -> Option<i64> { Store(self.d).age() }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { Store(self.d).get_range(name, offset, len) }
@@ -332,7 +343,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
     // never holds Photos up. Else the client's, for the device key (the file
     // and the unsealing, a TPM's on some devices, wait outside the device's
     // state, which the status reads: 2026-12-10, 237 ms behind an unlock)
-    let epoch = device.session().ok_or("locked")?;
+    let epoch = device.sitting().ok_or("locked")?;
     let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
         .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
     let (key, fp_key) = match ready {
@@ -358,7 +369,14 @@ fn opened(device: &Device) -> Result<Opened, String> {
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
+    // asked with the map held, which `forget` takes: a lock begun by now finds
+    // this one, and after a lock none is put in
+    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
+    if device.sitting() != Some(epoch) {
+        return Err("locked".into());
+    }
+    all.insert(device.dir.clone(), o.clone());
+    drop(all);
     Ok(o)
 }
 

@@ -16,10 +16,12 @@
 //! only; the book fills in the rest, and is kept on disk too, so the boxes
 //! find each other while Cloudflare is down.
 use crate::arbiter::{parse_boxes, FleetBox};
+use crate::book_asks::Asks;
 use crate::reach::Book;
 use crate::wire::{now, Key};
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Condvar, Mutex, RwLock};
+use std::time::Duration;
 
 pub const FRESH_FOR: u64 = 24 * 60 * 60;
 
@@ -35,11 +37,22 @@ pub struct Listed {
     book: RwLock<Book>,
     // this box's own key, whose record the book keeps before the list names it
     own: RwLock<Option<Key>>,
+    // the boxes this box's settings name as its peers (offline fleets, tests):
+    // boxes of the fleet as much as the list's
+    peers: RwLock<Vec<Key>>,
+    // which owners' names for homes count: those a device of the fleet's
+    // owner signed (server.rs, PieceServer::fleet_named_ok); none without it
+    names_ok: RwLock<Option<NameCheck>>,
+    // which boxes to ask for the book again and when, and who waits for that
+    asks: Mutex<Asks>,
+    wake: Condvar,
 }
+
+pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>;
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default() }
+        Listed { heard: RwLock::new((boxes, now())), ..Listed::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
@@ -49,7 +62,19 @@ impl Listed {
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default() }
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), ..Listed::default() }
+    }
+
+    // which names for homes the book keeps (NameCheck)
+    pub fn set_names_ok(&self, check: NameCheck) {
+        *self.names_ok.write().unwrap_or_else(|e| e.into_inner()) = Some(check);
+    }
+
+    fn names_allowed(&self, named: &mut Vec<commonty_storage::locate::Named>) {
+        match self.names_ok.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(ok) => named.retain(|n| ok(n)),
+            None => named.clear(),
+        }
     }
 
     // the keys a record may be kept for: the boxes the list names now, and
@@ -58,7 +83,17 @@ impl Listed {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
         let mut keys: Vec<Key> = if fresh(h.1, now()) { h.0.iter().map(|b| b.key).collect() } else { Vec::new() };
         keys.extend(*self.own.read().unwrap_or_else(|e| e.into_inner()));
+        for k in self.peers.read().unwrap_or_else(|e| e.into_inner()).iter() {
+            if !keys.contains(k) {
+                keys.push(*k);
+            }
+        }
         keys
+    }
+
+    // the peers this box's settings name (BoxConfig::peers)
+    pub fn set_peers(&self, keys: Vec<Key>) {
+        *self.peers.write().unwrap_or_else(|e| e.into_inner()) = keys;
     }
 
     // records newer than the book's, from another box: only of boxes the
@@ -67,6 +102,8 @@ impl Listed {
     pub fn take_book(&self, mut other: Book) -> usize {
         let known = self.known();
         other.keep_only(&known);
+        // names only of the fleet owner's devices: an invented signer fills nothing
+        self.names_allowed(&mut other.named);
         let taken = {
             let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
             let n = book.merge(other);
@@ -79,12 +116,63 @@ impl Listed {
         taken
     }
 
+    // what this box saw of others (observe.rs), or a name an owner's device
+    // gave it: into the book, of listed boxes only
+    pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize {
+        let mut b = Book::default();
+        b.take_statements(statements, named);
+        self.take_book(b)
+    }
+
+    // each listed box's home, as every node works it out from the book's
+    // statements (commonty_storage::homes); and the owners' names for homes
+    pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>) {
+        let keys = self.known();
+        let book = self.book();
+        // trusted observers: the boxes of the Worker's signed list, each
+        // bound by a TPM key the fleet's admin named (the boxes list holds
+        // no one else's boxes); a box that is not on it vouches for no one
+        (book.homes_of(&keys, &keys, now()), book.named)
+    }
+
     // this box's own record, as it signed it now: it replaces whatever was
     // held for it, and is kept whether the list names it yet or not
-    pub fn take_own(&self, own: crate::reach::Record) {
+    pub fn take_own(&self, mut own: crate::reach::Record) {
         *self.own.write().unwrap_or_else(|e| e.into_inner()) = Some(own.key);
-        self.book.write().unwrap_or_else(|e| e.into_inner()).put(own);
+        {
+            let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
+            // the room is signed on its own (copies.rs): a new binding keeps it
+            if own.room.is_none() {
+                own.room = book.records.get(&own.key).and_then(|r| r.room.clone());
+            }
+            book.put(own);
+        }
         self.keep_book();
+    }
+
+    // this box's room for copies, as it signed it now (copies.rs): into its
+    // own record, whatever else that holds; kept on disk at most hourly
+    pub fn take_own_room(&self, key: Key, room: crate::copies::Room) {
+        *self.own.write().unwrap_or_else(|e| e.into_inner()) = Some(key);
+        let write = {
+            let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
+            let held = book.records.get(&key).cloned();
+            let last = held.as_ref().and_then(|r| r.room.as_ref()).map_or(0, |r| r.at);
+            let mut r = held.unwrap_or(crate::reach::Record {
+                key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None, room: None,
+            });
+            r.room = Some(room.clone());
+            book.put(r);
+            room.at.saturating_sub(last) >= 3600
+        };
+        if write {
+            self.keep_book();
+        }
+    }
+
+    // a box's own word that it will not run a copy (copies.rs), into the book
+    pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize {
+        self.take_book(Book { declines, ..Book::default() })
     }
 
     fn keep_book(&self) {
@@ -104,7 +192,32 @@ impl Listed {
         let keys = self.known();
         let mut book = self.book.read().unwrap_or_else(|e| e.into_inner()).current(now());
         book.keep_only(&keys);
+        // names checked again: an owner removed or a device revoked since
+        self.names_allowed(&mut book.named);
         book
+    }
+
+    // the boxes of the list, but this one, whose own word of where they
+    // answer the book lacks (never had, or too old to count)
+    pub fn missing(&self, me: &Key) -> Vec<Key> {
+        let book = self.book();
+        self.known().into_iter().filter(|k| k != me && book.records.get(k).is_none_or(|r| r.addrs_sig.is_none())).collect()
+    }
+
+    pub fn asks(&self) -> std::sync::MutexGuard<'_, Asks> {
+        self.asks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // a box asked this one something, its signature checked: it is up
+    pub fn heard_from(&self, key: &Key) {
+        if self.asks().heard_from(key) {
+            self.wake.notify_all();
+        }
+    }
+
+    // sleeps `most`, or until a box waited for is heard from
+    pub fn wait(&self, most: Duration) {
+        drop(self.wake.wait_timeout(self.asks(), most));
     }
 
     pub fn replace(&self, boxes: Vec<FleetBox>) {
@@ -147,7 +260,11 @@ impl Listed {
         }
     }
 
+    // a box of the signed list while it is fresh, or a peer the settings name
     pub fn has(&self, key: &Key) -> bool {
+        if self.peers.read().unwrap_or_else(|e| e.into_inner()).contains(key) {
+            return true;
+        }
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
         fresh(h.1, now()) && h.0.iter().any(|b| &b.key == key)
     }
@@ -230,6 +347,35 @@ mod tests {
 }
 
 #[cfg(test)]
+mod peer_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    // a box with no signed list yet (or none at all) still counts the peers
+    // its settings name: their records and what it saw of them stay in its
+    // book, written beside the list
+    #[test]
+    fn the_settings_peers_are_boxes_of_the_book() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (me, peer) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let l = Listed::kept_at(path.clone(), &[9; 32]);
+        let pk = peer.verifying_key().to_bytes();
+        assert!(!l.has(&pk));
+        l.set_peers(vec![pk]);
+        assert!(l.has(&pk));
+        let mk = me.verifying_key().to_bytes();
+        l.take_own_room(mk, crate::copies::Room::signed(&me, 1, 1, true, vec![], now()));
+        let o = crate::observe::Observer::new(mk);
+        o.note(pk, "10.1.0.12:7480".parse().unwrap(), now());
+        let n = l.take_statements(o.statements(now(), &|m| ed25519_dalek::Signer::sign(&me, m).to_bytes()), vec![]);
+        assert!(n > 0);
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(path.with_file_name(crate::reach::FILE)).unwrap()).unwrap();
+        assert!(!kept["homes"].as_array().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
 mod book_tests {
     use super::*;
     use crate::arbiter::addrs_message;
@@ -239,7 +385,7 @@ mod book_tests {
     fn record(k: &SigningKey, at: u64) -> Record {
         let key = k.verifying_key().to_bytes();
         let addrs = vec!["http://192.168.1.21:7480".to_string()];
-        Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None }
+        Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None, room: None }
     }
 
     fn listed_box(k: &SigningKey) -> FleetBox {
@@ -309,7 +455,7 @@ mod book_tests {
         // the box's own newer record wins over what the list carries
         let newer = vec!["http://192.168.1.30:7480".to_string()];
         let mut b = Book::default();
-        b.take(Record { key: ok, addrs_sig: Some(old.sign(addrs_message(&ok, t, &newer).as_bytes()).to_bytes()), addrs: newer.clone(), addrs_at: t, relay: None });
+        b.take(Record { key: ok, addrs_sig: Some(old.sign(addrs_message(&ok, t, &newer).as_bytes()).to_bytes()), addrs: newer.clone(), addrs_at: t, relay: None, room: None });
         assert_eq!(l.take_book(b), 1);
         assert_eq!(l.boxes()[0].addrs, newer);
         // heard again, the old list's older word changes nothing
@@ -319,5 +465,37 @@ mod book_tests {
         let bare = entry(false);
         l.heard(&bare, parse_boxes(&bare, &wk).unwrap());
         assert_eq!(l.boxes()[0].addrs, newer, "the book still says where it is");
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use commonty_storage::locate::{home_message, Named};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    // names in the book only as the check allows (the fleet owner's devices):
+    // none without a check, and an invented signer's never, so they cannot
+    // fill the book's room
+    #[test]
+    fn only_allowed_signers_names_are_kept() {
+        let (fleet_dev, invented) = (SigningKey::from_bytes(&[5; 32]), SigningKey::from_bytes(&[6; 32]));
+        let b = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+        let n = |k: &SigningKey| Named {
+            box_key: b,
+            home: "ab".repeat(16),
+            at: now() * 1000,
+            signer: k.verifying_key().to_bytes(),
+            sig: k.sign(home_message(&b, &"ab".repeat(16), now() * 1000).as_bytes()).to_bytes(),
+        };
+        let l = Listed::new(vec![FleetBox { name: "b".into(), key: b, at: 1, tpm_sig: None, addrs: vec![], relay: None }]);
+        l.take_statements(vec![], vec![n(&fleet_dev)]);
+        assert!(l.homes().1.is_empty(), "taken with no check set");
+        let allowed = fleet_dev.verifying_key().to_bytes();
+        l.set_names_ok(std::sync::Arc::new(move |x| x.signer == allowed));
+        l.take_statements(vec![], vec![n(&invented), n(&fleet_dev)]);
+        let names = l.homes().1;
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].signer, allowed);
     }
 }

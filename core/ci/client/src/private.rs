@@ -77,10 +77,13 @@ pub fn prepare(
     pins: &Pins,
     sequence: u64,
     now: u64,
+    // what the job may read, sealed with the delivery to the owner's box
+    secrets: &[(String, zeroize::Zeroizing<String>, String)],
 ) -> Result<Prepared, String> {
     let job_bytes = random::<32>()?;
     let job = hex::encode(*job_bytes);
     input.job = job.clone();
+    input.secrets = secrets.iter().map(|s| s.2.clone()).collect();
     let source_key = random::<32>()?;
     let output_key = random::<32>()?;
     let manifest_key = random::<32>()?;
@@ -157,7 +160,10 @@ pub fn prepare(
                 source_length: source.len() as u64,
                 source_key: *source_key,
                 output_key: *output_key,
-                secrets: vec![],
+                secrets: secrets
+                    .iter()
+                    .map(|(name, value, reference)| crate::transport::Material { reference: reference.clone(), name: name.clone(), value: value.to_string() })
+                    .collect(),
             },
         };
         let sealed = transport::seal(&d, subject, info, pins, Some(&owner_hex), now)?;

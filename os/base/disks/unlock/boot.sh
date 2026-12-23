@@ -28,7 +28,9 @@ files=$work/files
 
 opens() {
   write_pool_key "$1" "$system" "/run/commonty/$system.key"
-  zfs load-key "$system/enc" >/dev/null 2>&1
+  # from this file, whatever the pool says: an enrolment cut short after it
+  # changed the key leaves the pool naming a file that is gone
+  zfs load-key -L "file:///run/commonty/$system.key" "$system/enc" >/dev/null 2>&1
 }
 
 done_with() {

@@ -51,15 +51,18 @@ crate::agent_kept: pub trait Keep :: fn stored(&self) -> Result<Option<u64>, Str
 crate::agent_kept: pub type MacKey = Zeroizing<[u8; 32]>
 crate::agent_kept: pub type Sealed = (MacKey, u64)
 crate::agenttest: impl T
+crate::agenttest: impl commonty_git::order::Order for Ordered
 crate::agenttest: pub fn device(dir: &Path) -> Device
 crate::agenttest: pub fn on() -> bool
 crate::agenttest: pub fn run(app: tauri::AppHandle)
 crate::agenttest: pub fn seen_status()
 crate::agenttest: pub fn start()
 crate::background: #[cfg(desktop)] pub const BACKGROUND_ARG: &str
+crate::background: #[cfg(desktop)] pub fn came_up(app: &AppHandle) -> bool
 crate::background: #[cfg(desktop)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
 crate::background: #[cfg(desktop)] pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
+crate::background: #[cfg(desktop)] pub fn unanswered(app: &AppHandle, running: Option<commonty_app_device::instance::Running>)
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
 crate::commands: pub fn activity(device: State<'_, Device>)
@@ -73,7 +76,7 @@ crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::V
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
-crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
 crate::commands: pub fn lock(device: State<'_, Device>)
@@ -98,6 +101,13 @@ crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::doortest: pub fn calls() -> Vec<(&'static str, Value)>
+crate::doortest: pub fn device(dir: &Path) -> Device
+crate::doortest: pub fn on() -> bool
+crate::doortest: pub fn run(app: tauri::AppHandle)
+crate::doortest: pub fn said(name: &str, value: &Value) -> bool
+crate::doortest: pub fn seen_status()
+crate::doortest: pub fn start()
 crate::drive: #[derive(Debug, Deserialize)] pub enum Action
 crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Answer { answer: String, space: Option<String>, name: Option<String> }
 crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Delete { name: String, folder: bool }
@@ -156,6 +166,7 @@ crate::drive::fs: impl Fs :: pub fn set_size(&self, ino: u64, size: u64, fh: Opt
 crate::drive::fs: impl Fs :: pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn snap(&self) -> Arc<Snap>
 crate::drive::fs: impl Fs :: pub fn swap(&self, s: Snap) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn swap_while(&self, s: Snap, still: impl Fn() -> bool) -> Option<Arc<Snap>>
 crate::drive::fs: impl Fs :: pub fn take_unused(&self) -> Vec<Arc<Scratch>>
 crate::drive::fs: impl Fs :: pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32>
@@ -329,6 +340,9 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_pages: pub fn on() -> bool
+crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
+crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64

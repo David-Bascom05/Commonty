@@ -376,9 +376,10 @@ impl Linux {
         lock(&self.session).is_some()
     }
 
-    // a new snapshot in, and what changed told to the kernel by the worker
-    fn take(&self, s: Snap) {
-        let old = self.fs.swap(s);
+    // a new snapshot in, and what changed told to the kernel by the worker;
+    // a snapshot made in `sitting` is not taken once that is over
+    fn take(&self, device: &Device, sitting: u64, s: Snap) {
+        let Some(old) = self.fs.swap_while(s, || device.sitting() == Some(sitting)) else { return };
         let new = self.fs.snap();
         let inv = invalidations(&self.fs, &old.tree, &new.tree);
         if !inv.is_empty() {
@@ -525,6 +526,7 @@ impl Linux {
 
     fn commit(&self, device: &Device) {
         let fs = &self.fs;
+        let sitting = device.sitting();
         let now = commonty_app_device::device::now();
         let ms = now_ms();
         let leftovers = lock(&self.leftovers).as_ref().is_some_and(|l| !l.is_empty());
@@ -558,6 +560,7 @@ impl Linux {
         });
         let done = device.with_client_lent(|client| Ok((report, snapshot_with(client, true, &spaces))));
         let Ok((report, snap)) = done else { return };
+        let Some(sitting) = sitting else { return };
         if !self.found.swap(true, Ordering::SeqCst) {
             // the chunks kept before a restart, found by the plans
             for n in snap.tree.nodes().filter(|n| n.kind == Kind::File) {
@@ -573,7 +576,7 @@ impl Linux {
             }
             fs.kept.clear_unknown();
         }
-        self.take(snap);
+        self.take(device, sitting, snap);
         if let Some(r) = report {
             for (s, why) in r.refused {
                 fs.backend().tell(refused_notice(s, why));
@@ -589,17 +592,17 @@ impl Linux {
         if !commonty_app_org::org::ORGANISATIONS || !self.spaces.due(SPACES_EVERY) {
             return;
         }
-        let Some(sitting) = device.session() else { return };
+        let Some(sitting) = device.sitting() else { return };
         match read_spaces(device) {
             // kept only if the sitting it began in is still the device's: a
             // lock meanwhile took the readers, and none come back after it
             Ok(s) => {
-                if !self.spaces.keep(s, || device.session() == Some(sitting)) {
+                if !self.spaces.keep(s, || device.sitting() == Some(sitting)) {
                     return;
                 }
                 let spaces = self.spaces.get();
                 if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces))) {
-                    self.take(snap);
+                    self.take(device, sitting, snap);
                 }
             }
             Err(e) => eprintln!("drive: spaces not read: {e}"),
@@ -973,7 +976,9 @@ pub(crate) fn synced(device: &Device, c: &Client) {
     }
     lock(&l.retry).changed();
     let spaces = l.spaces.get();
-    l.take(snapshot_with(c, device.session().is_some(), &spaces));
+    if let Some(sitting) = device.sitting() {
+        l.take(device, sitting, snapshot_with(c, true, &spaces));
+    }
 }
 
 /// Locked: the plans and their keys go; names stay listed

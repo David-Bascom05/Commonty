@@ -105,27 +105,22 @@ impl Replica {
         })
     }
 
-    // numbered as the client numbers copies that would share a name
+    // as the client names copies that would share a name (Client::list): in
+    // listing order, the device's name, then with the version's number
     fn numbered(&self, entries: &[commonty_storage_core::index::Entry]) -> HashMap<usize, String> {
         let at = |i: usize| &self.index.versions[entries[i].at as usize];
-        let mut order: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].conflict).collect();
-        let mut out = HashMap::new();
-        if order.len() < 2 {
-            return out;
-        }
-        order.sort_by_key(|&i| (at(i).id.device, at(i).id.seq));
         let mut taken: BTreeSet<String> = (0..entries.len()).filter(|&i| !entries[i].conflict).map(|i| String::from_utf8_lossy(&at(i).path).into_owned()).collect();
-        for i in order {
+        let mut out = HashMap::new();
+        for i in (0..entries.len()).filter(|&i| entries[i].conflict) {
             let v = at(i);
-            let mut name = copy_name(&v.path, format!("d{}", v.id.device));
-            let mut n = 1;
-            while !taken.insert(name.clone()) {
-                n += 1;
-                name = copy_name(&v.path, format!("d{} {n}", v.id.device));
-            }
-            if n > 1 {
-                out.insert(i, name);
-            }
+            let device = format!("d{}", v.id.device);
+            let numbered = format!("{device} {}", v.id.seq);
+            let name = [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
+                .into_iter()
+                .map(|from| copy_name(&v.path, from))
+                .find(|n| taken.insert(n.clone()))
+                .unwrap_or_else(|| copy_name(&v.path, numbered));
+            out.insert(i, name);
         }
         out
     }

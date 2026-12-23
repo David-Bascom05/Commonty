@@ -410,6 +410,22 @@ impl Fs {
         old
     }
 
+    /// The same, only while `still` holds, asked with the snapshot held: a
+    /// lock that has begun by then finds nothing of this one after it
+    pub fn swap_while(&self, s: Snap, still: impl Fn() -> bool) -> Option<Arc<Snap>> {
+        let mut now = lock(&self.snap);
+        if !still() {
+            return None;
+        }
+        if s.unlocked {
+            self.known.store(true, Ordering::SeqCst);
+        }
+        let old = std::mem::replace(&mut *now, Arc::new(s));
+        drop(now);
+        self.unlocked.notify_all();
+        Some(old)
+    }
+
     // a folder of files whose names are not known yet (locked since the app
     // started): the unlock window shows and the call waits for it, as an
     // open does, then EACCES; never an empty folder that is not

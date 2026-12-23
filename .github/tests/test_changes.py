@@ -9,6 +9,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import changes  # noqa: E402
+import units  # noqa: E402
 
 PURE = "core/photos/core"  # stands for a crate with no code for one system
 SYSTEM_CRATE = "core/storage/store"
@@ -238,7 +239,7 @@ class AppPlan(unittest.TestCase):
         run = plan[plan.index("        run: |"):]
         script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
         env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
-               "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
+               "OFF_MAIN": "true", "TESTS": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
                "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
                # a unit to test and a section to walk (units.py)
                "UNITS": "commonty-app", "WALK": "true"}
@@ -248,13 +249,28 @@ class AppPlan(unittest.TestCase):
 
     def test_the_queue_runs_what_the_change_needs(self):
         self.assertEqual(self.outputs(), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
-                                          "run_android": "true", "run_bundle": "true"})
+                                          "run_android": "true", "run_bundle": "true", "run_lint": "true"})
         self.assertEqual(self.outputs(PACKAGING="false")["run_bundle"], "false")
+        # Windows' lint runs where Windows' tests do, and not where main only
+        # builds a proven tree for its cache
+        self.assertEqual(self.outputs(PLATFORMS="false")["run_lint"], "false")
+        self.assertEqual(self.outputs(PLATFORMS_PROVEN="true")["run_lint"], "false")
+        self.assertEqual(self.outputs(OFF_MAIN="false", TESTS="false", MAIN="true", PLATFORMS_PROVEN="true")["run_lint"], "false")
         self.assertEqual(self.outputs(PLATFORMS="false")["run_platforms"], "false")
 
     def test_a_proven_tree_skips_its_jobs_off_main(self):
         out = self.outputs(LINUX_PROVEN="true", PLATFORMS_PROVEN="true")
         self.assertEqual((out["run_linux"], out["run_platforms"]), ("false", "false"))
+
+    def test_main_tests_only_in_a_full_run(self):
+        # main's cache builds run no walk; a full run by hand (a dispatch on
+        # main with no base) skips nothing, not even a proven tree's job
+        cache = self.outputs(OFF_MAIN="false", TESTS="false", MAIN="true", QUEUE="false", ANDROID_PROVEN="true")
+        self.assertEqual((cache["run_walk"], cache["run_android"]), ("false", "false"))
+        full = self.outputs(OFF_MAIN="false", TESTS="true", MAIN="true", QUEUE="false", DISPATCH="true",
+                            LINUX_PROVEN="true", WALK_PROVEN="true", PLATFORMS_PROVEN="true", ANDROID_PROVEN="true")
+        self.assertEqual(full, {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
+                                "run_android": "true", "run_bundle": "true", "run_lint": "true"})
 
     def test_the_workflow_reads_no_pull_request_labels(self):
         with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
@@ -272,6 +288,21 @@ class Apt(unittest.TestCase):
             with open(os.path.join(workflows, name)) as f:
                 for n, line in enumerate(f, 1):
                     self.assertNotIn("apt-get update", line, f"{name}:{n} updates apt itself, not through .github/apt-update.sh")
+
+class CiWindows(unittest.TestCase):
+    # os.yml checks core/ci's Windows crates only when a change reaches them
+    def test_only_a_change_that_reaches_core_ci_s_windows_crates(self):
+        names, deps = units.graph()
+        self.assertTrue(changes.ci_windows(None, deps))
+        self.assertTrue(changes.ci_windows(["core/ci/executor/src/vm.rs"], deps))
+        self.assertTrue(changes.ci_windows(["Cargo.lock"], deps))
+        self.assertTrue(changes.ci_windows([".github/workflows/os.yml"], deps))
+        # a crate the executor depends on
+        dep = sorted(deps["core/ci/executor"])[0]
+        self.assertTrue(changes.ci_windows([f"{dep}/src/lib.rs"], deps), dep)
+        self.assertFalse(changes.ci_windows(["app/web/screens/home.js", "docs/design/ci.md"], deps))
+        self.assertFalse(changes.ci_windows(["core/photos/core/src/lib.rs"], deps))
+
 
 if __name__ == "__main__":
     unittest.main()

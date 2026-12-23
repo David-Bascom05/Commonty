@@ -494,6 +494,8 @@ export const locked = {
     };
     drawDrive(driveNotes());
     const stop = onDriveNotes((n) => { if (opening.isConnected) drawDrive(n); else stop(); });
+    // the app closed itself: something did not finish locking (hooks.rs)
+    const ended = (status?.endedFor ?? []).map((n) => n[0].toUpperCase() + n.slice(1));
     const forgot = needsPin() || status?.keyGone
       ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
       : null;
@@ -502,7 +504,10 @@ export const locked = {
       state: "Locked",
       above: [opening],
       button: unlockB,
-      below: [forgot],
+      below: [
+        ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,
+        forgot,
+      ],
       after: [still],
       unlock: async (pin) => {
         try {

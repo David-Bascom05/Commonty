@@ -297,10 +297,9 @@ pub(crate) fn recent_held(device: &Device) -> u64 {
 struct Hooks;
 
 impl commonty_app_device::hooks::Service for Hooks {
-    fn forget_keys(&self, dir: &Path) {
-        forget(dir);
-    }
-    fn forget(&self, device: &Device) {
+    // the pins and their key, the plans and the spaces' readers, all of the
+    // sitting: gone at any lock
+    fn forget(&self, device: &Device, _ended: u64) {
         forget(&device.dir);
     }
     fn held(&self, device: &Device) -> u64 {
@@ -309,8 +308,10 @@ impl commonty_app_device::hooks::Service for Hooks {
     fn client_synced(&self, device: &Device, client: &commonty_storage::client::Client) {
         synced(device, client);
     }
-    fn take_staged(&self, client: &mut commonty_storage::client::Client) {
-        take_staged(client);
+    fn take_staged(&self, device: &Device) {
+        if device.with_client_away(take_staged).is_none() {
+            eprintln!("staged saves not taken in yet: the client is out");
+        }
     }
     fn revoked(&self) {
         revoked();

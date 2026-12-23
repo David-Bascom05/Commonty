@@ -463,3 +463,11 @@ client itself and drop the mirror. Every place, outside tests (line numbers):
 | `storage/net/src/status.rs` |  | 53, 54, 174 |  |  |  |
 | `storage/net/src/wire.rs` | 371, 372 |  |  | 195 |  |
 | `drive/src/tree.rs` |  |  |  |  | 545, 549 |
+
+## Two more worlds
+
+`tests/mixed.rs` runs two devices that each switch between a released program
+and this one at random, several saves unsent (`SIM_STEPS` for longer runs).
+`tests/recut.rs` saves with one of three boxes off, lets any device cut the
+file anew later, and opens every file on every device after every step: no file
+may be lost. Today some open only after that device syncs.

@@ -503,6 +503,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-held" = rec {
+      packageId = "commonty-held";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-held";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-loopback" = rec {
       packageId = "commonty-loopback";
       build = internal.buildRustCrateWithFeatures {
@@ -847,6 +857,16 @@ rec {
       packageId = "commonty-updates-core";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-updates-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-vmm" = rec {
+      packageId = "commonty-vmm";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-vmm";
       };
 
       # Debug support which might change between releases.
@@ -1350,9 +1370,9 @@ rec {
       };
       "ammonia" = rec {
         crateName = "ammonia";
-        version = "4.2.5";
+        version = "4.2.7";
         edition = "2021";
-        sha256 = "06ck466fz1jx98b9sdp9lk19rpzmiyzdxi7hafndl1kw82ga8k5k";
+        sha256 = "0mi1acjafckv2h8p5klz771jimmcwpcqbyk1vwx2ywslamnfis26";
         authors = [
           "Michael Howell <michael@notriddle.com>"
         ];
@@ -5177,6 +5197,12 @@ rec {
             target = { target, features }: (!("wasm32" == target."arch" or null));
           }
           {
+            name = "voprf";
+            packageId = "voprf";
+            usesDefaultFeatures = false;
+            features = [ "ristretto255-ciphersuite" "alloc" ];
+          }
+          {
             name = "wasm-bindgen";
             packageId = "wasm-bindgen";
             target = { target, features }: ("wasm32" == target."arch" or null);
@@ -5982,6 +6008,10 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-held";
+            packageId = "commonty-held";
+          }
+          {
             name = "commonty-mail";
             packageId = "commonty-mail";
           }
@@ -6208,11 +6238,6 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
-          }
-          {
-            name = "tauri";
-            packageId = "tauri";
-            features = [ "isolation" "custom-protocol" "tray-icon" ];
           }
           {
             name = "tokio";
@@ -7215,6 +7240,10 @@ rec {
             packageId = "commonty-control-worker";
           }
           {
+            name = "commonty-vmm";
+            packageId = "commonty-vmm";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
@@ -7230,6 +7259,11 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "rustix";
@@ -8080,6 +8114,10 @@ rec {
             packageId = "commonty-git-view";
           }
           {
+            name = "commonty-held";
+            packageId = "commonty-held";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -8088,12 +8126,21 @@ rec {
             packageId = "commonty-storage-core";
           }
           {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "flate2";
             packageId = "flate2";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
           }
           {
             name = "gix";
@@ -8138,6 +8185,10 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
           {
             name = "zstd";
@@ -8397,6 +8448,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-held" = rec {
+        crateName = "commonty-held";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/held; };
+        libName = "commonty_held";
 
       };
       "commonty-loopback" = rec {
@@ -9045,7 +9104,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" "test-util" ];
           }
         ];
 
@@ -9961,6 +10020,11 @@ rec {
             features = [ "server" "tls-ring" "test-utils" ];
           }
           {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            features = [ "getrandom" ];
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -10185,6 +10249,10 @@ rec {
             features = [ "ring" "std" ];
           }
           {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
@@ -10213,6 +10281,27 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/core; };
         libName = "commonty_updates_core";
+
+      };
+      "commonty-vmm" = rec {
+        crateName = "commonty-vmm";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/vmm; };
+        libName = "commonty_vmm";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
 
       };
       "concurrent-queue" = rec {
@@ -43683,7 +43772,7 @@ rec {
           "serde" = [ "generic-array/serde" "dep:serde" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "danger" "ristretto255" "ristretto255-ciphersuite" ];
+        resolvedDefaultFeatures = [ "alloc" "danger" "ristretto255" "ristretto255-ciphersuite" ];
       };
       "vswhom" = rec {
         crateName = "vswhom";

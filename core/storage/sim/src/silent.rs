@@ -585,7 +585,7 @@ impl Sim {
                 me,
                 &owner,
                 &silence,
-                &Helpers {
+                &Helpers { spots: 1,
                     arbiter: self.arbiter.as_ref(),
                     throttle: &self.throttle,
                     now,

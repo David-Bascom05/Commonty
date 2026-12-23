@@ -1,9 +1,11 @@
 # commonty-app-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
+crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
+crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod boxes
 crate: pub mod control
@@ -23,9 +25,11 @@ crate: pub mod played
 crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recent
+crate: pub mod saves
 crate: pub mod send
 crate: pub mod shared
 crate: pub mod signin
+crate: pub mod sitting
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
 crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
@@ -83,6 +87,9 @@ crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
 crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, String>
+crate::allowance: impl Device
+crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
+crate::allowance: impl commonty_accounts::Speaker for Way
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -90,6 +97,7 @@ crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
+crate::android: pub fn leave()
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -153,6 +161,7 @@ crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String,
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
+crate::control: impl Offer
 crate::control: pub fn ci_done()
 crate::control: pub fn ci_due(now: u64) -> bool
 crate::control: pub struct Control
@@ -166,8 +175,11 @@ crate::crash: pub fn set(settings: &Settings)
 crate::crash: pub fn set_commit(commit: &'static str)
 crate::crash: pub fn start(app_dir: &Path, settings: &Settings)
 crate::crash: pub fn template() -> Report
+crate::crash: pub fn unfinished_lock(services: &[&'static str])
 crate::crash: pub fn waiting(settings: &Settings) -> usize
 crate::crash: unsafe impl<T> Sync for Shared<T>
+crate::crash::native: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn module() -> Option<(usize, usize)>
+crate::crash::native: #[cfg(not(any(target_os = "linux", target_os = "android")))] pub fn module() -> Option<(usize, usize)>
 crate::crash::native: #[cfg(not(target_arch = "arm"))] pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: #[cfg(target_arch = "arm")] pub fn capture(_: &mut[usize]) -> usize
 crate::crash::native: pub fn capture(_: &mut[usize]) -> usize
@@ -175,6 +187,7 @@ crate::crash::native: pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
+crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl Device
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
 crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
@@ -204,6 +217,7 @@ crate::device: impl Device :: pub fn set_setting(&self, name: &str, value: &serd
 crate::device: impl Device :: pub fn set_up(&self) -> bool
 crate::device: impl Device :: pub fn settings(&self) -> Settings
 crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
+crate::device: impl Device :: pub fn sitting(&self) -> Option<u64>
 crate::device: impl Device :: pub fn status(&self) -> Status
 crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
@@ -222,7 +236,10 @@ crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
+crate::device: impl Drop for Lent<'_>
 crate::device: impl Inner
+crate::device: impl Lent<'_>
+crate::device: impl std::ops::Deref for Device
 crate::device: pub const AGAIN: &str
 crate::device: pub const BUSY: &str
 crate::device: pub const DEVICE_PUBLIC: &str
@@ -231,38 +248,38 @@ crate::device: pub const STORAGE: &str
 crate::device: pub fn leftover_keys(storage: &Path) -> Vec<String>
 crate::device: pub fn move_storage(dir: &Path)
 crate::device: pub fn now() -> u64
-crate::device: pub struct Device
-crate::device: pub struct Device :: pub again: std::sync::atomic::AtomicBool
-crate::device: pub struct Device :: pub asking: Mutex<Option<(Keys, u64, Vec<u8>)>>
-crate::device: pub struct Device :: pub bound_kept: Mutex<Option<Option<crate::signin::Bound>>>
-crate::device: pub struct Device :: pub cfg: Config
-crate::device: pub struct Device :: pub changed: Mutex<std::collections::BTreeSet<&'static str>>
-crate::device: pub struct Device :: pub client_waits: std::sync::atomic::AtomicUsize
-crate::device: pub struct Device :: pub dir: PathBuf
-crate::device: pub struct Device :: pub feed: crate::feed::Feed
-crate::device: pub struct Device :: pub in_front: std::sync::atomic::AtomicBool
-crate::device: pub struct Device :: pub key_gone: std::sync::atomic::AtomicBool
-crate::device: pub struct Device :: pub locking: std::sync::atomic::AtomicUsize
-crate::device: pub struct Device :: pub net: Net
-crate::device: pub struct Device :: pub offering: Mutex<Option<crate::account::Offering>>
-crate::device: pub struct Device :: pub online: crate::online::Online
-crate::device: pub struct Device :: pub passkey: Option<Box<dyn Authenticator>>
-crate::device: pub struct Device :: pub passkey_ok: std::sync::OnceLock<bool>
-crate::device: pub struct Device :: pub pending: Mutex<Pending>
-crate::device: pub struct Device :: pub privnet: crate::privnet::Privnet
-crate::device: pub struct Device :: pub replacing: Mutex<Option<Replacing>>
-crate::device: pub struct Device :: pub security: Option<Box<dyn Authenticator>>
-crate::device: pub struct Device :: pub seen: Mutex<Option<State>>
-crate::device: pub struct Device :: pub sender: crate::send::Sender
-crate::device: pub struct Device :: pub set_up_seen: std::sync::atomic::AtomicBool
-crate::device: pub struct Device :: pub store: Box<dyn KeyStore>
-crate::device: pub struct Device :: pub users: Mutex<Option<Arc<Users>>>
-crate::device: pub struct Device :: pub views: crate::reads::Views
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>
 crate::device: pub struct Inner :: pub draft: Vec<commonty_app_core::message::Attached>
 crate::device: pub struct Inner :: pub lock: Lock
 crate::device: pub struct Inner :: pub synced: u64
+crate::device: pub struct Parts
+crate::device: pub struct Parts :: pub again: std::sync::atomic::AtomicBool
+crate::device: pub struct Parts :: pub asking: Mutex<Option<(Keys, u64, Vec<u8>)>>
+crate::device: pub struct Parts :: pub bound_kept: Mutex<Option<Option<crate::signin::Bound>>>
+crate::device: pub struct Parts :: pub cfg: Config
+crate::device: pub struct Parts :: pub changed: Mutex<std::collections::BTreeSet<&'static str>>
+crate::device: pub struct Parts :: pub client_waits: std::sync::atomic::AtomicUsize
+crate::device: pub struct Parts :: pub dir: PathBuf
+crate::device: pub struct Parts :: pub feed: crate::feed::Feed
+crate::device: pub struct Parts :: pub in_front: std::sync::atomic::AtomicBool
+crate::device: pub struct Parts :: pub key_gone: std::sync::atomic::AtomicBool
+crate::device: pub struct Parts :: pub locking: std::sync::atomic::AtomicUsize
+crate::device: pub struct Parts :: pub net: Net
+crate::device: pub struct Parts :: pub offering: Mutex<Option<crate::account::Offering>>
+crate::device: pub struct Parts :: pub online: crate::online::Online
+crate::device: pub struct Parts :: pub passkey: Option<Box<dyn Authenticator>>
+crate::device: pub struct Parts :: pub passkey_ok: std::sync::OnceLock<bool>
+crate::device: pub struct Parts :: pub pending: Mutex<Pending>
+crate::device: pub struct Parts :: pub privnet: crate::privnet::Privnet
+crate::device: pub struct Parts :: pub replacing: Mutex<Option<Replacing>>
+crate::device: pub struct Parts :: pub security: Option<Box<dyn Authenticator>>
+crate::device: pub struct Parts :: pub seen: Mutex<Option<State>>
+crate::device: pub struct Parts :: pub sender: crate::send::Sender
+crate::device: pub struct Parts :: pub set_up_seen: std::sync::atomic::AtomicBool
+crate::device: pub struct Parts :: pub store: Box<dyn KeyStore>
+crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
+crate::device: pub struct Parts :: pub views: crate::reads::Views
 crate::device: pub type Replacing = (Keys, Keys, u64, Vec<u8>)
 crate::devkey: impl DeviceKey for HeldKey
 crate::devkey: impl HeldKey
@@ -307,7 +324,7 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
-crate::gitlocal: pub fn local(dir: &Path, username: &str) -> Local
+crate::gitlocal: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::gitlocal: pub fn site() -> String
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
@@ -316,43 +333,75 @@ crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub key: [u8; 32]
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub removed: bool
-crate::hooks: pub fn after_sync(dir: &Path, client: &mut Client)
+crate::hooks: impl ClientOut
+crate::hooks: impl Drop for ClientOut
+crate::hooks: impl Patience
+crate::hooks: impl<T> Asked<T>
+crate::hooks: pub const LOCK_WAIT: Duration
+crate::hooks: pub const UNCLEAN_NOTE: &str
+crate::hooks: pub const WAIT: Duration
+crate::hooks: pub const WAIT_BEHIND: Duration
+crate::hooks: pub fn after_sync(device: &Device)
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
+crate::hooks: pub fn client_synced(device: &Device)
 crate::hooks: pub fn client_synced(device: &Device, client: &Client)
-crate::hooks: pub fn forget(device: &Device)
-crate::hooks: pub fn forget_keys(dir: &Path)
+crate::hooks: pub fn ended_for(dir: &Path) -> Vec<String>
+crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
-crate::hooks: pub fn keep_keys(dir: &Path, client: &Client, epoch: u64)
+crate::hooks: pub fn keep_keys(device: &Device)
+crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register(name: &'static str, service: &'static dyn Service)
 crate::hooks: pub fn revoked()
+crate::hooks: pub fn revoked(device: &Device)
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
 crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
 crate::hooks: pub fn stop()
 crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(client: &mut Client)
+crate::hooks: pub fn take_staged(device: &Device)
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
 crate::hooks: pub trait Service: Sync + Send
-crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _dir: &Path, _client: &mut Client)
+crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])
 crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
-crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Device)
-crate::hooks: pub trait Service: Sync + Send :: fn forget_keys(&self, _dir: &Path)
+crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
-crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _client: &mut Client)
+crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
+crate::hooks: pub type Unclean = fn(&Device, &[&'static str])
+crate::instance: impl Running
+crate::instance: impl Running :: pub fn end(self) -> bool
+crate::instance: pub enum Start
+crate::instance: pub enum Start :: First
+crate::instance: pub enum Start :: Shown
+crate::instance: pub enum Start :: Silent(Option<Running>)
+crate::instance: pub fn first(dir: &Path, quiet: bool, show: impl Fn() -> bool + Send + Sync + 'static) -> Start
+crate::instance: pub fn release()
+crate::instance: pub struct Running(process::Handle)
+crate::instance::process: impl Drop for Handle
+crate::instance::process: impl Handle
+crate::instance::process: impl Handle :: #[cfg(not(target_os = "macos"))] pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: impl Handle :: #[cfg(target_os = "macos")] pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: impl Handle :: pub fn end(self) -> bool
+crate::instance::process: impl Handle :: pub fn open(id: u32) -> Option<Handle>
+crate::instance::process: impl Handle :: pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: pub struct Handle(*mut c_void)
+crate::instance::process: pub struct Handle(libc::pid_t)
+crate::instance::process: unsafe impl Send for Handle
+crate::instance::process: unsafe impl Sync for Handle
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net
@@ -365,6 +414,7 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
@@ -490,6 +540,57 @@ crate::recent: pub fn default_mb(device: &Device) -> u64
 crate::recent: pub fn others(device: &Device, name: &str) -> u64
 crate::recent: pub fn share(device: &Device, name: &str) -> u64
 crate::recent: pub fn used(device: &Device) -> u64
+crate::saves: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Changed
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: DiskFull
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: NeverUnlocked
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Refused(String)
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: TooLarge
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: TooMuchWaiting
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Other
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Other :: pub at: u64
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Other :: pub bytes: u64
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Other :: pub stamp: Stamp
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Text
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Text :: pub bytes: Vec<u8>
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Text :: pub others: Vec<Other>
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Text :: pub stamp: Stamp
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub app: String
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub at: u64
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub bytes: u64
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub name: Option<String>
+crate::saves: impl Device
+crate::saves: impl Device :: pub fn saves(&self, app: &'static str) -> Saves
+crate::saves: impl Device :: pub fn saves_waiting(&self) -> Vec<Waiting>
+crate::saves: impl Folder
+crate::saves: impl Folder :: pub fn bytes(&self, c: &Client, app: &str, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
+crate::saves: impl Folder :: pub fn give(&self, c: &mut Client, all: bool) -> usize
+crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String>
+crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
+crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved>
+crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
+crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
+crate::saves: impl Kept
+crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
+crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
+crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
+crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
+crate::saves: impl std::fmt::Display for NotSaved
+crate::saves: impl std::fmt::Display for Stamp
+crate::saves: impl std::str::FromStr for Stamp
+crate::saves: pub const FOLDER: &str
+crate::saves: pub const MOST_BYTES: usize
+crate::saves: pub const MOST_WAITING_BYTES: u64
+crate::saves: pub const MOST_WAITING_NAMES: usize
+crate::saves: pub const PACE: Duration
+crate::saves: pub fn folder(dir: &Path) -> Arc<Folder>
+crate::saves: pub struct Folder
+crate::saves: pub struct Saves
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device
@@ -560,6 +661,15 @@ crate::signin: pub struct FallbackMailbox :: pub worker: Mailbox
 crate::signin: pub struct Mailbox(pub Arc<Users>)
 crate::signin: pub struct Speak<'a>(pub &'a dyn KeySigner)
 crate::signin: pub use commonty_accounts::Users
+crate::sitting: #[derive(Clone)] pub struct Sitting
+crate::sitting: impl Device
+crate::sitting: impl Device :: pub fn behind(&self, name: &'static str, f: impl FnOnce(&Sitting) + Send + 'static) -> bool
+crate::sitting: impl Device :: pub fn this_sitting(&self) -> Option<Sitting>
+crate::sitting: impl Sitting
+crate::sitting: impl Sitting :: pub fn device(&self) -> &Device
+crate::sitting: impl Sitting :: pub fn now(&self) -> bool
+crate::sitting: impl Sitting :: pub fn stands(&self) -> Option<u64>
+crate::sitting: pub use commonty_held::Held
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain

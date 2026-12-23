@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, tasks_for, Report as Seen, LOST};
+use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,11 @@ use std::sync::{Arc, Mutex};
 // One rebuild of one piece. The fixed rule picks a repairer from what each box
 // sees; boxes that see different silences can each pick themselves, so a box
 // must also hold the lease for the piece before it writes the rebuilt copy.
+//
+// The Worker is told only the owner and the piece's id (piece_id), never
+// the stripe: it cannot tell which pieces belong together, and only a box
+// holding the stripe's record can make the id (docs/design/addresses.md,
+// Repair). The rest stays on the boxes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lease {
     // whose space the stripe is in: receipts name it, so one owner's cannot
@@ -27,6 +32,35 @@ pub struct Lease {
     pub k: u32,
     pub m: u32,
     pub piece: u64,
+    // piece_id of the piece's signed fingerprint: all the Worker hears of it
+    pub id: Hash,
+    // the piece's Merkle root and length, told the Worker at the commit so
+    // it can spot-check the rebuilt copy by its id alone
+    pub root: Hash,
+    pub piece_len: u64,
+}
+
+// The id a piece is named by to the Worker: from its fingerprint, which only
+// the owner-signed stripe record (and the piece) carries
+pub fn piece_id(fingerprint: &Hash) -> Hash {
+    blake3::derive_key("commonty repair piece v1", fingerprint)
+}
+
+impl Lease {
+    // the lease of piece `piece` of `st`, in `owner`'s space
+    pub fn of(owner: Hash, st: &Stripe, piece: u64) -> Option<Lease> {
+        let fp = st.fingerprints.get(piece as usize)?;
+        Some(Lease {
+            owner,
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            piece,
+            id: piece_id(fp),
+            root: st.roots.get(piece as usize).copied().unwrap_or([0; 32]),
+            piece_len: st.piece_len,
+        })
+    }
 }
 
 pub const LEASE_FOR: u64 = 600;
@@ -36,29 +70,75 @@ pub const LEASE_FOR: u64 = 600;
 // only, and deletes nothing: copies go only for the owner's Keep record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Receipt {
-    pub lease: Lease,
+    pub owner: Hash,
+    // the piece's id (piece_id), as the lease named it
+    pub id: Hash,
     pub place: u64,
     pub gen: u64,
     pub by: [u8; 32],
     pub sig: [u8; 64],
+    // a receipt as boxes and Workers up to 0.46 write it, naming the stripe
+    // and the piece where this one names the id (0 then): taken while any
+    // box or Worker of that kind is about (docs/design/addresses.md, Mixed
+    // releases)
+    pub stripe: Option<StripePiece>,
 }
 
+// one piece of one stripe, as the leases and receipts of 0.46 name it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StripePiece {
+    pub bundle: Hash,
+    pub k: u32,
+    pub m: u32,
+    pub piece: u64,
+}
+
+const RECEIPT_V2: &[u8; 28] = b"commonty storage receipt v2\0";
+const RECEIPT_V3: &[u8; 28] = b"commonty storage receipt v3\0";
+
 impl Receipt {
-    pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8> {
+    pub fn message(owner: &Hash, id: &Hash, place: u64, gen: u64) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty storage receipt v2\0");
-        w.raw(&lease.owner);
-        w.raw(&lease.bundle);
-        w.u32(lease.k);
-        w.u32(lease.m);
-        w.u64(lease.piece);
+        w.raw(RECEIPT_V3);
+        w.raw(owner);
+        w.raw(id);
         w.u64(place);
         w.u64(gen);
         w.buf
     }
 
+    pub fn stripe_message(owner: &Hash, p: &StripePiece, place: u64, gen: u64) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(RECEIPT_V2);
+        w.raw(owner);
+        w.raw(&p.bundle);
+        w.u32(p.k);
+        w.u32(p.m);
+        w.u64(p.piece);
+        w.u64(place);
+        w.u64(gen);
+        w.buf
+    }
+
+    // what the arbiter signed
+    fn signed(&self) -> Vec<u8> {
+        match &self.stripe {
+            Some(p) => Receipt::stripe_message(&self.owner, p, self.place, self.gen),
+            None => Receipt::message(&self.owner, &self.id, self.place, self.gen),
+        }
+    }
+
+    // the receipt of this lease's piece
+    pub fn matches(&self, lease: &Lease) -> bool {
+        self.owner == lease.owner
+            && match &self.stripe {
+                Some(p) => (p.bundle, p.k, p.m, p.piece) == (lease.bundle, lease.k, lease.m, lease.piece),
+                None => self.id == lease.id,
+            }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = Receipt::message(&self.lease, self.place, self.gen);
+        let mut b = self.signed();
         b.extend_from_slice(&self.by);
         b.extend_from_slice(&self.sig);
         b
@@ -66,16 +146,17 @@ impl Receipt {
 
     pub fn decode(bytes: &[u8]) -> Result<Receipt, Error> {
         let mut r = Reader::new(bytes);
-        // receipts from before they named the owner are not taken
-        if r.raw(28)? != b"commonty storage receipt v2\0" {
+        let kind = r.raw(28)?;
+        let (v2, v3) = (kind == RECEIPT_V2, kind == RECEIPT_V3);
+        if !v2 && !v3 {
             return Err(Error::Corrupt("not a receipt"));
         }
-        let lease = Lease {
-            owner: r.hash()?,
-            bundle: r.hash()?,
-            k: r.u32()?,
-            m: r.u32()?,
-            piece: r.u64()?,
+        let owner = r.hash()?;
+        let (id, stripe) = if v2 {
+            let p = StripePiece { bundle: r.hash()?, k: r.u32()?, m: r.u32()?, piece: r.u64()? };
+            ([0; 32], Some(p))
+        } else {
+            (r.hash()?, None)
         };
         let place = r.u64()?;
         let gen = r.u64()?;
@@ -84,28 +165,26 @@ impl Receipt {
         if !r.done() {
             return Err(Error::Corrupt("receipt"));
         }
-        Ok(Receipt {
-            lease,
-            place,
-            gen,
-            by,
-            sig,
-        })
+        Ok(Receipt { owner, id, place, gen, by, sig, stripe })
     }
 
     pub fn signed_by(&self, key: &[u8; 32]) -> bool {
-        &self.by == key
-            && verify(
-                key,
-                &Receipt::message(&self.lease, self.place, self.gen),
-                &self.sig,
-            )
+        &self.by == key && verify(key, &self.signed(), &self.sig)
     }
 }
 
 // where the newest receipt for a piece is kept, beside the piece
 pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String {
     format!("receipts/{}.{}-{}.{}", hex(bundle), k, m, piece)
+}
+
+// "receipts/<bundle>.<k>-<m>.<piece>": the stripe and the piece
+pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)> {
+    let rest = name.strip_prefix("receipts/")?;
+    let (stripe, piece) = rest.rsplit_once('.')?;
+    let (bundle, k, m) = parse_stripe_name(&format!("stripes/{stripe}"))?;
+    let piece: u64 = piece.parse().ok()?;
+    (receipt_name(&bundle, k, m, piece) == name).then_some((bundle, k, m, piece))
 }
 
 // Who settles which box rebuilds: a Cloudflare Worker in the fleet, a local
@@ -115,7 +194,7 @@ pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String {
 //
 // The arbiter signs only what it decided itself: the target is bound when the
 // lease is granted (never the claimant's own place: a repairer holds a
-// sibling, and a place holding a sibling is never a target), and the
+// sibling, and a place that is the only holder of one is never a target), and the
 // generation is the last committed one plus one, whatever the claimant says.
 pub trait Arbiter: Send + Sync {
     fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool;
@@ -195,14 +274,16 @@ impl Arbiter for LocalArbiter {
         e.gen = Some(gen);
         let place = e.target;
         Some(Receipt {
-            lease: *lease,
+            owner: lease.owner,
+            id: lease.id,
             place,
             gen,
             by: self.key(),
             sig: self
                 .key
-                .sign(&Receipt::message(lease, place, gen))
+                .sign(&Receipt::message(&lease.owner, &lease.id, place, gen))
                 .to_bytes(),
+            stripe: None,
         })
     }
 
@@ -231,11 +312,13 @@ impl Arbiter for NoArbiter {
             .unwrap_or_else(|e| e.into_inner())
             .get(&(*lease, by))?;
         Some(Receipt {
-            lease: *lease,
+            owner: lease.owner,
+            id: lease.id,
             place,
             gen: 1,
             by: [0; 32],
             sig: [0; 64],
+            stripe: None,
         })
     }
     fn trusts(&self, _: &Receipt) -> bool {
@@ -380,26 +463,61 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // the signed fingerprint, or its own word that it holds none), or None for
 // anything else (no answer, a forged or unreadable one, the relay's budget):
 // such a holder is silent, not lost, until its silence is long enough
-fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32, spots: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return Some(false);
     };
     let size = piece::header_size_for(st.piece_len) as u64;
-    match store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) {
-        Ok(bytes) => Some(match piece::parse_header(&bytes, fp) {
-            Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
-            Err(_) => false,
-        }),
-        // only the store's own word that it holds no such piece; a forged or
-        // unreadable answer, a transport error or any other kind may come from
-        // the path, so it is silence and follows the silence deadline
-        Err(e) if crate::boxes::says_absent(&e) => Some(false),
-        Err(_) => None,
+    let name = piece_name(&st.bundle, st.k, st.m, piece);
+    match store.get_range(&name, 0, size) {
+        Ok(bytes) => match piece::parse_header(&bytes, fp) {
+            Ok(h) if h.len == st.piece_len && h.index == piece && h.bundle == st.bundle => match spot_leaf(&h, spots) {
+                Some(leaf) => block_state(store, &name, size, &h, leaf),
+                None => Some(true),
+            },
+            _ => Some(false),
+        },
+        Err(e) => no_answer(&e),
     }
 }
 
+// only the store's own word that it holds no such piece; a forged or
+// unreadable answer, a transport error or any other kind may come from
+// the path, so it is silence and follows the silence deadline
+fn no_answer(e: &std::io::Error) -> Option<bool> {
+    crate::boxes::says_absent(e).then_some(false)
+}
+
 fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
-    header_state(store, st, piece) == Some(true)
+    header_state(store, st, piece, 0) == Some(true)
+}
+
+pub const SPOT_EVERY: u32 = 8;
+
+// a block to read of a piece whose header checked out: one time in `every`
+// on average, so a round reads headers mostly
+fn spot_leaf(h: &piece::Header, every: u32) -> Option<u64> {
+    if every == 0 || h.blocks.is_empty() {
+        return None;
+    }
+    let r = crate::crypto::random_bytes().unwrap_or([0; 32]);
+    if r[8] as u32 % every != 0 {
+        return None;
+    }
+    Some(u64::from_le_bytes(r[..8].try_into().unwrap_or_default()) % h.blocks.len() as u64)
+}
+
+// one block of the piece read and checked against the header the owner's
+// fingerprint vouches for: the sibling's spot check of a copy, the boxes'
+// own (the Worker never sees which pieces are siblings). The answer is
+// header_state's: a block that does not come is silence, never a loss
+fn block_state(store: &dyn PieceStore, name: &str, header: u64, h: &piece::Header, leaf: u64) -> Option<bool> {
+    let at = leaf * piece::BLOCK as u64;
+    let len = h.len.saturating_sub(at).min(piece::BLOCK as u64);
+    match store.get_range(name, header + at, len) {
+        Ok(b) => Some(b.len() as u64 == len && h.blocks.get(leaf as usize).is_some_and(|x| blake3::hash(&b).as_bytes() == x)),
+        Err(e) => no_answer(&e),
+    }
 }
 
 // a place for each piece, no place used twice (augmenting paths; n is small)
@@ -482,7 +600,7 @@ fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn
         })
         .filter_map(|s| s.get(&rname).ok())
         .filter_map(|b| Receipt::decode(&b).ok())
-        .filter(|r| r.lease == *lease && arbiter.trusts(r))
+        .filter(|r| r.matches(lease) && arbiter.trusts(r))
         .map(|r| r.gen);
     st.holders
         .iter()
@@ -542,6 +660,9 @@ pub struct Helpers<'a> {
     pub full: FullCheck,
     // how long each holder has not served its piece
     pub quiet: &'a Quiet,
+    // a sibling's copy whose header checks out has a random block read too,
+    // one time in this many: SPOT_EVERY; 0 never, 1 always
+    pub spots: u32,
 }
 
 // When each holder (place, piece) first failed to serve its piece. A box that
@@ -871,18 +992,17 @@ fn run_box_names(
         // thrown away (and rebuilt), a good one the record forgot is put back
         // The owner's record lets a copy of mine go when it keeps the piece at
         // a higher place, and its device had seen the rebuild that made my
-        // copy (a record signed before it decided about another copy; the
-        // Worker excuses a dropped rebuild on no other record)
+        // copy (a record signed before it decided about another copy)
         let keep = fresh_keep(fleet, &st, me, owner);
         let lets_go = |st: &Stripe, i: u32| -> Option<u64> {
             let kp = keep.as_ref()?;
             let y = give_way_to(&kp.kept, i as u64, my_place)?;
-            let lease = Lease { owner: owner.owner, bundle: st.bundle, k: st.k, m: st.m, piece: i as u64 };
+            let lease = Lease::of(owner.owner, st, i as u64)?;
             let rebuilt_here = mine
                 .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
                 .ok()
                 .and_then(|b| Receipt::decode(&b).ok())
-                .filter(|r| r.lease == lease && r.place == my_place && arbiter.trusts(r))
+                .filter(|r| r.matches(&lease) && r.place == my_place && arbiter.trusts(r))
                 .map_or(0, |r| r.gen);
             (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
         };
@@ -956,6 +1076,7 @@ fn run_box_names(
             continue;
         }
         let mut seen: Vec<Seen> = Vec::new();
+        let spots = h.spots;
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
@@ -966,7 +1087,7 @@ fn run_box_names(
                     let present = if h.place == my_place {
                         (!own_silent.contains(&(h.piece as u32))).then(|| own_good.contains(&(h.piece as u32)))
                     } else {
-                        header_state(s.as_ref(), &st, h.piece as u32)
+                        header_state(s.as_ref(), &st, h.piece as u32, spots)
                     };
                     // a box that answers for everything but this piece is
                     // silent for this piece: its own clock, which the box
@@ -1001,12 +1122,36 @@ fn run_box_names(
         let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
             continue;
         };
+        // A box that came back still holds what was rebuilt elsewhere while it
+        // was away: a double, which stays until an owner's device lets it go,
+        // and for good when the rebuilt copy is at a higher place
+        // (give_way_to). It counts as a holder, so with as many boxes as
+        // pieces and doubles there was no room for the next lost piece. No
+        // room is therefore asked again without the doubles (`remove`: every
+        // copy but the newest one): a box with nothing else of the stripe may
+        // take the piece. The double itself is not touched: should the newest
+        // copy die, it is the piece
+        let crowded = p.no_room > 0 && !p.remove.is_empty();
+        let p = if crowded {
+            let single: Vec<Seen> = seen.iter().copied().filter(|r| !p.remove.contains(&r.holder)).collect();
+            plan(st.k as u64, st.m as u64, &single, &fleet.places, size, &[]).unwrap_or(p)
+        } else {
+            p
+        };
         report.waiting += p.waiting.len();
         report.no_room += p.no_room as usize;
         if p.stuck {
             report.stuck += 1;
         }
-        let tasks = tasks_for(&p, my_place);
+        let mut tasks = tasks_for(&p, my_place);
+        if crowded {
+            // the box whose turn it is may be of 0.46, which finds no room and
+            // does nothing: after twice the wait any other holder does it, one
+            // at a time by the lease
+            let since = |piece: u64| seen.iter().filter(|r| r.holder.piece == piece).map(|r| r.silent_for).min().unwrap_or(LOST);
+            let late = threshold(p.spare).saturating_mul(2);
+            tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
+        }
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep
             // one reconstruction for the admitted tasks in this stripe.
@@ -1016,12 +1161,8 @@ fn run_box_names(
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
-                    let lease = Lease {
-                        owner: owner.owner,
-                        bundle: st.bundle,
-                        k: st.k,
-                        m: st.m,
-                        piece: t.piece,
+                    let Some(lease) = Lease::of(owner.owner, &st, t.piece) else {
+                        continue;
                     };
                     let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
                     if !h.throttle.take(&lease, cost, now) {
@@ -1055,7 +1196,10 @@ fn run_box_names(
                         st.holders.push(Holder {
                             piece: t.piece,
                             place: t.target,
-                            gen: receipt.gen,
+                            // always above what the list said: a Worker
+                            // counts the leases of 0.46 apart, and refuses
+                            // a claim that names less than it counted
+                            gen: receipt.gen.max(seen_gen.saturating_add(1)),
                         });
                         report.rebuilt += 1;
                         changed = true;
@@ -1102,14 +1246,7 @@ fn run_box_names(
                 let kept = mine.exists(&pname).unwrap_or(true);
                 if kept && !listed { continue; }
                 // the newest generation known stays in the list: claims name it
-                let lease = Lease {
-                    owner: owner.owner,
-                    bundle: st.bundle,
-                    k: st.k,
-                    m: st.m,
-                    piece: i as u64,
-                };
-                let gen = known_gen(fleet, &st, me, &lease, arbiter);
+                let gen = Lease::of(owner.owner, &st, i as u64).map_or(0, |lease| known_gen(fleet, &st, me, &lease, arbiter));
                 st.holders
                     .retain(|h| !(h.piece == i as u64 && h.place == my_place));
                 for h in st.holders.iter_mut() {
@@ -1197,7 +1334,7 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_places, header_state, Lease, Throttle};
+    use super::{block_state, distinct_places, header_state, Lease, Throttle};
 
     // only a store's own word that a piece is absent, or bytes that fail their
     // fingerprint, count as lost; anything else, a forged answer among them,
@@ -1234,8 +1371,8 @@ mod tests {
             fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
         };
         // the box's word, and a local disk's
-        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0), Some(false));
-        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0), Some(false));
+        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0, 1), Some(false));
+        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0, 1), Some(false));
         // a NotFound the path made up (an address, a forged reply), a forged
         // or unreadable answer, refusals, failures, timeouts: silence
         let silent: [fn() -> Error; 8] = [
@@ -1249,7 +1386,7 @@ mod tests {
             || Error::from(ErrorKind::ConnectionRefused),
         ];
         for e in silent {
-            assert_eq!(header_state(&Answers(e), &st, 0), None, "{}", e());
+            assert_eq!(header_state(&Answers(e), &st, 0, 1), None, "{}", e());
         }
         // bytes the box really holds that fail their fingerprint: lost
         struct Corrupt;
@@ -1275,7 +1412,51 @@ mod tests {
             }
             crate::no_retention!();
         }
-        assert_eq!(header_state(&Corrupt, &st, 0), Some(false));
+        assert_eq!(header_state(&Corrupt, &st, 0, 1), Some(false));
+    }
+
+    // the spot check of a sibling's block: whole bytes pass, changed or
+    // missing bytes are lost, and a read that did not come is silence
+    #[test]
+    fn a_siblings_block_is_lost_only_by_its_bytes_or_the_boxs_word() {
+        use crate::boxes::{absent, MemStore, PieceStore};
+        use crate::piece::{make, parse_header, BLOCK};
+        let data = vec![5u8; BLOCK * 2 + 10];
+        let (file, fp) = make(&[1; 32], 0, 2, 1, &data);
+        let h = parse_header(&file, &fp).unwrap();
+        let size = h.size() as u64;
+        let with = |bytes: &[u8]| {
+            let s = MemStore::default();
+            s.put("p", bytes).unwrap();
+            s
+        };
+        let good = with(&file);
+        for leaf in 0..3 {
+            assert_eq!(block_state(&good, "p", size, &h, leaf), Some(true));
+        }
+        let mut changed = file.clone();
+        changed[h.size() + BLOCK + 3] ^= 1;
+        let bad = with(&changed);
+        assert_eq!([0, 1, 2].map(|l| block_state(&bad, "p", size, &h, l)), [Some(true), Some(false), Some(true)]);
+        // only the header kept
+        assert_eq!(block_state(&with(&file[..h.size()]), "p", size, &h, 0), Some(false));
+        struct Answers(fn() -> std::io::Error);
+        impl PieceStore for Answers {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(true) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+            crate::no_retention!();
+            fn list_page(&self, _: &str, _: &str, _: usize) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn space(&self) -> std::io::Result<(u64, u64)> { Ok((0, 0)) }
+            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { Ok(vec![]) }
+            fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+        }
+        assert_eq!(block_state(&Answers(|| absent("p")), "p", size, &h, 0), Some(false));
+        assert_eq!(block_state(&Answers(|| std::io::ErrorKind::WouldBlock.into()), "p", size, &h, 0), None, "the relay's budget");
     }
 
     // a holder that stays silent is rebuilt once its silence passes the
@@ -1307,6 +1488,9 @@ mod tests {
             k: 2,
             m: 1,
             piece: 0,
+            id: [n; 32],
+            root: [0; 32],
+            piece_len: 0,
         }
     }
 

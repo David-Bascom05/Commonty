@@ -323,7 +323,7 @@ impl World {
             for &i in live {
                 let silence = |_: u64| if lost { u64::MAX } else { 0 };
                 let throttle = Throttle::new(0);
-                let helpers = Helpers {
+                let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                     arbiter: &self.arbiter,
                     throttle: &throttle,
                     now: now(),
@@ -764,13 +764,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
     assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
 
     // a receipt only the arbiter signed is taken, and never an older one
-    let lease = Lease {
-        owner: w.keys.owner(),
-        bundle,
-        k,
-        m,
-        piece: 0,
-    };
+    let lease = Lease::of(w.keys.owner(), &st, 0).unwrap();
     let rname = receipt_name(&bundle, k, m, 0);
     // `gen` commits in a fresh table: the receipt for that generation
     let real = |seed: u8, gen: u64| {
@@ -1344,7 +1338,7 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
         rounds += 1;
         let t = start + rounds * 30;
         for &i in &live {
-            let helpers = Helpers {
+            let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: &w.arbiter,
                 throttle: &throttle,
                 now: t,
@@ -3122,7 +3116,7 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
     c.sync().unwrap();
     let round = |i: usize, full: FullCheck, t: u64| {
         let throttle = Throttle::new(0);
-        let helpers = Helpers { arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default() };
+        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY, arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default() };
         let signers = commonty_storage_net::service::signers_in(w.boxes[i].store.as_ref(), &w.keys.owner());
         run_box(&w.fleet(i), i, &signers, &|_| 0, &helpers)
     };
@@ -3364,6 +3358,82 @@ fn one_daemon_shares_repair_state_and_separate_daemons_do_not() {
     assert!(Arc::ptr_eq(&a.throttle, &b.throttle) && Arc::ptr_eq(&a.peers, &b.peers));
 }
 
+// A box remembers the requests it took for two minutes, in one room for
+// everybody: a member whose device asked without end (one sync over some ten
+// thousand bundles) had every other member refused, and repair with them
+#[test]
+fn threat_a_member_asking_without_end_locks_out_no_one() {
+    let _scenario = scenario_resources();
+    let w = World::new(1);
+    let other = Keys::generate().unwrap();
+    let (a, b, peer) = (owner_signer(&w.keys), owner_signer(&other), key(7));
+    let server = PieceServer::new(w.boxes[0].disk.clone(), key(8), &[w.keys.owner(), other.owner()],
+        &[peer.verifying_key().to_bytes()], &[], 1 << 30).with_request_room(256);
+    let me = server.key();
+    let ask = |by: &SigningKey, op: Op, name: &str| {
+        let frame = Request::new(op, name, 0, 0, me, vec![]).seal(by, now() + 1).unwrap();
+        let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+        Answer::open(&server.handle(&frame), &me, &id).unwrap().status
+    };
+    let mine = format!("{}index/1", owner_prefix(&w.keys.owner()));
+    // in its own space, outside any, and as if in the other's
+    let mut taken = 0;
+    while ask(&a, if taken % 2 == 0 { Op::Exists } else { Op::Free }, if taken % 2 == 0 { mine.as_str() } else { "" }) != Status::Stale {
+        taken += 1;
+        assert!(taken <= 128, "one member holds more than half the room");
+    }
+    assert_eq!(taken, 128);
+    assert_eq!(ask(&b, Op::Free, ""), Status::Ok, "the other member");
+    assert_eq!(ask(&b, Op::List, &format!("{}index/", owner_prefix(&other.owner()))), Status::Ok);
+    assert_eq!(ask(&peer, Op::Free, ""), Status::Ok, "the fleet's own work");
+    // a stranger's requests take none of theirs
+    for _ in 0..40 {
+        ask(&key(70), Op::Binding, "");
+    }
+    assert_eq!(ask(&b, Op::Free, ""), Status::Ok);
+    assert_eq!(ask(&peer, Op::Free, ""), Status::Ok);
+}
+
+// An account's list of devices is its owner's word: a member who lists another
+// member's device, and then uses up the room, must not have that device's
+// requests counted there and refused
+#[test]
+fn threat_listing_anothers_device_does_not_cut_it_off() {
+    use commonty_storage::account::{Account, Member, ACCOUNT};
+    let _scenario = scenario_resources();
+    let w = World::new(1);
+    let victim = Keys::generate().unwrap();
+    let laptop = key(60);
+    let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[6; 32]);
+    // both accounts name the victim's laptop; whichever the box lists first
+    for keys in [&w.keys, &victim] {
+        let m = Member { id: 1, name: "laptop".into(), sign: laptop.verifying_key().to_bytes(), seal: [9; 32] };
+        let mut account = Account::new(keys.owner());
+        account.append(keys.signer(), 0, keys.recovery_public(), vec![m], &any, None, &[]).unwrap();
+        Scoped::new(w.boxes[0].disk.clone(), &keys.owner()).put(ACCOUNT, &account.encode()).unwrap();
+    }
+    let server = PieceServer::new(w.boxes[0].disk.clone(), key(8), &[w.keys.owner(), victim.owner()], &[], &[], 1 << 30)
+        .with_request_room(256);
+    let me = server.key();
+    let ask = |by: &SigningKey, op: Op, name: &str| {
+        let frame = Request::new(op, name, 0, 0, me, vec![]).seal(by, now() + 1).unwrap();
+        let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+        Answer::open(&server.handle(&frame), &me, &id).unwrap().status
+    };
+    // the other member fills all it can, with its own key
+    let mut filled = 0;
+    while ask(w.keys.signer(), Op::Free, "") != Status::Stale {
+        filled += 1;
+        assert!(filled <= 128);
+    }
+    for _ in 0..20 {
+        assert_eq!(ask(&laptop, Op::Free, ""), Status::Ok);
+        // taken in, then refused as this box shares nothing: not for want of room
+        assert_eq!(ask(&laptop, Op::Get, &format!("s/{}/files/one/x", "ab".repeat(32))), Status::Refused);
+        assert_eq!(ask(&laptop, Op::List, &format!("{}index/", owner_prefix(&victim.owner()))), Status::Ok);
+    }
+}
+
 // The reach book (docs/design/addresses.md, Reach records): a box answers it
 // to the boxes of the list and to members' devices, sealed to the asker's
 // one-time key, never to a stranger or the Worker; a box's repair pulls it
@@ -3387,6 +3457,7 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
         addrs_at: at,
         addrs_sig: Some(KeySigner::sign(&b1.key, addrs_message(&k1, at, &addrs).as_bytes())),
         relay: None,
+        room: None,
     });
     assert_eq!(listed.take_book(book.clone()), 1);
     // a member's device and another box of the list hear it
@@ -3421,16 +3492,101 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
 }
 
+// An owner's name for a box's home goes to the boxes (Op::Home), never the
+// Worker: taken only from a device of the fleet's owner, as an opaque label,
+// not dated ahead; a device then hears only its own owner's names
+#[test]
+fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
+    use commonty_storage::locate::{home_message, Named};
+    use commonty_storage_net::reach;
+    let (w, listed) = World::listed(2);
+    let owner = owner_signer(&w.keys);
+    let b1 = w.boxes[1].key.verifying_key().to_bytes();
+    let label = commonty_storage::homes::label(&[7; 32], "garage");
+    let name = |by: &SigningKey, home: &str, at: u64| Named {
+        box_key: b1,
+        home: home.into(),
+        at,
+        signer: by.verifying_key().to_bytes(),
+        sig: KeySigner::sign(by, home_message(&b1, home, at).as_bytes()),
+    };
+    let tell = |by: &SigningKey, n: &Named| {
+        let body = serde_json::to_vec(&reach::named_json(n)).unwrap();
+        w.remote(0, by).call(Op::Home, "", 0, 0, body).unwrap().status
+    };
+    let at = now() * 1000;
+    // the box keeps names only once it knows whose count (the box binary sets it)
+    let server = w.boxes[0].server.clone();
+    listed.set_names_ok(Arc::new(move |n| server.fleet_named_ok(n)));
+    assert_eq!(tell(&owner, &name(&owner, &label, at)), Status::Ok);
+    assert_eq!(listed.homes().1.len(), 1);
+    // a stranger, another box, a name signed by someone else, dated ahead, or
+    // the name itself rather than its label: refused
+    assert_eq!(tell(&key(77), &name(&key(77), &label, at)), Status::Refused);
+    assert_eq!(tell(&w.boxes[1].key, &name(&w.boxes[1].key, &label, at)), Status::Refused);
+    assert_eq!(tell(&owner, &name(&key(77), &label, at)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, &label, (now() + 3600) * 1000)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, "garage", at + 1)), Status::Bad);
+    assert_eq!(listed.homes().1.len(), 1);
+    // the owner's device hears it; what crosses carries no name, only the label
+    let book = reach::ask(&w.remote(0, &owner), &key(99).verifying_key().to_bytes()).unwrap();
+    assert_eq!(book.named.len(), 1);
+    assert!(!serde_json::to_string(&book.to_json()).unwrap().contains("garage"));
+}
+
+// A box counts as seen (for homes) only by a request it truly took: for
+// this box, fresh, from a box of the list; never a replay, one meant for
+// another box, a stranger's or a member's device's, or the users log anyone
+// may read
+#[test]
+fn only_requests_a_box_took_count_as_seeing_their_sender() {
+    use commonty_storage_net::wire::Request;
+    let w = World::new(2);
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let other = w.boxes[1].key.verifying_key().to_bytes();
+    let peer = &w.boxes[1].key;
+    let frame = |op: Op, name: &str, to: [u8; 32], by: &SigningKey| Request::new(op, name, 0, 0, to, vec![]).seal(by, now()).unwrap();
+    let seen = |f: &[u8]| w.boxes[0].server.handle_seen(f).1;
+    let f = frame(Op::Free, "", me, peer);
+    assert_eq!(seen(&f), Some(other), "a request taken");
+    // the same frame again: a replay, refused as stale
+    assert_eq!(seen(&f), None, "a replay counted");
+    // meant for another box
+    assert_eq!(seen(&frame(Op::Free, "", other, peer)), None);
+    // a stranger's, and a member's device's: no box of the list
+    assert_eq!(seen(&frame(Op::Get, &o("x"), me, &key(77))), None);
+    assert_eq!(seen(&frame(Op::Free, "", me, &owner_signer(&w.keys))), None);
+    // the users log, served to anyone before the checks
+    assert_eq!(seen(&frame(Op::Get, commonty_storage_net::server::USERS_LOG, me, peer)), None);
+}
+
+// a name from an owner this box no longer serves counts for nothing
+#[test]
+fn a_removed_owners_names_count_for_nothing() {
+    use commonty_storage::locate::{home_message, Named};
+    let w = World::new(1);
+    let owner = owner_signer(&w.keys);
+    let b = w.boxes[0].key.verifying_key().to_bytes();
+    let at = now() * 1000;
+    let home = "ab".repeat(16);
+    let n = Named { box_key: b, home: home.clone(), at, signer: owner.verifying_key().to_bytes(), sig: KeySigner::sign(&owner, home_message(&b, &home, at).as_bytes()) };
+    assert!(w.boxes[0].server.fleet_named_ok(&n));
+    w.boxes[0].removed.note(&[w.keys.owner()], now()).unwrap();
+    assert!(!w.boxes[0].server.fleet_named_ok(&n));
+}
+
 // A Cloudflare relay stand-in for every box of the World: each frame counted
 // and answered by the box its path names, as the relay would
 fn counting_relay_for(w: &World) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    counting_relay_of(w.boxes.iter().map(|b| (b.server.clone(), b.key.verifying_key().to_bytes(), Arc::new(true.into()))).collect())
+}
+
+// The same for these servers, each with whether it is connected
+fn counting_relay_of(servers: Vec<(Arc<PieceServer>, [u8; 32], Arc<std::sync::atomic::AtomicBool>)>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let servers: std::collections::HashMap<String, Arc<PieceServer>> = w
-        .boxes
-        .iter()
-        .map(|b| (commonty_storage_net::wire::hex(&b.key.verifying_key().to_bytes()), b.server.clone()))
-        .collect();
+    let servers: std::collections::HashMap<String, _> =
+        servers.into_iter().map(|(s, k, up)| (commonty_storage_net::wire::hex(&k), (s, up))).collect();
     let servers = Arc::new(servers);
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -3461,15 +3617,106 @@ fn counting_relay_for(w: &World) -> (String, Arc<std::sync::atomic::AtomicUsize>
                     let mut body = vec![0; len];
                     r.read_exact(&mut body).unwrap();
                     counted.fetch_add(1, Ordering::SeqCst);
-                    let answer = servers.get(&to).map(|s| s.handle(&body)).unwrap_or_default();
+                    let up = servers.get(&to).is_none_or(|(_, up)| up.load(Ordering::SeqCst));
+                    let answer = if up { servers.get(&to).map(|(s, _)| s.handle(&body)).unwrap_or_default() } else { b"that box is not connected".to_vec() };
                     let mut w = &s;
-                    write!(w, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", answer.len()).unwrap();
+                    write!(w, "HTTP/1.1 {}\r\ncontent-length: {}\r\n\r\n", if up { "200 OK" } else { "502 Bad Gateway" }, answer.len()).unwrap();
                     w.write_all(&answer).unwrap();
                 }
             });
         }
     });
     (url, frames)
+}
+
+// Boxes started in the same second (a power cut, a rollout) ask each other
+// for the reach book while none is up yet. With one try an hour each went
+// without the others' addresses, all their traffic over the Cloudflare
+// relay, until the next (vm storage-boxes, 2026-12-23). Every book is whole
+// within a minute, and a box that stays off costs a handful of frames a day
+#[test]
+fn boxes_started_together_find_each_other_within_a_minute() {
+    use commonty_storage_net::reach::Record;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let w = World::new(4);
+    let worker = key(99).verifying_key().to_bytes();
+    let keys: Vec<[u8; 32]> = w.boxes.iter().map(|b| b.key.verifying_key().to_bytes()).collect();
+    // all four; box 3 off; box 3 answering, but without a record of its own
+    for (off, mute) in [(None, false), (Some(3), false), (Some(3), true)] {
+        let list: Vec<FleetBox> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| FleetBox { name: format!("box{i}"), key: *k, at: 0, tpm_sig: None, addrs: vec![], relay: None })
+            .collect();
+        // each box with a list and a book of its own, only its own record in it
+        let known: Vec<Arc<Listed>> = w.boxes.iter().zip(&keys).map(|(b, k)| {
+            let (l, at) = (Listed::new(list.clone()), now());
+            let sig = KeySigner::sign(&b.key, commonty_storage_net::arbiter::addrs_message(k, at, &[]).as_bytes());
+            if !mute || *k != keys[3] {
+                l.take_own(Record { key: *k, addrs: vec![], addrs_at: at, addrs_sig: Some(sig), relay: None, room: None });
+            }
+            Arc::new(l)
+        }).collect();
+        let up: Vec<Arc<AtomicBool>> = keys.iter().map(|_| Arc::new(AtomicBool::new(false))).collect();
+        let (cf, frames) = counting_relay_of(w.boxes.iter().enumerate().map(|(i, b)| {
+            let s = PieceServer::new(b.disk.clone(), b.key.clone(), &[w.keys.owner()], &[], &[worker], 1 << 30).with_listed(known[i].clone());
+            (Arc::new(s), keys[i], up[i].clone())
+        }).collect());
+        // a server takes nothing signed in the second it started
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let asks: Vec<Repairer> = w.boxes.iter().enumerate().map(|(i, b)| {
+            let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+                "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join(format!("box{i}.key")),
+                "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": format!("box{i}"),
+                "relay": cf, "worker_key": commonty_storage_net::wire::hex(&worker),
+            })).unwrap();
+            Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(known[i].clone())
+        }).collect();
+        let on: Vec<usize> = (0..4).filter(|i| Some(*i) != off).collect();
+        let whole = |i: usize| known[i].missing(&keys[i]).iter().all(|k| off.is_some_and(|o| *k == keys[o]));
+
+        // all in second 0, none connected; box i is in second i + 1
+        let t0 = now();
+        for &i in &on {
+            assert_eq!(asks[i].pull_book_at(t0, true), 0);
+        }
+        assert!(on.iter().all(|&i| !whole(i)));
+        up[3].store(mute, Ordering::SeqCst);
+        let mut took = 0;
+        for t in 1..=60 {
+            for &i in &on {
+                if t == i as u64 + 1 {
+                    up[i].store(true, Ordering::SeqCst);
+                }
+                asks[i].pull_book_at(t0 + t, false);
+            }
+            if on.iter().all(|&i| whole(i)) {
+                took = t;
+                break;
+            }
+        }
+        assert!(took > 0, "after a minute a book still lacks a box that is up");
+        let first = frames.swap(0, Ordering::SeqCst);
+        assert!(first <= 10 * on.len(), "{first} frames until every book was whole");
+
+        // then: a box that did not answer, though a third had its record (an
+        // old one, it may be), once more; and the box that is off, less and less
+        let mut most = 0;
+        for &i in &on {
+            let day = t0 + took + 86_400;
+            while let Some(t) = asks[i].book_next().filter(|t| *t < day) {
+                asks[i].pull_book_at(t, false);
+                most += 1;
+                assert!(most < 1_000, "asks without end");
+            }
+            if off.is_none() {
+                assert_eq!(asks[i].book_next(), None, "every book is whole");
+            }
+        }
+        let later = frames.load(Ordering::SeqCst);
+        assert!(later <= if off.is_some() { 12 * on.len() } else { 3 * on.len() }, "{later} frames in the day after");
+        println!("off {off:?}, answering {mute}: whole after {took} s, {first} frames, then {later} in a day");
+    }
 }
 
 // A box OS rollout, 2026-12-20: the first box on the new release (the

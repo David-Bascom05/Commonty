@@ -48,6 +48,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"
 tempfile = "3"
+# tokens made in the allowance tests
+rand_core = { version = "0.6", features = ["getrandom"] }
 # a self-signed certificate for the relay in the tests
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring", "test-utils"] }
 # public records signed in tests as an admin's SSH key signs them

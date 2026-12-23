@@ -389,6 +389,9 @@ pub struct Controller {
     pace: std::cell::RefCell<crate::pace::Pace>,
     /// whether the hints kept in storage were read into `pace` since start
     hints_read: std::cell::Cell<bool>,
+    /// which front doors answered the last probe, (service, box): in memory
+    /// only, a visit probes one not known to answer
+    fronts: std::cell::RefCell<std::collections::BTreeSet<(u64, u64)>>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -893,14 +896,14 @@ impl Controller {
         self.oidc_put(&id, &row)?;
         Response::from_json(&request.operation)
     }
-    async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
+    async fn register(&self, request: &ClientRequest) -> Result<Envelope> {
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         request.verify(&config.control.fleet, now).map_err(fault)?;
         let signer = self.signer()?;
         let mut engine = self.load(&config, now)?;
         let reply = engine
-            .register(&config, request, home, now, &signer)
+            .register(&config, request, now, &signer)
             .map_err(fault)?;
         self.save(&engine)?;
         Ok(reply)
@@ -919,7 +922,7 @@ impl Controller {
     }
     /// A joined box's own tunnel, made here and not by hand: one tunnel per
     /// box (`commonty-box-<20 hex>`), its one route `box-<20 hex>.<domain>`
-    /// to the box's public Git port, the name in DNS, and the tunnel's token
+    /// to the box's front door for public sites, the name in DNS, and the tunnel's token
     /// for the box alone (it runs cloudflared with it). Made again as it was
     /// when asked twice. Pinned boxes have the admin's tunnels.
     async fn box_tunnel(&self, request: &ClientRequest) -> Result<Response> {
@@ -953,10 +956,7 @@ impl Controller {
                 .ok_or_else(|| fault("a tunnel without an id"))?
                 .to_string(),
         };
-        cf(&token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
-            { "hostname": host, "service": "http://127.0.0.1:7490" },
-            { "service": "http_status:404" },
-        ] } }))).await?;
+        set_ingress(&token, &account, &id, &host, crate::enrollment::tunnel_port(&engine, &request.subject)).await?;
         let target = format!("{id}.cfargotunnel.com");
         let records = cf(&token, Method::Get, &format!("zones/{}/dns_records?name={host}", tunnels.zone), None).await?;
         match records.as_array().map(Vec::as_slice) {
@@ -976,6 +976,26 @@ impl Controller {
             .map_err(fault)?;
         self.save(&engine)?;
         Response::from_json(&reply)
+    }
+    /// A joined box's tunnel, if it has one, pointed at the port its release
+    /// serves public sites on (enrollment.rs, tunnel_port)
+    async fn point_tunnel(&self, box_key: &str) -> Result<()> {
+        let config = self.config()?;
+        let engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let (Some(tunnels), Some(domain)) = (config.tunnels.clone(), config.box_domain.clone()) else {
+            return Ok(());
+        };
+        if !engine.fleet.participating(box_key) || engine.pinned.contains(box_key) {
+            return Ok(());
+        }
+        let host = crate::enrollment::box_host(box_key, &domain).map_err(fault)?;
+        let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
+        let account = format!("accounts/{}/cfd_tunnel", tunnels.account);
+        let found = cf(&token, Method::Get, &format!("{account}?name=commonty-box-{}&is_deleted=false", &box_key[..20]), None).await?;
+        let Some(id) = found.as_array().and_then(|a| a.first()).and_then(|t| t["id"].as_str()) else {
+            return Ok(());
+        };
+        set_ingress(&token, &account, id, &host, crate::enrollment::tunnel_port(&engine, box_key)).await
     }
     /// Deletes the tunnels and DNS names of joined boxes that no longer take
     /// part (retired, removed, banned): their routes go with the tunnel, and
@@ -1044,6 +1064,44 @@ impl Controller {
         ))
         .await
     }
+    /// The front doors of boxes that place their own copies, probed at each
+    /// public service's readiness path: a tunnel still pointing at the
+    /// service's own port, on a box without a copy, does not answer and is
+    /// not used
+    async fn probe_fronts(engine: &Engine) -> std::collections::BTreeSet<(u64, u64)> {
+        let mut doors: Vec<_> = engine
+            .state
+            .services
+            .values()
+            .filter(|s| s.contract.data == crate::contracts::DataClass::PublicVerified)
+            .flat_map(|s| {
+                let readiness = &s.contract.readiness;
+                engine.fronts(s.contract.id).into_iter().filter(|f| f.1.is_none()).map(move |(b, _, origin)| (s.contract.id, b, origin, readiness.clone()))
+            })
+            .collect();
+        // the fewest a site needs, at most eight probes a round; a visit
+        // probes any other itself
+        doors.sort_by_key(|d| (d.0, d.1));
+        doors.truncate(8);
+        futures_util::future::join_all(doors.iter().map(|(service, b, origin, readiness)| async move {
+            probe(origin, readiness).await.then_some((*service, *b))
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+    /// The origins of a public service, those found ready first
+    fn origins_of(&self, engine: &Engine, service: u64) -> Vec<(bool, String)> {
+        let known = self.fronts.borrow();
+        let mut list: Vec<(bool, String)> = engine
+            .fronts(service)
+            .into_iter()
+            .map(|(b, placed, origin)| (placed.map_or_else(|| known.contains(&(service, b)), |a| a.ready), origin))
+            .collect();
+        list.sort_by_key(|c| !c.0);
+        list
+    }
     /// The probes' answers, for assignments still at the generation probed
     fn apply_probes(engine: &mut Engine, results: Vec<(u64, u64, bool)>) {
         for (id, generation, ready) in results {
@@ -1079,24 +1137,16 @@ impl Controller {
             let n = traffic.entry(service).or_insert(0);
             *n = n.saturating_add(served).min(100_000);
         }
-        // only boxes in placement now: one excluded, removed or banned is
+        // every healthy box that places its own copies is a front door
+        // (docs/design/addresses.md, Copies across homes): it forwards to a
+        // box holding a copy over the transport, so the list says nothing of
+        // where copies are. A box of an older release is listed where the
+        // controller placed the service. A box excluded, removed or banned is
         // gone from the next answer, and so within a minute from the Worker
-        let mut list: Vec<(bool, String)> = engine
-            .state
-            .assignments
-            .values()
-            .filter(|a| a.service == service && a.desired && a.applied)
-            .filter_map(|a| {
-                engine.state.nodes.get(&a.box_id)
-                    .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && n.epoch == a.box_epoch)
-                    .and_then(|n| n.origins.get(&service))
-                    .map(|o| (a.ready, o.clone()))
-            })
-            .collect();
-        list.sort_by_key(|c| !c.0);
+        let now = Date::now().as_millis() / 1000;
+        let list = self.origins_of(&engine, service);
         // they stand until the controller's next reconcile (its alarm, every
         // 30 seconds), read at this state epoch
-        let now = Date::now().as_millis() / 1000;
         Response::from_json(&serde_json::json!({
             "list": list,
             "readiness": s.contract.readiness,
@@ -1125,22 +1175,8 @@ impl Controller {
         {
             return Response::error("no public route", 404);
         }
-        let mut candidates: Vec<_> = engine
-            .state
-            .assignments
-            .values()
-            .filter(|a| a.service == service && a.desired && a.applied)
-            .filter_map(|a| {
-                engine
-                    .state
-                    .nodes
-                    .get(&a.box_id)
-                    .and_then(|node| node.origins.get(&service))
-                    .map(|origin| (a.ready, a.id, origin.clone()))
-            })
-            .collect();
         // the ones the alarm's probes found ready first, spread by the clock
-        candidates.sort_by_key(|c| !c.0);
+        let mut candidates = self.origins_of(&engine, service);
         let ready = candidates.iter().filter(|c| c.0).count();
         if ready > 1 {
             let turn = (Date::now().as_millis() as usize) % ready;
@@ -1175,7 +1211,7 @@ impl Controller {
             .query()
             .map(|q| format!("?{q}"))
             .unwrap_or_default();
-        for (ready, _, origin) in candidates {
+        for (ready, origin) in candidates {
             // readiness is recorded by the alarm's probes; one not found
             // ready yet is asked first
             if !ready && !probe(&origin, &contract.readiness).await {
@@ -1269,6 +1305,14 @@ impl crate::enrollment::Cloudflare for CfApi {
         .map_err(|e| e.to_string())
     }
 }
+/// A box's tunnel to one port of the box
+async fn set_ingress(token: &str, account: &str, id: &str, host: &str, port: u16) -> Result<()> {
+    cf(token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
+        { "hostname": host, "service": format!("http://127.0.0.1:{port}") },
+        { "service": "http_status:404" },
+    ] } }))).await?;
+    Ok(())
+}
 async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
     let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {
         return false;
@@ -1286,29 +1330,6 @@ async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
         Some(d) => crate::wire::digest(&bytes) == *d,
         None => !readiness.needs_data,
     }
-}
-fn observed_home(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
-    use ed25519_dalek::Signer;
-    let ip = req
-        .headers()
-        .get("CF-Connecting-IP")?
-        .and_then(|s| s.parse::<std::net::IpAddr>().ok());
-    let prefix = match ip {
-        Some(std::net::IpAddr::V4(ip)) => {
-            let a = ip.octets();
-            vec![4, a[0], a[1], a[2]]
-        }
-        Some(std::net::IpAddr::V6(ip)) => {
-            let a = ip.octets();
-            let mut b = vec![6];
-            b.extend_from_slice(&a[..6]);
-            b
-        }
-        None => return Ok("unknown-observed-home".into()),
-    };
-    let mut bytes = b"commonty observed coarse network home v1\0".to_vec();
-    bytes.extend(prefix);
-    Ok(crate::wire::digest(&signer.sign(&bytes).to_bytes()))
 }
 async fn bounded_fetch(request: Request, seconds: u64) -> Result<Response> {
     let controller = AbortController::default();
@@ -1366,6 +1387,7 @@ impl DurableObject for Controller {
             slow_told: std::cell::RefCell::new(Default::default()),
             pace: std::cell::RefCell::new(Default::default()),
             hints_read: std::cell::Cell::new(false),
+            fronts: Default::default(),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1458,11 +1480,16 @@ impl DurableObject for Controller {
         } else {
             let request: ClientRequest = serde_json::from_slice(&bytes).map_err(fault)?;
             if request.operation == "box-register" {
-                // Coarse observed network home is only a diversity hint, never
-                // owner identity. No client-chosen home earns independence.
-                let home = observed_home(&req, &self.signer()?)?;
-                let reply = self.register(&request, &home).await?;
+                // no home is kept for a box: the boxes work homes out among
+                // themselves (docs/design/addresses.md, Homes)
+                let reply = self.register(&request).await?;
                 self.arm().await?;
+                // its tunnel follows the release it just named, forward or
+                // back; one not moved now is moved when it next registers,
+                // and is not routed to meanwhile unless it answers
+                if let Err(e) = self.point_tunnel(&request.subject).await {
+                    console_log!("box tunnel not pointed: {e}");
+                }
                 return Response::from_json(&reply);
             }
             if request.operation == "box-tunnel" {
@@ -1502,14 +1529,14 @@ impl DurableObject for Controller {
             let accounts = if matches!(
                 request.operation.as_str(),
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
-                    | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
+                    | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
                     | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement"
                     | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
                     // an admin order is refused for it in words (503), not as a fault
-                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games") => None,
+                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games") => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -1608,7 +1635,11 @@ impl DurableObject for Controller {
         // saved in between would be overwritten: its reply sequence reused,
         // the box refusing every later plan as stale)
         let probes = match stored.as_ref() {
-            Some(e) => Self::probe_ready(e).await,
+            Some(e) => {
+                let (probes, fronts) = futures_util::future::join(Self::probe_ready(e), Self::probe_fronts(e)).await;
+                *self.fronts.borrow_mut() = fronts;
+                probes
+            }
             None => Vec::new(),
         };
         let now = Date::now().as_millis() / 1000;
@@ -1829,6 +1860,7 @@ fn hint_target(request: &ClientRequest) -> Option<(String, &'static str)> {
     let key = |v: &serde_json::Value| v.get("box_key").and_then(|k| k.as_str()).map(str::to_string);
     match request.operation.as_str() {
         "job-send" => body(&v).as_ref().and_then(key).map(|k| (k, "job-v2")),
+        "job-stop" => body(&v).as_ref().and_then(|b| b.get(0)).and_then(|k| k.as_str()).map(|k| (k.to_string(), "job-v2")),
         "job-public" => key(&v).map(|k| (k, "job-v2")),
         "box-owner" | "box-seal" => body(&v).as_ref().and_then(key).map(|k| (k, "owner-v2")),
         "pin-claim" | "ticket-claim" => key(&v).map(|k| (k, "owner-v2")),

@@ -8,39 +8,13 @@
 //! version at its path with a slash after it. Listing, merging and conflicts
 //! stay the core's.
 use super::*;
+use super::based::{usable_name as drive_name, Base};
 use crate::staging;
-
-/// What a new version replaces: the path's head now, or the version an edit
-/// was based on (None: the editor saw no file there)
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Base {
-    Head,
-    On(Option<VersionId>),
-}
 
 // a folder's own entry: its path with a slash after it, so it never shares
 // a path with a file and plain listings pass it over
 pub(super) fn is_folder_entry(path: &[u8]) -> bool {
     path.last() == Some(&b'/')
-}
-
-/// A name the drive may show and write: parts between single slashes, none
-/// empty, `.` or `..`, and no backslash or NUL (files-drive.md, Names across
-/// systems: a hostile member of a shared space cannot plant a path that
-/// climbs out of the folder)
-pub fn safe_name(path: &[u8]) -> bool {
-    !path.is_empty()
-        && path
-            .split(|b| *b == b'/')
-            .all(|p| !p.is_empty() && p != b"." && p != b".." && !p.contains(&b'\\') && !p.contains(&0))
-}
-
-fn drive_name(name: &str) -> Result<String, Error> {
-    if safe_name(name.as_bytes()) {
-        Ok(name.to_string())
-    } else {
-        Err(Error::Refused(format!("not a usable name: {name:?}")))
-    }
 }
 
 /// A change made in a space, staged by the drive (Client::staged_spaces)
@@ -57,43 +31,6 @@ pub struct StagedSpace {
 }
 
 impl Client {
-    pub(super) fn parent_for(&self, path: &str, base: Base) -> Option<VersionId> {
-        match base {
-            Base::Head => self.head_of(path).map(|v| v.id),
-            // only a version of this very path: a base from elsewhere would
-            // end another file's head
-            Base::On(Some(b)) => self.cat.index.versions[self.path_range(path)]
-                .iter()
-                .any(|v| v.id == b)
-                .then_some(b),
-            Base::On(None) => None,
-        }
-    }
-
-    // a version of `path` on the same base with the same bytes, already saved
-    pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
-        if matches!(base, Base::Head) {
-            return None;
-        }
-        self.cat.index.versions[self.path_range(path)]
-            .iter()
-            .find(|v| !v.deleted && v.content == content && v.parent == parent)
-            .map(|v| v.id)
-    }
-
-    /// A save on top of the version the edit was based on. If the path moved
-    /// on since (another device's version arrived), the new bytes are a
-    /// second head beside it, shown under its conflict name: nothing is
-    /// overwritten unseen.
-    pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_at(drive_name(path)?, data, Base::On(base))
-    }
-
-    /// The same, read in segments
-    pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_reader_at(drive_name(path)?, reader, Base::On(base))
-    }
-
     // the empty manifest, as a deletion or a folder names it
     fn empty_content(&mut self) -> Hash {
         let content = self.manifest_hash(&[]);
@@ -149,7 +86,7 @@ impl Client {
         let src = self.resolve(from)?.clone();
         let target = match base {
             Base::Head => self.live_head(&to),
-            Base::On(_) => self.parent_for(&to, base),
+            Base::On(_) | Base::Late(_) => self.parent_for(&to, base),
         };
         if to.as_bytes() == src.path && target == Some(src.id) {
             return Ok(src.id);

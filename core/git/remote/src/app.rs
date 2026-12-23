@@ -7,7 +7,8 @@
 use crate::device::Settings;
 use crate::gitcli::Git;
 use crate::repo::{self, Fresh, Loaded};
-pub use commonty_git_view::search::Card;
+pub use commonty_held::Held;
+use commonty_git_view::search::Card;
 use commonty_git_view::search::{Index, RepoIndex};
 use commonty_git_view::{Error as ViewError, RefInfo, Repo};
 use crate::storage::Storage;
@@ -110,6 +111,26 @@ pub enum Action {
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
+    // a run's summary.md, to show
+    RunSummary { repo: String, run: String },
+    // the repository's CI secrets (values are set, never read back) and what
+    // a failed job does to the others (ci.md, Failing at once)
+    Secrets { repo: String },
+    SecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    SecretDelete { repo: String, name: String },
+    OnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -370,7 +391,8 @@ impl Ops {
 // window asks for `Refresh` behind them
 type Mirrored = (Card, BTreeMap<String, String>, u64);
 type CopyRead<'a> = dyn Fn(&Card, &BTreeMap<String, String>) -> Result<Value, String> + 'a;
-static MIRRORED: std::sync::Mutex<BTreeMap<PathBuf, Mirrored>> = std::sync::Mutex::new(BTreeMap::new());
+// Held for a sitting: a lock clears them, and none comes back after it
+static MIRRORED: Held<BTreeMap<PathBuf, Mirrored>> = Held::new(BTreeMap::new());
 // pushes made in this process, by owner and repository
 static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = std::sync::Mutex::new(BTreeMap::new());
 
@@ -400,11 +422,11 @@ static MOVED: std::sync::Mutex<Moves> = std::sync::Mutex::new((0, BTreeMap::new(
 
 // every copy's card forgotten in memory, as after a restart (the UI walk's
 // cold start); the cards kept on the device stay
-pub fn forget_all() {
+pub fn forget_all(ended: u64) {
     let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
     listed.0 += 1;
     listed.1.clear();
-    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    MIRRORED.forget(ended);
 }
 
 // The git folders whose copies' cards in MIRRORED are every repository the
@@ -489,10 +511,16 @@ pub struct Local {
     // usernames and their keys as the names log has them: whose another
     // member's repository is, and who wrote what
     pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
+    // the number of the sitting this is for while it stands (the app's); a command's
+    // own process has none, and holds what it holds until it ends
+    still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
 // "name", then "name (2)", ... Only the last part of `name` is used.
+/// The most of a run's summary shown
+const MOST_SUMMARY: u64 = 256 << 10;
+
 fn downloads(name: &str) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
     let dir = PathBuf::from(home).join("Downloads");
@@ -530,7 +558,18 @@ impl Local {
             counter: None,
             names_key: None,
             names: None,
+            still: std::sync::Arc::new(|| Some(0)),
         }
+    }
+
+    // for one sitting of the app: nothing is held in memory past it
+    pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local {
+        self.still = std::sync::Arc::new(still);
+        self
+    }
+
+    fn cards<R>(&self, f: impl FnOnce(&mut BTreeMap<PathBuf, Mirrored>) -> R) -> Option<R> {
+        MIRRORED.with(|| (self.still)(), f)
     }
 
     pub fn with_github(mut self, url: &str, api: &str) -> Local {
@@ -602,8 +641,7 @@ impl Local {
     fn mirrored(&self, repo: &str, got: &Result<(Card, BTreeMap<String, String>), String>, stamped: u64, moves: Option<u64>) {
         let dir = self.bare(repo);
         let key = commonty_git_core::name::repo_key(repo);
-        let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-        match got {
+        self.cards(|m| match got {
             Ok((card, conflicts)) => {
                 m.insert(dir, (card.clone(), conflicts.clone(), stamped));
                 let mut moved = MOVED.lock().unwrap_or_else(|e| e.into_inner());
@@ -614,8 +652,7 @@ impl Local {
             Err(_) => {
                 m.remove(&dir);
             }
-        }
-        drop(m);
+        });
         match got {
             Ok((card, conflicts)) => self.keep_card(repo, card, conflicts),
             Err(_) => {
@@ -645,7 +682,7 @@ impl Local {
         if !dir.join("HEAD").exists() || MOVED.lock().unwrap_or_else(|e| e.into_inner()).1.contains_key(&commonty_git_core::name::repo_key(repo)) {
             return None;
         }
-        if let Some((card, conflicts, _)) = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned() {
+        if let Some((card, conflicts, _)) = self.cards(|m| m.get(&dir).cloned()).flatten() {
             return Some((card, conflicts));
         }
         #[derive(Deserialize)]
@@ -750,7 +787,7 @@ impl Local {
     // asking storage; mirrored first only when this app has not yet
     pub fn known(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
         let dir = self.bare(repo);
-        let hit = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned();
+        let hit = self.cards(|m| m.get(&dir).cloned()).flatten();
         match hit {
             Some((card, conflicts, s)) if dir.join("HEAD").exists() && s == stamp(c, repo) => Ok((card, conflicts)),
             _ => self.mirror(c, repo),
@@ -761,7 +798,7 @@ impl Local {
     // pushed since by git, say) it is brought up to date and asked again
     fn read_copy(&self, c: &mut dyn Storage, repo: &str, read: &CopyRead) -> Result<Value, String> {
         let dir = self.bare(repo);
-        let cached = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&dir);
+        let cached = self.cards(|m| m.contains_key(&dir)) == Some(true);
         let (card, conflicts) = self.known(c, repo)?;
         match read(&card, &conflicts) {
             Err(_) if cached => {
@@ -773,7 +810,7 @@ impl Local {
     }
 
     pub fn forget(&self, repo: &str) {
-        MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.bare(repo));
+        self.cards(|m| m.remove(&self.bare(repo)));
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
     }
 
@@ -954,8 +991,7 @@ impl Local {
                     Vec::new()
                 } else {
                     // the cards of the copies this app has, at once
-                    let m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-                    m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()
+                    self.cards(|m| m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()).unwrap_or_default()
                 };
                 if cards.is_empty() {
                     let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
@@ -967,7 +1003,7 @@ impl Local {
                     }
                     // a repository gone since (deleted on another device) leaves the list
                     let names: BTreeSet<PathBuf> = listed.iter().map(|m| self.bare(&m.repo)).collect();
-                    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d));
+                    self.cards(|m| m.retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d)));
                     // every one read: the cards are the whole list from now on
                     if cards.len() == listed.len() {
                         let mut l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
@@ -1277,7 +1313,10 @@ impl Local {
                     })
                     .collect();
                 list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
-                Ok(Value::Array(list))
+                // first the runs still going, as the command line's list has them
+                let mut going = crate::runs::cards(&self.dir, &repo);
+                going.append(&mut list);
+                Ok(Value::Array(going))
             }
             Action::RunDelete { repo, run } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
@@ -1288,6 +1327,35 @@ impl Local {
                 let dest = downloads(&name)?;
                 crate::ci::read(c, &repo, &run, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::RunSummary { repo, run } => {
+                let dest = self.dir.join(format!("summary-{}.tmp", std::process::id()));
+                let read = crate::ci::read(c, &repo, &run, "summary.md", &dest);
+                let text = read.and_then(|_| {
+                    use std::io::Read as _;
+                    let mut text = Vec::new();
+                    let file = std::fs::File::open(&dest).map_err(|e| e.to_string())?;
+                    file.take(MOST_SUMMARY).read_to_end(&mut text).map_err(|e| e.to_string())?;
+                    Ok(String::from_utf8_lossy(&text).into_owned())
+                });
+                let _ = std::fs::remove_file(&dest);
+                Ok(serde_json::json!({ "text": text? }))
+            }
+            Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
+            Action::SecretSet { repo, name, value, branches, workflows } => {
+                let value = zeroize::Zeroizing::new(value);
+                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                Ok(Value::Null)
+            }
+            Action::SecretDelete { repo, name } => {
+                crate::secrets::delete(c, &repo, &name)?;
+                Ok(Value::Null)
+            }
+            Action::OnFailure { repo, choice } => {
+                if let Some(choice) = &choice {
+                    crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+                }
+                Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
@@ -1664,6 +1732,26 @@ mod tests {
             "cloneUrl": format!("commonty://david/{repo}"), "conflicts": [] })).unwrap();
         local.keep_card(repo, &card, &BTreeMap::new());
         card
+    }
+
+    // The app locks while a repository is brought up to date: its card is on
+    // the disk for the next sitting, and not in memory after the lock
+    #[test]
+    fn a_card_that_comes_after_a_lock_is_not_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let still = open.clone();
+        let local = Local::new(tmp.path(), "david").within(move || still.load(std::sync::atomic::Ordering::SeqCst).then_some(7));
+        let card = copy(&local, "late-orchard");
+        let held = |l: &Local| MIRRORED.with(|| Some(7), |m| m.contains_key(&l.bare("late-orchard"))).unwrap();
+        let got = Ok((card, BTreeMap::new()));
+        local.mirrored("late-orchard", &got, 0, None);
+        assert!(held(&local), "held while the sitting stands");
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        MIRRORED.with(|| Some(7), |m| m.remove(&local.bare("late-orchard")));
+        local.mirrored("late-orchard", &got, 0, None);
+        assert!(!held(&local));
+        assert!(local.kept("late-orchard").join("card.json").exists());
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)

@@ -10,7 +10,7 @@ use commonty_app_org::prelude::*;
 use commonty_photos_core::pack::Size;
 use commonty_photos_store::cache::Memory;
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 // how many fitted pictures wait in line at most: the oldest asks go first
@@ -32,6 +32,8 @@ pub struct Fitted {
     size: Mutex<Option<(u32, u32)>>,
     waiting: Mutex<(VecDeque<String>, HashSet<String>)>,
     working: AtomicUsize,
+    // locked: nothing more is asked or made
+    over: AtomicBool,
     // pictures being opened now: the threads fitting ahead wait for them
     opening: AtomicUsize,
     // a photo's screen picture in that size, if this device holds it
@@ -43,7 +45,7 @@ fn key(id: &str, (w, h): (u32, u32)) -> String { format!("{w}x{h}/{id}") }
 
 impl Fitted {
     pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted> {
-        Arc::new(Fitted { made: Memory::new(most_bytes), size: Mutex::new(None), waiting: Mutex::default(), working: AtomicUsize::new(0), opening: AtomicUsize::new(0), source })
+        Arc::new(Fitted { made: Memory::new(most_bytes), size: Mutex::new(None), waiting: Mutex::default(), working: AtomicUsize::new(0), over: AtomicBool::new(false), opening: AtomicUsize::new(0), source })
     }
 
     /// The picture fitted in `size`, made now if it is not made yet.
@@ -58,6 +60,13 @@ impl Fitted {
         Ok(made)
     }
 
+    /// Locked: what waits is dropped, and it is back once no thread makes one
+    pub fn close(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        while self.working.load(Ordering::SeqCst) > 0 { std::thread::sleep(std::time::Duration::from_millis(1)); }
+    }
+
     /// Fit these next, before anything asked earlier, in the size the
     /// window last said; the first of them first.
     pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>) {
@@ -65,6 +74,7 @@ impl Fitted {
         let Some(size) = *self.size.lock().unwrap_or_else(|e| e.into_inner()) else { return };
         {
             let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if self.over.load(Ordering::SeqCst) { return; }
             for id in ids.iter().rev() {
                 let k = key(id, size);
                 if self.made.has(&k) { continue; }
@@ -121,6 +131,24 @@ mod tests {
     use super::*;
 
     fn sample() -> Arc<Vec<u8>> { Arc::new(commonty_photos_render::sample(640, 480, 9)) }
+
+    // Closed in the middle of its line: nothing is made after, whatever waited
+    #[test]
+    fn once_closed_nothing_more_is_made() {
+        let made = Arc::new(AtomicUsize::new(0));
+        let m = made.clone();
+        let f = Fitted::new(64 << 20, Box::new(move |_, _| { m.fetch_add(1, Ordering::SeqCst); std::thread::sleep(std::time::Duration::from_millis(2)); Some(sample()) }));
+        let ids: Vec<String> = (0..200).map(|i| format!("{i:064x}")).collect();
+        f.ahead(&ids, Some((320, 200)));
+        while made.load(Ordering::SeqCst) == 0 { std::thread::yield_now(); }
+        f.close();
+        let n = made.load(Ordering::SeqCst);
+        assert!(n < 200, "all made before it closed: nothing tested");
+        f.ahead(&ids, None);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(made.load(Ordering::SeqCst), n);
+        assert_eq!(f.working.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn asked_ahead_is_made_before_it_is_opened() {
