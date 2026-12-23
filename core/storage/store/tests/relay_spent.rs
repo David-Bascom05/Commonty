@@ -6,11 +6,12 @@
 use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, WEEK};
+use commonty_storage::round::Round;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
 use std::io;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
@@ -210,6 +211,49 @@ fn a_box_that_is_gone_is_still_found_out() {
     let r = w.run(20, Some(3));
     assert_eq!(r.rebuilt, 30, "{r:?}");
     assert_eq!(w.copies(), (1, 1));
+}
+
+// A round's watch on the others (round.rs) lets this box's own refusal
+// through as it is: the box is not asked besides whether it is there, loses
+// no time by it, and is asked again when there are frames
+#[test]
+fn a_refusal_of_our_own_makes_no_box_away_for_the_round() {
+    struct Spent(AtomicUsize, Mutex<Vec<&'static str>>);
+    impl Spent {
+        fn ask<T>(&self, op: &'static str, v: T) -> io::Result<T> {
+            self.1.lock().unwrap().push(op);
+            if self.0.load(SeqCst) == 0 { Ok(v) } else { self.0.fetch_sub(1, SeqCst); Err(unasked("relay budget".into())) }
+        }
+    }
+    impl PieceStore for Spent {
+        fn put(&self, _: &str, _: &[u8]) -> io::Result<()> { self.ask("put", ()) }
+        fn get(&self, _: &str) -> io::Result<Vec<u8>> { self.ask("get", vec![1]) }
+        fn get_range(&self, _: &str, _: u64, _: u64) -> io::Result<Vec<u8>> { self.ask("get_range", vec![1]) }
+        fn exists(&self, _: &str) -> io::Result<bool> { self.ask("exists", true) }
+        fn delete(&self, _: &str) -> io::Result<()> { self.ask("delete", ()) }
+        fn list(&self, _: &str) -> io::Result<Vec<String>> { self.ask("list", vec![]) }
+        fn list_page(&self, _: &str, _: &str, _: usize) -> io::Result<Vec<String>> { self.ask("list_page", vec![]) }
+        fn free(&self) -> io::Result<u64> { self.ask("free", 1) }
+        fn space(&self) -> io::Result<(u64, u64)> { self.ask("space", (1, 1)) }
+        fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.ask("disks", vec![]) }
+        fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+        commonty_storage::no_retention!();
+    }
+    let s = Arc::new(Spent(3.into(), Mutex::default()));
+    let time = Arc::new(Mutex::new(std::time::Duration::ZERO));
+    let clock = time.clone();
+    // half of what a box may cost in vain passes at every look at the clock
+    let round = Round::timed(Round::MOST, Arc::new(move || {
+        let mut t = clock.lock().unwrap();
+        *t += Round::VAIN / 2;
+        *t
+    }));
+    let w = round.watch(s.clone());
+    assert!(not_asked(&w.get_range("pieces/a", 0, 1).unwrap_err()));
+    assert!(not_asked(&w.get("pieces/a").unwrap_err()));
+    assert!(not_asked(&w.put("pieces/a", &[]).unwrap_err()));
+    assert_eq!(w.get("pieces/a").unwrap(), [1]);
+    assert_eq!(*s.1.lock().unwrap(), ["get_range", "get", "put", "get"], "asked besides");
 }
 
 // A box taken off the list answered to the last: its pieces come back though

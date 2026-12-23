@@ -935,6 +935,7 @@ crate::service: pub struct Repairer :: pub peers: Arc<crate::resource::PeerCache
 crate::service: pub struct Repairer :: pub places: Vec<commonty_storage_core::place::Place>
 crate::service: pub struct Repairer :: pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>
 crate::service: pub struct Repairer :: pub removed: Arc<Removed>
+crate::service: pub struct Repairer :: pub round_most: Duration
 crate::service: pub struct Repairer :: pub stores: Vec<Arc<dyn PieceStore>>
 crate::service: pub struct Repairer :: pub throttle: Arc<Throttle>
 crate::service: pub struct Repairer :: pub users: Option<Arc<UsersLog>>

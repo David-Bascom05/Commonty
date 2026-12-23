@@ -3772,6 +3772,29 @@ fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
 }
 
+// An owner whose turn comes when the round is over: its stripes are not begun,
+// and its first is the first of the next round
+#[test]
+fn an_owner_whose_turn_comes_too_late_begins_the_next_round() {
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..3 {
+        c.put(&format!("movie{i}.mkv"), &data(17_000_000, 40 + i)).unwrap();
+    }
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let mut r = w.repairer(0, &listed);
+    let all = r.round().stripes;
+    assert!(all >= 3, "{all}");
+    r.round_most = std::time::Duration::ZERO;
+    for _ in 0..2 {
+        let rep = r.round();
+        assert_eq!((rep.stripes, rep.rebuilt, rep.scrub_pending), (0, 0, true), "{rep:?}");
+    }
+    r.round_most = commonty_storage::round::Round::MOST;
+    assert_eq!(r.round().stripes, all, "one was passed over");
+}
+
 // A box OS rollout, 2026-12-20: the first box on the new release (the
 // reach book's, 0.46) asked the old boxes (0.45) for the book, which they
 // do not know, and read none of the addresses the old storage Worker still

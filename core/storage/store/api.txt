@@ -54,6 +54,7 @@ crate: pub mod repair
 crate: pub mod retention
 crate: pub mod retention_lifecycle
 crate: pub mod retention_rpc
+crate: pub mod round
 crate: pub mod shared
 crate: pub mod shared_recovery
 crate: pub mod spot
@@ -1821,6 +1822,22 @@ crate::retention_rpc: pub fn record_namespace(value:&serde_json::Value) -> Optio
 crate::retention_rpc: pub struct Disk
 crate::retention_rpc: pub struct Disk :: pub reserve_bytes: u64
 crate::retention_rpc: pub struct Disk :: pub store: Arc<DirStore>
+crate::round: #[derive(Clone)] pub struct Round
+crate::round: impl PieceStore for Watched
+crate::round: impl Round
+crate::round: impl Round :: pub const MOST: Duration
+crate::round: impl Round :: pub const VAIN: Duration
+crate::round: impl Round :: pub fn new(most: Duration) -> Round
+crate::round: impl Round :: pub fn over(&self) -> bool
+crate::round: impl Round :: pub fn timed(most: Duration, clock: Clock) -> Round
+crate::round: impl Round :: pub fn watch(&self, store: Arc<dyn PieceStore>) -> Arc<dyn PieceStore>
+crate::round: impl Watched
+crate::round: impl std::error::Error for Away
+crate::round: impl std::error::Error for Over
+crate::round: impl std::fmt::Display for Away
+crate::round: impl std::fmt::Display for Over
+crate::round: pub fn is_away(e: &io::Error) -> bool
+crate::round: pub fn is_over(e: &io::Error) -> bool
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers
