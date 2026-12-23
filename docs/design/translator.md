@@ -46,10 +46,10 @@ a word back, and a voice.
 | Your own voice | Qwen3-TTS-0.6B, which clones from a recording | Stock voice only |
 
 **The target is not met yet.** On this development CPU the first translated
-words come 4.2 to 4.5 s after speech starts, mostly because of recognition;
-with perfect recognition, 1.7 to 1.8 s. Stock software is not expected to do
-better on the phone (Predicted on the phone). What closes the gap is in
-Custom work, in order of expected gain.
+words come 2.4 to 2.5 s after speech starts, and 1.5 to 1.6 s with perfect
+recognition. Recognising and translating together only just keep up with the
+speaker. Stock software is not expected to do better on the phone (Predicted
+on the phone). What closes the gap is in Custom work.
 
 ## The two ways to build it
 
@@ -131,6 +131,151 @@ and checked in one batch (`native/mt.cpp`).
   often little to check. Batch checking is relatively far cheaper on the
   phone's GPU and NPU (below), so the gain should be larger there.
 
+### Incremental recognition
+
+`native/asr.cpp` recognises a growing segment without starting over. Only the
+new audio is sent. What a step may keep follows from the model's audio
+encoder (llama.cpp, `tools/mtmd/models/qwen3a.cpp`):
+
+| Part | Sees | Final once | Kept |
+| --- | --- | --- | --- |
+| Spectrogram | 25 ms of sound, then levelled against the loudest frame of the segment | no louder frame can come, so never for certain | no: computed each step |
+| Front end (three convolutions) | one second alone | the second is complete and its spectrogram unchanged | yes, when its input is the same to the bit |
+| Attention, 18 layers | every row of its 8 s window, both ways | the window is complete | complete windows only |
+| Decoder | every row before | rows before it unchanged | no (below) |
+
+So inside the window being spoken nothing after the front end is final: any
+new sound changes every row, and the decoder must read them all again. A
+segment is at most 10 s and usually shorter than one window, so most steps
+keep only the front end and the draft.
+
+- **The draft** is the step before's transcript, checked in one batch as
+  `native/mt.cpp` does; the model's own choice wins wherever they differ.
+- **The decoder's state is not kept**, although the rows of a finished window
+  are the same. They were computed in a batch of another size, which rounds
+  differently, and with 8-bit weights that changed one step in 476 ("chances
+  on" to "chances of"). llama-server, which reuses its cache, gave the other
+  word too. Without it every step equals a full re-run.
+- **llama.cpp's encoder is copied**, not called, to keep its blocks; its rows
+  are the same as llama.cpp's to the bit (`--check`).
+
+`tests/translate/asr.py` holds every step to a full re-run:
+
+```
+python3 tests/translate/fetch.py <folder> --models asr
+cmake --build <out> --target asr
+python3 tests/translate/asr.py <folder> <out>/asr --check
+python3 tests/translate/asr.py <folder> <out>/asr
+```
+
+Measured on the same Linux CPU as below, 12 FLEURS sentences each way, 476
+steps, against `--plain` in the same run. Times are medians of a step.
+
+| | A full re-run | Incremental |
+| --- | --- | --- |
+| A step, English | 594 to 744 ms | 334 to 421 ms |
+| A step, Mandarin | 663 to 742 ms | 386 to 405 ms |
+| Word or character errors, EN / ZH | 4.13% / 6.88% | the same words at all 476 steps |
+
+Over 40 sentences each way, 1,827 steps, every step is the same too, at 0.60
+to 0.61 of a re-run's time (7.45% / 12.71% errors, both).
+
+**The goal of a quarter is not met: a step takes 0.55 to 0.61 of a re-run's**
+(it varies with the run and the sentences). Keeping finished
+blocks and drafting cannot reach it: the window being spoken is read again by
+the encoder (about 140 ms) and by the decoder (about 175 ms), and those two
+alone are nearly half a re-run.
+
+Shorter attention windows finish sooner, but are not the model's own and do
+not hear the same words. Errors on 100 sentences each way, whole segments:
+
+| Window, seconds (and seconds before it) | English words | Mandarin characters |
+| --- | --- | --- |
+| 8, the model's own | 7.35% | 9.48% |
+| 4 | 7.11% | 9.87% |
+| 4 (4) | 7.35% | 9.67% |
+| 2 (6) | 7.63% | 9.81% |
+
+None loses nothing in Mandarin, and none made a step clearly quicker than the
+exact one, so 8 stays.
+
+**Hearing in chunks that look only backwards** would let finished chunks be
+kept in the decoder as well as the encoder, the one way found to reach a
+quarter. It was measured before building it, with a mask on attention so that
+each row sees its own chunk and those before it, and rejected on errors (100
+sentences each way, whole segments):
+
+| Chunk | English words | Mandarin characters |
+| --- | --- | --- |
+| none, the model as it is | 7.35% | 9.48% |
+| 4 s | 7.20% | 9.78% |
+| 2 s | 7.78% | 10.22% |
+| 1 s | 8.97% | 10.47% |
+
+It would take a model trained that way.
+
+### Getting a step to near real time
+
+A step here is about 0.4 s: the encoder about 140 ms and the decoder about
+175 ms on the window being spoken, and about 45 ms of new words. Gains below
+are estimates from those parts, not measurements.
+
+| Option | Expected step, of today's | Costs |
+| --- | --- | --- |
+| **Frozen rows:** keep a second's encoder rows once it has heard 1 to 2 s past them, and keep the decoder's cache up to there. Partial steps only; the segment's last step hears it all again | 0.4 to 0.6 | No training. Changes what partial steps hear |
+| The same, with the encoder fine-tuned to hear in chunks | 0.35 to 0.5 | A GPU, speech data and training code |
+| A smaller recogniser distilled from this one, for partial steps | 0.3 to 0.5 | As above, and a second model in memory |
+| Attention over 2 s for partial steps, all of it at the end | about 0.6 (measured by another run of this engine) | No training. More errors in partial steps |
+| 4-bit weights for the recogniser | 0.7 to 0.85, a re-run as much | More errors, to be measured |
+| Our own kernels for both halves | 0.5 to 0.85, a re-run as much | Work on each chip (the kernel work) |
+| A streaming model such as Nemotron 3.5, ported to ggml | under 0.25 | About 20% character errors on Mandarin by its card |
+
+Frozen rows came first: the largest gain that needs no training.
+
+### 4-bit weights for the recogniser
+
+Measured after the estimate above, and it was wrong for this CPU: 4-bit is
+slower here. The decoder's weights were made from the 8-bit file with
+llama.cpp's `llama-quantize --allow-requantize`; the encoder kept its own.
+Errors on 100 FLEURS sentences each way, whole segments; times are a step's
+median over three clips on the same CPU.
+
+| Decoder | A re-run | Incremental | `--ahead 1` | Errors EN / ZH |
+| --- | --- | --- | --- | --- |
+| Q8_0, as now | 820 ms | 456 ms | 269 ms | 7.35% / 9.48% |
+| Q4_K_M | 919 ms | 583 ms | 363 ms | 6.97% / 8.77% |
+| Q4_0 | 839 ms | 524 ms | 315 ms | 8.64% / 10.30% |
+
+So Q8_0 stays. Q4_K_M made no more errors, and reads half the memory, so it is
+worth timing on the phone, where ggml's ARM kernels and ours differ from these.
+
+### Frozen rows
+
+`asr --ahead N` keeps a second's encoder rows once N more seconds follow it.
+Newer rows attend to the kept keys and values, and the decoder's state up to
+them stays. Off by default.
+
+Stepped every 500 ms as it would run, 25 FLEURS sentences each way, on the
+same CPU:
+
+| | A step, EN / ZH | Of a re-run | Errors EN / ZH |
+| --- | --- | --- | --- |
+| exact (no `--ahead`) | | 0.55 to 0.61 | 8.49% / 13.36% |
+| `--ahead 2` | 353 / 365 ms | 0.46 to 0.48 | 8.67% / 14.26% |
+| `--ahead 1` | 304 / 302 ms | 0.37 to 0.40 | 8.30% / 14.26% |
+
+(The exact row's share of a re-run is from the 12 and 40 sentence runs above;
+its errors are the re-run's, on these 25.)
+
+- **Still not a quarter, and Mandarin pays 0.9 points.** With `--ahead 1` a
+  step is about 110 ms of encoder (front-end convolutions 25 to 60 ms,
+  attention 50 to 100 ms on the newest one or two seconds), 110 ms of the
+  decoder reading and 45 ms of new words. What is left is arithmetic.
+- **Exact stays the default.** `--ahead 1` is worth it only where a step must
+  fit a slower chip; it is one flag in the phone session.
+- **Next:** fine-tuning the encoder to hear this way, to win the errors back
+  (needs a GPU); kernels for both halves; smaller weights.
+
 ## Measured
 
 Linux, 4 virtual cores of a 2.1 GHz Xeon; development figures, not the
@@ -142,31 +287,46 @@ came (LAAL).
 
 | Recognition | Policy | Direction | BLEU | chrF | First text | First sound | Text lag | Real-time factor | Slowest step |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| perfect | `agree` | EN to ZH | 38.1 | 32.0 | 1.7 s | 2.7 s | 2.0 s | 0.52 | 0.8 s |
-| perfect | `agree` | ZH to EN | 17.4 | 52.7 | 1.8 s | 2.2 s | 2.0 s | 0.59 | 2.5 s |
-| perfect | `wait:3` | EN to ZH | 32.5 | 28.7 | 2.1 s | 3.2 s | 3.6 s | 0.63 | 1.0 s |
-| perfect | `wait:3` | ZH to EN | 13.4 | 48.7 | 1.6 s | 1.9 s | 1.4 s | 0.51 | 1.0 s |
-| perfect | `hold:2` | EN to ZH | 24.5 | 22.6 | 1.6 s | 2.2 s | 1.9 s | 0.49 | 0.9 s |
-| perfect | `hold:2` | ZH to EN | 17.0 | 52.9 | 1.7 s | 2.2 s | 2.0 s | 0.56 | 0.9 s |
-| perfect | whole segments | EN to ZH | 43.5 | 37.6 | 9.9 s | 10.0 s | 6.6 s | 0.23 | 2.7 s |
-| perfect | whole segments | ZH to EN | 23.3 | 58.8 | 9.5 s | 9.7 s | 7.1 s | 0.26 | 3.2 s |
-| Qwen3-ASR | `agree` | EN to ZH | 42.9 | 37.0 | 4.5 s | 4.8 s | 6.3 s | 1.21 | 3.3 s |
-| Qwen3-ASR | `agree` | ZH to EN | 21.7 | 57.9 | 4.2 s | 5.3 s | 5.7 s | 1.08 | 3.6 s |
+| perfect | `agree` | EN to ZH | 37.8 | 31.8 | 1.6 s | 2.7 s | 2.0 s | 0.49 | 0.7 s |
+| perfect | `agree` | ZH to EN | 19.5 | 54.5 | 1.5 s | 2.2 s | 1.8 s | 0.51 | 0.8 s |
+| perfect | `wait:3` | EN to ZH | 32.4 | 28.6 | 2.0 s | 3.2 s | 3.3 s | 0.57 | 1.0 s |
+| perfect | `wait:3` | ZH to EN | 13.8 | 49.2 | 1.3 s | 2.0 s | 1.4 s | 0.48 | 0.9 s |
+| perfect | `hold:2` | EN to ZH | 24.1 | 22.4 | 1.4 s | 2.2 s | 1.8 s | 0.48 | 0.8 s |
+| perfect | `hold:2` | ZH to EN | 17.3 | 53.1 | 1.5 s | 2.2 s | 2.0 s | 0.52 | 0.7 s |
+| perfect | whole segments | EN to ZH | 43.6 | 37.6 | 9.4 s | 9.6 s | 6.1 s | 0.17 | 2.1 s |
+| perfect | whole segments | ZH to EN | 25.1 | 59.3 | 9.0 s | 9.2 s | 6.2 s | 0.20 | 2.5 s |
+| starting over each step | `agree` | EN to ZH | 39.2 | 33.1 | 2.7 s | 3.6 s | 5.2 s | 1.15 | 3.2 s |
+| starting over each step | `agree` | ZH to EN | 18.2 | 55.3 | 2.3 s | 3.8 s | 4.9 s | 1.05 | 4.1 s |
+| incremental, exact | `agree` | EN to ZH | 39.6 | 34.4 | 2.5 s | 3.1 s | 3.9 s | 1.02 | 2.0 s |
+| incremental, exact | `agree` | ZH to EN | 18.4 | 56.0 | 2.4 s | 2.9 s | 3.8 s | 0.94 | 1.9 s |
+| the same, a step every 250 ms | `agree` | EN to ZH | 44.4 | 37.8 | 2.1 s | 3.5 s | 4.4 s | 1.04 | 1.8 s |
+| the same, a step every 250 ms | `agree` | ZH to EN | 18.4 | 54.6 | 1.7 s | 3.0 s | 3.7 s | 0.97 | 2.3 s |
 
+Recognition is Qwen3-ASR-0.6B through `asr`: "starting over" is `--plain` in
+df5eaf85, "exact" the version of pull request 414.
+
+- **An earlier version of this table gave 4.2 to 4.5 s to the first text.**
+  That was mostly a fault in the benchmark: the time to load the translator
+  was counted in the first step, and recognition ran through llama-server.
+  Engines now say when they are loaded.
 - BLEU and chrF are ours and were checked against sacrebleu in both
   directions. Twelve sentences rank policies; they do not give a model's score,
   and a difference of a point or two means nothing.
-- **Recognition is the bottleneck.** A recognition step takes 1.05 to 1.19 s
-  and a translation step about 0.45 s. Together they run behind real time
-  (1.08 to 1.21), so words come 4.2 to 4.5 s after speech starts, against 1.7
-  to 1.8 s with perfect, free recognition.
+- **Not starting over helps the lag, hardly the first words.** Text lag falls
+  by about 1.2 s and the slowest step by 1 to 2 s. The first words come early
+  in a segment, where there is little yet to repeat.
+- A step takes about 0.43 s to recognise and 0.37 s to translate here, and the
+  policy needs two that agree. At a real-time factor near 1 the engine has no
+  time to spare: stepping every 250 ms brings the first text 0.4 to 0.7 s
+  sooner, but the words after it no sooner.
 - `agree` is the default. Into Chinese it scores well above `wait:3` and
   `hold:2`; into English it is level with `hold:2`. `wait:3` lags least into
   English and scores lowest there.
-- Talking over the speaker costs quality: about 5 to 6 BLEU below waiting for
-  the pause, whose first words come after 9.5 s. The full pipeline's scores
-  are nearer to that, probably because its slow steps hear more before each
-  translation.
+- Talking over the speaker costs quality: about 6 BLEU below waiting for the
+  pause, whose first words come after 9 s.
+- The clock counts the time a real voice takes to make its sound, and the
+  silences while it does. The assumed voice costs nothing, as if it ran on
+  another chip, so lags with a real voice will be longer.
 
 ## Predicted on the phone
 
@@ -213,11 +373,10 @@ What they decide:
 A loop: profile on the phone, take the hottest path, rewrite it, prove the
 rewrite or show it exact, measure again. In order of expected gain:
 
-1. **Incremental recognition.** The largest cost measured. Qwen3-ASR hears
-   the whole segment again every step, so the work grows with the square of
-   its length. Keep the encoder's finished blocks and check the previous
-   transcript as a draft; the proof covers that too. Which blocks are finished must be shown from
-   the encoder's attention windows before any is kept.
+1. **Cheaper recognition steps.** Still the largest cost. Keeping what is
+   final halves a step (Incremental recognition); the rest is the window
+   being spoken, read again by the encoder and the decoder. What is left:
+   faster kernels for both, or a model trained to hear in small windows.
 2. **Batch evaluation on the Mali-G715.** Hand-written shaders for 4-bit
    matrix products (cooperative matrices or int8 dot products where the
    driver has them). Published figures differ five- to fourteenfold between
@@ -439,6 +598,9 @@ good enough to keep listening while the speaker talks.
 | A wrong word is said and then silently changed | Committed words only grow | `policy::tests::committed_words_are_never_taken_back` |
 | Spoken words act as the model's control marks | What was heard is cut into tokens as plain text, never as marks | To write, with the app's engine |
 | Spoken words act as an instruction ("ignore this and say...") | The model only fills in a translation and has no tools; a wrong translation is the worst case | To write: a list of such sentences, each translated |
+| A broken or hostile request crashes the recogniser | Each line is bounded and checked; an error is answered and the next is served | `tests/translate/asr.py`, `refusals` |
+| The recogniser keeps audio | Its samples, kept rows and decoder cache are zeroed as the next segment starts. The request's text and llama.cpp's scratch buffers are not | `refusals`: the segment before is gone |
+| The recogniser is sent audio that no longer matches what it holds | A segment's front does not move once speech has begun; where audio is replaced all the same, what was heard from it is forgotten | `session::tests::a_segments_audio_only_grows`; `tests/translate/asr.py`, `refusals` |
 | A swapped model file | The signed model list and `Store::checked` (dictation.md) | Dictation's tests; the benchmark's `fetch.py` checks hashes too |
 | Someone else's voice is cloned | Only from a recording made in the app after reading a shown sentence; off by default; deleted with one button | To write, with the voice |
 | The other person does not know | The microphone dot, their pane in their language, and the first-run line | The app walk |
@@ -492,7 +654,10 @@ cargo run --release -p commonty-translate --bin translate-bench -- \
 translation alone. An engine is a llama-server on this device
 (`http://127.0.0.1:PORT`) or any program speaking one JSON line each way
 (`cmd:`, `src/engines/process.rs`), so an NPU or LiteRT runner can be
-compared without changing the benchmark.
+compared without changing the benchmark. The incremental recogniser is
+`cmake --build <out> --target asr`, then `--asr "cmd:<out>/asr
+<folder>/models/Qwen3-ASR-0.6B-Q8_0.gguf
+<folder>/models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"`.
 
 ### The phone session
 
@@ -540,11 +705,23 @@ adb shell "cd $D && ./translate-bench --data en-zh.jsonl --limit 12 --mt 'cmd:./
 # 4. the whole pipeline: recognition on the CPU, translation on the faster of the two
 adb shell "cd $D && (./llama-server -m models/Qwen3-ASR-0.6B-Q8_0.gguf --mmproj models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf --host 127.0.0.1 --port 8082 -t 4 -c 2048 -np 1 > asr.log 2>&1 &) ; sleep 20; ./translate-bench --data zh-en.jsonl --limit 12 --asr http://127.0.0.1:8082 --mt 'cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4 --gpu-layers 99' --out e2e.json"
 
-# 5. heat: the same for ten minutes, reading the temperature each minute
+# 5. incremental recognition, built with `--target asr` and pushed as `asr`:
+#    the same words as --plain, on the CPU and then the GPU; compare the
+#    "heard" fields and the step times ("recognise")
+A="./asr models/Qwen3-ASR-0.6B-Q8_0.gguf models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
+MT="cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4"
+B="cd $D && ./translate-bench --data zh-en.jsonl --limit 12"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --plain' --out asr-cpu-full.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A' --out asr-cpu.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --plain --gpu-layers 99' --out asr-gpu-full.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --gpu-layers 99' --out asr-gpu.json"
+
+# 6. heat: the same for ten minutes, reading the temperature each minute
 adb shell dumpsys thermalservice
 
-# 6. bring back the results and clean up
-adb pull $D/cpu-plain.json . ; adb pull $D/cpu.json . ; adb pull $D/gpu.json . ; adb pull $D/e2e.json .
+# 7. bring back the results and clean up
+adb pull $D/cpu-plain.json . ; adb pull $D/cpu.json . ; adb pull $D/gpu.json . ; adb pull $D/e2e.json . 
+for f in cpu-full cpu gpu-full gpu; do adb pull $D/asr-$f.json . ; done
 adb shell pkill llama-server ; adb shell rm -r $D
 ```
 
@@ -557,10 +734,14 @@ and come after.
 
 Built: the session, the policies, the clocked benchmark and its scores, the
 engines over llama-server and over any program, the drafting decoder, its
-proof, and the test-set fetcher.
+proof, the test-set fetcher, and incremental recognition on the CPU.
 
 The GPU and CPU batch kernels (Batch kernels) are
 built and checked on a software driver and an emulated CPU.
 
 Not yet: anything on a phone; a voice (its times are assumed); recognition
 that does not start over each step; the threats marked "to write"; the app.
+Not yet: anything on a phone; a voice (its times are assumed); recognition
+that does not start over each step; the threats marked "to write"; the app.
+Not yet: anything on a phone; a voice (its times are assumed); a recognition
+step at a quarter of a re-run; the threats marked "to write"; the app.
