@@ -18,7 +18,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"]
+SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -33,6 +33,7 @@ WALKED = {
     "commonty-app-mail": ["mail"],
     "commonty-app-git": ["git"],
     "commonty-app-computers": ["computers"],
+    "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],
     "commonty-app-updater": ["shell"],
