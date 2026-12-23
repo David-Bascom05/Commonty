@@ -4,6 +4,7 @@ crate: pub mod attest
 crate: pub mod chat
 crate: pub mod connectors
 crate: pub mod context
+crate: pub mod dispatch
 crate: pub mod engine
 crate: pub mod fit
 crate: pub mod keep
@@ -153,6 +154,13 @@ crate::context: pub fn framed(passages: &[Passage]) -> String
 crate::context: pub fn pick(found: Vec<(f64, &Passage)>, budget: usize) -> Vec<Passage>
 crate::context: pub fn tokens(text: &str) -> usize
 crate::context: pub fn used(passages: &[Passage]) -> Vec<crate::provenance::Used>
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Ask { name: &'static str }
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Done(Value)
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Refused(String)
+crate::dispatch: pub fn handle(host: &mut dyn Host, member: &Rules, program: Option<&Rules>, bytes: &[u8]) -> Reply
+crate::dispatch: pub trait Host
+crate::dispatch: pub trait Host :: fn run(&mut self, r: &Request) -> Result<Value, String>
 crate::engine: #[derive(Debug)] pub struct Answered
 crate::engine: #[derive(Debug)] pub struct Answered :: pub done: Done
 crate::engine: #[derive(Debug)] pub struct Answered :: pub provenance: Provenance
