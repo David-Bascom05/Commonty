@@ -12,7 +12,7 @@ Wrong access and lost records first.
 | 1 | A key in no signed record is refused, both ways, before anything is carried | transport.md, Identity |
 | 2 | A forged record changes nothing | compute.md, Networking; `kept.rs` |
 | 3 | A removed member or revoked device is cut off at once, and gets no further signal or push | feed.md, What it must show |
-| 4 | A signed record is never lost for coming before what it counts on | #454; **broken for two kinds, below** |
+| 4 | A signed record is not lost for coming before what it counts on, within an hour | #454, #520 |
 | 5 | No node can be made to use more than its share: 1,024 frames queued a connection, 10 follows a minute, 64 spaces each | feed.md; `hub.rs` |
 | 6 | A change shows on another device in under 1 s on one network, under 2 s across homes | feed.md, What it must show |
 | 7 | No Cloudflare traffic per message while a direct path or a box relay works | transport.md, What it must show |
@@ -103,8 +103,8 @@ queue; the whole network must stay under two minutes there.
 
 1. **Records in every order** (built: `core/network/tests/converge.rs`).
    Real hubs and keepers on a paused clock; records' sources interleaved, told
-   to either box. Caught: #454, the replaced key, the invite order, and two
-   orders still losing records. 2 s every run; on demand
+   to either box. Caught: #454, the replaced key, the send order, and an
+   access page or invite list lost for coming early (all fixed). 2 s every run; on demand
    `NETSIM_CASES=100000`. Small.
 2. **Which path, on one network and across NATs**, with real iroh in
    unprivileged network namespaces: the same LAN is direct; two NATs punch;
@@ -142,15 +142,3 @@ Nothing to delete found. `converge.rs` overlaps some early-record cases in
 ## 5. New libraries
 
 None. (1) enables tokio's `test-util`, already in `Cargo.lock`.
-
-## Known faults held by tests
-
-Each is asserted to happen, so the test fails when it is fixed and then
-becomes a promise. Both lose the record until the sender offers it again, as a
-device does when it reconnects. Owner: whoever owns #454's holding.
-
-- `known_fault_an_access_page_before_its_log_is_lost`: an organisation's
-  access page that reaches a box before the log it names, from a device or a
-  program, is not held, and no linked box has it either.
-- `known_fault_an_invite_list_before_its_signers_chain_is_lost`: the list is
-  refused as forged.
