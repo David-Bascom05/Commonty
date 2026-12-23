@@ -99,7 +99,15 @@ pub struct Router {
     woken: Mutex<HashMap<String, std::time::Instant>>,
     /// packets refused (by rule, by address or as unknown), for tests and logs
     pub refused: std::sync::atomic::AtomicU64,
+    /// connections closed because their key carries no node ours may reach
+    /// (as the records held say), for tests and logs
+    pub not_on_network: std::sync::atomic::AtomicU64,
+    // when that was last said in the log
+    said_not_on_network: Mutex<Option<std::time::Instant>>,
 }
+
+/// a connection closed as on no network is said in the log at most this often
+const SAY_EVERY: Duration = Duration::from_secs(10);
 
 fn frame(tag: &Tag, p: &[u8]) -> Bytes {
     let mut b = BytesMut::with_capacity(8 + p.len());
@@ -125,6 +133,8 @@ impl Router {
             wake: RwLock::new(None),
             woken: Mutex::new(HashMap::new()),
             refused: Default::default(),
+            not_on_network: Default::default(),
+            said_not_on_network: Mutex::new(None),
         })
     }
 
@@ -243,6 +253,17 @@ impl Router {
         self.refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    // counted, and said in the log at most once in SAY_EVERY with the count
+    // (no key or address: a node's peers are its own business)
+    fn closed_not_on_network(&self) {
+        let n = self.not_on_network.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let mut said = self.said_not_on_network.lock().unwrap_or_else(|e| e.into_inner());
+        if said.is_none_or(|t| t.elapsed() >= SAY_EVERY) {
+            *said = Some(std::time::Instant::now());
+            eprintln!("network: closed a connection from a key on no network with this node, as the records held say ({n} so far)");
+        }
+    }
+
     /// A packet a local node sent: answered here (its network's DNS),
     /// delivered to another local node, or sent to the destination's carrier.
     pub fn send(self: &Arc<Self>, net: &NetId, node: &str, p: Bytes) {
@@ -346,9 +367,15 @@ impl Router {
     /// carries a node ours may reach; then read until it closes.
     pub fn take(self: &Arc<Self>, conn: Conn) {
         let key = conn.key();
-        if self.stopped.load(std::sync::atomic::Ordering::Acquire) || !rules::peers(&self.view().nets, &self.me, &key) {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
+            self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
+            conn.close("leaving");
+            return;
+        }
+        if !rules::peers(&self.view().nets, &self.me, &key) {
             self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
             conn.close("403 not on a network with this node");
+            self.closed_not_on_network();
             return;
         }
         let Ok(connection_permit) = self.connections.clone().try_acquire_owned() else {
@@ -531,6 +558,20 @@ mod tests {
         assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
         router.shutdown();
         until(|| router.packets.available_permits() == QUEUE && router.connections.available_permits() == CONNECTIONS).await;
+    }
+
+    // A connection from a key the records held put on no network with this
+    // node is closed, and counted: the network-vm failure of 2026-12-22 was
+    // such closes, silent, from a box that had dropped a chain
+    #[tokio::test]
+    async fn a_connection_from_a_key_on_no_network_is_closed_and_counted() {
+        let (router, _peer, conn, remote) = connected_pair().await;
+        router.set(vec![]);
+        router.take(conn);
+        tokio::time::timeout(Duration::from_secs(5), remote.closed()).await.unwrap();
+        assert_eq!(router.not_on_network.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(!router.connected(&NodeKey([2; 32])));
+        router.shutdown();
     }
 
     #[tokio::test]

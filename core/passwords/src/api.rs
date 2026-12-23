@@ -1,0 +1,1576 @@
+//! The Bitwarden API the official apps call (passwords.md, Bitwarden API it
+//! implements), answered from the device's own keys and records. Paths,
+//! fields and enum values were checked against the pinned clients' source
+//! (cli, browser and desktop 2026.11.2, Android, sdk-internal) before
+//! being relied on
+
+use crate::cipher;
+use crate::crypto::{rsa_encrypt, SymKey};
+use crate::hub::Hub;
+use crate::keys::DeviceKeys;
+use crate::sso::{redirect_ok, App, Signins};
+use crate::tokens::{self, Claims, Sessions};
+use crate::vault::{iso, now_ms, Store, Vault, VaultError};
+use commonty_loopback::http::{decode, Request, Response};
+use commonty_loopback::server::{Ctx, Handler, State};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// The server version the apps are told: Android turns item keys on from
+/// 2024.2.0; nothing else gates on it (checked in the pinned clients)
+pub const VERSION: &str = "2025.12.0";
+
+/// What the server asks of the app around it
+pub trait Host: Send + Sync {
+    /// the vault's files, while Commonty is unlocked
+    fn store(&self) -> Option<Arc<dyn Store>>;
+    /// the member: username and display name
+    fn member(&self) -> Option<(String, String)>;
+    /// a Bitwarden app asks to sign in: the Commonty app shows the PIN step
+    fn asked(&self, id: &str, app: App);
+    /// a one-time code for a Bitwarden app's user verification, shown in the
+    /// Commonty app
+    fn code(&self, code: &str);
+    /// Passwords closed on its own (its time ran out)
+    fn closed(&self) {}
+    /// "Show website icons" (Settings, Passwords): on unless the person turned it off
+    fn icons_on(&self) -> bool {
+        true
+    }
+    /// The device's own internet connection for icons (see `icons::Fetch`)
+    fn icon_fetcher(&self) -> Option<Arc<dyn crate::icons::Fetch>> {
+        None
+    }
+    /// Folders shared with the member (None: none, or not available yet)
+    fn shared(&self) -> Option<Arc<dyn crate::sharing::Shared>> {
+        None
+    }
+    /// Emergency access: the holders and the keys (None: not available yet)
+    fn emergency(&self) -> Option<Arc<dyn crate::emergency::Emergency>> {
+        None
+    }
+    /// The link service Sends are published to (None: Sends are not available)
+    fn links(&self) -> Option<Arc<dyn crate::sends::Links>> {
+        None
+    }
+    /// The app's data folder, where icons are kept
+    fn data_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+struct Open {
+    keys: DeviceKeys,
+    vault: Vault,
+    store: Arc<dyn Store>,
+    /// None: open until Commonty locks
+    until: Option<Instant>,
+    org_key: SymKey,
+    code: Option<(String, Instant)>,
+    /// the user key's id, as an app reports it (the SDK's key id backfill);
+    /// sync tells it back so the apps stop asking
+    user_key_id: Option<String>,
+    /// attachments announced and not yet uploaded, by attachment id
+    pending: std::collections::HashMap<String, Pending>,
+    /// file Sends announced, by Send id
+    pending_sends: std::collections::HashMap<String, PendingSend>,
+    /// a file read and shown to the member, waiting for their go-ahead
+    staged: Option<Staged>,
+    /// one-use download addresses given out, by token
+    downloads: std::collections::HashMap<String, (String, String, Instant)>,
+}
+
+/// An import shown before it is written: what the file holds, less the duplicates
+struct Staged {
+    token: String,
+    parsed: crate::import::Parsed,
+}
+
+/// A file Send announced and waiting for its bytes (`sends/file/v2`)
+struct PendingSend {
+    record: Value,
+    password: Option<String>,
+    at: Instant,
+}
+
+/// An attachment an app announced (`attachment/v2`): what its upload is
+/// opened with, for ten minutes, once
+struct Pending {
+    item: String,
+    name: String,
+    key: SymKey,
+    at: Instant,
+}
+
+const PENDING_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+const DOWNLOAD_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+const MOST_OUT: usize = 64;
+
+#[derive(Default)]
+struct Inner {
+    open: Option<Open>,
+    signins: Signins,
+    sessions: Sessions,
+}
+
+pub struct Api {
+    host: Arc<dyn Host>,
+    inner: Mutex<Inner>,
+    pub hub: Hub,
+    /// the stay-open time, in minutes (0: until Commonty locks), for the
+    /// vault timeout policy
+    minutes: Mutex<u32>,
+    /// the server's own address, as the last request named it
+    base: Mutex<String>,
+    /// which opening the timer watches: a close or a new open moves it, so
+    /// an older timer does nothing
+    opening: std::sync::atomic::AtomicU64,
+}
+
+const PAGE: &str = include_str!("../pages/sso.html");
+const CONNECTOR: &str = include_str!("../pages/sso-connector.html");
+
+fn error(status: u16, message: &str) -> Response {
+    Response::json(
+        status,
+        &json!({ "message": message, "validationErrors": { "": [message] }, "object": "error", "errorModel": { "message": message, "object": "error" } }),
+    )
+}
+
+fn grant_error(what: &str) -> Response {
+    Response::json(400, &json!({ "error": what, "error_description": what }))
+}
+
+fn vault_error(e: VaultError) -> Response {
+    match e {
+        VaultError::NotFound => error(404, &e.to_string()),
+        VaultError::Storage(_) => error(503, &e.to_string()),
+        _ => error(400, &e.to_string()),
+    }
+}
+
+fn list(data: Vec<Value>) -> Value {
+    json!({ "data": data, "object": "list", "continuationToken": null })
+}
+
+fn page(body: &str) -> Response {
+    Response::text(200, "text/html; charset=utf-8", body)
+        .with("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'")
+        .with("x-frame-options", "DENY")
+}
+
+fn form(body: &[u8]) -> Vec<(String, String)> {
+    String::from_utf8_lossy(body)
+        .split('&')
+        .filter_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            Some((decode(k)?, decode(v)?))
+        })
+        .collect()
+}
+
+impl Api {
+    pub fn new(host: Arc<dyn Host>) -> Api {
+        Api { host, inner: Mutex::new(Inner::default()), hub: Hub::default(), minutes: Mutex::new(crate::DEFAULT_STAY_OPEN), base: Mutex::new(String::new()), opening: Default::default() }
+    }
+
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_minutes(&self, m: u32) {
+        *self.minutes.lock().unwrap_or_else(|e| e.into_inner()) = m;
+    }
+
+    /// The PIN step done: the device's keys opened, the records indexed.
+    /// With an end, a timer closes Passwords at it whether or not any request
+    /// comes, so tokens never outlive the window
+    pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        let store = self.host.store().ok_or("Commonty is locked")?;
+        let vault = Vault::load(store.as_ref())?;
+        let org_key = org_key(&keys);
+        let opening = {
+            let mut i = self.inner();
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default() });
+            self.opening.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        if let Some(t) = until {
+            let api = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name("passwords-window".into())
+                .spawn(move || loop {
+                    let left = t.saturating_duration_since(Instant::now());
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(250)));
+                    let Some(api) = api.upgrade() else { return };
+                    if api.opening.load(Ordering::SeqCst) != opening {
+                        return;
+                    }
+                    if Instant::now() >= t {
+                        api.expire();
+                        return;
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.expire();
+        self.inner().open.is_some()
+    }
+
+    /// Passwords closed: keys and index forgotten, every token refused,
+    /// every connected app told to log out
+    pub fn close(&self) {
+        let mut i = self.inner();
+        self.opening.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let was = i.open.take().is_some();
+        i.signins.clear();
+        i.sessions.clear();
+        drop(i);
+        if was {
+            self.hub.log_out_all();
+        }
+    }
+
+    /// Open now, without closing it if its time passed (what the timer does)
+    pub fn open_now(&self) -> bool {
+        self.inner().open.is_some()
+    }
+
+    // past its time, Passwords closes by itself
+    fn expire(&self) {
+        let ended = matches!(&self.inner().open, Some(o) if o.until.is_some_and(|t| Instant::now() >= t));
+        if ended {
+            self.close();
+            self.host.closed();
+        }
+    }
+
+    /// The person did the PIN step for a sign-in: its code
+    pub fn approve(&self, id: &str) -> Result<(), String> {
+        let mut i = self.inner();
+        if i.open.is_none() {
+            return Err("Passwords is closed".into());
+        }
+        i.signins.approve(id, Instant::now()).map(|_| ()).ok_or_else(|| "that sign-in has ended".into())
+    }
+
+    pub fn refuse(&self, id: &str) {
+        self.inner().signins.refuse(id);
+    }
+
+    /// The sign-ins waiting for the PIN step, with the app's words
+    pub fn waiting(&self) -> Vec<(String, &'static str)> {
+        self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
+    }
+
+    /// The Passwords screen's reads and writes (passwords.md, The Passwords
+    /// screen): the same records, plain, only while Passwords is open. A
+    /// change made here reaches the connected Bitwarden apps as SyncVault
+    pub fn screen(&self, action: &Value) -> Result<Value, String> {
+        let mut i = self.inner();
+        let o = i.open.as_mut().ok_or("Passwords is closed")?;
+        let store = o.store.clone();
+        let user = o.keys.user.clone();
+        let id = || action["id"].as_str().map(str::to_string).ok_or_else(|| "which item".to_string());
+        let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
+        let out = match action["do"].as_str() {
+            Some("items") => {
+                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                // folders shared with the member: their items, read-only below Write
+                let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
+                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
+                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+            }
+            Some("save") => {
+                let mut record = action["item"].clone();
+                if record.as_object().is_none_or(Vault::key_fields) {
+                    return Err("an item never carries keys".into());
+                }
+                if let Some(m) = record.as_object_mut() {
+                    m.remove("editable");
+                }
+                match record.get("id").and_then(Value::as_str).map(str::to_string) {
+                    Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
+                    None => changed(o.vault.create(store.as_ref(), record))?,
+                }
+            }
+            Some("trash") => changed(o.vault.trash(store.as_ref(), &id()?, action["on"].as_bool().unwrap_or(true)))?,
+            Some("purge") => {
+                o.vault.purge(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            Some("importPreview") => {
+                use base64::Engine;
+                let b64 = base64::engine::general_purpose::STANDARD;
+                let file = b64.decode(action["file"].as_str().ok_or("which file")?.as_bytes()).map_err(|_| "the file did not arrive whole")?;
+                let keyfile = action["keyfile"].as_str().map(|k| b64.decode(k.as_bytes())).transpose().map_err(|_| "the key file did not arrive whole")?;
+                let col = |k: &str| action["mapping"][k].as_u64().map(|n| n as usize);
+                let mapping = action["mapping"].is_object().then(|| crate::import::csvs::Mapping { name: col("name"), url: col("url"), username: col("username"), password: col("password"), notes: col("notes"), totp: col("totp"), folder: col("folder") });
+                let parsed = crate::import::parse_any(&file, action["password"].as_str(), keyfile.as_deref(), mapping.as_ref())?;
+                let existing: Vec<Value> = o.vault.items.values().cloned().collect();
+                let (parsed, dups) = crate::import::without_duplicates(parsed, &existing);
+                let kinds = |t: i64| parsed.items.iter().filter(|e| e.record["type"] == t).count();
+                let summary = json!({
+                    "format": parsed.format, "count": parsed.items.len(), "duplicates": dups,
+                    "logins": kinds(1), "notes": kinds(2), "cards": kinds(3), "identities": kinds(4),
+                    "files": parsed.items.iter().map(|e| e.files.len()).sum::<usize>(),
+                    "passkeys": parsed.items.iter().map(|e| e.record["login"]["fido2Credentials"].as_array().map_or(0, Vec::len)).sum::<usize>(),
+                    "folders": parsed.folders(), "skipped": parsed.skipped.iter().take(20).collect::<Vec<_>>(), "skippedCount": parsed.skipped.len(),
+                    "names": parsed.items.iter().take(8).map(|e| e.record["name"].clone()).collect::<Vec<_>>(),
+                });
+                let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                o.staged = Some(Staged { token: token.clone(), parsed });
+                let mut summary = summary;
+                summary["token"] = token.into();
+                return Ok(summary);
+            }
+            Some("importRun") => {
+                let staged = o.staged.take().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                // every item into one folder the member names, or each to its own
+                let into = action["into"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+                let mut folder_ids: std::collections::HashMap<String, String> = o.vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
+                let (mut added, mut files, mut failed) = (0usize, 0usize, Vec::new());
+                // every write held and made together: a big import is one save, not one a file
+                let buffered = crate::vault::Buffered::new(store.as_ref());
+                for e in staged.parsed.items {
+                    let name = e.record["name"].as_str().unwrap_or("--").to_string();
+                    let mut record = e.record;
+                    let folder = into.clone().or(e.folder);
+                    if let Some(f) = folder {
+                        if !folder_ids.contains_key(&f) {
+                            match o.vault.save_folder(&buffered, None, &f) {
+                                Ok(made) => {
+                                    folder_ids.insert(f.clone(), made["id"].as_str().unwrap_or_default().to_string());
+                                }
+                                Err(err) => {
+                                    failed.push(format!("{name}: {err}"));
+                                    continue;
+                                }
+                            }
+                        }
+                        record["folderId"] = folder_ids[&f].clone().into();
+                    }
+                    match o.vault.create(&buffered, record) {
+                        Ok(made) => {
+                            added += 1;
+                            let id = made["id"].as_str().unwrap_or_default().to_string();
+                            for (fname, bytes) in e.files {
+                                let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                                match o.vault.add_attachment(&buffered, &id, &att, &fname, &bytes) {
+                                    Ok(_) => files += 1,
+                                    Err(err) => failed.push(format!("{name}: the attachment {fname:?}: {err}")),
+                                }
+                            }
+                        }
+                        Err(err) => failed.push(format!("{name}: {err}")),
+                    }
+                }
+                // the folders, the items and their files: one write
+                buffered.flush().map_err(|e| format!("the import could not be saved: {e}"))?;
+                json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
+            }
+            Some("export") => {
+                let items: Vec<Value> = o.vault.items.values().cloned().collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                let password = action["password"].as_str().filter(|p| !p.is_empty());
+                return Ok(json!({ "text": crate::import::json::export(&folders, &items, password)? }));
+            }
+            // Bitwarden's zip export: data.json and attachments/<item>/<file>, unprotected (as
+            // Bitwarden's is); the bytes come back as base64
+            Some("exportZip") => {
+                use base64::Engine;
+                let items: Vec<Value> = o.vault.items.values().cloned().collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                let data = crate::import::json::export(&folders, &items, None)?;
+                let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut total = 0usize;
+                for r in items.iter().filter(|r| r["deletedDate"].is_null()) {
+                    let id = r["id"].as_str().unwrap_or_default();
+                    let mut used: Vec<String> = Vec::new();
+                    for a in crate::vault::attachments(r) {
+                        let (Some(att), Some(name)) = (a["id"].as_str(), a["fileName"].as_str()) else { continue };
+                        // one folder per item: a name that repeats gets its attachment's id in front
+                        let base: String = name.rsplit(['/', '\\']).next().unwrap_or(name).chars().filter(|c| !c.is_control()).collect();
+                        let base = if base.is_empty() || base == ".." || base == "." { att.to_string() } else { base };
+                        let file = if used.contains(&base) { format!("{att}-{base}") } else { base };
+                        used.push(file.clone());
+                        let bytes = store.get(&format!("files/{id}/{att}")).map_err(|e| format!("an attachment could not be read: {e}"))?;
+                        total += bytes.len();
+                        if total > crate::import::zip::MOST_TOTAL as usize {
+                            return Err("the attachments are over 200 MB together: export without them".into());
+                        }
+                        files.push((format!("attachments/{id}/{file}"), bytes));
+                    }
+                }
+                let mut all: Vec<(&str, &[u8])> = vec![("data.json", data.as_bytes())];
+                all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+                return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
+            }
+            // an item written in, or taken from, a folder shared with the member: at Write only
+            Some("sharedSave") => {
+                let sh = self.host.shared().ok_or("no folders are shared with you")?;
+                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+                if f.rung != crate::sharing::Rung::Write {
+                    return Err("this folder is shared to view only".into());
+                }
+                let mut r = action["item"].clone();
+                if r.as_object().is_none_or(Vault::key_fields) {
+                    return Err("an item never carries keys".into());
+                }
+                Self::check_shared_item(&r)?;
+                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
+                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
+                    return Err("no such item in this folder".into());
+                }
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("editable");
+                }
+                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
+                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
+                r["deletedDate"] = Value::Null;
+                r["folderId"] = Value::Null;
+                r["revisionDate"] = iso(now_ms()).into();
+                sh.put(&f.id, &r)?;
+                r
+            }
+            Some("sharedDelete") => {
+                let sh = self.host.shared().ok_or("no folders are shared with you")?;
+                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+                if f.rung != crate::sharing::Rung::Write {
+                    return Err("this folder is shared to view only".into());
+                }
+                sh.delete(&f.id, &id()?)?;
+                Value::Null
+            }
+            // an item's attachments from the screen: added, read back, taken off (own items only)
+            Some("attachmentAdd") => {
+                use base64::Engine;
+                let item = id()?;
+                if !o.vault.items.contains_key(&item) {
+                    return Err("no such item".into());
+                }
+                let name = action["name"].as_str().map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n).trim().to_string()).filter(|n| !n.is_empty() && n != ".." && n != ".").ok_or("the file's name")?;
+                let data = base64::engine::general_purpose::STANDARD.decode(action["data"].as_str().ok_or("the file")?.as_bytes()).map_err(|_| "the file did not arrive whole")?;
+                let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                changed(o.vault.add_attachment(store.as_ref(), &item, &att, &name, &data))?
+            }
+            Some("attachmentGet") => {
+                use base64::Engine;
+                let (name, bytes) = o.vault.attachment(store.as_ref(), &id()?, action["attachment"].as_str().ok_or("which attachment")?).map_err(|e| e.to_string())?;
+                return Ok(json!({ "name": name, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }));
+            }
+            Some("attachmentDelete") => changed(o.vault.remove_attachment(store.as_ref(), &id()?, action["attachment"].as_str().ok_or("which attachment")?))?,
+            // the Passwords screen's Sends: listed with the address to share, made, deleted
+            Some("sends") => {
+                let links = self.host.links();
+                let list: Vec<Value> = o.vault.sends.values().map(|r| {
+                    let mut v = json!({ "id": r["id"], "type": r["type"], "name": r["name"], "notes": r["notes"], "text": r["text"], "fileName": r["fileName"], "size": r["size"],
+                        "expirationDate": r["expirationDate"], "deletionDate": r["deletionDate"], "accessCount": r["accessCount"], "maxAccessCount": r["maxAccessCount"],
+                        "hasPassword": r["hasPassword"], "disabled": r["disabled"] });
+                    v["link"] = links.as_ref().map(|l| l.link(r["accessId"].as_str().unwrap_or_default(), r["secret"].as_str().unwrap_or_default())).into();
+                    v
+                }).collect();
+                return Ok(json!({ "available": links.is_some(), "sends": list }));
+            }
+            Some("sendSave") => {
+                // a text Send made here: sealed as an app would seal it, under a key of its own
+                let links = self.host.links().ok_or("Sends need the link page, which this device does not have yet")?;
+                let secret = crate::crypto::random::<16>();
+                let k = SymKey::send(&secret);
+                let days = action["deleteInDays"].as_u64().filter(|d| (1..=31).contains(d)).ok_or("delete it in 1 to 31 days")?;
+                let deletion = crate::vault::iso(crate::vault::now_ms() + days as i64 * 86_400_000);
+                let s = |k2: &str| action[k2].as_str().unwrap_or("").to_string();
+                let req = json!({ "type": 0, "key": o.keys.user_key.encrypt(&secret).to_string(), "name": k.encrypt_text(&s("name")),
+                    "notes": if s("notes").is_empty() { Value::Null } else { k.encrypt_text(&s("notes")).into() },
+                    "text": { "text": k.encrypt_text(&s("text")), "hidden": action["hidden"].as_bool().unwrap_or(false) },
+                    "maxAccessCount": action["maxAccessCount"], "deletionDate": deletion, "disabled": false, "hideEmail": false });
+                let old = action["id"].as_str().and_then(|i| o.vault.sends.get(i)).cloned();
+                let (mut r, keep) = match &old {
+                    Some(old) => {
+                        // an edit keeps its link and its key
+                        let mut req = req;
+                        let ok = SymKey::send(&B64URL.decode(old["secret"].as_str().unwrap_or("")).ok().and_then(|b| <[u8; 16]>::try_from(b.as_slice()).ok()).ok_or("the Send's key")?);
+                        req["key"] = o.keys.user_key.encrypt(&B64URL.decode(old["secret"].as_str().unwrap_or("")).unwrap_or_default()).to_string().into();
+                        req["name"] = ok.encrypt_text(&s("name")).into();
+                        req["notes"] = if s("notes").is_empty() { Value::Null } else { ok.encrypt_text(&s("notes")).into() };
+                        req["text"] = json!({ "text": ok.encrypt_text(&s("text")), "hidden": action["hidden"].as_bool().unwrap_or(false) });
+                        (crate::sends::open(&req, &o.keys.user_key, Some(old))?, old["hasPassword"] == true && action["password"].as_str().is_none_or(str::is_empty))
+                    }
+                    None => (crate::sends::open(&req, &o.keys.user_key, None)?, false),
+                };
+                if keep {
+                    return Err("Enter the Send's password again to change what it holds".into());
+                }
+                r["hasPassword"] = false.into();
+                let password = action["password"].as_str().filter(|p| !p.is_empty());
+                match self.send_publish(o, links.as_ref(), r, None, password, None) {
+                    Ok(v) => v,
+                    Err(_) => return Err("the link page did not take the Send".into()),
+                }
+            }
+            Some("sendDelete") => {
+                let id = id()?;
+                let r = o.vault.sends.get(&id).cloned().ok_or("no such Send")?;
+                if let Some(links) = self.host.links() {
+                    links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
+                }
+                o.vault.delete_send(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            // Emergency access: who may ask, the waits, the requests to refuse
+            Some("emergency") => {
+                let em = self.host.emergency();
+                let grants: Vec<Value> = o.vault.grants.values().cloned().collect();
+                let requests: Vec<Value> = em.as_ref().map(|e| e.requests().into_iter().map(|(g, who, at)| json!({ "grant": g, "grantee": who, "at": crate::vault::iso(at) })).collect()).unwrap_or_default();
+                return Ok(json!({ "available": em.is_some(), "grants": grants, "requests": requests, "waits": [1, 90], "defaultWait": crate::emergency::DEFAULT_WAIT_DAYS }));
+            }
+            Some("emergencyGrant") => {
+                let em = self.host.emergency().ok_or("emergency access needs the boxes and the users Worker, which this device does not reach yet")?;
+                let who = action["grantee"].as_str().map(str::trim).filter(|w| !w.is_empty() && w.len() <= 100 && w.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))).ok_or("who may ask")?.to_string();
+                if self.host.member().is_some_and(|(me, _)| me == who) {
+                    return Err("choose someone else".into());
+                }
+                let days = action["waitDays"].as_u64().and_then(|d| u32::try_from(d).ok()).unwrap_or(crate::emergency::DEFAULT_WAIT_DAYS);
+                // a grantee already named has their wait changed, not a second grant
+                let id = o.vault.grants.values().find(|g| g["grantee"] == who.as_str()).and_then(|g| g["id"].as_str().map(str::to_string)).unwrap_or_else(crate::keys::uuid);
+                let key = em.vault_key()?;
+                crate::emergency::grant(&id, days, &key, &em.devices(&who)?, em.boxes().as_ref(), em.worker().as_ref())?;
+                let r = json!({ "id": id, "grantee": who, "waitDays": days, "madeAt": crate::vault::iso(crate::vault::now_ms()) });
+                changed(o.vault.save_grant(store.as_ref(), r))?
+            }
+            Some("emergencyRefuse") => {
+                let em = self.host.emergency().ok_or("emergency access is not available here yet")?;
+                let id = id()?;
+                // both holders, whatever one of them answers: a refusal that reaches one is still a refusal
+                let (b, w) = (em.boxes().refuse(&id), em.worker().refuse(&id));
+                if b.is_err() && w.is_err() {
+                    return Err("no such grant".into());
+                }
+                Value::Null
+            }
+            Some("emergencyEnd") => {
+                let id = id()?;
+                o.vault.delete_grant(store.as_ref(), &id).map_err(|e| e.to_string())?;
+                if let Some(em) = self.host.emergency() {
+                    em.boxes().end(&id);
+                    em.worker().end(&id);
+                    // access already given ends with a new epoch; the others' shares are made again from it
+                    em.rotate_vault_key()?;
+                    let key = em.vault_key()?;
+                    for g in o.vault.grants.values() {
+                        let (gid, who, days) = (g["id"].as_str().unwrap_or_default(), g["grantee"].as_str().unwrap_or_default(), g["waitDays"].as_u64().unwrap_or(7) as u32);
+                        crate::emergency::grant(gid, days, &key, &em.devices(who)?, em.boxes().as_ref(), em.worker().as_ref())?;
+                    }
+                }
+                Value::Null
+            }
+            Some("folder") => changed(o.vault.save_folder(store.as_ref(), action["id"].as_str(), action["name"].as_str().unwrap_or("")))?,
+            Some("deleteFolder") => {
+                o.vault.delete_folder(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            _ => return Err("no such Passwords action".into()),
+        };
+        drop(i);
+        self.hub.sync_vault(&user);
+        Ok(out)
+    }
+
+    /// The Bitwarden apps signed in: (session id, app, device name)
+    pub fn signed_in(&self) -> Vec<(String, &'static str, String)> {
+        self.inner().sessions.list().into_iter().map(|s| (s.id, s.app.words(), s.device_name)).collect()
+    }
+
+    pub fn sign_out(&self, id: &str) {
+        self.inner().sessions.end(id);
+        self.hub.log_out(id);
+    }
+
+    /// Storage changed under the index (a sync): read again, and tell the
+    /// connected apps when anything moved
+    pub fn synced(&self) {
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return };
+        let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
+        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.len() == o.vault.copies.len();
+        if same {
+            return;
+        }
+        fresh.revision = now_ms().max(o.vault.revision + 1);
+        o.vault = fresh;
+        let user = o.keys.user.clone();
+        drop(i);
+        self.hub.sync_vault(&user);
+    }
+
+    fn member(&self) -> (String, String) {
+        self.host.member().unwrap_or_else(|| ("member".into(), "Member".into()))
+    }
+
+
+    // the session a request's bearer token speaks for
+    fn authed(&self, req: &Request) -> Option<String> {
+        let token = req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).map(str::to_string).or_else(|| req.param("access_token"))?;
+        let i = self.inner();
+        let o = i.open.as_ref()?;
+        let id = tokens::check(&o.keys.token, &token)?;
+        i.sessions.get(&id).map(|s| s.id.clone())
+    }
+
+    fn token_answer(&self, o: &Open, session: &tokens::Session, refresh: &str) -> Value {
+        let (username, name) = self.member();
+        let email = format!("{username}@commonty.org");
+        let access = tokens::access_token(
+            &o.keys.token,
+            &Claims { user: &o.keys.user, email: &email, name: &name, session: &session.id, client: session.app.id(), device: &session.device, stamp: &o.keys.stamp },
+            tokens::ACCESS_LIFE,
+        );
+        json!({
+            "access_token": access,
+            "expires_in": tokens::ACCESS_LIFE.as_secs(),
+            "token_type": "Bearer",
+            "refresh_token": refresh,
+            "scope": "api offline_access",
+            "Key": o.keys.sealed_user_key(),
+            "PrivateKey": o.keys.sealed_private_key(),
+            "AccountKeys": { "publicKeyEncryptionKeyPair": { "wrappedPrivateKey": o.keys.sealed_private_key(), "publicKey": o.keys.public_key() } },
+            "Kdf": 0,
+            "KdfIterations": 600000,
+            "KdfMemory": null,
+            "KdfParallelism": null,
+            "ForcePasswordReset": false,
+            "ResetMasterPassword": false,
+            "MasterPasswordPolicy": null,
+            "UserDecryptionOptions": {
+                "HasMasterPassword": false,
+                "KeyConnectorOption": { "KeyConnectorUrl": format!("{}/key-connector", self.base()) },
+                "Object": "userDecryptionOptions"
+            },
+        })
+    }
+
+    fn base(&self) -> String {
+        self.base.lock().map(|b| b.clone()).unwrap_or_default()
+    }
+
+    fn token(&self, req: &Request) -> Response {
+        let f = form(&req.body);
+        let get = |k: &str| f.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let mut i = self.inner();
+        if i.open.is_none() {
+            return grant_error("invalid_grant");
+        }
+        match get("grant_type").as_deref() {
+            Some("authorization_code") => {
+                let (Some(code), Some(client), Some(verifier), Some(redirect)) = (get("code"), get("client_id"), get("code_verifier"), get("redirect_uri")) else {
+                    return grant_error("invalid_request");
+                };
+                let app = match i.signins.spend(&code, &client, &verifier, &redirect, Instant::now()) {
+                    Ok(a) => a,
+                    Err(_) => return grant_error("invalid_grant"),
+                };
+                let device = get("deviceIdentifier").unwrap_or_default();
+                let device_name = get("deviceName").unwrap_or_else(|| app.words().to_string());
+                let (session, refresh) = i.sessions.open(app, &device, &device_name);
+                let o = i.open.as_ref().expect("open");
+                Response::json(200, &self.token_answer(o, &session, &refresh))
+            }
+            Some("refresh_token") => {
+                let Some(r) = get("refresh_token") else { return grant_error("invalid_request") };
+                let Some((session, next)) = i.sessions.refresh(&r) else { return grant_error("invalid_grant") };
+                let o = i.open.as_ref().expect("open");
+                let mut answer = self.token_answer(o, &session, &next);
+                // a refresh answers the tokens only
+                if let Some(m) = answer.as_object_mut() {
+                    m.retain(|k, _| matches!(k.as_str(), "access_token" | "expires_in" | "token_type" | "refresh_token" | "scope"));
+                }
+                Response::json(200, &answer)
+            }
+            // no master password, no API keys: password and client_credentials refused
+            _ => grant_error("unsupported_grant_type"),
+        }
+    }
+
+    fn profile(&self, o: &Open) -> Value {
+        let (username, name) = self.member();
+        json!({
+            "object": "profile",
+            "id": o.keys.user,
+            "name": name,
+            "email": format!("{username}@commonty.org"),
+            "emailVerified": true,
+            "premium": true,
+            "premiumFromOrganization": false,
+            "culture": "en-US",
+            "twoFactorEnabled": false,
+            "key": o.keys.sealed_user_key(),
+            "privateKey": o.keys.sealed_private_key(),
+            "accountKeys": { "publicKeyEncryptionKeyPair": { "wrappedPrivateKey": o.keys.sealed_private_key(), "publicKey": o.keys.public_key() } },
+            "securityStamp": o.keys.stamp,
+            "forcePasswordReset": false,
+            "usesKeyConnector": true,
+            "avatarColor": null,
+            "creationDate": iso(0),
+            "verifyDevices": false,
+            "organizations": std::iter::once(self.home_org(o)).chain(self.shared_orgs(o)).collect::<Vec<_>>(),
+            "providers": [],
+            "providerOrganizations": [],
+        })
+    }
+
+    /// The organisations of the accounts that share folders with the member
+    fn shared_orgs(&self, o: &Open) -> Vec<Value> {
+        let Some(sh) = self.host.shared() else { return vec![] };
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for f in sh.folders() {
+            if seen.contains(&f.account) {
+                continue;
+            }
+            seen.push(f.account.clone());
+            let mut v = self.org_view(o, &derive_id(&f.account, "org"), &f.account_name, &org_key_of(&o.org_key, &f.account));
+            v["usePolicies"] = false.into();
+            v["identifier"] = derive_id(&f.account, "identifier").into();
+            out.push(v);
+        }
+        out
+    }
+
+    // the Passwords home organisation: no items, it carries the policies
+    fn home_org(&self, o: &Open) -> Value {
+        self.org_view(o, &home_org_id(&o.keys.user), "Commonty", &o.org_key)
+    }
+
+    fn org_view(&self, o: &Open, id: &str, name: &str, org_key: &SymKey) -> Value {
+        let key = rsa_encrypt(&o.keys.rsa.public_spki(), &org_key.to_bytes()).map(|e| e.to_string()).unwrap_or_default();
+        json!({
+            "object": "profileOrganization",
+            "id": id,
+            "name": name,
+            "identifier": "commonty",
+            "type": 2,
+            "status": 2,
+            "enabled": true,
+            "usePolicies": true,
+            "useTotp": true,
+            "use2fa": false,
+            "useEvents": false,
+            "useApi": false,
+            "useGroups": false,
+            "useDirectory": false,
+            "useSso": true,
+            "useKeyConnector": false,
+            "useResetPassword": false,
+            "useRiskInsights": false,
+            "usersGetPremium": true,
+            "selfHost": true,
+            "seats": 1,
+            "maxCollections": 0,
+            "keyConnectorEnabled": false,
+            "keyConnectorUrl": null,
+            "ssoBound": false,
+            "permissions": { "manageResetPassword": false, "managePolicies": false },
+            "key": key,
+            "resetPasswordEnrolled": false,
+            "hasPublicAndPrivateKeys": false,
+            "familySponsorshipAvailable": false,
+            "planProductType": 0,
+            "productTierType": 0,
+        })
+    }
+
+    fn policies(&self, o: &Open) -> Vec<Value> {
+        let org = home_org_id(&o.keys.user);
+        let minutes = *self.minutes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = vec![json!({ "object": "policy", "id": derive_id(&org, "pin"), "organizationId": org, "type": 14, "data": null, "enabled": true, "revisionDate": iso(0) })];
+        if minutes > 0 {
+            p.push(json!({
+                "object": "policy", "id": derive_id(&org, "timeout"), "organizationId": org, "type": 9,
+                "data": { "type": "custom", "minutes": minutes, "action": "logOut" }, "enabled": true, "revisionDate": iso(0)
+            }));
+        }
+        p
+    }
+
+    fn sealed(&self, o: &Open, record: &Value, editable: bool) -> Result<Value, Response> {
+        let mut c = cipher::seal(record, &o.keys.user_key).map_err(|e| error(500, &e.to_string()))?;
+        if !editable {
+            c["edit"] = false.into();
+        }
+        Ok(c)
+    }
+
+    /// A Send kept and handed to the link service. The link's file goes first: a record
+    /// never lists a link that is not there. `keep` is the link's file as it was, kept
+    /// when a protected Send changes only its dates (its password is not known here)
+    fn send_publish(&self, o: &mut Open, links: &dyn crate::sends::Links, mut r: Value, sealed_file: Option<Vec<u8>>, password: Option<&str>, keep: Option<Vec<u8>>) -> Result<Value, Response> {
+        let blob = match keep {
+            Some(b) => b,
+            None => {
+                r["hasPassword"] = password.is_some().into();
+                crate::sends::public_blob(&r, sealed_file.as_deref(), password).map_err(|e| error(400, &e))?
+            }
+        };
+        let id = r["id"].as_str().unwrap_or_default().to_string();
+        let expires = [r["expirationDate"].as_str(), r["deletionDate"].as_str()].into_iter().flatten().filter_map(crate::vault::parse_iso).min();
+        links.publish(r["accessId"].as_str().unwrap_or_default(), &blob, expires, r["maxAccessCount"].as_u64().and_then(|n| u32::try_from(n).ok())).map_err(|e| error(503, &e))?;
+        let store = o.store.clone();
+        store.put(&format!("files/sends/{id}.pub"), &blob).map_err(|e| error(503, &e))?;
+        if let Some(f) = &sealed_file {
+            store.put(&format!("files/sends/{id}"), f).map_err(|e| error(503, &e))?;
+        }
+        let saved = o.vault.save_send(store.as_ref(), r).map_err(vault_error)?;
+        self.hub.sync_vault(&o.keys.user);
+        Ok(saved)
+    }
+
+    fn check_shared_item(r: &Value) -> Result<(), String> {
+        let t = r["type"].as_i64().ok_or("an item has a type")?;
+        if !cipher::type_ok(t) || !r["name"].is_string() {
+            return Err("an item has a type and a name".into());
+        }
+        Ok(())
+    }
+
+    fn shared_find(&self, id: &str) -> Option<(crate::sharing::Folder, Value)> {
+        self.host.shared()?.folders().into_iter().find_map(|f| {
+            let r = f.items.iter().find(|r| r["id"] == id)?.clone();
+            Some((f, r))
+        })
+    }
+
+    /// The folder's writer, when the member's grant lets them write there
+    fn shared_writable(&self, f: &crate::sharing::Folder) -> Result<Arc<dyn crate::sharing::Shared>, Response> {
+        if f.rung != crate::sharing::Rung::Write {
+            return Err(error(403, "This folder is shared to view only."));
+        }
+        self.host.shared().ok_or_else(|| error(404, "Resource not found."))
+    }
+
+    /// The folder an app names in `collectionIds`, and its writer
+    fn shared_target(&self, body: &Value) -> Result<(crate::sharing::Folder, Arc<dyn crate::sharing::Shared>), Response> {
+        let want = body["collectionIds"].as_array().and_then(|c| c.first()).and_then(Value::as_str).ok_or_else(|| error(400, "a folder"))?;
+        let f = self.host.shared().and_then(|s| s.folders().into_iter().find(|f| f.id == want)).ok_or_else(|| error(404, "Resource not found."))?;
+        let sh = self.shared_writable(&f)?;
+        Ok((f, sh))
+    }
+
+    fn shared_sealed(&self, o: &Open, f: &crate::sharing::Folder, r: &Value) -> Result<Value, Response> {
+        let mut c = cipher::seal(r, &org_key_of(&o.org_key, &f.account)).map_err(|e| error(500, &e.to_string()))?;
+        c["organizationId"] = derive_id(&f.account, "org").into();
+        c["collectionIds"] = json!([f.id]);
+        c["edit"] = (f.rung == crate::sharing::Rung::Write).into();
+        Ok(c)
+    }
+
+    /// What the apps see of shared folders: a collection each, and their items under the
+    /// sharing account's organisation key (read-only below Write)
+    fn shared_view(&self, o: &Open) -> Result<(Vec<Value>, Vec<Value>), Response> {
+        let Some(sh) = self.host.shared() else { return Ok((vec![], vec![])) };
+        let (mut cols, mut items) = (Vec::new(), Vec::new());
+        for f in sh.folders() {
+            let (org, key) = (derive_id(&f.account, "org"), org_key_of(&o.org_key, &f.account));
+            cols.push(json!({
+                "object": "collectionDetails", "id": f.id, "organizationId": org, "name": key.encrypt_text(&f.name), "externalId": null,
+                "readOnly": f.rung != crate::sharing::Rung::Write, "hidePasswords": false, "manage": false, "assigned": true,
+            }));
+            for r in &f.items {
+                let mut c = cipher::seal(r, &key).map_err(|e| error(500, &e.to_string()))?;
+                c["organizationId"] = org.clone().into();
+                c["collectionIds"] = json!([f.id]);
+                c["edit"] = (f.rung == crate::sharing::Rung::Write).into();
+                items.push(c);
+            }
+        }
+        Ok((cols, items))
+    }
+
+    fn sends_view(&self, o: &Open) -> Vec<Value> {
+        o.vault.sends.values().filter_map(|r| crate::sends::response(r, &o.keys.user_key).ok()).collect()
+    }
+
+    fn folder_view(o: &Open, f: &Value) -> Value {
+        json!({
+            "object": "folder",
+            "id": f["id"],
+            "name": o.keys.user_key.encrypt_text(f["name"].as_str().unwrap_or("")),
+            "revisionDate": f["revisionDate"],
+        })
+    }
+
+    fn sync(&self, o: &Open, exclude_domains: bool) -> Result<Value, Response> {
+        let mut ciphers: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+        let (collections, shared_ciphers) = self.shared_view(o)?;
+        ciphers.extend(shared_ciphers);
+        let folders: Vec<Value> = o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect();
+        let policies = self.policies(o);
+        Ok(json!({
+            "object": "sync",
+            "profile": self.profile(o),
+            "folders": folders,
+            "collections": collections,
+            "ciphers": ciphers,
+            "policies": policies,
+            "sends": self.sends_view(o),
+            "domains": if exclude_domains { Value::Null } else { domains() },
+            "userDecryption": match &o.user_key_id { Some(id) => json!({ "userKeyId": id }), None => Value::Null },
+        }))
+    }
+
+    fn opened(&self, sent: &Value, o: &Open) -> Result<Value, Response> {
+        let body = sent.get("cipher").unwrap_or(sent);
+        let r = cipher::open(body, &o.keys.user_key).map_err(|e| error(400, &e.to_string()))?;
+        if r.as_object().is_some_and(Vault::key_fields) {
+            return Err(error(400, "an item never carries keys"));
+        }
+        Ok(r)
+    }
+
+    fn api(&self, req: &Request, path: &str) -> Response {
+        let m = req.method.as_str();
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+        let r = (|| -> Result<Response, Response> {
+            let store = o.store.clone();
+            let ok = |v: Value| Ok(Response::json(200, &v));
+            match (m, parts.as_slice()) {
+                ("GET", ["accounts", "profile"]) => ok(self.profile(o)),
+                ("PUT" | "POST", ["accounts", "profile"]) => ok(self.profile(o)),
+                ("GET", ["accounts", "revision-date"]) => ok(json!(o.vault.revision)),
+                ("POST", ["accounts", "request-otp"]) => {
+                    let n = u32::from_be_bytes(crate::crypto::random::<4>()) % 1_000_000;
+                    let code = format!("{n:06}");
+                    o.code = Some((code.clone(), Instant::now()));
+                    self.host.code(&code);
+                    Ok(Response::bare(200))
+                }
+                ("POST", ["accounts", "verify-otp"]) => {
+                    let sent = body.get("OTP").or_else(|| body.get("otp")).and_then(Value::as_str).unwrap_or("");
+                    let good = matches!(&o.code, Some((c, at)) if at.elapsed().as_secs() < 300 && crate::crypto::same(c.as_bytes(), sent.as_bytes()));
+                    o.code = None;
+                    if good { Ok(Response::bare(200)) } else { Err(error(400, "Invalid OTP code.")) }
+                }
+                ("POST", ["accounts", "set-key-connector-key"]) => Err(error(400, "This account already has keys.")),
+                // the SDK records the user key's id once per account (found by
+                // the command line contract test); an id, never a key
+                ("POST", ["accounts", "key-management", "user-key-id"]) => {
+                    let id = body.get("userKeyId").and_then(Value::as_str).filter(|s| s.len() <= 128 && s.bytes().all(|c| c.is_ascii_graphic()));
+                    let id = id.ok_or_else(|| error(400, "a key id"))?;
+                    o.user_key_id = Some(id.to_string());
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["sync"]) => ok(self.sync(o, req.param("excludeDomains").as_deref() == Some("true"))?),
+                ("GET", ["ciphers"]) => {
+                    let all: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+                    ok(list(all))
+                }
+                ("POST", ["ciphers"]) | ("POST", ["ciphers", "create"]) if body.get("collectionIds").and_then(Value::as_array).is_none_or(|c| c.is_empty()) => {
+                    let r = self.opened(&body, o)?;
+                    let made = o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                    ok(self.sealed(o, &made, true)?)
+                }
+                // items of shared folders (passwords.md, Sharing): the folder's rung decides what an app may do,
+                // and the host checks it again where the namespace is written
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) if self.shared_find(id).is_some() => {
+                    let (f, r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                ("PUT" | "POST", ["ciphers", id]) if self.shared_find(id).is_some() => {
+                    let (f, old) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let sh = self.shared_writable(&f)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    r["id"] = old["id"].clone();
+                    r["creationDate"] = old["creationDate"].clone();
+                    r["deletedDate"] = old["deletedDate"].clone();
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "delete"]) | ("PUT" | "POST", ["ciphers", id, "restore"]) if self.shared_find(id).is_some() => {
+                    let (f, mut r) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let sh = self.shared_writable(&f)?;
+                    r["deletedDate"] = if parts.last() == Some(&"delete") { iso(now_ms()).into() } else { Value::Null };
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    if parts.last() == Some(&"restore") { ok(self.shared_sealed(o, &f, &r)?) } else { Ok(Response::bare(200)) }
+                }
+                ("DELETE", ["ciphers", id]) | ("POST", ["ciphers", id, "delete-permanent"]) if self.shared_find(id).is_some() => {
+                    let (f, _) = self.shared_find(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    self.shared_writable(&f)?.delete(&f.id, id).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    Ok(Response::bare(200))
+                }
+                // an item moved into a shared folder: written in the folder first, then taken from the vault
+                ("PUT" | "POST", ["ciphers", id, "share"]) if o.vault.items.contains_key(*id) => {
+                    let (f, sh) = self.shared_target(&body)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    let old = o.vault.items.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    r["id"] = (*id).into();
+                    r["creationDate"] = old["creationDate"].clone();
+                    r["deletedDate"] = Value::Null;
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    o.vault.purge(store.as_ref(), id).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                // which folder an item is in is Commonty's to say (sharing is made in the Passwords
+                // screen); an item that is not here is not found
+                ("PUT" | "POST", ["ciphers", id, "share"]) => {
+                    known(&o.vault, id)?;
+                    Err(error(400, "A shared folder is chosen in Commonty."))
+                }
+                ("PUT" | "POST", ["ciphers", id, "collections"]) => {
+                    if self.shared_find(id).is_some() {
+                        return Err(error(400, "Who a folder is shared with is changed in Commonty."));
+                    }
+                    let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.sealed(o, &r, e)?)
+                }
+                // a new item made in a shared folder
+                ("POST", ["ciphers", "create"]) if body.get("collectionIds").and_then(Value::as_array).is_some_and(|c| !c.is_empty()) => {
+                    let (f, sh) = self.shared_target(&body)?;
+                    let mut r = cipher::open(body.get("cipher").unwrap_or(&body), &org_key_of(&o.org_key, &f.account)).map_err(|e| error(400, &e.to_string()))?;
+                    if r.as_object().is_none_or(Vault::key_fields) {
+                        return Err(error(400, "an item never carries keys"));
+                    }
+                    r["id"] = crate::keys::uuid().into();
+                    r["creationDate"] = iso(now_ms()).into();
+                    r["deletedDate"] = Value::Null;
+                    r["folderId"] = Value::Null;
+                    r["revisionDate"] = iso(now_ms()).into();
+                    sh.put(&f.id, &r).map_err(|e| error(503, &e))?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(self.shared_sealed(o, &f, &r)?)
+                }
+                // the bulk forms first: their paths would read as an item id
+                ("PUT" | "POST", ["ciphers", "delete"]) | ("PUT" | "POST", ["ciphers", "restore"]) | ("DELETE", ["ciphers"]) | ("POST", ["ciphers", "delete-permanent"]) => {
+                    let ids: Vec<String> = body.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                    let mut restored = Vec::new();
+                    for id in ids {
+                        if o.vault.item(&id).is_none() {
+                            continue;
+                        }
+                        match (m, parts.last()) {
+                            ("DELETE", _) | (_, Some(&"delete-permanent")) => o.vault.purge(store.as_ref(), &id).map(|_| ()),
+                            (_, Some(&"delete")) => o.vault.trash(store.as_ref(), &id, true).map(|_| ()),
+                            _ => o.vault.trash(store.as_ref(), &id, false).map(|r| restored.push(r)),
+                        }
+                        .map_err(vault_error)?;
+                    }
+                    if parts.last() == Some(&"restore") {
+                        let all: Vec<Value> = restored.iter().map(|r| self.sealed(o, r, true)).collect::<Result<_, _>>()?;
+                        return ok(list(all));
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("PUT" | "POST", ["ciphers", "move"]) => {
+                    let folder = body.get("folderId").and_then(Value::as_str).map(str::to_string);
+                    for id in body.get("ids").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        let Some(id) = id.as_str() else { continue };
+                        let fav = o.vault.items.get(id).and_then(|r| r["favorite"].as_bool()).unwrap_or(false);
+                        if o.vault.items.contains_key(id) {
+                            o.vault.partial(store.as_ref(), id, folder.clone(), fav).map_err(vault_error)?;
+                        }
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("POST", ["ciphers", "import"]) => {
+                    // folders by index, then each item to its folder
+                    let mut folder_ids = Vec::new();
+                    for f in body.get("folders").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        let name = f.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
+                        let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
+                        let made = o.vault.save_folder(store.as_ref(), None, &name).map_err(vault_error)?;
+                        folder_ids.push(made["id"].as_str().unwrap_or_default().to_string());
+                    }
+                    let mut to_folder = std::collections::HashMap::new();
+                    for rel in body.get("folderRelationships").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        if let (Some(k), Some(v)) = (rel["key"].as_u64(), rel["value"].as_u64()) {
+                            to_folder.insert(k as usize, v as usize);
+                        }
+                    }
+                    let ciphers = body.get("ciphers").and_then(Value::as_array).cloned().unwrap_or_default();
+                    if ciphers.len() > 100_000 {
+                        return Err(error(400, "at most 100,000 items at once"));
+                    }
+                    let opened: Vec<Value> = ciphers.iter().map(|c| self.opened(c, o)).collect::<Result<_, _>>()?;
+                    for (n, mut r) in opened.into_iter().enumerate() {
+                        r["folderId"] = to_folder.get(&n).and_then(|f| folder_ids.get(*f)).cloned().map(Value::from).unwrap_or(Value::Null);
+                        o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) => {
+                    let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.sealed(o, &r, e)?)
+                }
+                ("PUT" | "POST", ["ciphers", id]) => {
+                    let id = known(&o.vault, id)?;
+                    let r = self.opened(&body, o)?;
+                    let known = body.get("lastKnownRevisionDate").and_then(Value::as_str).map(str::to_string);
+                    let saved = o.vault.update(store.as_ref(), &id, r, known.as_deref()).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "partial"]) => {
+                    let id = known(&o.vault, id)?;
+                    let folder = body.get("folderId").and_then(Value::as_str).map(str::to_string);
+                    let fav = body.get("favorite").and_then(Value::as_bool).unwrap_or(false);
+                    let saved = o.vault.partial(store.as_ref(), &id, folder, fav).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "delete"]) => {
+                    let id = known(&o.vault, id)?;
+                    o.vault.trash(store.as_ref(), &id, true).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("PUT" | "POST", ["ciphers", id, "restore"]) => {
+                    let id = known(&o.vault, id)?;
+                    let saved = o.vault.trash(store.as_ref(), &id, false).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("DELETE", ["ciphers", id]) => {
+                    let id = known(&o.vault, id)?;
+                    o.vault.purge(store.as_ref(), &id).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("POST", ["ciphers", id, "attachment", "v2"]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let item = cipher::item_key(&o.keys.user_key, &id);
+                    let field = |k: &str| body.get(k).and_then(Value::as_str).ok_or_else(|| error(400, "a name and a key"));
+                    let name = item.decrypt_text(field("fileName")?).map_err(|e| error(400, &e.to_string()))?.to_string();
+                    let key = item.decrypt_key(field("key")?).map_err(|e| error(400, &e.to_string()))?;
+                    let size = body.get("fileSize").and_then(Value::as_u64).ok_or_else(|| error(400, "a size"))?;
+                    if size > crate::vault::MOST_ATTACHMENT {
+                        return Err(error(400, &format!("An attachment is at most {} MB.", crate::vault::MOST_ATTACHMENT / 1_048_576)));
+                    }
+                    o.pending.retain(|_, p| p.at.elapsed() < PENDING_FOR);
+                    if o.pending.len() >= MOST_OUT {
+                        return Err(error(429, "Too many uploads at once."));
+                    }
+                    let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                    o.pending.insert(att.clone(), Pending { item: id.clone(), name, key, at: Instant::now() });
+                    let (r, e) = o.vault.item(&id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let c = self.sealed(o, &r, e)?;
+                    ok(json!({ "object": "attachment-fileUpload", "attachmentId": att, "url": format!("{}/api/ciphers/{id}/attachment/{att}", self.base()), "fileUploadType": 0, "cipherResponse": c, "cipherMiniResponse": c }))
+                }
+                ("POST", ["ciphers", id, "attachment", att]) => {
+                    let id = own_item(&o.vault, id)?;
+                    // once: a second try, or another item's, finds nothing
+                    let p = o.pending.remove(*att).filter(|p| p.item == id && p.at.elapsed() < PENDING_FOR).ok_or_else(|| error(404, "No upload was asked for."))?;
+                    let data = multipart_data(req.header("content-type").unwrap_or(""), &req.body).ok_or_else(|| error(400, "A file was expected."))?;
+                    let sealed = crate::crypto::EncString::from_buffer(data).map_err(|e| error(400, &e.to_string()))?;
+                    let plain = p.key.decrypt(&sealed).map_err(|e| error(400, &e.to_string()))?;
+                    o.vault.add_attachment(store.as_ref(), &id, att, &p.name, &plain).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["ciphers", id, "attachment", att]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let (r, _) = o.vault.item(&id).ok_or_else(|| error(404, "Resource not found."))?;
+                    if !crate::vault::attachments(&r).iter().any(|a| a["id"] == *att) {
+                        return Err(error(404, "Resource not found."));
+                    }
+                    let c = self.sealed(o, &r, true)?;
+                    let view = c["attachments"].as_array().and_then(|l| l.iter().find(|a| a["id"] == *att)).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    o.downloads.retain(|_, (_, _, at)| at.elapsed() < DOWNLOAD_FOR);
+                    if o.downloads.len() >= MOST_OUT {
+                        return Err(error(429, "Too many downloads at once."));
+                    }
+                    let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                    o.downloads.insert(token.clone(), (id.clone(), att.to_string(), Instant::now()));
+                    let mut view = view;
+                    view["url"] = format!("{}/attachments/{id}/{att}?t={token}", self.base()).into();
+                    ok(view)
+                }
+                ("DELETE", ["ciphers", id, "attachment", att]) | ("POST", ["ciphers", id, "attachment", att, "delete"]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let saved = o.vault.remove_attachment(store.as_ref(), &id, att).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(json!({ "cipher": self.sealed(o, &saved, true)? }))
+                }
+                // Sends (passwords.md, Sends): made in an app, kept here, served by the link service
+                ("GET", ["sends"]) => ok(list(self.sends_view(o))),
+                ("GET", ["sends", id]) => {
+                    let r = o.vault.sends.get(*id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(crate::sends::response(r, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                }
+                ("POST", ["sends"]) => {
+                    let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
+                    let r = crate::sends::open(&body, &o.keys.user_key, None).map_err(|e| error(400, &e))?;
+                    if r["type"] != 0 {
+                        return Err(error(400, "A file Send is made by its own request."));
+                    }
+                    let saved = self.send_publish(o, links.as_ref(), r, None, body["password"].as_str().filter(|p| !p.is_empty()), None)?;
+                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                }
+                ("POST", ["sends", "file", "v2"]) => {
+                    self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
+                    let mut r = crate::sends::open(&body, &o.keys.user_key, None).map_err(|e| error(400, &e))?;
+                    let size = body["fileLength"].as_u64().ok_or_else(|| error(400, "a size"))?;
+                    if size > crate::sends::MOST_FILE as u64 {
+                        return Err(error(400, &format!("A file Send is at most {} MB.", crate::sends::MOST_FILE / 1_048_576)));
+                    }
+                    let (id, file_id) = (r["id"].as_str().unwrap_or_default().to_string(), crate::keys::uuid().replace('-', ""));
+                    r["fileId"] = file_id.clone().into();
+                    r["size"] = size.into();
+                    o.pending_sends.retain(|_, p| p.at.elapsed() < PENDING_FOR);
+                    if o.pending_sends.len() >= MOST_OUT {
+                        return Err(error(429, "Too many uploads at once."));
+                    }
+                    let password = body["password"].as_str().filter(|p| !p.is_empty()).map(str::to_string);
+                    o.pending_sends.insert(id.clone(), PendingSend { record: r.clone(), password, at: Instant::now() });
+                    ok(json!({ "fileUploadType": 0, "url": format!("{}/api/sends/{id}/file/{file_id}", self.base()), "sendResponse": crate::sends::response(&r, &o.keys.user_key).map_err(|e| error(500, &e))? }))
+                }
+                ("POST", ["sends", id, "file", file_id]) => {
+                    let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
+                    let p = o.pending_sends.remove(*id).filter(|p| p.record["fileId"] == *file_id && p.at.elapsed() < PENDING_FOR).ok_or_else(|| error(404, "No upload was asked for."))?;
+                    let data = multipart_data(req.header("content-type").unwrap_or(""), &req.body).ok_or_else(|| error(400, "A file was expected."))?;
+                    // what the app sealed is what the link serves: its own key opens it
+                    let sealed = crate::crypto::EncString::from_buffer(data).map_err(|e| error(400, &e.to_string()))?;
+                    let mut r = p.record;
+                    r["size"] = (data.len() as u64).into();
+                    let _ = sealed;
+                    let saved = self.send_publish(o, links.as_ref(), r, Some(data.to_vec()), p.password.as_deref(), None)?;
+                    let _ = saved;
+                    Ok(Response::bare(200))
+                }
+                ("PUT", ["sends", id]) => {
+                    let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
+                    let old = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    let r = crate::sends::open(&body, &o.keys.user_key, Some(&old)).map_err(|e| error(400, &e))?;
+                    if r["type"] != old["type"] {
+                        return Err(error(400, "A Send's kind does not change."));
+                    }
+                    let sealed_file = if r["type"] == 1 { o.store.get(&format!("files/sends/{id}")).ok() } else { None };
+                    let password = body["password"].as_str().filter(|p| !p.is_empty());
+                    // a protected Send's content is sealed under a password this server never keeps:
+                    // its dates change without it, its content does not
+                    let keep = if old["hasPassword"] == true && password.is_none() {
+                        let same = ["name", "notes", "text", "textHidden", "fileName"].iter().all(|k| r[*k] == old[*k]);
+                        if !same {
+                            return Err(error(400, "Enter the Send's password again to change what it holds."));
+                        }
+                        Some(o.store.get(&format!("files/sends/{id}.pub")).map_err(|_| error(409, "The Send's link file is missing: enter its password again."))?)
+                    } else {
+                        None
+                    };
+                    let mut r = r;
+                    if keep.is_some() {
+                        r["hasPassword"] = true.into();
+                    }
+                    let saved = self.send_publish(o, links.as_ref(), r, sealed_file, password, keep)?;
+                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                }
+                ("PUT", ["sends", id, "remove-password"]) => {
+                    let links = self.host.links().ok_or_else(|| error(404, "Sends are not available here yet."))?;
+                    let mut r = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    r["hasPassword"] = false.into();
+                    let sealed_file = if r["type"] == 1 { o.store.get(&format!("files/sends/{id}")).ok() } else { None };
+                    let saved = self.send_publish(o, links.as_ref(), r, sealed_file, None, None)?;
+                    ok(crate::sends::response(&saved, &o.keys.user_key).map_err(|e| error(500, &e))?)
+                }
+                ("DELETE", ["sends", id]) => {
+                    let r = o.vault.sends.get(*id).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    if let Some(links) = self.host.links() {
+                        links.withdraw(r["accessId"].as_str().unwrap_or_default()).map_err(|e| error(503, &e))?;
+                    }
+                    o.vault.delete_send(store.as_ref(), id).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["folders"]) => ok(list(o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect())),
+                ("POST", ["folders"]) | ("PUT" | "POST", ["folders", _]) => {
+                    let id = parts.get(1).copied();
+                    let name = body.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
+                    let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
+                    let f = o.vault.save_folder(store.as_ref(), id, &name).map_err(vault_error)?;
+                    ok(Self::folder_view(o, &f))
+                }
+                ("GET", ["folders", id]) => {
+                    let f = o.vault.folders.get(*id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(Self::folder_view(o, f))
+                }
+                ("DELETE", ["folders", id]) | ("POST", ["folders", id, "delete"]) => {
+                    o.vault.delete_folder(store.as_ref(), id).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("GET" | "PUT" | "POST", ["settings", "domains"]) => ok(domains()),
+                ("PUT" | "POST", ["devices", "identifier", _, "token"]) | ("PUT" | "POST", ["devices", "identifier", _, "clear-token"]) => Ok(Response::bare(200)),
+                ("GET", ["devices"]) => ok(list(vec![])),
+                ("GET", ["auth-requests"]) | ("GET", ["auth-requests", "pending"]) => ok(list(vec![])),
+                ("GET", ["notifications"]) => ok(list(vec![])),
+                ("GET", ["organizations", _, "policies"]) => ok(list(self.policies(o))),
+                _ => Err(error(404, "Not found.")),
+            }
+        })();
+        r.unwrap_or_else(|e| e)
+    }
+}
+
+// an item of its own (not a conflict copy, which is not edited), by the id in a path
+fn own_item(v: &Vault, id: &str) -> Result<String, Response> {
+    if v.items.contains_key(id) {
+        Ok(id.to_string())
+    } else {
+        Err(error(404, "Resource not found."))
+    }
+}
+
+/// The `data` part of a multipart form: the file's bytes
+pub fn multipart_data<'a>(content_type: &str, body: &'a [u8]) -> Option<&'a [u8]> {
+    let boundary = content_type.split(';').skip(1).find_map(|p| p.trim().strip_prefix("boundary="))?.trim_matches('"');
+    if boundary.is_empty() || boundary.len() > 200 {
+        return None;
+    }
+    let open = format!("--{boundary}");
+    let find = |hay: &[u8], needle: &[u8], from: usize| hay[from..].windows(needle.len()).position(|w| w == needle).map(|i| i + from);
+    let mut at = find(body, open.as_bytes(), 0)?;
+    loop {
+        let head_start = at + open.len();
+        // the closing boundary has "--" after it
+        if body.get(head_start..head_start + 2) == Some(b"--") {
+            return None;
+        }
+        let head_end = find(body, b"\r\n\r\n", head_start)?;
+        let head = String::from_utf8_lossy(&body[head_start..head_end]).to_ascii_lowercase();
+        let data_start = head_end + 4;
+        let next = find(body, format!("\r\n{open}").as_bytes(), data_start)?;
+        if head.contains("name=\"data\"") {
+            return Some(&body[data_start..next]);
+        }
+        at = next + 2;
+    }
+}
+
+// an item the vault holds, by the id in a path
+fn known(v: &Vault, id: &str) -> Result<String, Response> {
+    if v.item(id).is_some() {
+        Ok(id.to_string())
+    } else {
+        Err(error(404, "Resource not found."))
+    }
+}
+
+/// The home organisation's id, from the account's Bitwarden id
+pub fn home_org_id(user: &str) -> String {
+    derive_id(user, "home")
+}
+
+fn derive_id(from: &str, what: &str) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(format!("commonty-passwords\0{from}\0{what}").as_bytes());
+    let mut b: [u8; 16] = h[..16].try_into().expect("16");
+    b[6] = (b[6] & 0x0f) | 0x80;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+}
+
+// the home organisation's key: derived from the device's token key, so it
+// stays the same while the device keeps its keys
+/// A sharing account's organisation key, the device's own, made from the home one
+fn org_key_of(home: &SymKey, account: &str) -> SymKey {
+    home.derive(format!("organisation\0{account}").as_bytes())
+}
+
+fn org_key(keys: &DeviceKeys) -> SymKey {
+    let hk = hkdf::Hkdf::<sha2::Sha256>::from_prk(keys.token.as_slice()).expect("32 bytes");
+    let mut b = zeroize::Zeroizing::new([0u8; 64]);
+    hk.expand(b"commonty home organisation", b.as_mut()).expect("64 bytes");
+    SymKey::from_bytes(b.as_ref()).expect("64 bytes")
+}
+
+fn domains() -> Value {
+    json!({ "object": "domains", "equivalentDomains": [], "globalEquivalentDomains": [] })
+}
+
+fn config(base: &str) -> Value {
+    json!({
+        "object": "config",
+        "version": VERSION,
+        "gitHash": "commonty",
+        "server": { "name": "Commonty", "url": "https://commonty.org" },
+        "environment": { "vault": base, "api": format!("{base}/api"), "identity": format!("{base}/identity"), "notifications": format!("{base}/notifications"), "sso": "" },
+        "featureStates": {},
+        "push": { "pushTechnology": 0, "vapidPublicKey": null },
+        "settings": { "disableUserRegistration": true },
+    })
+}
+
+impl Handler for Api {
+    fn most_body(&self) -> usize {
+        // an attachment, sealed, with its form around it
+        crate::vault::MOST_ATTACHMENT as usize + 64 * 1024
+    }
+
+    fn handle(&self, req: &Request, ctx: &Ctx) -> Response {
+        if let Ok(mut b) = self.base.lock() {
+            if *b != ctx.base {
+                *b = ctx.base.clone();
+            }
+        }
+        self.expire();
+        let path = ctx.path.as_str();
+        let m = req.method.as_str();
+        // the sign-in pages and the server's own address answer locked too
+        match (m, path) {
+            ("GET", "/") | ("GET", "/index.html") | ("GET", "/identity/connect/authorize") => return page(PAGE),
+            ("GET", "/sso-connector.html") => return page(CONNECTOR),
+            ("GET", "/alive") => return Response::text(200, "text/plain; charset=utf-8", "Commonty Passwords"),
+            ("GET", "/api/config") | ("GET", "/config") => return Response::json(200, &config(&ctx.base)),
+            ("GET", "/api/devices/knowndevice") | ("GET", "/api/devices/knowndevice/") => return Response::json(200, &json!(false)),
+            ("POST", "/identity/accounts/prelogin") => {
+                return Response::json(200, &json!({ "kdf": 0, "kdfIterations": 600000, "kdfMemory": null, "kdfParallelism": null }))
+            }
+            ("GET", "/identity/sso/prevalidate") => return Response::json(200, &json!({ "token": "commonty" })),
+            ("POST", "/api/organizations/domain/sso/verified") => {
+                return Response::json(200, &json!({ "data": [{ "organizationName": "Commonty", "organizationIdentifier": "commonty", "domainName": "commonty.org" }] }))
+            }
+            ("POST", "/events/collect") => return Response::bare(200),
+            _ => {}
+        }
+        if ctx.state == State::Locked {
+            return error(401, "Commonty is locked");
+        }
+        match (m, path) {
+            ("POST", "/sso/ask") => return self.ask(req, &ctx.base),
+            ("GET", "/sso/wait") => return self.wait(req),
+            ("POST", "/identity/connect/token") => return self.token(req),
+            _ => {}
+        }
+        // the apps load icons as images, which carry no sign-in
+        if let ("GET", Some(rest)) = (m, path.strip_prefix("/icons/")) {
+            return self.icon(rest);
+        }
+        // an attachment's one-use address, opened by the apps' own fetch
+        if let ("GET", Some(rest)) = (m, path.strip_prefix("/attachments/")) {
+            return self.download(rest, req);
+        }
+        let Some(session) = self.authed(req) else { return error(401, "Unauthorized") };
+        match (m, path) {
+            ("GET", "/key-connector/user-keys") => {
+                let i = self.inner();
+                match &i.open {
+                    Some(o) => Response::json(200, &json!({ "key": o.keys.master_b64() })),
+                    None => error(401, "Passwords is closed"),
+                }
+            }
+            ("POST", "/key-connector/user-keys") => error(400, "Keys are made by the Commonty app"),
+            ("GET", "/notifications/hub") => self.hub.upgrade(req, &session, &self.user()),
+            _ => match path.strip_prefix("/api/") {
+                Some(rest) => self.api(req, rest),
+                None => error(404, "Not found."),
+            },
+        }
+    }
+}
+
+impl Api {
+    /// An attachment, encrypted under its key for the app that asked: at an
+    /// address given out for it once, for a minute
+    fn download(&self, rest: &str, req: &Request) -> Response {
+        let none = || error(404, "Resource not found.");
+        let Some((item, att)) = rest.split_once('/') else { return none() };
+        let Some(token) = req.param("t") else { return none() };
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+        let Some((i2, a2, at)) = o.downloads.remove(&token) else { return none() };
+        if i2 != item || a2 != att || at.elapsed() >= DOWNLOAD_FOR {
+            return none();
+        }
+        let Ok((_, plain)) = o.vault.attachment(o.store.as_ref(), item, att) else { return none() };
+        let key = cipher::attachment_key(&o.keys.user_key, item, att);
+        match key.encrypt(&plain).to_buffer() {
+            Ok(b) => Response::text(200, "application/octet-stream", b).with("cache-control", "no-store").with("x-content-type-options", "nosniff"),
+            Err(_) => error(500, "The file could not be sealed."),
+        }
+    }
+
+    /// `<domain>/icon.png`: the cached icon, or the site's own, fetched once
+    /// by the device; 404 when icons are off, the name is not a public name,
+    /// or the site has none
+    fn icon(&self, rest: &str) -> Response {
+        use crate::icons::{self, Cache, Cached};
+        let none = || Response::bare(404);
+        if !self.host.icons_on() {
+            // what was kept goes when icons are turned off
+            if let Some(dir) = self.host.data_dir() {
+                Cache::new(&dir).clear();
+            }
+            return none();
+        }
+        let Some(domain) = rest.strip_suffix("/icon.png") else { return none() };
+        if !icons::domain_ok(domain) {
+            return none();
+        }
+        let (Some(dir), Some(fetcher)) = (self.host.data_dir(), self.host.icon_fetcher()) else { return none() };
+        let cache = Cache::new(&dir);
+        let now = now_ms();
+        let found = match cache.read(domain, now) {
+            Cached::Icon(b, k) => Some((b, k)),
+            Cached::Failed => None,
+            Cached::Nothing => {
+                let got = icons::fetch(fetcher.as_ref(), domain);
+                cache.write(domain, got.as_ref().map(|(b, _)| b.as_slice()), now);
+                got
+            }
+        };
+        match found {
+            Some((body, kind)) => Response::text(200, kind, body).with("x-content-type-options", "nosniff").with("cache-control", "private, max-age=86400"),
+            None => none(),
+        }
+    }
+
+    fn user(&self) -> String {
+        self.inner().open.as_ref().map(|o| o.keys.user.clone()).unwrap_or_default()
+    }
+
+    // the sign-in page asks: a PIN step for this app is shown in the Commonty app
+    fn ask(&self, req: &Request, base: &str) -> Response {
+        let v: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let Some(app) = App::from_id(&s("clientId")) else { return error(400, "an unknown app") };
+        let (redirect, challenge, state) = (s("redirectUri"), s("codeChallenge"), s("state"));
+        if !redirect_ok(app, &redirect, base) || challenge.len() != 43 || state.is_empty() || state.len() > 512 {
+            return error(400, "not a sign-in this server takes");
+        }
+        let id = self.inner().signins.ask(app, &redirect, &challenge, &state, Instant::now());
+        self.host.asked(&id, app);
+        Response::json(200, &json!({ "id": id, "app": app.words() }))
+    }
+
+    fn wait(&self, req: &Request) -> Response {
+        let id = req.param("id").unwrap_or_default();
+        let i = self.inner();
+        match i.signins.get(&id) {
+            None => Response::json(200, &json!({ "state": "ended" })),
+            Some(a) if a.refused => Response::json(200, &json!({ "state": "refused" })),
+            Some(a) => match &a.code {
+                // the state comes back with the organisation's identifier, as
+                // Bitwarden's own page appends it (the command line reads it)
+                Some(code) => Response::json(200, &json!({ "state": "approved", "code": code, "redirect": a.redirect, "returnState": format!("{}_identifier=commonty", a.state) })),
+                None => Response::json(200, &json!({ "state": "waiting" })),
+            },
+        }
+    }
+}
