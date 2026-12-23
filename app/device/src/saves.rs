@@ -857,7 +857,9 @@ mod tests {
         let Ok(dir) = std::env::var("SAVES_TYPIST") else { return };
         let f = folder(Path::new(&dir));
         let mut on = None;
-        for i in 1u64.. {
+        let mut i = 0u64;
+        loop {
+            i += 1;
             on = Some(f.save("mail", N, i.to_string().as_bytes(), on, true).unwrap());
             println!("\nkept {i}");
         }
