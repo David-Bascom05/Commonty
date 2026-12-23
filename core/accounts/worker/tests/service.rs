@@ -1430,6 +1430,22 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
     assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode([0u8; 32])), "a removed member's root is no key");
 }
 
+// A guest has no storage (games.md, Guests): the roots table is who boxes
+// and the storage Worker serve, so a guest's registered root is not in it
+#[test]
+fn a_guest_is_not_in_the_roots_table() {
+    use commonty_accounts_worker::removed::roots_by_storage;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    w.one(signed(&names_act(2, 2, Action::InviteGuest(public(5))), 61)).unwrap();
+    w.one(signed(&names_act(5, 1, Action::Claim(name("sam"))), 5)).unwrap();
+    w.one(register(5, 1, 70, 71)).unwrap();
+    let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
+    assert!(table(&w).contains_key(&public(60)), "a member is");
+    assert!(!table(&w).contains_key(&public(70)), "a guest is not");
+}
+
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
     let act = Act::SignIn(Step {
         account: public(account),
