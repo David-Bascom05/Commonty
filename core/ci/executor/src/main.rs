@@ -34,6 +34,12 @@ fn run() -> Result<(), String> {
                     memory_bytes: config.installed.maximum_memory_bytes,
                     scratch_bytes: config.installed.maximum_scratch_bytes,
                 });
+                // and all of them together: the machine, less what the host keeps
+                info["capacity"] = serde_json::json!(commonty_ci_executor::transport::capacity(
+                    std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
+                    &std::fs::read_to_string("/proc/meminfo").unwrap_or_default(),
+                    config.jobs_at_once,
+                ));
                 info
             } else {
                 let mut bytes = zeroize::Zeroizing::new(Vec::new());

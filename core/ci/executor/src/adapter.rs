@@ -71,6 +71,9 @@ pub struct Config {
     /// the owner's caches (cache.rs); none: jobs have none
     #[serde(default)]
     pub caches: Option<Caches>,
+    /// the most jobs of its owner the box runs at once
+    #[serde(default)]
+    pub jobs_at_once: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -530,6 +530,8 @@ Threats, and the test for each:
 - A pull request poisons what the default branch reads: its overlay is never
   kept (`only_a_kept_overlay_becomes_the_base_and_the_oldest_go_first`; the
   sender's write bit in `sender_tests`).
+- A run replaces the disk while another job reads it: each job's overlay is
+  over its own name for the disk it started on (the same test).
 - A fork's, tag's or release run reads it: it is given none (`sender_tests`),
   and input naming a cache for a public or fork job is refused.
 - A stranger's job touches it: it has no cache field (same refusal).
@@ -542,8 +544,12 @@ Not measured on a Commonty box. GitHub's side is measured (the queue's run of
 #363, 2026-12-22): Linux and Windows jobs took about 830 job-minutes, of which
 44 VM tests took 729; the longest VM test 57 minutes; wall clock 109 minutes,
 set by the macOS jobs, which stay on GitHub. The estimates below assume a box
-as fast per job as GitHub's runner, and today's sender, which gives a box one
-job at a time.
+as fast per job as GitHub's runner, running one job at a time. The owner's
+device now sends a box jobs while their sizes fit what it says it has (its
+cores, its memory less 4 GiB, at most `ci.jobsAtOnce`, 4 by default, one of
+them Windows), so a box with room for four divides the one-box column by up to
+four; not measured. The host's computers and services share that memory and
+are not counted beyond the 4 GiB.
 
 | Case | What runs | One box | Four boxes |
 |---|---|---|---|
@@ -556,9 +562,8 @@ to have saved the results, a cache disk large enough for them (64 GiB by
 default may not be), and no two jobs saving at once (the last one to finish
 keeps its disk, and the others' additions are lost).
 
-What would help most, in order: several jobs on a box at once, as far as its
-size allows; one store that jobs add to, not a disk the last writer keeps;
-then faster boxes.
+What would help most, in order: one store that jobs add to, not a disk the
+last writer keeps; then faster boxes.
 
 ## Secrets
 
@@ -821,7 +826,10 @@ Threats, and the test for each:
 - `ubuntu-24.04` and `ubuntu-latest` ask for the full image, which no box
   declares (120 GiB to build). The slim one stands in: on the owner's own
   boxes when none free carries the full image, and for public jobs always.
-  A job that needs the full image asks for `ubuntu-full`. The slim image is
+  A job that needs the full image asks for `ubuntu-full`. So that this
+  repository's jobs run on the stand-in, it also carries the Android NDK the
+  app is built with (at `ANDROID_NDK_LATEST_HOME`) and the guest's Nix, on
+  the steps' PATH through the guest's daemon. The slim image is
   declared per box (`fleet/boxes/*.json`), pinned (`images/pin.json`) and
   rebuilt from dated snapshots when the pin moves.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`

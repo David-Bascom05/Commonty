@@ -451,3 +451,21 @@ pub fn staged_owner(config: &Config, id: &str) -> Option<String> {
     let (record, _) = paths(config, id).ok()?;
     adapter::read_json::<Record>(&record).ok()?.owner_key
 }
+/// Kept back for the host's own services and caches
+const HOST_MEMORY: u64 = 4 << 30;
+const JOBS_AT_ONCE: u32 = 4;
+
+/// What the box gives all its jobs together: its cores, and its memory
+/// (`MemTotal` of `meminfo`) less the host's part; one job when unknown
+pub fn capacity(cores: u64, meminfo: &str, jobs: Option<u32>) -> commonty_ci_workflow::images::Capacity {
+    let total = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+        .map_or(0, |k| k.saturating_mul(1024));
+    commonty_ci_workflow::images::Capacity {
+        cpu_millis: cores.saturating_mul(1000),
+        memory_bytes: total.saturating_sub(HOST_MEMORY),
+        jobs: jobs.unwrap_or(JOBS_AT_ONCE).max(1),
+    }
+}
+

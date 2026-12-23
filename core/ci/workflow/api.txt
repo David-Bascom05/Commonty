@@ -335,6 +335,11 @@ crate::graph: pub const MOST_OUTPUT_BYTES: usize
 crate::graph: pub fn on_failure(workflow: &[u8], repository: Option<OnFailure>, event: &str) -> OnFailure
 crate::graph: pub fn on_failure_directive(workflow: &[u8]) -> Option<OnFailure>
 crate::graph: pub struct Graph
+crate::images: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Load
+crate::images: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Load :: pub cpu_millis: u64
+crate::images: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Load :: pub jobs: u32
+crate::images: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Load :: pub memory_bytes: u64
+crate::images: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Load :: pub windows: bool
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Android
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Linux
@@ -344,6 +349,10 @@ crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserializ
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub cpu_millis: u64
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub memory_bytes: u64
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub scratch_bytes: u64
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Capacity
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Capacity :: pub cpu_millis: u64
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Capacity :: pub jobs: u32
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Capacity :: pub memory_bytes: u64
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub box_licence: bool
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub built: bool
@@ -353,6 +362,9 @@ crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub os: Os
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub owner_only: bool
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub scratch_gib: u64
+crate::images: impl Load
+crate::images: impl Load :: pub fn add(&mut self, size: Size, windows: bool)
+crate::images: impl Load :: pub fn takes(&self, capacity: Option<Capacity>, size: Size, windows: bool) -> bool
 crate::images: pub const EMULATOR_ACTION: &str
 crate::images: pub fn allowed(image: &Image, job_owner_is_box_owner: bool, member_licensed: bool, box_licensed: bool, windows_busy: bool) -> bool
 crate::images: pub fn builtin() -> Vec<Image>

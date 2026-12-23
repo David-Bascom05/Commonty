@@ -326,7 +326,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         }
         _ => None,
     };
-    let attached = cache.as_ref().map(|(_, _, at, base, _)| (at.as_path(), base.as_path()));
+    let attached = cache.as_ref().map(|(_, _, at, base, _)| (at.as_path(), base.path()));
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =

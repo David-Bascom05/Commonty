@@ -7,7 +7,7 @@
 use crate::device::{now, Device};
 use crate::signin::{Speak, FLEET};
 use commonty_accounts::ownership;
-use commonty_ci_workflow::images::Size;
+use commonty_ci_workflow::images::{Capacity, Load, Size};
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
     fleet::{order_scope, AdminOrder, Claim},
@@ -731,6 +731,10 @@ struct Pending {
     /// hand
     #[serde(default)]
     spec: Option<commonty_git::dispatch::JobSpec>,
+    /// what it takes of its box, and whether it holds the Windows slot; none
+    /// (sent by hand, or by an older app) is the whole box
+    #[serde(default)]
+    takes: Option<(Size, bool)>,
 }
 const PENDING: &str = "control-jobs";
 /// held while the list is read, changed and written: a job sent while others
@@ -805,7 +809,7 @@ impl Device {
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
-            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None,
+            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
         })?;
         Ok(job)
     }
@@ -915,12 +919,14 @@ impl Device {
         }
         let (key, _) = self.device_signer()?;
         let sign = |m: &[u8]| key.sign(m);
-        let mut busy: std::collections::BTreeSet<String> = self.pending()?.into_iter().map(|p| p.box_key).collect();
+        let mut loads: BTreeMap<String, Load> = BTreeMap::new();
+        for p in self.pending()? {
+            // the whole box for one of unknown size
+            let (size, windows) = p.takes.unwrap_or((Size { cpu_millis: u64::MAX, memory_bytes: u64::MAX, scratch_bytes: 0 }, false));
+            loads.entry(p.box_key).or_default().add(size, windows);
+        }
         let mut free = Vec::new();
         for a in self.added()? {
-            if busy.contains(&a.box_key) {
-                continue;
-            }
             match self.offer(control, &a) {
                 Ok(offer) => free.push((a, offer)),
                 Err(e) => eprintln!("CI on a box: {e}"),
@@ -935,7 +941,14 @@ impl Device {
                 wanted = images.iter().filter(|i| Some(&i.name) == spec.image.as_ref()).collect();
             }
             let Some((image, a, offer)) = wanted.into_iter().find_map(|image| {
-                let (a, offer) = free.iter().find(|(a, o)| !busy.contains(&a.box_key) && o.named.contains_key(&image.name))?;
+                // the emptiest box it fits: jobs spread before they share
+                let (a, offer) = free
+                    .iter()
+                    .filter(|(a, o)| {
+                        let load = loads.get(&a.box_key).copied().unwrap_or_default();
+                        o.named.contains_key(&image.name) && load.takes(o.capacity, size_on(image, &spec.runs_on, o), image.box_licence)
+                    })
+                    .min_by_key(|(a, _)| loads.get(&a.box_key).map_or(0, |l| l.jobs))?;
                 Some((image, a, offer))
             }) else { continue };
             let spec = commonty_git::dispatch::JobSpec { image: Some(image.name.clone()), ..spec };
@@ -973,11 +986,12 @@ impl Device {
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
+                    takes: Some((size_on(image, &spec.runs_on, offer), image.box_licence)),
                 })
             })();
             match sent {
                 Ok(()) => {
-                    busy.insert(a.box_key.clone());
+                    loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
                 }
                 Err(e) => eprintln!("job {} of {}: not sent: {e}", spec.job_name, spec.repo),
@@ -1302,6 +1316,7 @@ struct Offer {
     /// image name -> the hash of the current one
     named: BTreeMap<String, String>,
     most: Option<Size>,
+    capacity: Option<Capacity>,
 }
 
 impl Offer {
@@ -1310,6 +1325,7 @@ impl Offer {
             info: serde_json::from_value(transport["info"].clone()).map_err(|e| e.to_string())?,
             named: serde_json::from_value(transport["named"].clone()).unwrap_or_default(),
             most: serde_json::from_value(transport["limits"].clone()).ok(),
+            capacity: serde_json::from_value(transport["capacity"].clone()).ok(),
         })
     }
 }
@@ -1325,6 +1341,11 @@ fn os_of(os: commonty_ci_workflow::images::Os) -> commonty_ci_client::Os {
     }
 }
 
+fn size_on(image: &commonty_ci_workflow::images::Image, runs_on: &[String], offer: &Offer) -> Size {
+    let standard = if offer.most.is_some() { OWN_SIZE } else { UNSTATED };
+    commonty_ci_workflow::images::size(image, runs_on, standard, offer.most)
+}
+
 /// The job sized for the owner's box: what its labels ask within the box's
 /// limits, and for Windows the box's licence and its one Windows slot
 fn for_box(
@@ -1337,8 +1358,7 @@ fn for_box(
     if !offer.named.contains_key(&image.name) {
         return Err(format!("the box has no {} image ready yet", image.name));
     }
-    let standard = if offer.most.is_some() { OWN_SIZE } else { UNSTATED };
-    let size = commonty_ci_workflow::images::size(image, runs_on, standard, offer.most);
+    let size = size_on(image, runs_on, offer);
     let mut named = vec![];
     input.target.os = os_of(image.os);
     if image.box_licence {
@@ -1830,6 +1850,7 @@ mod sender_tests {
             .unwrap(),
             named: [(ready.to_string(), "d".repeat(64))].into(),
             most: limits,
+            capacity: None,
         };
         let image = |n: &str| images.iter().find(|i| i.name == n).unwrap();
         let limits = Size { cpu_millis: 6000, memory_bytes: 12 << 30, scratch_bytes: 100 << 30 };

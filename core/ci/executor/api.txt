@@ -53,6 +53,7 @@ crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Confi
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub executable: PathBuf
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub installed: crate::vm::Installed
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub installed_dir: Option<PathBuf>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub jobs_at_once: Option<u32>
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub private_dir: PathBuf
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub runtime: PathBuf
 crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub spool: PathBuf
@@ -104,11 +105,15 @@ crate::adapter: pub fn ready_images(dir: &Path) -> Catalog
 crate::adapter: pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String>
 crate::adapter: pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attempt: &str) -> Result<(), String>
 crate::adapter: pub type Catalog = std::collections::BTreeMap<String, Ready>
+crate::cache: impl Drop for Held
+crate::cache: impl Held
+crate::cache: impl Held :: pub fn path(&self) -> &Path
 crate::cache: impl Store<'_>
 crate::cache: impl Store<'_> :: pub fn keep(&self, key: &str, overlay: &Path) -> Result<(), String>
 crate::cache: impl Store<'_> :: pub fn key(owner: &str, repo: &str, image: &str) -> String
-crate::cache: impl Store<'_> :: pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<PathBuf, String>
+crate::cache: impl Store<'_> :: pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<Held, String>
 crate::cache: pub const SERIAL: &str
+crate::cache: pub struct Held(PathBuf)
 crate::cache: pub struct Store<'a>
 crate::cache: pub struct Store<'a> :: pub dir: &'a Path
 crate::cache: pub struct Store<'a> :: pub most: u64
@@ -239,6 +244,7 @@ crate::transport: #[derive(Serialize)] pub struct Stored
 crate::transport: #[derive(Serialize)] pub struct Stored :: pub complete: bool
 crate::transport: #[derive(Serialize)] pub struct Stored :: pub offset: u64
 crate::transport: pub fn bundle_path(config: &Config, attempt: &str) -> PathBuf
+crate::transport: pub fn capacity(cores: u64, meminfo: &str, jobs: Option<u32>) -> commonty_ci_workflow::images::Capacity
 crate::transport: pub fn info(config: &Config) -> Result<Info, String>
 crate::transport: pub fn initialize(config: &Config) -> Result<(), String>
 crate::transport: pub fn local_bundle(config: &Config, request: &Bundle, now: u64) -> Result<Stored, String>

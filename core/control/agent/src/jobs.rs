@@ -269,7 +269,7 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
     images.sort();
     images.dedup();
     // "limits": the most one job may ask of this box (absent: an older release)
-    let payload = serde_json::json!({ "info": t, "images": images, "named": named, "limits": info.get("limits") }).to_string();
+    let payload = serde_json::json!({ "info": t, "images": images, "named": named, "limits": info.get("limits"), "capacity": info.get("capacity") }).to_string();
     let now = super::now()?;
     let last: Option<(String, u64)> = std::fs::read(sent).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some((was, at)) = last {

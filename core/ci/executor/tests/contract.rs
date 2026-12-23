@@ -183,3 +183,11 @@ fn an_atomic_write_leaves_the_whole_new_bytes() {
     atomic_write(&path, b"second").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"second");
 }
+
+#[test]
+fn a_box_publishes_its_machine_less_the_hosts_part() {
+    let c = commonty_ci_executor::transport::capacity(16, "MemTotal:       65536000 kB\nMemFree: 1 kB\n", None);
+    assert_eq!((c.cpu_millis, c.memory_bytes, c.jobs), (16000, 65536000 * 1024 - (4 << 30), 4));
+    let unknown = commonty_ci_executor::transport::capacity(2, "", Some(0));
+    assert_eq!((unknown.memory_bytes, unknown.jobs), (0, 1));
+}

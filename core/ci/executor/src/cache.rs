@@ -12,6 +12,23 @@ use std::{
 /// What the guest finds the disk by (`core/ci/guest.nix`)
 pub const SERIAL: &str = "commonty-cache";
 
+/// A job's own name for the disk its overlay is over, gone with the job. A
+/// run that replaces the repository's disk meanwhile leaves this one as it
+/// was: an overlay is only whole over the very disk it was made on
+pub struct Held(PathBuf);
+
+impl Held {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 pub struct Store<'a> {
     pub dir: &'a Path,
     pub qemu_img: &'a Path,
@@ -47,20 +64,47 @@ impl Store<'_> {
     }
 
     /// The job's own overlay at `at`, over the repository's disk (an empty
-    /// one at first: the guest makes its filesystem). Returns the base, which
-    /// the VM reads
-    pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<PathBuf, String> {
+    /// one at first: the guest makes its filesystem). Returns the disk it is
+    /// over, which the VM reads
+    pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<Held, String> {
         let base = self.base(key)?;
+        self.sweep()?;
         if !base.is_file() {
             let part = self.part(key);
             self.img(&["create".as_ref(), "-q".as_ref(), "-f".as_ref(), "qcow2".as_ref(), part.as_os_str(), size.to_string().as_ref()])?;
-            fs::rename(&part, &base).map_err(|e| e.to_string())?;
+            // never over a disk another job kept meanwhile
+            let made = fs::hard_link(&part, &base);
+            let _ = fs::remove_file(&part);
+            if let Err(e) = made {
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(e.to_string());
+                }
+            }
         }
+        let held = Held(self.dir.join(format!(".{key}.{}.held", std::process::id())));
+        let _ = fs::remove_file(held.path());
+        fs::hard_link(&base, held.path()).map_err(|e| e.to_string())?;
         self.img(&[
             "create".as_ref(), "-q".as_ref(), "-f".as_ref(), "qcow2".as_ref(), "-F".as_ref(), "qcow2".as_ref(),
-            "-b".as_ref(), base.as_os_str(), at.as_os_str(),
+            "-b".as_ref(), held.path().as_os_str(), at.as_os_str(),
         ])?;
-        Ok(base)
+        Ok(held)
+    }
+
+    /// The names a killed job left behind, which would keep old disks' space
+    fn sweep(&self) -> Result<(), String> {
+        for entry in fs::read_dir(self.dir).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name();
+            let gone = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".held").or_else(|| n.strip_suffix(".part")))
+                .and_then(|n| n.rsplit('.').next()?.parse::<u32>().ok())
+                .is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists());
+            if gone {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
     }
 
     /// The stopped job's overlay becomes the repository's disk, whole (no
@@ -134,13 +178,23 @@ mod tests {
         assert_ne!(a, b);
         assert!(store.base("../x").is_err());
         let overlay = tmp.path().join("job.qcow2");
-        let base = store.overlay(&a, &overlay, 1 << 30).unwrap();
+        // what a killed job's process left goes; no pid is as high as this
+        let left = caches.join(format!(".{a}.4294967295.held"));
+        fs::write(&left, "old").unwrap();
+        let held = store.overlay(&a, &overlay, 1 << 30).unwrap();
+        assert!(!left.exists());
+        let base = store.base(&a).unwrap();
         // what a job writes stays in its overlay
         fs::write(&overlay, "a pull request's").unwrap();
         assert_eq!(fs::read_to_string(&base).unwrap(), "empty\n");
         fs::write(&overlay, "main's").unwrap();
         store.keep(&a, &overlay).unwrap();
         assert_eq!(fs::read_to_string(&base).unwrap(), "main's");
+        // the job still running over the old disk reads it as it was
+        assert_eq!(fs::read_to_string(held.path()).unwrap(), "empty\n");
+        let gone = held.path().to_path_buf();
+        drop(held);
+        assert!(!gone.exists());
         // room for one disk: the older goes
         let one = crate::disks::written(&base).unwrap();
         let small = Store { most: one, ..store };

@@ -103,6 +103,51 @@ pub fn needs_kvm(source: &[u8], job: &str) -> bool {
     text(document.get("jobs").and_then(|j| j.get(job))) || text(document.get("env"))
 }
 
+/// What a box gives all its jobs together, as it publishes it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Capacity {
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    pub jobs: u32,
+}
+
+/// The jobs a box has of ours now
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Load {
+    pub jobs: u32,
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    /// one of them holds the box's only Windows slot
+    pub windows: bool,
+}
+
+impl Load {
+    /// Whether one more job fits: always on an idle box (the box's own
+    /// per-job limits sized it), one at a time on a box that says no
+    /// capacity (an older release), and one Windows guest at once
+    pub fn takes(&self, capacity: Option<Capacity>, size: Size, windows: bool) -> bool {
+        if windows && self.windows {
+            return false;
+        }
+        match capacity {
+            _ if self.jobs == 0 => true,
+            None => false,
+            Some(c) => {
+                self.jobs < c.jobs
+                    && self.cpu_millis.saturating_add(size.cpu_millis) <= c.cpu_millis
+                    && self.memory_bytes.saturating_add(size.memory_bytes) <= c.memory_bytes
+            }
+        }
+    }
+
+    pub fn add(&mut self, size: Size, windows: bool) {
+        self.jobs += 1;
+        self.cpu_millis = self.cpu_millis.saturating_add(size.cpu_millis);
+        self.memory_bytes = self.memory_bytes.saturating_add(size.memory_bytes);
+        self.windows |= windows;
+    }
+}
+
 /// The size a job asks for: what its labels say, else `standard`; a disk as
 /// large as its image needs; each held to `most` (the box's limits)
 pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size {
@@ -206,6 +251,26 @@ mod tests {
 
     fn labels(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_box_takes_jobs_while_they_fit_it() {
+        let size = Size { cpu_millis: 4000, memory_bytes: 16 << 30, scratch_bytes: 1 };
+        let capacity = Capacity { cpu_millis: 16000, memory_bytes: 40 << 30, jobs: 3 };
+        let box_of = Some(capacity);
+        let mut load = Load::default();
+        // an idle box takes a job whatever its total says
+        assert!(load.takes(Some(Capacity { cpu_millis: 1, memory_bytes: 1, jobs: 0 }), size, false));
+        load.add(size, false);
+        assert!(!load.takes(None, size, false), "a box that says nothing gets one job");
+        assert!(load.takes(box_of, size, false));
+        load.add(size, false);
+        assert!(!load.takes(box_of, size, false), "no memory left");
+        let small = Size { memory_bytes: 1 << 30, ..size };
+        assert!(load.takes(box_of, small, false));
+        load.add(small, true);
+        assert!(!load.takes(box_of, small, false), "no more jobs");
+        assert!(!load.takes(Some(Capacity { jobs: 9, ..capacity }), small, true), "one Windows guest");
     }
 
     #[test]

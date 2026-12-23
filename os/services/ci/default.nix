@@ -15,6 +15,7 @@ let
     # scratch (core/ci/executor/src/disks.rs): the spool must be on ZFS
     zfs = lib.getExe' config.boot.zfs.package "zfs";
     disks = cfg.disksDir;
+    jobs_at_once = cfg.jobsAtOnce;
   } // lib.optionalAttrs (cfg.cacheGiB > 0) {
     # the owner's caches, a disk a repository and image (cache.rs)
     caches = { dir = cfg.cachesDir; gib = cfg.cacheGiB; };
@@ -64,6 +65,11 @@ in {
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
     # beside the spool, never in it (the CI user owns the spool): root's alone
     disksDir = lib.mkOption { type = lib.types.str; default = "/data/ci-disks"; };
+    jobsAtOnce = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 4;
+      description = "The most CI jobs of its owner the box runs at once, as far as they fit its cores and memory.";
+    };
     cachesDir = lib.mkOption { type = lib.types.str; default = "/data/ci-caches"; };
     cacheGiB = lib.mkOption {
       type = lib.types.ints.unsigned;
