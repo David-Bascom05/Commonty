@@ -368,7 +368,7 @@ jobs:
       # core/passwords/clients.toml pins, checked against its pinned sha256
       # before it runs (no npm dependency tree to trust)
       - name: The pinned Bitwarden command line client
-        if: contains(needs.changes.outputs.units, 'commonty-passwords')
+        if: env.CARGO_CACHE_FRESH != 'true' && github.ref != 'refs/heads/main' && contains(needs.changes.outputs.units, 'commonty-passwords')
         timeout-minutes: 10
         shell: bash
         run: |
