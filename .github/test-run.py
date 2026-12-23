@@ -13,7 +13,8 @@ import sys
 # .github has a queue.py, which must not stand for Python's own
 sys.path = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]
 
-import concurrent.futures  # noqa: E402
+# now, not at the first use: it imports queue, by whatever the path is then
+import concurrent.futures.thread  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
