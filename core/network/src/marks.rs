@@ -142,7 +142,13 @@ mod tests {
             let order: Vec<Do> = (0..depth).map(|i| all[n / all.len().pow(i) % all.len()]).collect();
             let mut w = World::default();
             for (i, what) in order.iter().enumerate() {
+                let (held, disk) = (w.held, w.disk.1.clone());
                 w.step(*what);
+                // reading the disk takes away only what it knows a higher
+                // number of
+                if matches!(what, Do::ReadLate | Do::Kept) {
+                    assert!(held.is_none_or(|h| disk.outdates(&0, h) || w.held >= Some(h)), "{held:?} went after {:?}", &order[..=i]);
+                }
                 // before the disk is read a node knows only what came since
                 let least = if w.blind { w.now } else { w.known.max(w.now) };
                 assert!(w.held.is_none_or(|h| h >= least), "{:?} held after {:?}", w.held, &order[..=i]);
