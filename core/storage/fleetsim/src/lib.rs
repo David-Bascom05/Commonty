@@ -79,11 +79,13 @@ pub struct Config {
     pub piece: usize,
     /// milliseconds it takes to move one real piece between two boxes
     pub transfer_ms: u64,
+    /// the home each box is in
+    pub home: Vec<usize>,
 }
 
 impl Config {
     pub fn new(boxes: usize, stripes: usize) -> Config {
-        Config { boxes, stripes, relay: false, capped_worker: true, old: vec![None; boxes], every: ROUND, latency: 0, piece: 32, transfer_ms: 0 }
+        Config { boxes, stripes, relay: false, capped_worker: true, old: vec![None; boxes], every: ROUND, latency: 0, piece: 32, transfer_ms: 0, home: (0..boxes).collect() }
     }
     fn is_old(&self, b: usize, now: u64) -> bool {
         self.old[b].is_some_and(|until| now < until)
@@ -93,7 +95,19 @@ impl Config {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Violation {
     /// a piece rebuilt while its holder was up and answering
-    FalseRebuild { at: u64, by: usize, old: bool, holder: usize, stripe: usize, piece: u32 },
+    FalseRebuild {
+        at: u64,
+        by: usize,
+        old: bool,
+        holder: usize,
+        stripe: usize,
+        piece: u32,
+        /// seconds since the holder last answered `by` anything, and since the
+        /// first question it then left unanswered
+        unheard: u64,
+        in_vain: u64,
+        asked_in_vain: u32,
+    },
     /// the only copy on a box that is up was deleted
     LastCopy { at: u64, by: usize, on: usize, stripe: usize, piece: u32 },
 }
@@ -144,16 +158,20 @@ impl State {
         self.asked.get(&(by, x)).is_some_and(|a| a.fails >= 2 && now >= a.answered + WAITING)
     }
     fn heard(&mut self, by: usize, x: usize, now: u64, answered: bool) {
-        let a = self.asked.entry((by, x)).or_insert(Asked { answered: START, failed: 0, fails: 0 });
+        let a = self.asked.entry((by, x)).or_insert(Asked { since: 0, answered: START, failed: 0, fails: 0 });
         if answered {
             (a.answered, a.fails) = (now, 0);
         } else if a.fails == 0 || a.failed != now {
+            if a.fails == 0 {
+                a.since = now;
+            }
             (a.failed, a.fails) = (now, a.fails + 1);
         }
     }
 }
 
 struct Asked {
+    since: u64,
     answered: u64,
     failed: u64,
     fails: u32,
@@ -190,8 +208,6 @@ impl Link {
         });
         if remote && (st.gone(to, now) || matches!(fault, Some(How::Silent | How::Busy | How::Refused))) {
             st.heard(from, to, now, false);
-        } else if remote {
-            st.heard(from, to, now, true);
         }
         if remote && st.gone(to, now) {
             return Err(said(io::ErrorKind::NotConnected, "no answer"));
@@ -226,6 +242,10 @@ impl Link {
                     e.1 += 1;
                 }
             }
+        }
+        // answered; one the relay's caps held back was not asked at all
+        if remote {
+            st.heard(from, to, now, true);
         }
         Ok(stale)
     }
@@ -296,7 +316,8 @@ impl PieceStore for Budgeted {
             if !held.contains(&l.to) {
                 for &x in &held {
                     if !st.silent_long(l.from, x, now) {
-                        st.violations.push(Violation::FalseRebuild { at: now - START, by: l.from, old: l.net.cfg.is_old(l.from, now - START), holder: x, stripe: key.0, piece: key.1 });
+                        let (unheard, in_vain, asked_in_vain) = st.asked.get(&(l.from, x)).map_or((0, 0, 0), |a| (now - a.answered, if a.fails > 0 { now - a.since } else { 0 }, a.fails));
+                        st.violations.push(Violation::FalseRebuild { at: now - START, by: l.from, old: l.net.cfg.is_old(l.from, now - START), holder: x, stripe: key.0, piece: key.1, unheard, in_vain, asked_in_vain });
                         break;
                     }
                 }
@@ -492,7 +513,8 @@ impl Fleet {
         let clock = Arc::new(AtomicU64::new(START));
         sim_clock::set(Some(clock.clone()));
         let disks: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
-        let place = |i: usize| commonty_storage_net::config::place_for(&keys[i].verifying_key().to_bytes(), "r", &format!("h{i}"), &format!("b{i}"));
+        let home = cfg.home.clone();
+        let place = |i: usize| commonty_storage_net::config::place_for(&keys[i].verifying_key().to_bytes(), "r", &format!("h{}", home[i]), &format!("b{i}"));
 
         let net = Arc::new(Net {
             clock,
@@ -611,14 +633,15 @@ impl Fleet {
         let order = self.order(me);
         let peers: Vec<String> = order[1..]
             .iter()
-            .map(|&j| format!(r#"{{"key":"{}","region":"r","home":"h{j}","name":"b{j}","addrs":["10.0.0.1:1"]}}"#, hex(&self.keys[j].verifying_key().to_bytes())))
+            .map(|&j| format!(r#"{{"key":"{}","region":"r","home":"h{h}","name":"b{j}","addrs":["10.0.0.1:1"]}}"#, hex(&self.keys[j].verifying_key().to_bytes()), h = self.net.cfg.home[j]))
             .collect();
         let dir = self.state.path().join(me.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         let config: BoxConfig = config(&format!(
-            r#"{{"listen":"127.0.0.1:1","data":{d},"state_dir":{d},"key_file":{d},"name":"b{me}","region":"r","home":"h{me}","owners":["{o}"],"peers":[{p}]}}"#,
+            r#"{{"listen":"127.0.0.1:1","data":{d},"state_dir":{d},"key_file":{d},"name":"b{me}","region":"r","home":"h{h}","owners":["{o}"],"peers":[{p}]}}"#,
             d = format_args!("{:?}", dir.display().to_string()),
             o = hex(&self.owner),
+            h = self.net.cfg.home[me],
             p = peers.join(",")
         ));
         let mut config = config;
@@ -833,6 +856,36 @@ impl Fleet {
                 h.len() > 2 || kept != lower
             })
             .count()
+    }
+
+    /// Of the stripes not whole on boxes that are up now: how many have no
+    /// spare though a box that is up could take the piece, how many have none
+    /// and nowhere to go, and how many are past reading.
+    pub fn exposed(&self) -> (usize, usize, usize) {
+        let st = self.net.st.lock().unwrap();
+        let up = |b: usize| !st.gone(b, st.now);
+        let boxes_up = (0..self.net.cfg.boxes).filter(|&b| up(b)).count();
+        let mut left: HashMap<usize, (std::collections::BTreeSet<u32>, std::collections::BTreeSet<usize>)> = HashMap::new();
+        for s in 0..self.net.cfg.stripes {
+            left.insert(s, Default::default());
+        }
+        for (&(s, piece), on) in &st.holders {
+            for &b in on.iter().filter(|&&b| up(b)) {
+                let e = left.entry(s).or_default();
+                e.0.insert(piece);
+                e.1.insert(b);
+            }
+        }
+        let (mut bare, mut homeless, mut lost) = (0, 0, 0);
+        for (pieces, on) in left.values() {
+            match pieces.len() {
+                0 | 1 => lost += 1,
+                2 if boxes_up > on.len() => bare += 1,
+                2 => homeless += 1,
+                _ => {}
+            }
+        }
+        (bare, homeless, lost)
     }
 
     pub fn requests(&self) -> Vec<Requests> {

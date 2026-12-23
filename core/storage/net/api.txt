@@ -724,6 +724,7 @@ crate::tpm: pub fn spki_url(tpm: &str) -> String
 crate::tpm: pub fn take(kept: &mut Bindings, name: &str, key: &Key, at: u64) -> Result<(), String>
 crate::tpm: pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool
 crate::tpm: pub type Bindings = std::collections::BTreeMap<String, Taken>
+crate::wire: #[cfg(feature = "sim-clock")] pub mod sim_clock
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20
@@ -799,3 +800,4 @@ crate::wire: pub fn request_id(frame: &[u8]) -> Result<[u8; 32], Error>
 crate::wire: pub fn unhex32(s: &str) -> Option<Key>
 crate::wire: pub fn unhex_vec(s: &str) -> Option<Vec<u8>>
 crate::wire: pub type Key = [u8; 32]
+crate::wire::sim_clock: pub fn set(clock: Option<Arc<AtomicU64>>)

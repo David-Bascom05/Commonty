@@ -130,7 +130,6 @@ enum Class {
 
 const HOWS: [How; 5] = [How::Silent, How::Busy, How::Refused, How::Late(120), How::Stale];
 
-#[derive(Default)]
 struct Found {
     false_rebuild: usize,
     last_copy: usize,
@@ -139,6 +138,13 @@ struct Found {
     known: usize,
     first: BTreeMap<&'static str, u64>,
     runs: usize,
+    least: (u64, u32),
+}
+
+impl Default for Found {
+    fn default() -> Found {
+        Found { false_rebuild: 0, last_copy: 0, doubles: 0, by_046: 0, known: 0, first: BTreeMap::new(), runs: 0, least: (u64::MAX, u32::MAX) }
+    }
 }
 
 /// One schedule. Every fault is shorter than the waiting time, so but for
@@ -209,6 +215,14 @@ fn schedule(seed: u64, class: Class, found: &mut Found) {
     }
     found.runs += 1;
     let v = f.violations();
+    // (the first of a run: what follows from it is not news)
+    if let Some(x) = v.iter().find(|v| matches!(v, Violation::FalseRebuild { old: false, .. })) {
+        if let Violation::FalseRebuild { unheard, asked_in_vain, .. } = *x {
+            // the worst: the shortest silence anything was rebuilt after
+            found.least.0 = found.least.0.min(unheard);
+            found.least.1 = found.least.1.min(asked_in_vain);
+        }
+    }
     // a box that was away for the waiting time is rebuilt by right
     let false_rebuild = v.iter().any(|v| matches!(v, Violation::FalseRebuild { old: false, .. }));
     found.by_046 += v.iter().any(|v| matches!(v, Violation::FalseRebuild { old: true, .. })) as usize;
@@ -258,6 +272,7 @@ fn run_class(class: Class, runs: u64) {
             all.by_046 += p.by_046;
             all.known += p.known;
             all.runs += p.runs;
+            all.least = (all.least.0.min(p.least.0), all.least.1.min(p.least.1));
             for (k, s) in p.first {
                 let at = all.first.entry(k).or_insert(s);
                 *at = (*at).min(s);
@@ -266,8 +281,8 @@ fn run_class(class: Class, runs: u64) {
         all
     });
     let line = format!(
-        "{class:?}: {} runs in {:?}: rebuilt while its holder answered {}, last copy deleted {}, doubles that stay {} (the known kind, not counted: {}) (and boxes of 0.46 rebuilt so in {}); first seeds {:?}",
-        found.runs, started.elapsed(), found.false_rebuild, found.last_copy, found.doubles, found.known, found.by_046, found.first
+        "{class:?}: {} runs in {:?}: rebuilt while its holder answered {}, last copy deleted {}, doubles that stay {} (the known kind, not counted: {}) (and boxes of 0.46 rebuilt so in {}); first seeds {:?}; shortest silence rebuilt after {:?} (s, questions in vain)",
+        found.runs, started.elapsed(), found.false_rebuild, found.last_copy, found.doubles, found.known, found.by_046, found.first, found.least
     );
     println!("{line}");
     assert!(found.false_rebuild + found.last_copy + found.doubles == 0, "{line}");
