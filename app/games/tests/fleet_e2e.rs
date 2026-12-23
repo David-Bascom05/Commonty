@@ -703,6 +703,18 @@ mod fleet {
             (p["settings"]["WORLD_NAME"] == "midgard").then_some(()).ok_or_else(|| p.to_string())
         });
 
+        println!("resize it while it runs: it restarts at the new size, world kept");
+        let size = page(&id)["size"].clone();
+        let grown = size["disk_gib"].as_u64().unwrap() + 4;
+        ask(json!({ "do": "resize", "id": id, "cores": size["cores"].as_f64().unwrap() as u64, "memoryMib": 2048, "diskGib": grown })).unwrap();
+        until("resized", || {
+            let p = page(&id);
+            (p["size"]["disk_gib"] == grown && p["size"]["memory_mib"] == 2048).then_some(()).ok_or_else(|| p["size"].to_string())
+        });
+        is(&id, "running");
+        assert_eq!(until("the server answers", joined), "new-world\na tower\na wall\n");
+        assert!(ask(json!({ "do": "resize", "id": id, "cores": 2, "memoryMib": 2048, "diskGib": grown - 4 })).unwrap_err().contains("only grows"));
+
         println!("stop and delete for good: no disk is left on either box");
         ask(json!({ "do": "stop", "id": id })).unwrap();
         is(&id, "stopped");

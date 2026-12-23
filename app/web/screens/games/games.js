@@ -351,6 +351,28 @@ function playersSection(s, again) {
     } }) : null, link);
 }
 
+// cores, memory and disk, the owner's to change; the disk only grows
+function sizeForm(s, g, again) {
+  const now = s.size;
+  const pick = (label, all, value, word) => el("select", { ariaLabel: label },
+    ...[...new Set([...all, value])].sort((a, b) => a - b).map((n) => el("option", { value: n, text: word(n), selected: n === value })));
+  const cores = pick("Cores", [1, 2, 4, 6, 8].filter((n) => n >= g.cores), now.cores, (n) => (n === 1 ? "1 core" : `${n} cores`));
+  const mem = pick("Memory", [2048, 4096, 6144, 8192, 12288, 16384].filter((n) => n >= g.memory_mib), now.memory_mib, gb);
+  const disk = el("input", { type: "number", min: now.disk_gib, max: 16384, value: now.disk_gib, className: "mins", ariaLabel: "Disk in GB" });
+  const running = s.state.state === "running";
+  return el("form", { className: "panel-form size-form", onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      await ask({ do: "resize", id: s.id, cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) });
+      toast(running ? "Resized: the server restarts, world kept" : "Resized: it starts at this size");
+      again();
+    } catch (err) { fail(err); }
+  } }, el("h3", { text: "Size" }),
+  el("div", { className: "row" }, cores, mem, el("label", { className: "check" }, el("span", { text: "Disk" }), disk, el("span", { text: "GB" }))),
+  el("p", { className: "spec", text: "The disk can grow, never shrink." }),
+  el("button", { type: "submit", text: running ? "Resize and restart" : "Resize" }));
+}
+
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
@@ -361,7 +383,7 @@ function settingsSection(s, again) {
   const update = el("input", { type: "checkbox", checked: s.updateOnStart });
   const running = s.state.state === "running";
   const secrets = (s.secrets ?? []).map((x) => el("label", { className: "gfield" }, el("span", { className: "lab", text: x.label }), copyable(x.value, true)));
-  return el("form", { className: "panel-form", onsubmit: async (e) => {
+  const form = el("form", { className: "panel-form", onsubmit: async (e) => {
     e.preventDefault();
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
@@ -375,6 +397,7 @@ function settingsSection(s, again) {
   el("label", { className: "check" }, update, el("span", { text: "Update the game on each start" })),
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
   el("button", { type: "submit", text: running ? "Save and restart" : "Save" }));
+  return s.size ? el("div", {}, form, sizeForm(s, g, again)) : form;
 }
 
 function chipSection(s, again) {

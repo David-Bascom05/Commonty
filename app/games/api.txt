@@ -60,6 +60,7 @@ crate::games: pub fn no_room(list: &Value, g: &Game, place: &str) -> Option<Stri
 crate::games: pub fn plain(e: String) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
+crate::games: pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value
 crate::games: pub struct Known

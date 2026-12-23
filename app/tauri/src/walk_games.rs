@@ -55,7 +55,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
 fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     json!({
         "id": id, "name": name, "game": game, "cpuMillis": 2000, "memory": memory_mib << 20, "running": true, "trashed": 0,
-        "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
+        "rootBytes": 8u64 << 30, "homeBytes": 24u64 << 30, "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
         "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
         "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
         "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
@@ -138,6 +138,7 @@ impl Source for Stand {
                     return Err("not-changed: its box has no room for it now".into());
                 }
                 match what {
+                    "resize" => e["memory"] = p["memory"].clone(),
                     "move" => {
                         e["boxKey"] = json!(hex::encode(ATTIC));
                         e["box"] = json!("attic");
