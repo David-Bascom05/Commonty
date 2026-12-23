@@ -748,6 +748,7 @@ crate::removed: impl RootGate :: pub fn refuses(&self, storage: &Key, root: &Key
 crate::removed: impl RootGate :: pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool
 crate::removed: impl RootSource for UsersLog
 crate::removed: impl RootSource for std::sync::Arc<UsersLog>
+crate::removed: impl Seen
 crate::removed: impl UsersLog
 crate::removed: impl UsersLog :: pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String>
 crate::removed: impl UsersLog :: pub fn checked_state(&self) -> Result<State, String>
