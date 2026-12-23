@@ -379,6 +379,8 @@ pub(crate) struct Fs {
     // the closed files written to the system and not flushed yet
     pub(crate) flusher: Arc<Flusher>,
     kept_key: Mutex<Option<Arc<KeptKey>>>,
+    // during a move: the root each written file under it was in
+    moved_from: Mutex<HashMap<StageId, Root>>,
     // read back after a kill and waiting for what was under them
     unwhole: Mutex<Vec<Back>>,
     // a tree read unlocked since the app started: until then (locked after a
@@ -512,6 +514,7 @@ impl Fs {
             known: AtomicBool::new(false),
             flusher: Flusher::new(),
             kept_key: Mutex::new(None),
+            moved_from: Mutex::new(HashMap::new()),
             unwhole: Mutex::new(Vec::new()),
         }
     }
@@ -552,6 +555,7 @@ impl Fs {
     /// The device locked: the plans and their keys go, the tree stays
     /// listed; no byte is read until the unlock
     pub fn locked(&self) {
+        *lock(&self.kept_key) = None;
         let tree = self.snap().tree.clone();
         self.swap(Snap { tree, unlocked: false, ..Default::default() });
         for h in lock(&self.handles).values() {
@@ -861,6 +865,12 @@ impl Fs {
             _ => None,
         };
         let s = self.new_scratch(below)?;
+        // the file's scratch before this one (written again, truncated or
+        // not) stays until this one is flushed
+        match (&now, &*body) {
+            (Some(HBody::Scratch(old)), _) | (None, HBody::Scratch(old)) => s.replace(old),
+            _ => {}
+        }
         let snap = self.snap();
         {
             let mut stage = lock(&self.stage);
@@ -1099,7 +1109,47 @@ impl Fs {
     }
 
     pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()> {
-        self.remove(parent, name, false, pid)
+        let was = self.scratch_of(parent, name);
+        self.remove(parent, name, false, pid)?;
+        self.gone(was);
+        Ok(())
+    }
+
+    // the written file at a name, if any
+    fn scratch_of(&self, parent: u64, name: &OsStr) -> Option<Arc<Scratch>> {
+        match self.named(parent, name).ok()?.body {
+            Body::Scratch(id) => self.scratch(id),
+            _ => None,
+        }
+    }
+
+    // a written file deleted or replaced: its scratches and its staged save
+    // gone from the disk now (a kill never brings them back; a program's
+    // fsync of the folder makes it so after a power cut too)
+    fn gone(&self, s: Option<Arc<Scratch>>) {
+        let Some(s) = s else { return };
+        s.discard_all();
+        if let (Some((item, _)), Some(storage)) = (s.durable(), self.dir.parent()) {
+            let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(item));
+            s.set_durable(None);
+        }
+    }
+
+    /// A program's fsync of a folder: what was deleted or made in the
+    /// drive's own folders (scratches, staged saves) on the disk
+    pub fn fsyncdir(&self) -> Res<()> {
+        let mut dirs = vec![self.scratch_dir.clone()];
+        if let Some(storage) = self.dir.parent() {
+            dirs.push(storage.join(commonty_storage::staging::STAGING));
+        }
+        for d in dirs {
+            match std::fs::File::open(&d).and_then(|f| f.sync_all()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(read_errno(&ReadErr::io(e))),
+            }
+        }
+        Ok(())
     }
 
     pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()> {
@@ -1112,7 +1162,26 @@ impl Fs {
     #[allow(clippy::too_many_arguments)]
     pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()> {
         let over = self.named(newparent, newname).is_ok();
+        let replaced = if over { self.scratch_of(newparent, newname) } else { None };
+        // the roots the written files under the old place were in
+        if let Ok(from) = self.named(parent, name) {
+            if let Key::Store(a) = &from.key {
+                let under = |s: &Spot| s.root == a.root && (s.path == a.path || s.path.starts_with(&format!("{}/", a.path)));
+                let mut m = lock(&self.moved_from);
+                for (s, id, _) in lock(&self.stage).staged_files() {
+                    if under(&s) {
+                        m.insert(id, s.root.clone());
+                    }
+                }
+            }
+        }
         self.rename_in(parent, name, newparent, newname, noreplace, exchange, pid)?;
+        if let Ok(e) = self.named(newparent, newname) {
+            if let Key::Store(to) = &e.key {
+                self.moved(to)?;
+            }
+        }
+        lock(&self.moved_from).clear();
         // over another file, as an editor saves: flushed before it returns,
         // under its new name
         if over {
@@ -1124,6 +1193,9 @@ impl Fs {
                 }
             }
         }
+        // only now the file it replaced: a kill or a power cut before this
+        // leaves the old one there, never neither
+        self.gone(replaced);
         Ok(())
     }
 
@@ -1266,10 +1338,19 @@ impl Fs {
                 return out;
             }
         };
-        let mine: std::collections::HashSet<StageId> = lock(&self.scratches).keys().copied().collect();
-        for e in rd.flatten() {
-            let path = e.path();
-            if super::scratch::number(&path).is_some_and(|n| mine.contains(&StageId(n))) || !super::scratch::is_kept(&path) {
+        // those this run holds already (made here, or read back at an
+        // earlier unlock) are not read again
+        let mine: std::collections::HashSet<PathBuf> = lock(&self.scratches).values().map(|s| s.file().to_path_buf()).collect();
+        // newest first: a file written again since has a newer scratch,
+        // whole on its own (what was under it is copied in before its
+        // record), and the older ones of the same file give way to it
+        let mut paths: Vec<(u64, PathBuf)> = rd.flatten().filter_map(|e| Some((super::scratch::number(&e.path())?, e.path()))).collect();
+        paths.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        // every one read back, by file; then each file's newest, which no
+        // other of it replaces (two of one file that do not are said)
+        let mut by_file: HashMap<Spot, Vec<(u64, Option<u64>, Option<VersionId>, Arc<Scratch>)>> = HashMap::new();
+        for (_, path) in paths {
+            if mine.contains(&path) || !super::scratch::is_kept(&path) {
                 continue;
             }
             let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
@@ -1288,7 +1369,26 @@ impl Fs {
                 r.scratch.discard();
                 continue;
             }
-            out.push((at, base, r.scratch));
+            by_file.entry(at).or_default().push((r.own, r.replaces, base, r.scratch));
+        }
+        for (at, mut all) in by_file {
+            let replaced: std::collections::HashSet<u64> = all.iter().filter_map(|a| a.1).collect();
+            all.sort_by_key(|a| std::cmp::Reverse(a.0));
+            let newest: Vec<usize> = (0..all.len()).filter(|i| !replaced.contains(&all[*i].0)).collect();
+            if newest.len() > 1 {
+                eprintln!("drive: {} scratches of {} replace none of the others; the one made last is taken", newest.len(), at.path);
+            }
+            let Some(&win) = newest.first() else {
+                eprintln!("drive: the scratches of {} replace each other; none taken", at.path);
+                continue;
+            };
+            for (i, a) in all.into_iter().enumerate() {
+                if i == win {
+                    out.push((at.clone(), a.2, a.3));
+                } else {
+                    a.3.discard();
+                }
+            }
         }
         out
     }
@@ -1297,16 +1397,56 @@ impl Fs {
     // storage folder the drive's folder is in, once until the app quits;
     // None (kept in memory only) where there is none
     fn kept_key(&self) -> Option<Arc<KeptKey>> {
+        let dir = self.dir.parent()?;
+        // the account's inbox key now: a key sealed to an older one (the
+        // keys moved on, a device removed) is never used again
+        let now = match commonty_storage::inbox::locked_key(dir) {
+            Ok(k) => k,
+            Err(e) => {
+                eprintln!("drive: scratches kept in memory only: {e}");
+                return None;
+            }
+        };
         let mut k = lock(&self.kept_key);
-        if k.is_none() {
-            let dir = self.dir.parent()?;
+        if k.as_ref().is_none_or(|k| k.sealed_to != now) {
+            *k = None;
             let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().ok()?);
             match commonty_storage::staging::seal_small(dir, key.as_slice()) {
-                Ok(sealed) => *k = Some(Arc::new(KeptKey { key, sealed })),
+                Ok(sealed) => *k = Some(Arc::new(KeptKey { key, sealed, sealed_to: now })),
                 Err(e) => eprintln!("drive: scratches kept in memory only: {e}"),
             }
         }
         k.clone()
+    }
+
+    // after a move: each written file under the new place recorded there
+    // before the move returns, so a kill never puts it back where it was;
+    // flushed at once when it changes root (out of a shared space, into
+    // one), and a staged save under the old place given up once it is
+    fn moved(&self, to: &Spot) -> Res<()> {
+        let under = |s: &Spot| s.root == to.root && (s.path == to.path || to.path.is_empty() || s.path.starts_with(&format!("{}/", to.path)));
+        let files: Vec<(Spot, StageId)> = lock(&self.stage).staged_files().into_iter().filter(|(s, _, _)| under(s)).map(|(s, id, _)| (s, id)).collect();
+        for (spot, id) in files {
+            let Some(s) = self.scratch(id) else { continue };
+            let stale = s.durable().filter(|(_, path)| *path != super::linux::staged_path(&spot));
+            if let Some((item, _)) = &stale {
+                // its record names no staged save from now on; the old one
+                // goes only once that is on the disk
+                s.set_durable(None);
+                s.sync(&self.about_of(&s, &spot)).map_err(|e| read_errno(&e))?;
+                if let Some(storage) = self.dir.parent() {
+                    let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(item));
+                }
+                continue;
+            }
+            let was = lock(&self.moved_from).remove(&id);
+            if was.is_some_and(|r| r != spot.root) {
+                s.sync(&self.about_of(&s, &spot)).map_err(|e| read_errno(&e))?;
+            } else if s.keep(&self.about_of(&s, &spot)).map_err(|e| read_errno(&e))? {
+                self.flusher.add(s.clone());
+            }
+        }
+        Ok(())
     }
 
     fn restored_or_staged_spot(&self, at: &Spot) -> bool {
@@ -1517,6 +1657,13 @@ impl Fs {
             if !tree_has {
                 return true;
             }
+            // folders made on this device and not sent are not kept across a
+            // kill; a file read back inside them makes them again
+            let parts: Vec<&str> = at.path.split('/').collect();
+            for n in 1..parts.len() {
+                let folder = Spot { root: at.root.clone(), path: parts[..n].join("/") };
+                let _ = stage.record(&snap.tree, Event::Made { at: Target::Store(folder) }, "restored", now);
+            }
             match stage.wrote_on(&snap.tree, at.clone(), s.id, *base, "restored", now) {
                 Ok(_) => false,
                 // the space is view only now: the bytes stay here, and the
@@ -1613,6 +1760,7 @@ impl Fs {
             self.backend.tell(Notice::Refused(at, "not sent: this device was taken off the account".into()));
         }
         lock(&self.unwhole).clear();
+        *lock(&self.kept_key) = None;
         match std::fs::read_dir(&self.scratch_dir) {
             Ok(rd) => {
                 for e in rd.flatten() {

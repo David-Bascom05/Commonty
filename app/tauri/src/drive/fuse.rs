@@ -164,6 +164,14 @@ impl Filesystem for Fuse {
         }
     }
 
+    fn fsyncdir(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
+        let fs = self.0.clone();
+        off(move || match fs.fsyncdir() {
+            Ok(()) => reply.ok(),
+            Err(e) => reply.error(e),
+        });
+    }
+
     fn fsync(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
         let fs = self.0.clone();
         off(move || match fs.fsync(fh.0) {

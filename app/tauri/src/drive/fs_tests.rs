@@ -2204,3 +2204,251 @@ fn a_closed_file_is_flushed_within_a_second() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+// The app killed while programs write through the mounted drive, again and
+// again (files-drive.md, Durable writes): SQLite with a journal and with a
+// write-ahead log, git committing and packing, an editor saving by rename.
+// After each kill the app starts again, mounts, and what each program was
+// told is done is there and whole (PRAGMA integrity_check, git fsck). No
+// boxes: everything lives on this device, as on a laptop offline. Run by
+// hand where FUSE is (heavy; a hundred kills each):
+// cargo test -p commonty-app --lib -- --ignored killed_while_writing --test-threads=1
+
+// The app in a child process: the drive over the device folder in
+// DRIVE_CHILD_DIR, mounted at its mnt/, until it is killed
+#[test]
+fn drive_child() {
+    let Ok(dir) = std::env::var("DRIVE_CHILD_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let dev = dir.join("dev");
+    let c = if dev.join("drive").exists() {
+        Client::open(&dev).unwrap()
+    } else {
+        Client::init(&dev, "laptop").unwrap().0
+    };
+    let fake = Arc::new(Fake::default());
+    fake.now.store(T0, Ordering::SeqCst);
+    let fs = Arc::new(Fs::new(&dev.join("drive"), fake.clone()));
+    // the unlock: what was kept from before back, then the folder known
+    let open = |sealed: &[u8]| c.open_small(sealed).map_err(|e| e.to_string());
+    let back = fs.reopen_kept(&open);
+    eprintln!("the app started: {} files read back from before", back.len());
+    for (at, base, s) in back {
+        fs.wait_whole(at, base, s);
+    }
+    super::linux::make_whole(&fs, &c);
+    fs.swap(snapshot(&c, true));
+    fs.record_restored(T0);
+    let mnt = dir.join("mnt");
+    let _ = std::fs::create_dir(&mnt);
+    let _session = super::fuse::mount(fs, &mnt).unwrap();
+    std::fs::write(dir.join("ready"), b"").unwrap();
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+fn killed_while_writing(mode: &str) {
+    let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
+    let Some(fusermount) = fusermount.filter(|_| std::path::Path::new("/dev/fuse").exists()) else {
+        eprintln!("no /dev/fuse or fusermount3 here: nothing to mount");
+        return;
+    };
+    let rounds: u32 = std::env::var("DRIVE_KILLS").ok().and_then(|n| n.parse().ok()).unwrap_or(100);
+    let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/drive/killwork.py");
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("acked");
+    let mnt = dir.path().join("mnt");
+    let files = mnt.join("Files");
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15 ^ mode.len() as u64;
+    let mut wait = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        Duration::from_millis(30 + seed % 900)
+    };
+    let applog = dir.path().join("app.log");
+    let start = || {
+        let _ = std::fs::remove_file(dir.path().join("ready"));
+        let out = std::fs::OpenOptions::new().create(true).append(true).open(&applog).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "drive::fs_tests::drive_child", "--nocapture", "--test-threads=1"])
+            .env("DRIVE_CHILD_DIR", dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(out)
+            .spawn()
+            .unwrap();
+        let t = Instant::now();
+        while !dir.path().join("ready").exists() {
+            assert!(t.elapsed() < Duration::from_secs(60), "the app did not start again");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+    };
+    let unmount = || {
+        let _ = std::process::Command::new(fusermount).args(["-u", "-z"]).arg(&mnt).status();
+    };
+    for round in 0..rounds {
+        let mut app = start();
+        let check = std::process::Command::new("python3").arg(&work).args(["check", mode]).arg(&files).arg(&log).output().unwrap();
+        if !check.status.success() {
+            let _ = app.kill();
+            let _ = app.wait();
+            unmount();
+            panic!("{mode}, after kill {round}: {}\nthe app said: {}", String::from_utf8_lossy(&check.stderr), std::fs::read_to_string(&applog).unwrap_or_default());
+        }
+        let mut writer = std::process::Command::new("python3").arg(&work).args(["write", mode]).arg(&files).arg(&log).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(wait());
+        // the app killed at once, mid-write; the program loses its folder
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let _ = writer.kill();
+        let _ = writer.wait();
+        unmount();
+    }
+    let mut app = start();
+    let check = std::process::Command::new("python3").arg(&work).args(["check", mode]).arg(&files).arg(&log).output().unwrap();
+    let done = std::fs::read_to_string(&log).map_or(0, |l| l.split_whitespace().count());
+    let _ = app.kill();
+    let _ = app.wait();
+    unmount();
+    assert!(check.status.success(), "{mode}, at the end: {}", String::from_utf8_lossy(&check.stderr));
+    assert!(done > rounds as usize / 2, "{mode}: only {done} steps acknowledged in {rounds} rounds");
+    eprintln!("{mode}: {rounds} kills, {done} steps acknowledged, all there and whole");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_sqlite_with_a_journal() {
+    killed_while_writing("sqlite-delete");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_sqlite_with_a_write_ahead_log() {
+    killed_while_writing("sqlite-wal");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_git_commits_and_gc() {
+    killed_while_writing("git");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_an_editor_saving_by_rename() {
+    killed_while_writing("editor");
+}
+
+// A file opened and written five times (a new scratch over the last each
+// time), the app killed: read back as last written, never an older one
+#[test]
+fn a_file_written_five_times_then_killed_reads_as_last_written() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "log.txt");
+    f.write(&w, 0, b"version 1");
+    f.close(&w);
+    w.fs.release(f.fh).unwrap();
+    for k in 2..=5 {
+        let (fh, _) = w.fs.open(w.ino(&["Files", "log.txt"]), WRITE | TRUNC, 0).unwrap();
+        w.fs.write(fh, 0, format!("version {k}").as_bytes()).unwrap();
+        if k % 2 == 0 {
+            w.fs.fsync(fh).unwrap();
+        }
+        w.fs.flush(fh).unwrap();
+        w.fs.release(fh).unwrap();
+    }
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "log.txt"]).unwrap(), b"version 5");
+}
+
+// A written file moved out of a shared space into one's own files, the app
+// killed before and after the move (staged and not): after the restart it
+// is in one's own files, never back in the space, and never lost
+#[test]
+fn a_file_moved_out_of_a_space_never_goes_back_after_a_kill() {
+    for (staged, kill_after_move) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut w = world();
+        w.put_up(&[("mine.txt", b"mine")]);
+        w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+        w.with_space(Some(Rung::Write));
+        let mut f = open_new(&w, &["Files", "Acme"], "private.txt");
+        f.write(&w, 0, b"for me only");
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+        if staged {
+            keep_staged(&w.fs, &w.dir.path().join("dev"), w.fake.now());
+        }
+        if kill_after_move {
+            w.fs.rename(w.ino(&["Files", "Acme"]), OsStr::new("private.txt"), w.ino(&["Files"]), OsStr::new("private.txt"), false, false, 0).unwrap();
+        }
+        killed_and_started_again(&mut w);
+        w.with_space(Some(Rung::Write));
+        w.fs.record_restored(w.fake.now());
+        let in_space = w.names(w.ino(&["Files", "Acme"])).contains(&"private.txt".to_string());
+        let in_own = w.names(w.ino(&["Files"])).contains(&"private.txt".to_string());
+        if kill_after_move {
+            assert!(!in_space && in_own, "staged {staged}: moved out, killed: in one's own files only (space {in_space}, own {in_own})");
+            assert_eq!(w.read_all(&["Files", "private.txt"]).unwrap(), b"for me only");
+        } else {
+            assert!(in_space, "staged {staged}: not moved yet: still in the space");
+        }
+    }
+}
+
+// A folder with several unsent files moved into a space, the app killed
+// right after: every file there, under the space, none left behind
+#[test]
+fn a_folder_of_unsent_files_moved_into_a_space_survives_a_kill() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.fs.mkdir(w.ino(&["Files"]), OsStr::new("trip"), 0).unwrap();
+    for n in ["a.jpg", "b.jpg", "c.jpg"] {
+        let mut f = open_new(&w, &["Files", "trip"], n);
+        f.write(&w, 0, n.as_bytes());
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+    }
+    w.fs.rename(w.ino(&["Files"]), OsStr::new("trip"), w.ino(&["Files", "Acme"]), OsStr::new("trip"), false, false, 0).unwrap();
+    killed_and_started_again(&mut w);
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(w.fake.now());
+    for n in ["a.jpg", "b.jpg", "c.jpg"] {
+        assert_eq!(w.read_all(&["Files", "Acme", "trip", n]).unwrap(), n.as_bytes(), "{n} in the space");
+    }
+}
+
+// The account's keys move on between two closes (a device removed): the
+// second scratch is kept under a new key sealed to the new generation, which
+// the old generation's keys never open
+#[test]
+fn a_scratch_after_the_keys_move_on_never_opens_with_the_old_ones() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "one.txt");
+    f.write(&w, 0, b"one");
+    f.close(&w);
+    let dev = w.dir.path().join("dev");
+    let (gen, _) = commonty_storage::inbox::locked_key(&dev).unwrap();
+    let fresh: [u8; 32] = commonty_storage::crypto::random_bytes().unwrap();
+    std::fs::write(dev.join(commonty_storage::inbox::INBOX_KEY), commonty_storage::inbox::encode_key(gen + 1, &fresh)).unwrap();
+    let mut g = open_new(&w, &["Files"], "two.txt");
+    g.write(&w, 0, b"two");
+    g.close(&w);
+    let sealed = |name_bytes: &[u8]| {
+        let ids: Vec<StageId> = w.fs.scratches.lock().unwrap().keys().copied().collect();
+        ids.into_iter().filter_map(|id| w.fs.scratch(id)).find(|s| s.read(0, 3).ok().as_deref() == Some(name_bytes)).map(|s| {
+            let head = std::fs::read(s.file()).unwrap();
+            let n = u32::from_le_bytes(head[16..20].try_into().unwrap()) as usize;
+            head[20..20 + n].to_vec()
+        })
+    };
+    let (one, two) = (sealed(b"one").unwrap(), sealed(b"two").unwrap());
+    assert_ne!(one, two, "a new key once the keys moved on");
+    assert!(w.c.open_small(&one).is_ok(), "the first opens with the keys it was sealed to");
+    assert!(w.c.open_small(&two).is_err(), "the second never opens with the old generation's keys");
+}
