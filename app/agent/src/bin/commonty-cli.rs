@@ -51,6 +51,7 @@ commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
 commonty ai models   (the provider keys this device can use, as <key id>:<model> routes)
 commonty ai chat <key id>:<model> <message>...   (the answer as it comes; the message from standard input when none is given)
+commonty ai code <folder> <key id>:<model>   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app)
 commonty computer list
 commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
@@ -873,6 +874,74 @@ impl Write for Said {
     }
 }
 
+/// What one event of an agent session looks like in a terminal, and whether the turn is over
+fn show(ev: &Value) -> (Option<String>, bool) {
+    let said = |k: &str| safe(ev[k].as_str().unwrap_or(""));
+    match ev["type"].as_str() {
+        Some("text") => (Some(said("text")), false),
+        Some("tool_call") => (Some(format!("  [{} {}]", said("name"), said("arguments"))), false),
+        Some("tool_result") => (Some(format!("  -> {}", said("result").lines().next().unwrap_or(""))), false),
+        Some("ask") => (Some(format!("  waiting for your answer in the Commonty app: {}", said("summary"))), false),
+        Some("waiting") => (None, false),
+        Some("done") => (None, true),
+        Some("error") => (Some(format!("error: {}", said("error"))), true),
+        Some("stopped") => (None, true),
+        _ => (None, false),
+    }
+}
+
+fn ai_session(args: &[String]) -> Result<(), String> {
+    let (folder, route) = match args {
+        [f, r] => (f, r),
+        _ => return Err("commonty ai code <folder> <key id>:<model>".into()),
+    };
+    let folder = std::fs::canonicalize(folder).map_err(|e| format!("that folder is not there: {e}"))?;
+    let mut c = Client::connect(Service::Ai)?;
+    let v = c.call(&Request::AiSessionStart { where_: "local".into(), folder: Some(folder.display().to_string()), repo: None, route: Some(route.clone()), mode: "ask".into() })?;
+    let session = v["session"].as_str().ok_or("the app did not start a session")?.to_string();
+    eprintln!("commonty: a session in {} (end with ctrl-d)", folder.display());
+    let mut line = String::new();
+    let result = loop {
+        line.clear();
+        eprint!("> ");
+        match std::io::stdin().read_line(&mut line) {
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e.to_string()),
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Err(e) = c.call(&Request::AiSessionSend { session: session.clone(), message: line.trim().to_string() }) {
+            break Err(e);
+        }
+        // events come in as the session works; an ask is answered in the app, and the turn goes on after it
+        loop {
+            let got = match c.call(&Request::AiSessionEvents { session: session.clone() }) {
+                Ok(v) => v,
+                // the session is ended whatever went wrong
+                Err(e) => {
+                    let _ = c.call(&Request::AiSessionStop { session });
+                    return Err(e);
+                }
+            };
+            let mut over = false;
+            for ev in got["events"].as_array().into_iter().flatten() {
+                let (out, end) = show(ev);
+                if let Some(o) = out {
+                    println!("{o}");
+                }
+                over |= end;
+            }
+            if over {
+                break;
+            }
+        }
+    };
+    let _ = c.call(&Request::AiSessionStop { session });
+    result
+}
+
 fn ai(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("models") => {
@@ -885,6 +954,7 @@ fn ai(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        Some("code") => ai_session(&args[1..]),
         Some("chat") => {
             let route = args.get(1).ok_or("commonty ai chat <key id>:<model> <message>...")?;
             let mut message = args[2..].join(" ");
@@ -1315,6 +1385,18 @@ mod tests {
         let e = said.errored.unwrap();
         assert!(!e.contains('\u{1b}'), "{e:?}");
         assert!(e.ends_with("model failed"));
+    }
+
+    // a session's events as a terminal shows them: control characters never reach it, a turn ends on done or error
+    #[test]
+    fn a_sessions_events_are_shown_safely_and_end_the_turn_on_done() {
+        let t = |v: Value| show(&v);
+        assert_eq!(t(json!({ "type": "text", "text": "hi\u{1b}[2J" })), (Some("hi\u{fffd}[2J".to_string()), false));
+        assert_eq!(t(json!({ "type": "tool_result", "id": "1", "result": "line one\nline two" })), (Some("  -> line one".to_string()), false));
+        assert!(t(json!({ "type": "ask", "ask": "a", "summary": "Edit x" })).0.unwrap().contains("Commonty app"));
+        assert_eq!(t(json!({ "type": "done" })), (None, true));
+        assert!(t(json!({ "type": "error", "error": "boom" })).1);
+        assert_eq!(t(json!({ "type": "waiting", "call": "c1" })), (None, false), "a pause is not the end: the app answers and it goes on");
     }
 
     #[test]
