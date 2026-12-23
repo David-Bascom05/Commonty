@@ -30,7 +30,9 @@ box.succeed(f"COMMONTY_CI_FIXTURE_NETWORK={nix.get('network', 'None')} COMMONTY_
             "commonty-ci-fixture prepare /tmp/owner /tmp/source " + image_hash)
 # There is no controller in this VM. Once authorized, computation and candidate
 # persistence must complete despite that entire outage.
-box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=int(nix.get("candidateTimeout", "360")))
+# an attempt that died is not waited for (its unit's log says why)
+box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'", timeout=int(nix.get("candidateTimeout", "360")))
+box.succeed("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'")
 box.succeed("commonty-ci-fixture verify /tmp/owner")
 # on the engine the box runs Linux jobs on, and none of it left running
 engine = nix.get("engine", "cloud-hypervisor")

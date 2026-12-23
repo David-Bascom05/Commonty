@@ -476,13 +476,18 @@ export function lockCard({ id, state, unlock, below = [] }) {
 export const locked = {
   frame: "locked",
   render() {
+    // the app closed itself: something did not finish locking (hooks.rs)
+    const ended = (status?.endedFor ?? []).map((n) => n[0].toUpperCase() + n.slice(1));
     const forgot = needsPin() || status?.keyGone
       ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
       : null;
     return el("div", { className: "locked" }, lockCard({
       id: "pin",
       state: "Locked",
-      below: [forgot],
+      below: [
+        ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,
+        forgot,
+      ],
       unlock: async (pin) => {
         try {
           await invoke("unlock", { pin });
