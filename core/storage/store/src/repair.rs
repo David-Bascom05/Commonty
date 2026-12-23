@@ -676,8 +676,12 @@ pub trait Frames {
     // the stripe is only looked after
     fn look(&self);
     // a piece of it is to be rebuilt, which takes about `frames`: whether
-    // they are there, all of them
+    // they are there, all of them. If not, none is left for the stripe
     fn rebuild(&self, frames: u32) -> bool;
+    // whether looking after it took any
+    fn looked(&self) -> bool {
+        false
+    }
 }
 
 // every box is asked, always
@@ -1278,7 +1282,9 @@ pub fn run_box_names(
             let late = threshold(p.spare).saturating_mul(2);
             tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
         }
-        if !tasks.is_empty() && !h.frames.rebuild(frames_for(&st)) && not_asked {
+        // a box asked just now is no nearer: begun without the frames, a
+        // rebuild ends between a piece and its record
+        if !tasks.is_empty() && !h.frames.rebuild(frames_for(&st)) && (not_asked || h.frames.looked()) {
             report.put_off += tasks.len();
             tasks.clear();
         }

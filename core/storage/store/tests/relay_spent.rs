@@ -5,7 +5,7 @@
 //! with three boxes in one house its pieces elsewhere were rebuilt there
 use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
-use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, Unmetered, WEEK};
+use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, Unmetered, WEEK};
 use commonty_storage::round::Round;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
@@ -295,4 +295,45 @@ fn time_nobody_asked_is_no_silence() {
     // nor does a refusal hold the clock past its round
     assert_eq!(round(Some(Asked::NotAsked), 260_300), 0);
     assert_eq!(round(None, 260_900), 600);
+}
+
+// The one stripe of a round looked after over the relay: every holder was
+// asked, the rebuild's own frames are refused, and some for looking are left.
+// Begun on those, it sent the piece and not the record (2026-12-23)
+#[test]
+fn a_rebuild_refused_its_frames_does_not_begin_on_those_for_looking() {
+    struct Looking { left: Arc<Mutex<Allowance>>, frames: u32, grants: bool }
+    impl Frames for Looking {
+        // the day's 200, all but `frames` gone
+        fn look(&self) {
+            *self.left.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 200 - self.frames) };
+        }
+        fn rebuild(&self, _: u32) -> bool { self.grants }
+        fn looked(&self) -> bool { self.left.lock().unwrap().minute.1 > 0 }
+    }
+    let rebuild = |frames: u32, grants: bool| {
+        let w = world(&[1, 2, 3, 4], 1, (2, 1));
+        w.boxes[2].offline.store(true, SeqCst);
+        let st = &w.stripes[0];
+        let (arbiter, throttle, quiet) = (LocalArbiter::from_seed([5; 32]), Throttle::new(1 << 30), Quiet::default());
+        for me in 0..2 {
+            let left = Arc::new(Mutex::new(Allowance::default()));
+            let others = std::iter::once(me).chain((0..4).filter(|i| *i != me));
+            let known = w.c.fleet().places;
+            let (places, stores) = others.map(|i| {
+                let mut p = known.iter().find(|p| p.id == i as u64 + 1).copied().unwrap();
+                (p.up, p.free) = (i != 2, 1 << 40);
+                let s: Arc<dyn PieceStore> = if i == me { w.boxes[i].clone() } else { Arc::new(Relayed(w.boxes[i].clone(), left.clone())) };
+                (p, Some(s))
+            }).unzip();
+            let frames = Looking { left, frames, grants };
+            let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck { since: T0, every: WEEK }, quiet: &quiet, frames: &frames };
+            run_box_batch(&Fleet { places, stores }, 0, &w.c.signers(), &|p| if p == 3 { 10 * WEEK } else { 0 }, &h, "", 32, u64::MAX).unwrap();
+        }
+        (w.boxes[3].exists(&piece_name(&st.bundle, 2, 1, 2)).unwrap(), w.boxes[3].exists(&stripe_name(&st.bundle, 2, 1)).unwrap())
+    };
+    assert_eq!(rebuild(200, true), (true, true), "with its frames it is done");
+    for frames in 0..=10 {
+        assert_eq!(rebuild(frames, false), (false, false), "{frames} frames for looking: (piece, record)");
+    }
 }
