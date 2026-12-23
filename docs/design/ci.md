@@ -738,13 +738,38 @@ runner for nothing.
   no bundle check; `storage.yml` and `proofs.yml` run no test, audit or
   coverage. Their gate jobs report only the queue's runs. A queue branch's
   run (`queue/<n>`, with a base and `CHANGES_TREE`) picks its jobs as before;
-  tags and dispatches by hand run everything. `vm.yml` is another session's
+  tags and dispatches by hand run everything: a dispatch on main with no
+  base is a full run, tests and all, not a cache build. Every gated workflow
+  refuses a `base` that is not a full commit id (40 lowercase hex digits). `vm.yml` is another session's
   to bring in line. `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds
   all of this.
-- Releases and the Workers' deploy read the queue's run of a commit's tree
-  (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`), bound to
-  the queue's merge (docs/design/repository-ci.md); `release.yml` starts on
-  every merge to main, the queue's run being over by then.
+- Releases and the Workers' deploy read the queue's runs
+  (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`, alike;
+  docs/design/repository-ci.md); `release.yml` starts on every merge to
+  main, the queue's run being over by then. A queue run tests only what
+  differs from the main it was built on, so the gate proves a chain: from
+  the released commit back along main's first parents, every commit is a
+  merge the queue made (bound to its queue commit: the merge's tree and both
+  parents, `Queue-Base`, `Queue-Head` as full commit ids, `Queue-PR`), whose
+  floor runs are GitHub Actions' own dispatches on `queue/<Queue-PR>` titled
+  exactly `<workflow> queue/base <Queue-Base>` and passed, until a commit
+  with a full run: every floor workflow dispatched on main at exactly that
+  commit with no base, all required checks passed, `MUST_RUN`'s jobs run
+  (a skipped one counts only in a queue run of the chain, its `changes` job
+  passed). At most 100 first parents are walked. The chain does not yet end
+  at the last released commit: that needs the gate to verify the release's
+  signed record, not built.
+- An admin merge (or any commit the queue did not make) breaks the chain,
+  and then only a full run of the released commit itself closes it, started
+  by hand at release time with main at that commit; the refusal prints it:
+
+  ```
+  for w in app os proofs deps storage vm; do gh workflow run $w.yml --ref main; done
+  ```
+
+  Tonight's admin merges (#497, #499, #500, #502, #504, and #440 with #466,
+  2026-12-22) are such breaks: the first release after them needs that full
+  run.
 - Proven trees are per job: each passing job of a queue run runs a step
   `proven <job>` in `app-required` (`linux`, `walk`, `platforms`, `android`;
   `.github/proven.py` reads it from GitHub). Main's runs test nothing and
@@ -1196,7 +1221,7 @@ before the queue:
   Not built: a new GitHub App is David's decision.
 - The owner, an administrator, can merge past protection; that is outside
   what the queue guards, and such a merge is never released by itself.
-- The release gates read the queue's run of a commit's tree (main runs no
+- The release gates read the queue's runs back to a full run (main runs no
   CI). What can still make a release of an untested tree: somebody with
   write access, plus an admin merge of that very tree. Write access lets a
   workflow of their own (`pull_request`, `actions: write`) dispatch a
@@ -1206,6 +1231,11 @@ before the queue:
   merge the queue made of exactly that tree, or one an administrator made
   that looks so. Taking `actions: write` from `queue-label.yml` would not
   close it: a branch can add a workflow of its own.
+- What would close this class: the queue's dispatches made by a GitHub App
+  identity of our own (its key in an environment open to main only), and
+  the gates asking that `triggering_actor` be that app, not
+  `github-actions[bot]`, which any workflow of the repository can act as.
+  The same app would post `queue-tested`. David creates it; not now.
 
 ## VM tests of this repository
 
@@ -1269,8 +1299,8 @@ when PRs merge to main so that they always build against most recent."
   - the walk's sections of what it touches (below);
   - everything, when it changes the workspace's `Cargo.toml` or
     `Cargo.lock`, or CI's own rules.
-- Main runs everything on every push, and the release gate keeps requiring
-  every system green on the released commit. A pull request that ran less
+- The merge queue's run of a change is its test, and the release gate
+  proves the chain of such runs back to a full run (above). A pull request that ran less
   than everything proves nothing for the merge: only a full run's
   `proven <job>` step runs (`.github/proven.py`).
 - An internal change that breaks a dependent anyway is a promise that was

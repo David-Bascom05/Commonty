@@ -13,21 +13,30 @@ published app version, the download page) stay manual.
 
 ## The gate
 
-Nothing is released or deployed until the merge queue's run of that exact
-commit's tree passed (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`;
-main runs no CI, docs/design/ci.md):
+Nothing is released or deployed until GitHub's run records prove the commit
+tested whole (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`,
+alike; main runs no CI, docs/design/ci.md). A queue run tests only what
+differs from the main it was built on, so the gate proves a chain: from the
+commit back along main's first parents (at most 100), each is a merge the
+queue made whose run passed, as below, until a commit with a full run: each
+floor workflow dispatched on main at exactly that commit with no base (its
+title the workflow's name alone), every required check passed, and
+`MUST_RUN`'s jobs run, none skipped. An admin merge breaks the chain; only a
+full run of the released commit itself closes it then, started by hand
+(the refusal prints the command; docs/design/ci.md has it). For each commit
+of the chain:
 
 - the commit is on main, and no tag is named `main`;
 - the queue made it: a merge whose two parents are main before and the pull
   request's head, with the tree of the queue's commit built from exactly
   those two (its message names them as `Queue-Base` and `Queue-Head`, on
-  `queue/<Queue-PR>`). An admin merge, or any commit the queue did not make,
-  is never released by itself, whatever runs exist for it; the next commit
-  that passed carries it;
+  `queue/<Queue-PR>`, both full commit ids);
 - each of `app`, `os`, `proofs`, `deps` and `storage` has a run of that queue
-  commit that is GitHub Actions' own dispatch on its queue branch, carrying
-  its base in its name, in this repository (never a push, a pull request's,
-  a fork's or a dispatch by hand), and its newest run succeeded;
+  commit that is GitHub Actions' own dispatch on its queue branch, titled
+  exactly `<workflow> queue/base <Queue-Base>`, in this repository (never a
+  push, a pull request's, a fork's or a dispatch by hand), and its newest
+  run succeeded; a skipped `MUST_RUN` job counts only beside a `changes` job
+  that passed;
 - every check main's protection requires ran in those runs and passed, and
   so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
   `cargo-deny`, `storage-required`) whatever protection names. The list is read from
