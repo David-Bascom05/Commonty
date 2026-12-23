@@ -50,7 +50,8 @@ else if runTests then
   pkgs.linkFarm "commonty-storage-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      # the power cut tests run the store under strace (store/tests/powercut.rs)
+      path = ((rust.tested m).override { testInputs = [ pkgs.strace ]; }).test;
     }) members
   )
 else
