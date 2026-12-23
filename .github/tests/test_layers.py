@@ -51,8 +51,6 @@ STILL_WRONG = {
         "its testing feature's mail round moves to app/mail",
     ("app/device", "core/photos/store", "ships"):
         "plans.rs writes out the one type it uses, cache::Safe",
-    ("app/device", "core/drive", "ships"):
-        "default_budget and shows move to app/device (batch 4, #388)",
     # one app and another
     ("app/games", "app/computers", "ships"):
         "the pacing and the SSH key's text move down",
@@ -66,8 +64,6 @@ STILL_WRONG = {
         "Git and its CI are one app, or CI tells Git through core",
     ("core/git/remote", "core/ci/workflow", "ships"):
         "the same",
-    ("core/drive", "core/photos/core", "ships"):
-        "the Photos folder is Photos' to give the drive (batch 4, #388)",
     ("core/monty/w5", "core/movies/core", "ships"):
         "Movies' tools move to core/movies, as Git's are (batch 4, #376)",
     ("core/monty/w5", "core/photos/core", "ships"):
@@ -81,8 +77,6 @@ STILL_WRONG = {
         "as core/git/remote (batch 4, #458)",
     ("app/photos", "app/movies", "tests"):
         "the lock's test of both moves to app/tauri",
-    ("core/accounts/keys", "core/drive", "tests"):
-        "the drive's test moves to core/drive (batch 4, #388)",
     ("core/accounts/keys", "core/photos/core", "tests"):
         "the album test moves to core/photos",
     ("core/accounts/keys", "core/photos/store", "tests"):
