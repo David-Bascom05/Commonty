@@ -1207,6 +1207,14 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
     assert_eq!(list["computers"][0]["running"], false);
     assert_eq!(list["computers"][0]["pending"], "delete");
+    // its box not heard from for six minutes: the list says so, and the
+    // delete still waits
+    assert_eq!(list["computers"][0]["boxAway"], false);
+    let heard = engine.state.nodes[&3].seen;
+    engine.state.nodes.get_mut(&3).unwrap().seen = now() - 360;
+    let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!((&list["computers"][0]["boxAway"], &list["computers"][0]["pending"]), (&json!(true), &json!("delete")));
+    engine.state.nodes.get_mut(&3).unwrap().seen = heard;
     // back from Trash it is on his network again; purged, its box frees it
     // and it is gone once the box says so
     let again = |e: &mut Engine, what: &str| ask(e, &signer, &key(2), "computer-change", json!({ "id": "0123456789abcdef", "do": what }).to_string(), Some((&st, count)), &w.fleet);

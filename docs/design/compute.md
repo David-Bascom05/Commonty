@@ -755,7 +755,10 @@ Built:
   most four, signed afresh for that box and epoch to last two minutes. It
   hands them one at a time, on a thread of its own, to the compute
   service's socket (group `commonty-compute-orders`, the agent's only).
-  Orders wait a day at most; nothing is written per ask (cost.rs
+  An order that starts or makes something (create, start, rebuild, resize)
+  waits a day at most, and the computer then says its box did not answer. A
+  stop, delete, purge or restore waits for its box as long as it takes; the screen says stopping, box offline, until
+  the box confirms. Nothing is written per ask (cost.rs
   `ROWS_PER_COMPUTE_ASK = 0`, and 6 rows per `computer-create`, measured in
   `controller_rows_written_a_day`).
 - What came of each order (built 2026-12-12): the agent hands an order on
@@ -1038,7 +1041,7 @@ stable, and changes are noted here.
 - A stale order is judged from what the box holds now, so after an agent
   restart an older order of a computer changed since can show as failed
   until the next order succeeds. Only orders handed on and not yet told are
-  sent again, and they wait a day at most.
+  sent again; one that starts or makes something waits a day at most.
 - The controller paces every asker (pace.rs): 12 client requests a minute,
   past it a 429 with Retry-After, and a box hinted at most once a minute. A
   paced hint is a row in the object's `hints` table, written before the
