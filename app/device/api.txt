@@ -346,7 +346,6 @@ crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
 crate::hooks: pub fn client_synced(device: &Device)
-crate::hooks: pub fn client_synced(device: &Device, client: &Client)
 crate::hooks: pub fn ended_for(dir: &Path) -> Vec<String>
 crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
@@ -354,14 +353,12 @@ crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register(name: &'static str, service: &'static dyn Service)
-crate::hooks: pub fn revoked()
 crate::hooks: pub fn revoked(device: &Device)
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
 crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
 crate::hooks: pub fn stop()
 crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
-crate::hooks: pub fn take_staged(client: &mut Client)
 crate::hooks: pub fn take_staged(device: &Device)
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
