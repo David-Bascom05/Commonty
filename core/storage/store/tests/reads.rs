@@ -297,3 +297,24 @@ fn an_open_copy_still_has_its_keys() {
     assert_ne!(copy.device_key().sign(b"m"), [0u8; 64]);
     assert!(!copy.stores().is_empty());
 }
+
+// A catalog that puts a chunk where its bundle has no bytes: that file is an
+// error, not the end of the program
+#[test]
+fn a_catalog_that_does_not_fit_its_bundle_is_an_error_for_that_file() {
+    let mut w = world(3);
+    w.c.put("a.bin", &data(300_000, 1)).unwrap();
+    w.c.put("b.bin", &data(200_000, 2)).unwrap();
+    let (_d, mut r) = reader(&mut w);
+    let good = r.cat.chunks.clone();
+    let id = r.cat.index.versions.iter().find(|v| v.path == b"a.bin").map(|v| r.cat.manifests[&v.content][0].id).unwrap();
+    let loc = good[&id];
+    let len = r.cat.bundles[&loc.bundle].len;
+    for offset in [len - 1, len, len + 1, 2 * len, 9 * len, u64::MAX - 8] {
+        r.cat.chunks.get_mut(&id).unwrap().offset = offset;
+        assert!(r.get("a.bin").is_err(), "offset {offset} of {len}");
+        assert_eq!(r.get("b.bin").unwrap(), data(200_000, 2), "the other file reads");
+    }
+    r.cat.chunks.get_mut(&id).unwrap().offset = loc.offset;
+    assert_eq!(r.get("a.bin").unwrap(), data(300_000, 1));
+}

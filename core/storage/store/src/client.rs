@@ -79,7 +79,12 @@ pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
 // the log is folded into a fresh catalog once it grows past this
-pub const LOG_LIMIT: u64 = 8 * 1024 * 1024;
+pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
+// Each save logs its open bundle's whole record, so a bundle takes so many
+// chunks at most; far fewer once that many wait to be sent (an import), where
+// the records of every save add up to the log's size
+const BUNDLE_CHUNKS: usize = 1024;
+const IMPORT_CHUNKS: usize = 192;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -138,6 +143,8 @@ pub struct Taken {
     pub report: SyncReport,
     listed: HashMap<u64, Vec<String>>,
     done: bool,
+    // the flush's second part, still to do
+    rest: Option<(FlushReport, std::time::Instant)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -312,6 +319,11 @@ impl FleetConfig {
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
+    // bundles looked for under another ratio in vain, not looked for again
+    // until a sync takes something in or other boxes answer; and the boxes
+    // that answered the last one. Shared with the read copies
+    in_vain: Arc<Mutex<HashSet<Hash>>>,
+    reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
     dir: PathBuf,
@@ -902,6 +914,8 @@ impl Client {
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             writes: Default::default(),
+            in_vain: Default::default(),
+            reached: Vec::new(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
             respread_began: None,
@@ -997,11 +1011,12 @@ impl Client {
     // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
         let mut n = 0;
+        inbox::set_apart(&self.dir)?;
         for name in inbox::items(&self.dir)? {
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
                 continue;
             }
-            let at = self.dir.join(inbox::INBOX).join(&name);
+            let at = inbox::at(&self.dir, &name);
             let sealed = match fs::read(&at) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 r => r.map_err(Error::from),
@@ -2488,6 +2503,8 @@ impl Client {
     pub fn read_copy(&self) -> Client {
         Client {
             writes: self.writes.clone(),
+            in_vain: self.in_vain.clone(),
+            reached: self.reached.clone(),
             coming: self.coming.clone(),
             folder: None,
             dir: self.dir.clone(),
@@ -3492,9 +3509,7 @@ impl Client {
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();
         let mut bundles_touched: Vec<Hash> = Vec::new();
-        // bundles whose whole record the log must carry: new to it, or sealed
-        // now. An open bundle already in the log grows by its Chunk entries.
-        let mut whole: Vec<Hash> = Vec::new();
+        let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
         for p in prepared {
             refs.push(ChunkRef {
                 id: p.id,
@@ -3523,9 +3538,6 @@ impl Client {
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
-            if rec.chunks.is_empty() && !whole.contains(&bundle) {
-                whole.push(bundle);
-            }
             cat.chunks.insert(
                 p.id,
                 ChunkLoc {
@@ -3541,11 +3553,10 @@ impl Client {
                 id: p.id,
                 len: sealed.len() as u64,
             });
-            if rec.len >= BUNDLE_TARGET {
+            waiting += 1;
+            let most = if waiting > BUNDLE_CHUNKS { IMPORT_CHUNKS } else { BUNDLE_CHUNKS };
+            if rec.len >= BUNDLE_TARGET || rec.chunks.len() >= most {
                 rec.state = BundleState::Sealed;
-                if !whole.contains(&bundle) {
-                    whole.push(bundle);
-                }
             }
             if let Some(loc) = self.cat.chunks.get(&p.id) {
                 self.pending.push(Entry::Chunk(p.id, *loc));
@@ -3554,7 +3565,10 @@ impl Client {
                 bundles_touched.push(bundle);
             }
         }
-        for b in bundles_touched.into_iter().filter(|b| whole.contains(b)) {
+        // every bundle touched is logged whole: the version before this one
+        // takes a bundle to be as long as its last whole record, and cuts the
+        // cache file to that when it opens the folder
+        for b in bundles_touched {
             if let Some(rec) = self.cat.bundles.get(&b) {
                 self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
@@ -3983,7 +3997,7 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
-        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset + loc.sealed as u64)
+        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
     // the kept chunks over their bound: the least recently read go
@@ -4046,7 +4060,7 @@ impl Client {
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
-            if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
+            if f.metadata()?.len() >= loc.offset.saturating_add(loc.sealed as u64) {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
@@ -4168,7 +4182,7 @@ impl Client {
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
         let cache = self.cache_path(bundle);
         if let Ok(mut f) = File::open(&cache) {
-            if f.metadata()?.len() >= offset + len {
+            if f.metadata()?.len() >= offset.saturating_add(len) {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0u8; len as usize];
                 f.read_exact(&mut out)?;
@@ -4179,6 +4193,10 @@ impl Client {
             .stripe
             .as_ref()
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
+        // nothing to rebuild a bundle for
+        if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
+            return Err(Error::Corrupt("chunk beyond its bundle"));
+        }
         if let Ok(b) = self.fetch_range(stripe, offset, len) {
             return Ok(b);
         }
@@ -4223,7 +4241,53 @@ impl Client {
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        match self.cut_anew(known) {
+            Some((_, bytes)) => Ok(bytes),
+            None => Err(last),
+        }
+    }
+
+    // Another device may have cut a bundle anew (more boxes answer now than
+    // when it was saved) and dropped the pieces known here: its record in
+    // another ratio, asked of the boxes once the known one cannot be read.
+    // Only the ratios the bundle can have are asked for, each of each box,
+    // and only a record whose pieces read counts. Nothing found is
+    // remembered: scrolling an album with a box off asks once a bundle, not
+    // once a picture. It reads pieces only (fetch_bundle), so it never looks
+    // again from within
+    fn cut_anew(&self, known: &Stripe) -> Option<(Stripe, Vec<u8>)> {
+        if self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).contains(&known.bundle) {
+            return None;
+        }
+        let default = ratio_for(&self.cat.rules(), b"");
+        let target = self.wanted_ratios().get(&known.bundle).copied().unwrap_or(default);
+        let mut ratios: Vec<(u64, u64)> = Vec::new();
+        for (k, m) in [target, default] {
+            for disks in (1..=k + m).rev() {
+                if let Some(r) = effective_ratio(k, m, disks) {
+                    if r != (known.k as u64, known.m as u64) && !ratios.contains(&r) {
+                        ratios.push(r);
+                    }
+                }
+            }
+        }
+        let signers = self.signers();
+        for (k, m) in ratios {
+            let name = stripe_name(&known.bundle, k as u32, m as u32);
+            let record = self.places_nearest_first().into_iter().find_map(|place| {
+                let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
+                let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
+                (same && st.valid(&signers)).then_some(st)
+            });
+            if let Some(st) = record {
+                let st = self.freshest_stripe(&st);
+                if let Ok(bytes) = self.fetch_bundle(&st) {
+                    return Some((st, bytes));
+                }
+            }
+        }
+        self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(known.bundle);
+        None
     }
 
     /// The places reachable now, nearest first by the ranker (the reach
@@ -4371,10 +4435,11 @@ impl Client {
     // When it is not (it is far, or nobody holds it), the same range of the
     // k nearest pieces is read and decoded; if that fails, the data piece.
     pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        // where the catalog says a chunk is may not fit the bundle it names
         let plen = stripe.piece_len;
         let mut parts = Vec::new();
         let mut pos = offset;
-        let end = offset + len;
+        let end = offset.checked_add(len).filter(|end| *end <= stripe.len && plen > 0).ok_or(Error::Corrupt("chunk beyond its bundle"))?;
         while pos < end {
             let piece = (pos / plen) as u32;
             let within = pos % plen;
@@ -4713,12 +4778,22 @@ impl Client {
 
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
         let mut report = FlushReport::default();
+        let began = std::time::Instant::now();
+        if self.flush_send(&mut report, began)? {
+            self.flush_rest(&mut report, began)?;
+        }
+        Ok(report)
+    }
+
+    // A flush's first part: what was written here goes to the boxes. False
+    // when there is no going on (no box yet, or the budget is spent)
+    fn flush_send(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         self.refresh_account()?;
         if self.account.member(&self.device.public()).is_none() {
             report
                 .warnings
                 .push("this device has not reached a box yet: nothing uploaded".into());
-            return Ok(report);
+            return Ok(false);
         }
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
@@ -4738,13 +4813,10 @@ impl Client {
         // the app's uploader takes sealed bundles (upload.rs): this flush
         // only seals and migrates
         let sealed = if self.upload_elsewhere || self.take_in_first { Vec::new() } else { sealed };
-        let began = std::time::Instant::now();
-        // at least one bundle a flush, so a small budget still goes forward
-        let spent = |b: &Option<std::time::Duration>, r: &FlushReport| r.uploaded + r.migrated > 0 && b.is_some_and(|b| began.elapsed() >= b);
         for id in sealed {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(false);
             }
             let target = wanted.get(&id).copied().unwrap_or(default);
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
@@ -4759,6 +4831,16 @@ impl Client {
             report.uploaded += 1;
             self.save()?;
         }
+        Ok(true)
+    }
+
+    // The rest of a flush: stored bundles cut anew for the boxes there are
+    // now, strays taken away, the recovery commit. A sync does it only once
+    // it has taken in what other devices did: one of them may have cut a
+    // bundle anew already and dropped the pieces known here
+    fn flush_rest(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<(), Error> {
+        let wanted = self.wanted_ratios();
+        let places = self.without_drained(self.places());
         let stored: Vec<Hash> = self
             .cat
             .bundles
@@ -4767,9 +4849,9 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in stored {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(());
             }
             let Some(rec) = self.cat.bundles.get(&id) else {
                 continue;
@@ -4818,15 +4900,15 @@ impl Client {
         let recent = |at: Option<&&str>| at.and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t <= now && now - t < 3600);
         if report.uploaded + report.migrated + report.strays == 0 && same {
             match note.get(1).copied() {
-                Some("ok") if note.len() == 2 => return Ok(report),
+                Some("ok") if note.len() == 2 => return Ok(()),
                 // a device that saved nothing has nothing to try again for
                 Some("best-effort") if self.cat.seq == 0 || recent(note.get(2)) => {
                     report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 Some("failed") if recent(note.get(2)) => {
                     report.warnings.push("RECOVERY COMMIT PENDING: the last try failed; tried again within the hour".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -4854,7 +4936,7 @@ impl Client {
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
         }
-        Ok(report)
+        Ok(())
     }
 
     fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
@@ -5269,6 +5351,16 @@ impl Client {
                 if (cur.k as u64, cur.m as u64) == (k, m) {
                     return Ok(());
                 }
+                // the pieces known here may be gone, cut anew by another
+                // device: its record is taken over, nothing written
+                if self.bundle_bytes(&rec).is_err() {
+                    if let Some((other, _)) = self.cut_anew(&cur) {
+                        if let Some(r) = self.cat.bundles.get_mut(id) {
+                            r.stripe = Some(other);
+                        }
+                        return self.save();
+                    }
+                }
                 let mut mig =
                     ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
                 let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
@@ -5352,10 +5444,16 @@ impl Client {
             self.save()?;
             fs::remove_file(self.dir.join("resync"))?;
         }
-        match self.flush() {
-            Ok(f) => report.more = f.more,
-            Err(e) => report.flush = Some(e.to_string()),
-        }
+        let mut sent = FlushReport::default();
+        let began = std::time::Instant::now();
+        let rest = match self.flush_send(&mut sent, began) {
+            Ok(go_on) => go_on,
+            Err(e) => {
+                report.flush = Some(e.to_string());
+                false
+            }
+        };
+        report.more = sent.more;
         let mine = format!("index/{:016x}", self.cat.device);
         // What each place holds of the devices' catalogs and their marks
         // (`index/<device>.<change key>`): one list a place. A place that no
@@ -5374,7 +5472,7 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, done: true });
+            return Ok(Taken { report, listed, done: true, rest: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
@@ -5433,10 +5531,17 @@ impl Client {
         }
         // what an unlock held back goes now, before it is told of as sent
         if std::mem::take(&mut self.take_in_first) {
-            match self.flush() {
-                Ok(f) => report.more = f.more,
+            let mut held = FlushReport::default();
+            match self.flush_send(&mut held, std::time::Instant::now()) {
+                Ok(_) => report.more |= held.more,
                 Err(e) => report.flush = Some(e.to_string()),
             }
+        }
+        let mut reached: Vec<u64> = listed.keys().copied().collect();
+        reached.sort_unstable();
+        if !theirs.is_empty() || reached != self.reached {
+            self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.reached = reached;
         }
         self.find_coming();
         self.attach_known_boxes();
@@ -5457,13 +5562,13 @@ impl Client {
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved_intake = true;
         }
-        Ok(Taken { report, listed, done: false })
+        Ok(Taken { report, listed, done: false, rest: rest.then_some((sent, began)) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, done } = taken;
+        let Taken { mut report, listed, done, rest } = taken;
         if done {
             return Ok(report);
         }
@@ -5474,6 +5579,13 @@ impl Client {
         let took_in = self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
         if took_in {
             self.save()?;
+        }
+        // cut anew only now that what others did is here and on the disk
+        if let Some((mut sent, began)) = rest {
+            match self.flush_rest(&mut sent, began) {
+                Ok(()) => report.more |= sent.more,
+                Err(e) => report.flush = Some(e.to_string()),
+            }
         }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
@@ -6975,4 +7087,10 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
         out.insert(key, h.to_string());
     }
     Some(out)
+}
+
+// a flush that did something and has used up its time: at least one bundle a
+// flush, so a small budget still goes forward
+fn spent(budget: &Option<std::time::Duration>, r: &FlushReport, began: std::time::Instant) -> bool {
+    r.uploaded + r.migrated > 0 && budget.is_some_and(|b| began.elapsed() >= b)
 }

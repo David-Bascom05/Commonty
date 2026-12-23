@@ -108,6 +108,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       # no icon but the ones app/logo makes, and Tauri's default nowhere
       - name: The icons
         run: python3 -B app/logo/scan.py
@@ -390,6 +394,10 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -524,6 +532,11 @@ jobs:
     steps:
       - if: env.MODE == 'test'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        if: env.MODE == 'test'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - if: env.MODE == 'test'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -645,6 +658,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -728,6 +745,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -772,6 +793,10 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -835,6 +860,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -935,6 +964,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: app-linux-x86_64

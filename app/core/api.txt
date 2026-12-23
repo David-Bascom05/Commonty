@@ -279,6 +279,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub mail_domain: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_pin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes: Vec<String>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub offline: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub organisations: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub set_up: bool
@@ -287,6 +288,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub sign_in: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unlocked: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unread_saves: Option<UnreadSaves>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unread_saves_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub update_ready: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub uploads: Uploads
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub username: Option<String>
@@ -663,6 +665,7 @@ crate::settings: impl Default for Settings
 crate::settings: impl Settings
 crate::settings: impl Settings :: pub fn parse(bytes: &[u8]) -> Settings
 crate::settings: impl Settings :: pub fn preview_on(&self, service: &str) -> bool
+crate::settings: impl Settings :: pub fn read(bytes: &[u8]) -> Option<Settings>
 crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]
