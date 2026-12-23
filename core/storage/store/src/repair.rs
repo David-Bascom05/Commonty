@@ -1095,7 +1095,10 @@ fn run_box_names(
         // over, Repairer::round), and is passed: no box may stop repair there
         if over {
             report.stripes -= 1;
-            report.waiting += (at == 0) as usize;
+            if at == 0 {
+                report.waiting += 1;
+                report.scrub_pending = true;
+            }
             return (report, at.max(1));
         }
         let alive = (0..st.n() as u64)

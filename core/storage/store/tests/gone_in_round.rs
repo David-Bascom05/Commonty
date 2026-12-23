@@ -295,6 +295,7 @@ fn a_stripe_that_takes_the_round_alone_does_not_hold_up_the_rest() {
         let late = [0, 2].map(|b| Arc::new(Way { takes: HANG, ..Way::to(&w, b, usize::MAX, HANG) }));
         let (r, n) = w.page(2, T, &[(1, &late[0]), (3, &late[1])], 0, &mut after, 32);
         assert_eq!((n, r.waiting, r.rebuilt), (1, 32.min(40 - i), 0), "{r:?}");
+        assert!(r.scrub_pending, "passed unlooked at, and the cycle counts as whole");
         assert_eq!(after.is_empty(), i == 39);
     }
 }
