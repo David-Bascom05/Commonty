@@ -1,0 +1,87 @@
+//! Movies from end to end, headless (commonty_app_device::testing): a video added, listed and played
+#![allow(unused_imports)]
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Config;
+use commonty_accounts::transport::Http;
+use commonty_accounts_core::log::Key;
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_authn::{Authenticator, Fake, Unlocked};
+use commonty_app_core::commands::{Admin, Manage, SignIn};
+use commonty_app_core::lock::Why;
+use commonty_app_keystore::FileStore;
+use commonty_storage::catalog::BoxRec;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+use commonty_app_device::testing::*;
+use crate::prelude::*;
+
+// a small silent video made by ffmpeg, picked as Import picks it, added,
+// listed on Movies' home, and played as the window plays it, by ranges, every
+// byte the file's own. On Linux, where the checks have ffmpeg
+#[cfg(target_os = "linux")]
+#[test]
+fn movies_add_a_silent_video_list_and_play_it() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [4; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [8; 32]).with_pin("1357")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+
+    // two seconds of picture and no sound track at all
+    let film = w.tmp.path().join("films").join("Quiet Test (2024).mp4");
+    std::fs::create_dir_all(film.parent().unwrap()).unwrap();
+    let made = Command::new(std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into()))
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]).arg(&film).status()
+        .expect("ffmpeg, for the test's video (FFMPEG or on PATH)");
+    assert!(made.success());
+    let original = std::fs::read(&film).unwrap();
+
+    let movies = |v: serde_json::Value| laptop.movies(&v);
+    let home = movies(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!(home["films"], serde_json::json!([]));
+    // picked as the Import screen's "Add films" picks: one file, one film
+    let picked = laptop.movies_import_picked(vec![film.clone()], false).unwrap();
+    assert_eq!(picked["plan"].as_array().unwrap().len(), 1, "{picked}");
+    assert_eq!((picked["plan"][0]["kind"].as_str(), picked["plan"][0]["name"].as_str(), picked["plan"][0]["year"].as_u64()), (Some("film"), Some("Quiet Test"), Some(2024)));
+    laptop.movies_import_run(&serde_json::json!({ "titles": [{ "at": 0 }] })).unwrap();
+    let st = laptop.movies_import_state();
+    assert_eq!((st["running"].as_bool(), st["done"].as_u64(), st["errors"].as_array().map(Vec::len)), (Some(false), Some(1), Some(0)), "{st}");
+
+    // listed on Movies' home, under its name, with its length
+    let home = movies(serde_json::json!({ "do": "open" })).unwrap();
+    let films = home["films"].as_array().unwrap();
+    assert_eq!(films.len(), 1, "{home}");
+    let title = films[0].as_str().unwrap();
+    assert_eq!(home["titles"][title]["name"], "Quiet Test");
+    let video = &home["film"][title];
+    let id = video["id"].as_str().unwrap();
+    assert_eq!(video["file"].as_str(), Some("Quiet Test (2024).mp4"));
+
+    // played as the window asks for it: the opening range, then the rest
+    let token = home["token"].as_str().unwrap();
+    let path = format!("/{token}/mv/{id}");
+    let head = laptop.movie_bytes(&path, 0, 4096).unwrap();
+    assert_eq!((head.start, head.total), (0, original.len() as u64));
+    let mut all = head.bytes.clone();
+    while (all.len() as u64) < head.total {
+        let more = laptop.movie_bytes(&path, all.len() as u64, 64 << 10).unwrap();
+        assert_eq!(more.start, all.len() as u64);
+        all.extend_from_slice(&more.bytes);
+    }
+    assert!(all == original, "the film played back is not the file added");
+    assert!(laptop.movie_bytes(&format!("/{}/mv/{id}", "0".repeat(32)), 0, 16).is_err(), "another opening's token");
+}

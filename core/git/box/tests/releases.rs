@@ -145,9 +145,6 @@ fn serve(l: std::net::TcpListener, shared: Arc<Shared>) {
 }
 
 
-fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
-    files(dir, out)
-}
 
 fn get(url: &str) -> (u16, Vec<u8>) {
     let r = ureq::get(url).config().http_status_as_error(false).build().call().unwrap();

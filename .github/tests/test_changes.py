@@ -33,6 +33,13 @@ def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,
 
 
 class Plan(unittest.TestCase):
+    def test_the_flake_checks_skip_only_notes_and_proofs(self):
+        for f in ("core/git/remote/src/lib.rs", "Cargo.lock", "tests/default.nix", "workers/mail/worker.js",
+                  ".github/workflows/os.yml", ".github/changes.py"):
+            self.assertTrue(decide([f])[0]["rust_checks"], f)
+        for f in ("README.md", "docs/design/ci.md", "proofs/model/a.lean", ".github/workflows/app.yml"):
+            self.assertFalse(decide([f])[0]["rust_checks"], f)
+
     def test_web_only_runs_linux_alone(self):
         out, _ = decide(["app/web/photos.js", "app/web/app.css", "app/web/index.html"])
         self.assertTrue(out["app"])
@@ -144,14 +151,16 @@ class Plan(unittest.TestCase):
         out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
         self.assertFalse(out["cargo_nix"])
 
-    def test_the_vm_tests_run_for_all_but_notes_proofs_and_other_workflows(self):
-        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"],
-                      [".github/workflows/app.yml", ".github/queue.py", ".github/storage/x.py"]):
+    def test_the_vm_tests_run_for_all_but_notes_and_proofs(self):
+        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"]):
             out, _ = decide(files)
             self.assertFalse(out["vm"], files)
         for files in (["core/storage/store/src/lib.rs"], ["os/base/default.nix"], ["tests/ci/queue.sh"],
                       ["app/web/app.css"], ["workers/site/index.js"], ["fleet/fleet.json"], ["flake.lock"],
                       [".github/workflows/vm.yml"], [".github/changes.py"], [".github/tests/test_workflows.py"],
+                      # anything under .github: the workflows and scripts decide what runs
+                      [".github/workflows/app.yml"], [".github/queue.py"], [".github/vm-plan.py"],
+                      [".github/proven.py"], [".github/actions/vm-test/action.yml"], [".github/storage/x.py"],
                       ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
             out, _ = decide(files)
             self.assertTrue(out["vm"], files)
@@ -192,16 +201,24 @@ class Main(unittest.TestCase):
         # an empty range: nothing changed between HEAD and HEAD
         r = subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/changes.py"), head, head],
                            capture_output=True, text=True, check=True, env=env, cwd=changes.ROOT)
-        return dict(line.split("=") for line in r.stdout.split())
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    # the lists (units.py's): every unit and the whole walk, or none
+    LISTS = ("units", "app_units", "sections")
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
-        self.assertEqual(set(out.values()), {"true"}, out)
+        # every job
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
+        self.assertIn("commonty-app", out["units"].split())
+        self.assertIn("commonty-storage-core", out["units"].split())
+        self.assertEqual(out["sections"], "", "the whole walk")
 
     def test_a_queue_run_with_nothing_changed_runs_nothing(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/queue/1",
                                 "CHANGES_TREE": "true"})
-        self.assertEqual(set(out.values()), {"false"}, out)
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"false"}, out)
+        self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
 
@@ -217,7 +234,9 @@ class AppPlan(unittest.TestCase):
         script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
         env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
                "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
-               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false"}
+               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
+               # a unit to test and a section to walk (units.py)
+               "UNITS": "commonty-app", "WALK": "true"}
         body = "\n".join(l[10:] for l in script.splitlines()[1:])
         r = subprocess.run(["bash", "-c", body], env=dict(env, **over), capture_output=True, text=True, check=True)
         return dict(l.split("=", 1) for l in r.stdout.split())

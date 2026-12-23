@@ -3,6 +3,8 @@
 //! last look, for the alerts the person left on. The page itself checks every
 //! field it shows (web/status/view.js)
 
+use crate::device::Device;
+use crate::services::prelude::*;
 use commonty_status::Service;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -135,10 +137,17 @@ pub fn look(dir: &Path, now: Seen, on: impl Fn(&str) -> bool) -> Vec<String> {
     lines
 }
 
-impl crate::device::Device {
+/// The status page's part of the device
+pub trait StatusExt {
     /// The page's asks: `kept` (at once, from this device), `fetch`, and for
     /// an admin `health`
-    pub fn service_status(&self, action: &Value) -> Result<Value, String> {
+    fn service_status(&self, action: &Value) -> Result<Value, String>;
+    /// The hourly look for the alerts, while unlocked: what to tell the person
+    fn status_alerts(&self, games: &Value) -> Vec<String>;
+}
+
+impl StatusExt for Device {
+    fn service_status(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("kept") => Ok(kept(&self.dir)),
             Some("fetch") => fetch(&self.dir, if crate::walk::on() { NOWHERE } else { URL }).inspect_err(|e| eprintln!("status: not fetched: {e}")),
@@ -150,9 +159,9 @@ impl crate::device::Device {
             }
             Some("health") => {
                 let (key, device) = self.device_signer()?;
-                let fleet = hex::encode(crate::signin::Config::from_fleet().owner.ok_or("this build names no fleet")?);
+                let fleet = hex::encode(commonty_app_device::signin::Config::from_fleet().owner.ok_or("this build names no fleet")?);
                 let signed = |service: &str| -> Result<Value, String> {
-                    let at = crate::device::now();
+                    let at = commonty_app_device::device::now();
                     let nonce = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
                     let sig = key.sign(ask_message(service, &fleet, &device, at, &nonce).as_bytes());
                     Ok(json!({ "device": device, "at": at, "nonce": nonce, "sig": hex::encode(sig) }))
@@ -166,8 +175,7 @@ impl crate::device::Device {
         }
     }
 
-    /// The hourly look for the alerts, while unlocked: what to tell the person
-    pub fn status_alerts(&self, games: &Value) -> Vec<String> {
+    fn status_alerts(&self, games: &Value) -> Vec<String> {
         if !self.inner().lock.is_unlocked() {
             return Vec::new();
         }
@@ -205,7 +213,7 @@ pub fn show(line: &str) {
         }
     }
     #[cfg(target_os = "android")]
-    crate::android::notify_status(line);
+    commonty_app_device::android::notify_status(line);
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = line;
 }

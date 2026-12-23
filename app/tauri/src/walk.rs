@@ -8,6 +8,8 @@
 //! `WALK_SHOT` set, it runs `sh -c "$WALK_SHOT <step>"` after each step (a
 //! screenshot); with `WALK_UNTIL=<step>`, it stops there without a verdict.
 //! Run under Xvfb (app/package.nix, the app check).
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use commonty_app_core::message;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,14 +46,14 @@ fn local_only() {
 /// app's context is there, from setup
 #[cfg(target_os = "android")]
 pub fn start_android() {
-    let Some(flag) = crate::android::files_dir().map(|d| d.join("walk")) else {
+    let Some(flag) = commonty_app_device::android::files_dir().map(|d| d.join("walk")) else {
         return;
     };
     if !flag.exists() {
         return;
     }
     let _ = std::fs::remove_file(&flag);
-    if !crate::android::debuggable() {
+    if !commonty_app_device::android::debuggable() {
         eprintln!("walk: not in a release build");
         return;
     }
@@ -151,7 +153,7 @@ fn status_now() -> Value {
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
-        "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
+        "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": commonty_app_device::signin::qr(CODE) })),
         "username": w.set_up.then_some("david"),
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
@@ -430,7 +432,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             if now.is_empty() {
                 Err("wrong PIN".into())
             } else {
-                crate::devkey::check_new_pin(&new).map(|_| Value::Null)
+                commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
         "git" => git(args["action"].clone(), args["space"].as_str()),
@@ -461,7 +463,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
-                crate::online::tell(app, false);
+                crate::tell::online(app, false);
             }
             Ok(json!({ "offline": false }))
         }
@@ -559,7 +561,7 @@ fn sign_in(way: Value) -> Result<Value, String> {
     match way["way"].as_str().unwrap_or_default() {
         "join" => {
             w.joining = true;
-            Ok(json!({ "joining": { "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) }, "done": false }))
+            Ok(json!({ "joining": { "name": "david", "code": CODE, "qr": commonty_app_device::signin::qr(CODE) }, "done": false }))
         }
         "poll" => Ok(json!({ "done": false })),
         "hold" => {
@@ -573,7 +575,7 @@ fn sign_in(way: Value) -> Result<Value, String> {
             }
             let pin = way["pin"].as_str().unwrap_or_default();
             if w.needs_pin {
-                crate::devkey::check_new_pin(pin)?;
+                commonty_app_device::devkey::check_new_pin(pin)?;
             }
             w.set_up = true;
             w.unlocked = true;
@@ -665,21 +667,21 @@ fn admin(action: Value) -> Result<Value, String> {
 // members' public repositories are made up here, as the site would answer
 
 // the walk's own git world, made at the first ask, in the walk's own HOME
-fn walk_git() -> Result<&'static crate::gitworld::World, String> {
-    static WORLD_GIT: std::sync::OnceLock<crate::gitworld::World> = std::sync::OnceLock::new();
+fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
+    static WORLD_GIT: std::sync::OnceLock<commonty_app_git::gitworld::World> = std::sync::OnceLock::new();
     if let Some(w) = WORLD_GIT.get() {
         return Ok(w);
     }
     #[cfg(target_os = "android")]
-    let home = crate::android::files_dir().ok_or("no folder of the app's")?.join("walk-home");
+    let home = commonty_app_device::android::files_dir().ok_or("no folder of the app's")?.join("walk-home");
     #[cfg(not(target_os = "android"))]
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let w = crate::gitworld::World::at(&home.join("gitworld"), "david")?;
+    let w = commonty_app_git::gitworld::World::at(&home.join("gitworld"), "david")?;
     Ok(WORLD_GIT.get_or_init(|| w))
 }
 
 fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
-    let a = crate::git::action(action)?;
+    let a = commonty_app_git::git::action(action)?;
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
         return match a {
@@ -692,13 +694,13 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     // what the device kept, before the client is asked for
     if !matches!(a, commonty_git::app::Action::Public { .. }) {
         let w = walk_git()?;
-        if let Some(answer) = crate::git::before_client(&w.local(), &a) {
+        if let Some(answer) = commonty_app_git::git::before_client(&w.local(), &a) {
             return answer;
         }
     }
     // reads answer from the device's copies; a fresh look, the site and
     // every change wait on the network, and fail without one
-    let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || crate::git::changes(&a);
+    let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || commonty_app_git::git::changes(&a);
     let (slow, offline) = { let w = world(); (w.git_slow_ms, w.offline) };
     if network && slow > 0 {
         std::thread::sleep(Duration::from_millis(slow));
@@ -923,7 +925,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         // every request to the git world's boxes this slow
         if let Some(ms) = value["gitBoxSlow"].as_u64() {
-            crate::gitworld::BOX_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+            commonty_app_git::gitworld::BOX_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
         }
         // the app started again: nothing of Git's kept in memory
         if value["gitCold"].as_bool() == Some(true) {
@@ -972,7 +974,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             w.offline = off;
             // as the app tells it when a service stops answering
             if let Some(app) = APP.get() {
-                crate::online::tell(app, off);
+                crate::tell::online(app, off);
             }
         }
         return Ok(json!({}));
@@ -1685,12 +1687,85 @@ fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str
 
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP)
+    in_sections(with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
 }
 
 #[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
-    with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE)
+    in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE)
+}
+
+/// The walk's sections (docs/design/ci.md, The walk in sections): a short
+/// shell (signing up, Home, locking) and one section a service. A step is
+/// in the section of the last of these at or before it; the organisation
+/// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
+/// and those sections, with the sections they need, in the walk's order;
+/// unset, the whole walk
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"];
+
+#[cfg(not(target_os = "android"))]
+const DESKTOP_SECTIONS: &[(&str, &str)] = &[
+    ("Login", "shell"),
+    ("Mail", "mail"),
+    ("Photos", "photos"),
+    ("Movies", "movies"),
+    ("VideoHevc", "photos"),
+    ("Files", "files"),
+    ("GitHome", "git"),
+    ("StateOffline", "shell"),
+    ("SettingsAccount", "settings"),
+    ("GamesLibrary", "games"),
+    ("Computers", "computers"),
+    ("Locked", "shell"),
+];
+
+#[cfg(not(target_os = "android"))]
+const PHONE_SECTIONS: &[(&str, &str)] = &[
+    ("PhoneHome", "shell"),
+    ("PhoneMail", "mail"),
+    ("PhoneFiles", "files"),
+    ("PhoneGit", "git"),
+    ("PhoneSettings", "settings"),
+    ("PhoneLocked", "shell"),
+];
+
+/// What a section's steps find left by another's: walked with it, in the
+/// walk's order. The organisations' steps start from Settings (the phone's
+/// from its side list) and expect Home as Settings' steps arranged it
+const NEEDS: &[(&str, &str)] = &[("org", "settings")];
+
+/// The sections WALK_SECTIONS asks for, with what they need; None for all
+fn chosen() -> Option<Vec<&'static str>> {
+    let asked = std::env::var("WALK_SECTIONS").ok().filter(|v| !v.trim().is_empty())?;
+    let mut out = vec!["shell"];
+    let mut todo: Vec<String> = asked.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    while let Some(name) = todo.pop() {
+        let Some(&known) = SECTIONS.iter().find(|s| **s == name) else {
+            eprintln!("walk: no section {name:?} (WALK_SECTIONS; the sections are {})", SECTIONS.join(", "));
+            crate::testexit::end(1);
+        };
+        if !out.contains(&known) {
+            out.push(known);
+            todo.extend(NEEDS.iter().filter(|(s, _)| *s == known).map(|(_, n)| n.to_string()));
+        }
+    }
+    Some(out)
+}
+
+#[cfg(not(target_os = "android"))]
+fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &str)]) -> Vec<Step> {
+    let chosen = chosen();
+    let mut section = "shell";
+    steps
+        .into_iter()
+        .filter(|st| {
+            if let Some((_, s)) = table.iter().find(|(n, _)| *n == st.name) {
+                section = s;
+            }
+            let here = if orgs.iter().any(|(n, _, _)| *n == st.name) { "org" } else { section };
+            chosen.as_ref().is_none_or(|c| c.contains(&here))
+        })
+        .collect()
 }
 
 /// How many steps a whole walk reports
@@ -1797,6 +1872,10 @@ pub fn run(app: tauri::AppHandle) {
         // each step's line says when it ended, from the first: a slow walk
         // shows where its time went
         let began = std::time::Instant::now();
+        match chosen() {
+            Some(c) => eprintln!("walk: sections {} of {}", c.join(", "), SECTIONS.join(", ")),
+            None => eprintln!("walk: every section"),
+        }
         let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
@@ -1925,7 +2004,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "open" if PHOTOS_OPEN_FAILS.load(Ordering::SeqCst) => Err("Photos is catching up with your other devices; try again in a moment".into()),
         "ahead" => {
             let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
+            walk_fitted().ahead(&ids, action["fit"].as_str().and_then(commonty_app_photos::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
         // the editor's save, kept for the export below
@@ -2147,7 +2226,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
 /// Part of the walk's video ("/walk/m/<id>", or a shared album's), the file WALK_VIDEO names (the
 /// app check makes one with ffmpeg): its opening seconds at once, as from
 /// this device's disk, and anything later after a slow network's delay.
-pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
+pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
@@ -2159,7 +2238,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, 
         let at = (start as usize).min(junk.len());
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
-        return Ok(crate::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
+        return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
     }
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
@@ -2171,7 +2250,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, 
     let opening = commonty_photos_store::library::head_len(total, commonty_photos_core::mp4::duration_ms(file).unwrap_or(0));
     if start + len > opening { std::thread::sleep(Duration::from_millis(250)); }
     let at = start as usize;
-    Ok(crate::photos::Played { bytes: file[at..at + len as usize].to_vec(), start, total })
+    Ok(commonty_app_photos::photos::Played { bytes: file[at..at + len as usize].to_vec(), start, total })
 }
 
 fn walk_screen(size: commonty_photos_core::pack::Size) -> &'static Vec<u8> {
@@ -2182,9 +2261,9 @@ fn walk_screen(size: commonty_photos_core::pack::Size) -> &'static Vec<u8> {
 }
 
 // the walk's fitted pictures, made as the device makes them (photos_fit.rs)
-fn walk_fitted() -> &'static std::sync::Arc<crate::photos_fit::Fitted> {
-    static F: std::sync::OnceLock<std::sync::Arc<crate::photos_fit::Fitted>> = std::sync::OnceLock::new();
-    F.get_or_init(|| crate::photos_fit::Fitted::new(192 << 20, Box::new(|_, size| Some(std::sync::Arc::new(walk_screen(size).clone())))))
+fn walk_fitted() -> &'static std::sync::Arc<commonty_app_photos::photos_fit::Fitted> {
+    static F: std::sync::OnceLock<std::sync::Arc<commonty_app_photos::photos_fit::Fitted>> = std::sync::OnceLock::new();
+    F.get_or_init(|| commonty_app_photos::photos_fit::Fitted::new(192 << 20, Box::new(|_, size| Some(std::sync::Arc::new(walk_screen(size).clone())))))
 }
 
 /// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
@@ -2216,7 +2295,7 @@ fn walk_frame() -> Option<&'static (Vec<u8>, Vec<u8>)> {
     F.get_or_init(|| {
         let bytes = std::fs::read(std::env::var_os("WALK_VIDEO")?).ok()?;
         let n = bytes.len() as u64;
-        let r = commonty_photos_render::make(&crate::movies_convert::frame_of(bytes, n)?).ok()?;
+        let r = commonty_photos_render::make(&commonty_app_movies::movies_convert::frame_of(bytes, n)?).ok()?;
         Some((r.grid, r.grid2x))
     }).as_ref()
 }
@@ -2266,16 +2345,48 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
         // the map's built-in world, as the app serves it
-        "w" => Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)),
+        "w" => Ok((commonty_app_photos::map::world_tile(rest)?, "application/x-protobuf", true)),
         // a shared album's tile or screen picture
         "a" if rest.contains("/t/") => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
         "a" if rest.contains("/s/") => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
         // Movies' posters, backdrops and stills
         "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {
-            let size = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
+            let size = rest.split_once('/').and_then(|(d, _)| commonty_app_photos::photos::fit_size(d)).ok_or("no such picture")?;
             Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod sections {
+    use super::*;
+
+    // every boundary names a step of its list and a known section, every
+    // section has steps, and the sections together are the whole walk
+    #[test]
+    fn the_sections_split_the_whole_walk() {
+        let desktop = with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP);
+        let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
+        for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
+            assert_eq!(table[0].1, "shell", "a walk starts in the shell");
+            for (name, section) in table {
+                assert!(steps.iter().any(|st| st.name == *name), "{name} is not a step");
+                assert!(SECTIONS.contains(section), "{section} is not a section");
+            }
+        }
+        for (s, n) in NEEDS {
+            assert!(SECTIONS.contains(s) && SECTIONS.contains(n), "{s} needs {n}");
+        }
+        let mut seen: Vec<&str> = DESKTOP_SECTIONS.iter().chain(PHONE_SECTIONS).map(|(_, s)| *s).collect();
+        seen.push("org");
+        for s in SECTIONS {
+            assert!(seen.contains(s), "{s} has no steps");
+        }
+        // unset, nothing is left out
+        assert!(std::env::var("WALK_SECTIONS").is_err());
+        assert_eq!(desktop_all().len(), desktop.len());
+        assert_eq!(phone_all().len(), phone.len());
     }
 }

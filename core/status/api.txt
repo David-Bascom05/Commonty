@@ -1,0 +1,63 @@
+# commonty-status: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const BEAT_SECS: u64
+crate: pub const GRACE_SECS: u64
+crate: pub use beat::*
+crate: pub use js::js
+crate: pub use judge::*
+crate: pub use services::*
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own>
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own> :: Failing(Op)
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own> :: Own(Own)
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own> :: Slow(Op)
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own> :: SomeFailing(Op)
+crate::beat: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Error<Op, Own> :: Unknown
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Typed<Op>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Typed<Op> :: pub affected: Vec<Op>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Typed<Op> :: pub since: Option<u64>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Typed<Op> :: pub state: State
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Beat<E>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Beat<E> :: pub at: u64
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Beat<E> :: pub errors: Vec<Held<E>>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Beat<E> :: pub seq: u64
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Beat<E> :: pub service: Service
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Held<E>
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Held<E> :: pub error: E
+crate::beat: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Held<E> :: pub since: u64
+crate::beat: impl<Op: Copy + 'static, Own: Copy + 'static> Error<Op, Own>
+crate::beat: impl<Op: Copy + 'static, Own: Copy + 'static> Error<Op, Own> :: pub fn meaning<K: Kinds<Op = Op, Own = Own>>(&self) -> (Level, Vec<Op>)
+crate::beat: impl<Op: Copy + Ord + 'static, Own: Copy + 'static> Beat<Error<Op, Own>>
+crate::beat: impl<Op: Copy + Ord + 'static, Own: Copy + 'static> Beat<Error<Op, Own>> :: pub fn typed<K: Kinds<Op = Op, Own = Own>>(&self) -> Typed<Op>
+crate::beat: pub fn accept(service: Service, json: &str) -> Result<(), String>
+crate::beat: pub fn standing(heard: u64, now: u64) -> bool
+crate::beat: pub type ErrorOf<K> = Error<<K as Kinds>::Op, <K as Kinds>::Own>
+crate::js: pub fn js() -> String
+crate::judge: impl<K: Kinds> Book<K>
+crate::judge: impl<K: Kinds> Book<K> :: pub fn beat(&mut self, found: &[ErrorOf<K>], now: u64) -> Beat<ErrorOf<K>>
+crate::judge: impl<K: Kinds> Book<K> :: pub fn note(&mut self, op: K::Op, failed: bool, slow: bool, now: u64)
+crate::judge: impl<K: Kinds> Default for Book<K>
+crate::judge: pub const ENOUGH: u32
+crate::judge: pub const FAILING: u32
+crate::judge: pub const SLOW: u32
+crate::judge: pub const SOME_FAILING: u32
+crate::judge: pub const WINDOW_MINUTES: u64
+crate::judge: pub struct Book<K: Kinds>
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level :: Down
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level :: Slow
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Down
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Slow
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Working
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group :: Commonty
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group :: Own
+crate::services: #[macro_export] macro_rules! with_service
+crate::services: impl From<Level> for State
+crate::services: pub trait Kinds: 'static
+crate::services: pub trait Kinds: 'static :: const OPS: &'static[Self::Op]
+crate::services: pub trait Kinds: 'static :: const OWN: &'static[Self::Own]
+crate::services: pub trait Kinds: 'static :: const SERVICE: Service
+crate::services: pub trait Kinds: 'static :: fn meaning(own: Self::Own) -> (Level, &'static[Self::Op])
+crate::services: pub trait Kinds: 'static :: fn noun(op: Self::Op) -> (&'static str, bool)
+crate::services: pub trait Kinds: 'static :: type Op: Copy + Eq + Ord + Serialize + for<'a> Deserialize<'a> + std::fmt::Debug + 'static
+crate::services: pub trait Kinds: 'static :: type Own: Copy + Eq + Ord + Serialize + for<'a> Deserialize<'a> + std::fmt::Debug + 'static
