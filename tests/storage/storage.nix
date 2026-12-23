@@ -256,6 +256,8 @@ let
         {
           # one name for the box in both its releases
           config.networking.hostName = lib.mkIf (older != [ ]) (lib.mkOverride 40 name);
+          # the test framework leaves switch-to-configuration out of a machine
+          config.system.switch.enable = lib.mkIf (older != [ ]) true;
         }
         (lib.optionalAttrs old {
           environment.etc.next.source = nodes."${name}next".system.build.toplevel;
