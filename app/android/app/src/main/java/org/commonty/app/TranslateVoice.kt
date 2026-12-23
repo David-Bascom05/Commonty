@@ -18,6 +18,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -33,6 +34,7 @@ object TranslateVoice {
 
     // our own echo canceller has this long after the speaker stops
     private const val TAIL_MS = 300L
+    private const val LOOK_MS = 2000L
 
     private var tts: TextToSpeech? = null
 
@@ -122,12 +124,21 @@ object TranslateVoice {
         }.maxByOrNull { it.quality }
     }
 
+    // the languages with no voice, and when the engine was last asked: the
+    // screen asks several times a second, a voice is installed rarely
+    private var lacking = emptyList<String>()
+    private var lookedAt = 0L
+
+    @Synchronized
     fun state(context: Context): JSONObject {
         start(context)
         // unknown until the engine answers: not said to be missing before
-        val missing = JSONArray()
-        if (ready) for (lang in listOf("en", "zh")) if (voice(lang) == null) missing.put(lang)
-        return JSONObject().put("earbuds", earbud() != null).put("missing", missing)
+        val now = SystemClock.elapsedRealtime()
+        if (ready && (lookedAt == 0L || now - lookedAt > LOOK_MS)) {
+            lacking = listOf("en", "zh").filter { voice(it) == null }
+            lookedAt = now
+        }
+        return JSONObject().put("earbuds", earbud() != null).put("missing", JSONArray(lacking))
     }
 
     fun say(context: Context, id: Long, text: String, lang: String, out: String) {
