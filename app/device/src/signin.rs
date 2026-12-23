@@ -69,12 +69,14 @@ impl Config {
         // the emulator test's made-up fleet, a debuggable build alone
         #[cfg(target_os = "android")]
         if let Some(test) = crate::android::test_fleet() {
-            return Config::from_json(&test);
+            let mut cfg = Config::from_json(&test);
+            cfg.boxes = test_boxes(&test);
+            return cfg;
         }
         Config::from_json(FLEET)
     }
 
-    fn from_json(fleet: &str) -> Config {
+    pub(crate) fn from_json(fleet: &str) -> Config {
         let fleet: serde_json::Value = serde_json::from_str(fleet).unwrap_or_default();
         let url = fleet["usersUrl"].as_str().unwrap_or(DEFAULT_URL);
         let owner = fleet["usersOwner"]
@@ -112,6 +114,25 @@ impl Config {
                 .unwrap_or_default(),
         }
     }
+}
+
+/// The test's own boxes (`testBoxes`: a key and an address each), which only
+/// its file names: a release's boxes are the ones the storage service signs
+#[cfg(any(target_os = "android", test))]
+fn test_boxes(fleet: &str) -> Vec<commonty_storage::catalog::BoxRec> {
+    use commonty_storage_net::remote::{spec, Route};
+    let fleet: serde_json::Value = serde_json::from_str(fleet).unwrap_or_default();
+    let one = |b: &serde_json::Value| {
+        let key = commonty_accounts::users::hex32(b["key"].as_str()?).ok()?;
+        Some(commonty_storage::catalog::BoxRec {
+            place: commonty_storage_net::config::place_id(&key),
+            path: spec(&key, &[Route::Direct(b["url"].as_str()?.to_string())]),
+            region: "test".into(),
+            home: "test".into(),
+            name: "test box".into(),
+        })
+    };
+    fleet["testBoxes"].as_array().map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
 }
 
 /// A key the device holds, as the users service's signer
@@ -364,5 +385,18 @@ mod tests {
         let rows = qr("ABCDE-FGHJK-MNPQR-STVWX-YZ012-345");
         assert!(rows.len() >= 21);
         assert!(rows.iter().all(|r| r.len() == rows.len()));
+    }
+}
+
+#[cfg(test)]
+mod test_fleet_tests {
+    #[test]
+    fn a_test_file_names_its_boxes_and_a_release_fleet_none() {
+        let key = "11".repeat(32);
+        let named = format!(r#"{{"testBoxes":[{{"key":"{key}","url":"http://127.0.0.1:7480"}},{{"key":"no"}}]}}"#);
+        let boxes = super::test_boxes(&named);
+        assert_eq!(boxes.len(), 1);
+        assert!(boxes[0].path.contains(&key) && boxes[0].path.ends_with("direct=http://127.0.0.1:7480"), "{}", boxes[0].path);
+        assert!(super::test_boxes(super::FLEET).is_empty());
     }
 }

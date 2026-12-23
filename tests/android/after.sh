@@ -3,9 +3,10 @@
 # device, signed up with an invite at a made-up fleet's users service on this
 # machine (commonty-users-local, reached over `adb reverse`; the app takes its
 # address from test-fleet.json, which only a debuggable build reads). Then the
-# first unlock, an hour away, the service gone and back, and the network lost
-# and regained with the app open. No box: nothing uploads here. Sourced by
-# walk.sh after signin.sh
+# first unlock, a lock while an upload waits on a box that has gone silent, an
+# hour away, the service gone and back, and the network lost and regained with
+# the app open. The box is commonty-storage-box on this machine, reached the
+# same way. Sourced by walk.sh after signin.sh
 
 port=8788
 : > users.log
@@ -18,10 +19,23 @@ users_serving() { grep -q "serving the users log" users.log; }
 most=30 until_ok "the users service serving" users_serving || { cat users.log >&2; exit 1; }
 code=$(sed -n 's/^Invite code: //p' users.log)
 names=$(sed -n 's/.*names key \([0-9a-f]*\),.*/\1/p' users.log)
-printf '{"usersUrl":"http://127.0.0.1:%s","usersOwner":"%s","adminKeys":["%s"],"usersNamesKey":"%s","sshDomain":"commonty.org"}' \
-  "$port" "$(printf '05%.0s' {1..32})" "$("$userslocal" admin-key)" "$names" > test-fleet.json
+owner=$(printf '05%.0s' {1..32})
+admin=$("$userslocal" admin-key)
+
+# a box of this made-up fleet's, which takes its members from that service
+boxport=7480
+printf '{"listen":"127.0.0.1:%s","data":"%s/boxdata","key_file":"%s/boxkey","name":"testbox","users":"http://127.0.0.1:%s","users_owner":"%s","users_names_key":"%s","admin_keys":["%s"],"transport":false}' \
+  "$boxport" "$PWD" "$PWD" "$port" "$owner" "$names" "$admin" > box.json
+boxkey=$("$storagebox" --config box.json key)
+"$storagebox" --config box.json serve > box.log 2>&1 &
+boxpid=$!
+box_serving() { grep -q "serving 1 disk" box.log; }
+most=30 until_ok "the box serving" box_serving || { cat box.log >&2; exit 1; }
+printf '{"usersUrl":"http://127.0.0.1:%s","usersOwner":"%s","adminKeys":["%s"],"usersNamesKey":"%s","sshDomain":"commonty.org","testBoxes":[{"key":"%s","url":"http://127.0.0.1:%s"}]}' \
+  "$port" "$owner" "$admin" "$names" "$boxkey" "$boxport" > test-fleet.json
 reach() { $adb reverse "tcp:$port" "tcp:$port" >&2; }
 reach
+$adb reverse "tcp:$boxport" "tcp:$boxport" >&2
 
 set_pin
 $adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
@@ -79,6 +93,33 @@ unlock_app() {
 unlock_phone
 unlock_app "after the phone was locked"
 
+# a lock while something uploads: the box goes silent (stopped, its port still
+# taking connections), a new page waits on it, and the phone is locked. It
+# unlocks as fast as ever, and what waited goes up once the box answers
+kept() { find boxdata -type f | wc -l; }
+quiet() { local n; n=$(kept); sleep 10; [ "$n" = "$(kept)" ] && [ "$n" -gt 0 ]; }
+most=180 until_ok "the sign-up's files on the box" quiet || { cat box.log >&2; log >&2; exit 1; }
+button 'Pages'
+expect "No pages yet" "Pages, empty" 30
+before=$(kept)
+kill -STOP "$boxpid"
+button 'New page'
+sleep 8 # the upload gathered and on its way to the box
+unlock_phone
+expect '"Unlock"' "with an upload waiting: the app is locked" 30
+button 'Unlock'
+opened() { ! says '"Unlock"' && says "Pages"; }
+most=20 until_ok "unlocked, the box still silent" opened || { dump >&2; log >&2; exit 1; }
+say "after: unlocked while the box was silent"
+[ "$(kept)" = "$before" ] || { say "after: the stopped box took files"; exit 1; }
+kill -CONT "$boxpid"
+went_up() { [ "$(kept)" -gt "$before" ]; }
+most=240 until_ok "what waited, on the box" went_up || { cat box.log >&2; log >&2; exit 1; }
+say "after: the box back, and what waited went up"
+# to Home, as the steps below expect
+open_home() { at_home || { $adb shell input keyevent KEYCODE_BACK; false; }; }
+most=30 until_ok "Home again" open_home || { dump >&2; log >&2; exit 1; }
+
 # put away for an hour: the clock is moved on, as the idle lock reads it
 service() { local s; s=$($adb shell dumpsys activity services $pkg); grep -q UnlockedService <<<"$s"; }
 no_service() { ! service; }
@@ -127,8 +168,9 @@ at_home || { say "after: network back, something left Home"; dump >&2; exit 1; }
 say "after: the network back: no longer offline, nothing pressed"
 
 # nothing of this left for the walk
-kill "$userspid"
+kill "$userspid" "$boxpid"
 $adb reverse --remove "tcp:$port"
+$adb reverse --remove "tcp:$boxport"
 $adb shell settings put global auto_time 1
 $adb shell locksettings clear --old 1111 >&2
 $adb shell pm clear $pkg >&2
