@@ -302,6 +302,11 @@ engines).
   - Sandboxing: seccomp on (`--seccomp true`), and Landlock on, limiting it
     to the files its configuration names plus the overlay's backing image,
     read-only (`--landlock-rules ...,access=r`; nothing else is allowed).
+    An image in layers (the full Ubuntu image: a base, one per build stage
+    and ours) has each named too, read-only, as the executor finds them in
+    the qcow2 headers, and only in the Nix store or the image's own folder;
+    ten files beneath a job's disk is Cloud Hypervisor's limit
+    (`cloud_hypervisor_reads_every_layer_of_an_image`).
   - Devices: virtio-blk disks, one virtio-net only for an outbound job,
     vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
     vDPA, user devices or a second NIC; `ch::check` refuses each.
@@ -335,8 +340,15 @@ engines).
   owner (`os/services/ci`) holds unchanged. As QEMU's: IPv4 only, the guest
   at 10.0.2.15 behind 10.0.2.2, nothing forwarded in. Tighter: the gateway
   is not the box's loopback (`--no-map-gw`; QEMU's is, refused by the
-  firewall), and no DNS relay (guests use public resolvers). The
-  `ci-egress` tests check it on both engines: the internet is reached, the
+  firewall), and no DNS relay (guests use public resolvers). passt
+  sandboxes itself in namespaces of its own, which needs a host that lets an
+  unprivileged user make one: a box does (NixOS restricts none, and the
+  attempt's unit sets only `NoNewPrivileges` and `ProtectHome`); Ubuntu's
+  AppArmor does not, so GitHub's runners lift that before the tests
+  (repository-ci.md, VM tests). Its sandbox is never turned off. A passt that
+  ends before the guest connects fails the attempt at once, saying so
+  (`a_network_that_ended_is_said_at_once`). The
+  `ci-egress` tests check the network on both engines: the internet is reached, the
   box's own addresses, its LAN, the gateway and the metadata address are
   not.
 - Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,

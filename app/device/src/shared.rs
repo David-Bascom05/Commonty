@@ -214,7 +214,10 @@ impl Device {
         let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
         self.with_shared(namespace, need != Rung::Read, |content| {
-            let local = commonty_git::app::Local::new(&dir, &username);
+            let local = commonty_git::app::Local::new(&dir, &username).within({
+                let sitting = self.this_sitting();
+                move || sitting.as_ref()?.stands()
+            });
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
             local.run(&mut storage, action)
         })
@@ -350,7 +353,7 @@ impl Device {
         };
         if let Action::Public { path, query } = &action {
             self.with_client(|_| Ok(()))?;
-            return crate::gitlocal::local(&self.dir.join("git"), "").public(path, query);
+            return crate::gitlocal::local(self, &self.dir.join("git"), "").public(path, query);
         }
         let mut found = Vec::new();
         let mut roots = Vec::new();
@@ -474,7 +477,7 @@ impl Device {
         let namespace = matches.remove(0);
         let (_, _, thing) = namespace.parsed().map_err(|e| e.message())?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
-        let local = crate::gitlocal::local(&dir, owner_name);
+        let local = crate::gitlocal::local(self, &dir, owner_name);
         let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
             let chain = users.access_read(&record, &account, &way)?;
             if chain.create.whose != owner || !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), need) {
