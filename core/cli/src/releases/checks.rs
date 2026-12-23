@@ -744,7 +744,8 @@ mod tests {
         // an admin merge, or any commit the queue did not make, is never
         // released by itself, whatever runs exist for it
         let message = |f: &Facts| f.candidates[0].queue["message"].as_str().unwrap().to_string();
-        let cases: Vec<(&str, Box<dyn Fn(&mut Facts)>)> = vec![
+        type Change = Box<dyn Fn(&mut Facts)>;
+        let cases: Vec<(&str, Change)> = vec![
             ("not a merge", Box::new(|f| f.merge["parents"] = json!([BASE]))),
             ("no queue commit", Box::new(|f| f.candidates.clear())),
             ("another tree", Box::new(|f| f.candidates[0].queue["tree"] = json!("9".repeat(40)))),
