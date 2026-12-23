@@ -146,6 +146,40 @@ pub fn write_twice(path: &Path, bytes: &[u8]) -> io::Result<()> {
     twins(path).iter().try_for_each(|p| write(p, &marked))
 }
 
+/// `bytes` kept at `path`, and what was there before beside it as
+/// `<name>.last`: for a file written whole each time that can be fetched
+/// again, where a second copy of each write would cost too much. `path` is
+/// missing for a moment on the way; [`read_or_last`] reads either
+pub fn write_keeping_last(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let next = beside(path, ".next");
+    write(&next, bytes)?;
+    if read(path)?.is_some() {
+        std::fs::rename(path, beside(path, ".last"))?;
+    }
+    std::fs::rename(&next, path)?;
+    path.parent().map_or(Ok(()), crate::boxes::sync_dir)
+}
+
+/// What `path` holds as `parse` reads it, else what it held before its last
+/// writing, which is then put back at `path` (the damaged one is kept
+/// beside); whether it was the latter. None only when neither is there; when
+/// what is there is damaged, an error of the kind `InvalidData`
+pub fn read_or_last<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<(T, bool)>> {
+    let last = beside(path, ".last");
+    let held = [read(path)?, read(&last)?];
+    for (i, bytes) in held.iter().enumerate() {
+        let Some(v) = bytes.as_deref().and_then(&parse) else { continue };
+        if i == 1 {
+            if let Some(damaged) = &held[0] {
+                set_aside(path, damaged)?;
+            }
+            write(path, bytes.as_deref().unwrap_or_default())?;
+        }
+        return Ok(Some((v, i == 1)));
+    }
+    if held.iter().all(Option::is_none) { Ok(None) } else { Err(damage(path)) }
+}
+
 /// What [`read_twice`] calls damaged taken away, a copy of each file kept
 /// beside: only where the person has just proved again who they are
 pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()> {
@@ -215,6 +249,26 @@ mod tests {
         let two = set_aside(&at, b"damaged again").unwrap();
         assert_eq!((std::fs::read(&one).unwrap(), std::fs::read(&two).unwrap()), (b"damaged".to_vec(), b"damaged again".to_vec()));
         assert_eq!(std::fs::read(&at).unwrap(), b"damaged", "the file itself is left");
+    }
+
+    #[test]
+    fn the_last_one_stands_in_for_one_that_is_damaged() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let at = dir.path().join("records");
+        assert_eq!(read_or_last(&at, number).unwrap(), None);
+        for n in [b"1", b"2", b"3"] {
+            write_keeping_last(&at, n).unwrap();
+        }
+        assert_eq!(read_or_last(&at, number).unwrap(), Some((3, false)));
+        // damaged, then a crash between its two renames
+        for damaged in [true, false] {
+            if damaged { std::fs::write(&at, b"").unwrap() } else { std::fs::remove_file(&at).unwrap() }
+            assert_eq!(read_or_last(&at, number).unwrap(), Some((2, true)));
+            assert_eq!(read_or_last(&at, number).unwrap(), Some((2, false)), "put back");
+        }
+        std::fs::write(&at, b"x").unwrap();
+        std::fs::write(beside(&at, ".last"), b"x").unwrap();
+        assert_eq!(read_or_last(&at, number).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 
     fn number(b: &[u8]) -> Option<u64> {

@@ -7,6 +7,7 @@ crate: pub mod addr
 crate: pub mod book
 crate: pub mod dns
 crate: pub mod kept
+crate: pub mod marks
 crate: pub mod packet
 crate: pub mod records
 crate: pub mod router
@@ -121,6 +122,7 @@ crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, 
 crate::kept: impl Ledger
 crate::kept: impl Ledger :: pub fn of(version: u64, g: &Guests) -> Ledger
 crate::kept: impl Of
+crate::kept: impl OnDisk
 crate::kept: impl Rec
 crate::kept: impl Rec :: pub fn decode(b: &[u8]) -> Option<Rec>
 crate::kept: impl Rec :: pub fn encode(&self) -> Vec<u8>
@@ -148,6 +150,17 @@ crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
 crate::kept: pub type Sender = Key
+crate::marks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Marks<K: Ord>(BTreeMap<K, u64>)
+crate::marks: impl<K: Ord> Default for Marks<K>
+crate::marks: impl<K: Ord> Marks<K>
+crate::marks: impl<K: Ord> Marks<K> :: pub fn has(&self, key: &K) -> bool
+crate::marks: impl<K: Ord> Marks<K> :: pub fn is_empty(&self) -> bool
+crate::marks: impl<K: Ord> Marks<K> :: pub fn iter(&self) -> impl Iterator<Item = (&K, &u64)>
+crate::marks: impl<K: Ord> Marks<K> :: pub fn join(&mut self, others: impl IntoIterator<Item = (K, u64)>, most: usize)
+crate::marks: impl<K: Ord> Marks<K> :: pub fn len(&self) -> usize
+crate::marks: impl<K: Ord> Marks<K> :: pub fn outdates(&self, key: &K, number: u64) -> bool
+crate::marks: impl<K: Ord> Marks<K> :: pub fn passes(&self, key: &K, number: u64, held: Option<(u64, bool)>) -> bool
+crate::marks: impl<K: Ord> Marks<K> :: pub fn raise(&mut self, key: K, number: u64)
 crate::packet: pub const MTU: usize
 crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
 crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16
