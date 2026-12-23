@@ -1081,7 +1081,9 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
         *liar.lie.lock().unwrap() = Lie::Honest;
         let read = device.state();
         let real = true_log(&w.object.lock().unwrap());
-        let true_so_far = real.starts_with(&device.records()) && device.forked().is_none();
+        // (what it held before damage counts: the longer of two signed
+        // histories is not forgotten with the file)
+        let true_so_far = real.starts_with(&held) && real.starts_with(&device.records()) && device.forked().is_none();
         if true_so_far && (read.is_err() || device.records() != real) {
             return Err(TestCaseError::fail(format!("answered truly, holds {} of {}: {:?}", device.records().len(), real.len(), read.err())));
         }
