@@ -544,9 +544,10 @@ impl Folder {
         if k.kind == Kind::Text {
             version = Some(c.put_on(&name, &bytes, k.base).map_err(text)?);
         }
-        let gone: Vec<String> = c.list().into_iter().filter(|l| l.path == name && k.gone.contains(&l.version)).map(|l| l.name).collect();
-        for n in gone {
-            c.delete(&n).map_err(text)?;
+        // by version, never by a listed name: a copy's name passes to another
+        // once one is gone. One replaced since is no longer what was let go
+        for v in &k.gone {
+            c.delete_version(&name, *v).map_err(text)?;
         }
         c.save().map_err(text)?;
         match version {
@@ -737,6 +738,71 @@ mod tests {
         sent(&mut a);
         b.sync().unwrap();
         assert_eq!(read(&b).map(|(x, t)| (x, t.others.len())), Some((first, 0)));
+    }
+
+    // every text of the name there is, as the person opens each
+    fn texts(c: &Client) -> std::collections::BTreeMap<String, Stamp> {
+        let Some((first, t)) = read(c) else { return Default::default() };
+        let open = |s| String::from_utf8(at(c).bytes(c, "mail", N, s).unwrap()).unwrap();
+        t.others.iter().map(|o| (open(o.stamp), o.stamp)).chain([(first, t.stamp)]).collect()
+    }
+
+    fn written(c: &Client) -> Vec<String> {
+        texts(c).into_keys().collect()
+    }
+
+    // One device leaves two copies of one text beside another's. Either is let
+    // go, while the other device takes in what is new: only that one goes
+    #[test]
+    fn one_of_two_copies_of_one_device_is_let_go_and_the_other_stays() {
+        for round in 0..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            save(&a, "first", None).unwrap();
+            sent(&mut a);
+            b.sync().unwrap();
+            let on = b.heads_of(N)[0].id;
+            for text in ["b one", "b two"] {
+                b.put_on(N, text.as_bytes(), Some(on)).unwrap();
+            }
+            b.save().unwrap();
+            b.sync().unwrap();
+            let s = read(&a).unwrap().1.stamp;
+            save(&a, "from a", Some(s)).unwrap();
+            sent(&mut a);
+            a.sync().unwrap();
+            assert_eq!(written(&a), ["b one", "b two", "from a"]);
+            let (goes, stays) = if round % 2 == 0 { ("b one", "b two") } else { ("b two", "b one") };
+            at(&a).remove("mail", N, texts(&a)[goes]).unwrap();
+            std::thread::scope(|s| {
+                s.spawn(|| b.sync().unwrap());
+                sent(&mut a);
+            });
+            b.sync().unwrap();
+            a.sync().unwrap();
+            assert_eq!((written(&a), written(&b)), (vec![stays.to_string(), "from a".into()], vec![stays.to_string(), "from a".into()]), "round {round}");
+        }
+    }
+
+    // Both let go before storage hears of either: both go, and the third stays
+    #[test]
+    fn two_copies_let_go_at_once_take_no_third() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        save(&a, "first", None).unwrap();
+        sent(&mut a);
+        let on = a.heads_of(N)[0].id;
+        for text in ["one", "two", "three"] {
+            a.put_on(N, text.as_bytes(), Some(on)).unwrap();
+        }
+        a.save().unwrap();
+        let all = texts(&a);
+        assert_eq!(all.len(), 3);
+        for goes in ["one", "two"] {
+            at(&a).remove("mail", N, all[goes]).unwrap();
+        }
+        sent(&mut a);
+        assert_eq!(written(&a), ["three"]);
     }
 
     #[test]

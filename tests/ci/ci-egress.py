@@ -4,9 +4,11 @@ start_all()
 box.wait_for_unit("multi-user.target")
 box.succeed("test -c /dev/kvm")
 box.wait_for_unit("commonty-ci-transport.service")
-internet.wait_for_unit("web80.service")
-lan.wait_for_unit("web80.service")
-box.wait_for_unit("web8080.service")
+# a simple service is active once started, before Python listens, and an
+# address is set by its own unit: wait for both, never for the unit alone
+for m, port in ((internet, 80), (lan, 80), (box, 8080)):
+    m.wait_for_unit("network-addresses-eth1.service")
+    m.wait_for_open_port(port)
 # the box itself reaches both: only the job's sockets are held back
 box.succeed("curl -sf --max-time 5 http://81.2.0.9/ok && curl -sf --max-time 5 http://192.168.1.7/ok")
 box.succeed("mkdir -p /tmp/owner /tmp/source/.commonty/workflows")
