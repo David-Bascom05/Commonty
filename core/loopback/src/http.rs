@@ -96,8 +96,31 @@ fn line<R: BufRead>(r: &mut R, room: &mut usize) -> Result<Option<String>, Error
     String::from_utf8(buf).map(Some).map_err(|_| Error::Bad("a line that is not UTF-8"))
 }
 
+/// How a request's body is framed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    None,
+    Length(u64),
+    Chunked,
+}
+
+impl Framing {
+    /// Whether any body follows the head
+    pub fn has_body(self) -> bool {
+        self != Framing::None
+    }
+}
+
 /// Reads one request; `most_body` bounds its body
 pub fn read<R: Read>(r: &mut BufReader<R>, most_body: usize) -> Result<Request, Error> {
+    let (mut req, framing) = read_head(r)?;
+    req.body = read_body(r, framing, most_body)?;
+    Ok(req)
+}
+
+/// A request's head, its body not yet read: the body follows by `read_body`
+/// (in memory) or `spool_body` (to a file), after the head is admitted
+pub fn read_head<R: Read>(r: &mut BufReader<R>) -> Result<(Request, Framing), Error> {
     let mut room = MOST_HEAD;
     let first = match line(r, &mut room) {
         Ok(Some(l)) => l,
@@ -147,26 +170,158 @@ pub fn read<R: Read>(r: &mut BufReader<R>, most_body: usize) -> Result<Request, 
     if find("host").len() != 1 {
         return Err(Error::Bad("not exactly one Host"));
     }
-    let body = match (lengths.as_slice(), codings.as_slice()) {
-        ([], []) => Vec::new(),
+    let framing = match (lengths.as_slice(), codings.as_slice()) {
+        ([], []) => Framing::None,
         ([n], []) => {
             if n.is_empty() || n.len() > 12 || !n.bytes().all(|c| c.is_ascii_digit()) {
                 return Err(Error::Bad("a malformed Content-Length"));
             }
-            let n: usize = n.parse().map_err(|_| Error::Bad("a malformed Content-Length"))?;
-            if n > most_body {
-                return Err(Error::TooLarge);
-            }
-            let mut body = vec![0; n];
-            r.read_exact(&mut body).map_err(|e| Error::Io(e.to_string()))?;
-            body
+            Framing::Length(n.parse().map_err(|_| Error::Bad("a malformed Content-Length"))?)
         }
-        ([], [c]) if c.eq_ignore_ascii_case("chunked") => chunked(r, most_body)?,
+        ([], [c]) if c.eq_ignore_ascii_case("chunked") => Framing::Chunked,
         _ => return Err(Error::Bad("an unsupported body framing")),
     };
     let connection = find("connection").join(",").to_ascii_lowercase();
     let close = if http10 { !connection.contains("keep-alive") } else { connection.split(',').any(|t| t.trim() == "close") };
-    Ok(Request { method: method.into(), path: path.into(), query: query.into(), headers, body, close })
+    Ok((Request { method: method.into(), path: path.into(), query: query.into(), headers, body: Vec::new(), close }, framing))
+}
+
+/// The body, in memory, at most `most_body`
+pub fn read_body<R: Read>(r: &mut BufReader<R>, framing: Framing, most_body: usize) -> Result<Vec<u8>, Error> {
+    match framing {
+        Framing::None => Ok(Vec::new()),
+        Framing::Length(n) => {
+            if n > most_body as u64 {
+                return Err(Error::TooLarge);
+            }
+            let mut body = vec![0; n as usize];
+            r.read_exact(&mut body).map_err(|e| Error::Io(e.to_string()))?;
+            Ok(body)
+        }
+        Framing::Chunked => chunked(r, most_body),
+    }
+}
+
+/// A body kept in a file of its own, not in memory: for what is too big to
+/// hold (an attachment). The file is private to this process and goes with
+/// the value
+pub struct Spool {
+    file: std::fs::File,
+    path: std::path::PathBuf,
+    len: u64,
+}
+
+impl Spool {
+    fn create(dir: &std::path::Path) -> std::io::Result<Spool> {
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        std::fs::create_dir_all(dir)?;
+        for _ in 0..8 {
+            // a name nobody guesses, and one that is never the same twice
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(COUNT.fetch_add(1, Ordering::Relaxed));
+            h.write_u32(std::process::id());
+            let path = dir.join(format!("spool-{:016x}", h.finish()));
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            match o.open(&path) {
+                Ok(file) => return Ok(Spool { file, path, len: 0 }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::other("no free name for a spool file"))
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The bytes `from..from + n` (fewer at the end)
+    pub fn read_at(&mut self, from: u64, n: usize) -> std::io::Result<Vec<u8>> {
+        use std::io::Seek;
+        self.file.seek(std::io::SeekFrom::Start(from))?;
+        let mut out = vec![0; n.min(self.len.saturating_sub(from) as usize)];
+        self.file.read_exact(&mut out)?;
+        Ok(out)
+    }
+
+    /// A reader of the bytes `from..to`, from the start of that range
+    pub fn range(&mut self, from: u64, to: u64) -> std::io::Result<impl Read + '_> {
+        use std::io::Seek;
+        self.file.seek(std::io::SeekFrom::Start(from))?;
+        Ok((&mut self.file).take(to.saturating_sub(from).min(self.len.saturating_sub(from))))
+    }
+}
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl std::fmt::Debug for Spool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Spool({} bytes)", self.len)
+    }
+}
+
+/// The body into a file in `dir`, at most `most` bytes
+pub fn spool_body<R: Read>(r: &mut BufReader<R>, framing: Framing, most: u64, dir: &std::path::Path) -> Result<Spool, Error> {
+    if let Framing::Length(n) = framing {
+        if n > most {
+            return Err(Error::TooLarge);
+        }
+    }
+    let mut spool = Spool::create(dir).map_err(|e| Error::Io(e.to_string()))?;
+    let copy = |from: &mut dyn Read, n: u64, spool: &mut Spool| -> Result<(), Error> {
+        let got = std::io::copy(&mut from.take(n), &mut spool.file).map_err(|e| Error::Io(e.to_string()))?;
+        if got != n {
+            return Err(Error::Io("the body ended early".into()));
+        }
+        spool.len += n;
+        Ok(())
+    };
+    match framing {
+        Framing::None => {}
+        Framing::Length(n) => copy(r, n, &mut spool)?,
+        Framing::Chunked => loop {
+            let mut room = 64;
+            let size = line(r, &mut room)?.ok_or(Error::Bad("the body ended early"))?;
+            let size = size.split(';').next().unwrap_or("");
+            if size.is_empty() || size.len() > 8 || !size.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(Error::Bad("a malformed chunk size"));
+            }
+            let n = u64::from_str_radix(size, 16).map_err(|_| Error::Bad("a malformed chunk size"))?;
+            if n == 0 {
+                let mut room = 2;
+                match line(r, &mut room)? {
+                    Some(l) if l.is_empty() => break,
+                    _ => return Err(Error::Bad("trailers")),
+                }
+            }
+            if spool.len + n > most {
+                return Err(Error::TooLarge);
+            }
+            copy(r, n, &mut spool)?;
+            let mut crlf = [0u8; 2];
+            r.read_exact(&mut crlf).map_err(|e| Error::Io(e.to_string()))?;
+            if &crlf != b"\r\n" {
+                return Err(Error::Bad("a chunk without CRLF"));
+            }
+        },
+    }
+    use std::io::Seek;
+    spool.file.flush().map_err(|e| Error::Io(e.to_string()))?;
+    spool.file.seek(std::io::SeekFrom::Start(0)).map_err(|e| Error::Io(e.to_string()))?;
+    Ok(spool)
 }
 
 fn chunked<R: Read>(r: &mut BufReader<R>, most_body: usize) -> Result<Vec<u8>, Error> {
@@ -228,17 +383,49 @@ impl PartialEq for Upgrade {
 
 impl Eq for Upgrade {}
 
+/// What writes an answer's body, `len` bytes, when it is sent: for what is too big to hold
+/// (an attachment, read from storage a piece at a time). Never compared or copied
+#[derive(Default)]
+pub struct Streamed(pub Option<(u64, BodyWriter)>);
+
+/// What writes a streamed body
+pub type BodyWriter = Box<dyn FnOnce(&mut dyn Write) -> std::io::Result<()> + Send>;
+
+impl std::fmt::Debug for Streamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some((n, _)) => write!(f, "Streamed({n} bytes)"),
+            None => f.write_str("Streamed(None)"),
+        }
+    }
+}
+
+impl Clone for Streamed {
+    fn clone(&self) -> Streamed {
+        Streamed(None)
+    }
+}
+
+impl PartialEq for Streamed {
+    fn eq(&self, other: &Streamed) -> bool {
+        self.0.is_none() && other.0.is_none()
+    }
+}
+
+impl Eq for Streamed {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub upgrade: Upgrade,
+    pub streamed: Streamed,
 }
 
 impl Response {
     pub fn new(status: u16) -> Response {
-        Response { status, headers: Vec::new(), body: Vec::new(), upgrade: Upgrade(None) }
+        Response { status, headers: Vec::new(), body: Vec::new(), upgrade: Upgrade(None), streamed: Streamed(None) }
     }
 
     /// A 101 answer whose connection `then` takes over once it is written
@@ -262,6 +449,12 @@ impl Response {
 
     pub fn with(mut self, name: &str, value: &str) -> Response {
         self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// A body of `len` bytes that `write` produces as it is sent
+    pub fn streamed(mut self, len: u64, write: impl FnOnce(&mut dyn Write) -> std::io::Result<()> + Send + 'static) -> Response {
+        self.streamed = Streamed(Some((len, Box::new(write))));
         self
     }
 
@@ -296,7 +489,7 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// Writes an answer; `close` adds `Connection: close`
-pub fn write<W: Write>(w: &mut W, resp: &Response, close: bool) -> std::io::Result<()> {
+pub fn write<W: Write>(w: &mut W, resp: &mut Response, close: bool) -> std::io::Result<()> {
     let mut head = format!("HTTP/1.1 {} {}\r\n", resp.status, reason(resp.status));
     for (n, v) in &resp.headers {
         // a header value is ours, but never let one split the head
@@ -305,8 +498,9 @@ pub fn write<W: Write>(w: &mut W, resp: &Response, close: bool) -> std::io::Resu
         }
         head.push_str(&format!("{n}: {v}\r\n"));
     }
+    let streamed = resp.streamed.0.take();
     if resp.status != 101 {
-        head.push_str(&format!("content-length: {}\r\n", resp.body.len()));
+        head.push_str(&format!("content-length: {}\r\n", streamed.as_ref().map_or(resp.body.len() as u64, |(n, _)| *n)));
     }
     head.push_str("cache-control: no-store\r\nx-content-type-options: nosniff\r\nreferrer-policy: no-referrer\r\n");
     if close {
@@ -314,13 +508,99 @@ pub fn write<W: Write>(w: &mut W, resp: &Response, close: bool) -> std::io::Resu
     }
     head.push_str("\r\n");
     w.write_all(head.as_bytes())?;
-    w.write_all(&resp.body)?;
+    match streamed {
+        Some((len, write)) => {
+            // exactly what was promised: a body that came out short or long cannot be
+            // framed, so the connection ends with an error and the caller closes it
+            let mut counted = Counted { to: w, n: 0, most: len };
+            write(&mut counted)?;
+            if counted.n != len {
+                return Err(std::io::Error::other("a streamed body of another length than promised"));
+            }
+        }
+        None => w.write_all(&resp.body)?,
+    }
     w.flush()
+}
+
+struct Counted<'a, W: Write> {
+    to: &'a mut W,
+    n: u64,
+    most: u64,
+}
+
+impl<W: Write> Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.n + buf.len() as u64 > self.most {
+            return Err(std::io::Error::other("more than the promised length"));
+        }
+        let k = self.to.write(buf)?;
+        self.n += k as u64;
+        Ok(k)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spooled(raw: &[u8], most: u64) -> Result<Spool, Error> {
+        let dir = std::env::temp_dir().join(format!("commonty-spool-test-{}", std::process::id()));
+        let mut r = BufReader::new(raw);
+        let (_, framing) = read_head(&mut r)?;
+        spool_body(&mut r, framing, most, &dir)
+    }
+
+    #[test]
+    fn a_big_body_goes_to_a_file_and_the_file_goes_with_it() {
+        let mut body = vec![0u8; 3_000_000];
+        for (i, b) in body.iter_mut().enumerate() {
+            *b = (i % 251) as u8;
+        }
+        let mut raw = format!("POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+        raw.extend_from_slice(&body);
+        let mut s = spooled(&raw, 4_000_000).unwrap();
+        assert_eq!(s.len(), body.len() as u64);
+        assert_eq!(s.read_at(0, 5).unwrap(), &body[..5]);
+        assert_eq!(s.read_at(2_999_990, 100).unwrap(), &body[2_999_990..]);
+        let mut mid = Vec::new();
+        s.range(1_000, 1_010).unwrap().read_to_end(&mut mid).unwrap();
+        assert_eq!(mid, &body[1_000..1_010]);
+        let path = s.path.clone();
+        assert!(path.exists());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        drop(s);
+        assert!(!path.exists(), "the file goes with the value");
+        // over its limit: refused at the head, nothing written
+        assert_eq!(spooled(&raw, 2_000_000).unwrap_err(), Error::TooLarge);
+        // a body that stops short is an error, never a short file taken whole
+        assert!(matches!(spooled(&raw[..raw.len() - 1], 4_000_000), Err(Error::Io(_))));
+        // chunked, and over its limit
+        let chunked = b"POST /f HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        let mut s = spooled(chunked, 100).unwrap();
+        assert_eq!(s.read_at(0, 100).unwrap(), b"hello world");
+        assert_eq!(spooled(chunked, 8).unwrap_err(), Error::TooLarge);
+    }
+
+    #[test]
+    fn a_streamed_answer_is_exactly_as_long_as_it_said() {
+        let mut ok = Response::new(200).streamed(6, |w| {
+            w.write_all(b"abc")?;
+            w.write_all(b"def")
+        });
+        let mut out = Vec::new();
+        write(&mut out, &mut ok, false).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("content-length: 6\r\n") && text.ends_with("\r\n\r\nabcdef"));
+        let mut short = Response::new(200).streamed(6, |w| w.write_all(b"abc"));
+        assert!(write(&mut Vec::new(), &mut short, false).is_err());
+        let mut long = Response::new(200).streamed(2, |w| w.write_all(b"abc"));
+        assert!(write(&mut Vec::new(), &mut long, false).is_err());
+    }
 
     fn parse(raw: &[u8]) -> Result<Request, Error> {
         read(&mut BufReader::new(raw), 1024)
@@ -393,7 +673,7 @@ mod tests {
     #[test]
     fn answers() {
         let mut out = Vec::new();
-        write(&mut out, &Response::json(200, &serde_json::json!({"a": 1})).with("x-bad", "a\r\nb"), true).unwrap();
+        write(&mut out, &mut Response::json(200, &serde_json::json!({"a": 1})).with("x-bad", "a\r\nb"), true).unwrap();
         let s = String::from_utf8(out).unwrap();
         assert!(s.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(s.contains("content-length: 7\r\n") && s.contains("connection: close\r\n"));
