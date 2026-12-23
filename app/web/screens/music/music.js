@@ -462,7 +462,19 @@ function podcastFollow() {
         } })));
     }, fail);
   }, fail) });
-  body.append(url, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
+  // search the directory by name; only when asked, and only the words are sent
+  const results = el("div", { className: "mu-lines" });
+  const term = el("input", { type: "search", className: "mu-name", placeholder: "Or search by name", ariaLabel: "Search podcasts by name",
+    onkeydown: (k) => {
+      if (k.key !== "Enter") return;
+      k.stopPropagation();
+      if (!term.value.trim()) return;
+      results.replaceChildren(el("p", { className: "mu-modal-note", text: "Searching…" }));
+      ask({ do: "podcastSearch", term: term.value }).then((r) => {
+        results.replaceChildren(...(r.found.length ? r.found.map((x) => el("button", { type: "button", className: "mu-line", onclick: () => follow(x.feed) }, el("span", {}, el("b", { text: x.title }), el("small", { text: x.author })))) : [el("p", { className: "mu-modal-note", text: "Nothing found." })]));
+      }, (e) => results.replaceChildren(el("p", { className: "mu-modal-note", text: String(e) })));
+    } });
+  body.append(url, term, results, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Follow a podcast" },
     el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Follow a podcast" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))), body));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter" && e.target === url && url.value.trim()) follow(url.value.trim()); });

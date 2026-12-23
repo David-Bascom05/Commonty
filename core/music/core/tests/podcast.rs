@@ -103,3 +103,22 @@ fn stations_are_those_working_with_a_web_stream_and_a_name() {
     assert!(take_stations(&json!({ "error": "busy" })).is_empty());
     assert!(take_stations(&json!(null)).is_empty());
 }
+
+#[test]
+fn a_directory_search_is_asked_for_by_the_words_alone_and_read_as_web_feeds_only() {
+    use commonty_music_core::podcast::{directory_url, read_search, MOST_FOUND};
+    let u = directory_url("  field notes & tides\u{7} ");
+    assert_eq!(u, "https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25&term=field%20notes%20%26%20tides");
+    assert!(directory_url(&"x".repeat(1000)).len() < 200);
+    let ans = r#"{"resultCount":4,"results":[
+        {"collectionName":"Field Notes","artistName":"Anna","feedUrl":"https://f.example/a.xml"},
+        {"collectionName":"No feed","artistName":"X"},
+        {"collectionName":"Local file","feedUrl":"file:///etc/passwd"},
+        {"collectionName":"","feedUrl":"https://f.example/b.xml"}]}"#;
+    let f = read_search(ans).unwrap();
+    assert_eq!(f.len(), 1);
+    assert_eq!((f[0].title.as_str(), f[0].author.as_str(), f[0].feed.as_str()), ("Field Notes", "Anna", "https://f.example/a.xml"));
+    assert!(read_search("<html/>").is_err() && read_search("{}").is_err());
+    let many = format!(r#"{{"results":[{}]}}"#, (0..200).map(|i| format!(r#"{{"collectionName":"S{i}","feedUrl":"https://f.example/{i}.xml"}}"#)).collect::<Vec<_>>().join(","));
+    assert_eq!(read_search(&many).unwrap().len(), MOST_FOUND);
+}

@@ -682,6 +682,13 @@ impl MusicExt for Device {
                     }
                 }
             }
+            // a directory search, only when the person searches: the words are all it is told
+            Some("podcastSearch") => {
+                use crate::music_podcast::Feeds as _;
+                let url = commonty_music_core::podcast::directory_url(action["term"].as_str().ok_or("no words")?);
+                let found = commonty_music_core::podcast::read_search(&crate::music_podcast::Web.text(&url)?)?;
+                Ok(json!({ "found": found.iter().map(|f| json!({ "feed": f.feed, "title": f.title, "author": f.author })).collect::<Vec<_>>() }))
+            }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))

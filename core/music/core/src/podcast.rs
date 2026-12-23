@@ -213,3 +213,36 @@ pub fn read_opml(xml: &str) -> Result<Vec<(String, String)>, String> {
     if out.is_empty() { return Err("no podcasts in that list".into()); }
     Ok(out)
 }
+
+/// A show found by a directory search: its feed, name and author. The
+/// directory is Apple's iTunes Search (no key): the person's search words
+/// are all it is told, and only when they search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub feed: String,
+    pub title: String,
+    pub author: String,
+}
+
+pub const MOST_FOUND: usize = 25;
+
+/// The address of the directory search for `term` (cut, escaped).
+pub fn directory_url(term: &str) -> String {
+    let t: String = term.chars().filter(|c| !c.is_control()).take(100).collect();
+    let enc: String = t.trim().bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("https://itunes.apple.com/search?media=podcast&entity=podcast&limit={MOST_FOUND}&term={enc}")
+}
+
+fn web_feed(u: &str) -> bool { u.len() <= 2048 && (u.starts_with("https://") || u.starts_with("http://")) && !u.chars().any(|c| c.is_control() || c == ' ') }
+
+/// What the directory answered: only shows with a web feed address.
+pub fn read_search(answer: &str) -> Result<Vec<Found>, String> {
+    let v: serde_json::Value = serde_json::from_str(answer).map_err(|_| "the directory did not answer as expected".to_string())?;
+    let list = v["results"].as_array().ok_or("the directory did not answer as expected")?;
+    let clean = |s: &serde_json::Value| s.as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).take(200).collect::<String>();
+    Ok(list.iter().filter_map(|r| {
+        let feed = r["feedUrl"].as_str().filter(|u| web_feed(u))?;
+        let title = clean(&r["collectionName"]);
+        (!title.is_empty()).then(|| Found { feed: feed.into(), title, author: clean(&r["artistName"]) })
+    }).take(MOST_FOUND).collect())
+}

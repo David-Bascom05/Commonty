@@ -226,12 +226,19 @@ crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show 
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub episodes: Vec<Episode>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub image: Option<String>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub title: String
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub author: String
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub feed: String
+crate::podcast: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Found :: pub title: String
 crate::podcast: pub const MOST_EPISODES: usize
 crate::podcast: pub const MOST_FEED: usize
 crate::podcast: pub const MOST_FEEDS: usize
+crate::podcast: pub const MOST_FOUND: usize
+crate::podcast: pub fn directory_url(term: &str) -> String
 crate::podcast: pub fn newest_first(show: &mut Show)
 crate::podcast: pub fn read_feed(xml: &str) -> Result<Show, String>
 crate::podcast: pub fn read_opml(xml: &str) -> Result<Vec<(String, String)>, String>
+crate::podcast: pub fn read_search(answer: &str) -> Result<Vec<Found>, String>
 crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station
 crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub codec: String
 crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub country: String
