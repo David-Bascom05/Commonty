@@ -69,6 +69,52 @@ pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "se
 /// settings go only here.
 pub struct Mine<'a>(pub &'a dyn Blobs);
 
+/// A record of the person's own that devices join: what it is made of is checked
+/// before it is believed, and two of it make one.
+trait Joinable: Serialize + serde::de::DeserializeOwned + Clone {
+    fn fits(&self) -> bool;
+    fn joined(&self, other: &Self) -> Self;
+}
+macro_rules! own {
+    ($t:ty, $fits:expr) => {
+        impl Joinable for $t {
+            fn fits(&self) -> bool { ($fits)(self) }
+            fn joined(&self, other: &Self) -> Self { self.merge(other) }
+        }
+    };
+}
+own!(Subscriptions, Subscriptions::valid);
+own!(Servers, Servers::valid);
+own!(Playlist, Playlist::valid);
+own!(Marks, Marks::valid);
+own!(Queue, Queue::valid);
+own!(Settings, |_: &Settings| true);
+
+// two versions of a record, joined, as storage folds conflict copies (none if a side is not the record)
+fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let (a, b): (T, T) = (serde_json::from_slice(a).ok()?, serde_json::from_slice(b).ok()?);
+    if !a.fits() || !b.fits() { return None; }
+    serde_json::to_vec(&a.joined(&b)).ok()
+}
+
+fn join_history(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    Some(history::encode(&history::merge(&history::decode(a)?, &history::decode(b)?)))
+}
+
+// how the copies of one of the person's own records are joined, by its name
+fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
+    if name == Personal::podcasts().as_str() { Some(join_of::<Subscriptions>) }
+    else if name == Personal::servers().as_str() { Some(join_of::<Servers>) }
+    else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
+    else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
+    else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
+    else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
+    else if name.starts_with("music/p/h/") { Some(join_history) }
+    else { None }
+}
+
+const COPY: &str = " (conflict from ";
+
 /// A track entry as stored: the track, whether it is in Trash (since when),
 /// and who wrote this version at which position of the access record.
 /// Storage signs the object with the writer's device key (storage.md,
@@ -459,7 +505,19 @@ impl Music {
         }
         let settings = b.get(Library::settings().as_str()).ok();
         let mut own = Vec::new();
-        for (n, stamp) in mine.0.list(names::PERSONAL_PREFIX)? {
+        // copies two devices left of a record are joined into it first (as storage folds them);
+        // one that cannot be joined stays where it is, is not read, and is tried again next time
+        let listed = mine.0.list(names::PERSONAL_PREFIX)?;
+        let bases: std::collections::BTreeSet<&str> = listed.iter().filter_map(|(n, _)| n.split_once(COPY).map(|p| p.0)).collect();
+        let listed = if bases.is_empty() { listed } else {
+            for base in bases {
+                let Some(join) = join_for(base) else { continue };
+                if let Err(e) = mine.0.update(base, join, &mut |_| Ok(None)) { eprintln!("music: {base} left as it is: {e}"); }
+            }
+            mine.0.list(names::PERSONAL_PREFIX)?
+        };
+        for (n, stamp) in listed {
+            if n.contains(COPY) { continue; }
             if from.mine_stamps.get(&n) == Some(&stamp) { continue; }
             own.push((n.clone(), stamp, mine.0.get(&n)?));
         }
@@ -656,6 +714,26 @@ impl Music {
         } else if n == Personal::settings().as_str() {
             if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
         }
+    }
+
+    // One of the person's own records, as every device writes it: read as storage holds it
+    // (conflict copies joined in), made into what is written by `make` from what was read,
+    // and written over it. A record that is there and cannot be read is an error and left as
+    // it is, never taken as empty.
+    fn write_own<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
+        let mut out = None;
+        mine.0.update(name, join_of::<T>, &mut |now| {
+            let there = match now {
+                Some(b) => Some(serde_json::from_slice::<T>(b).ok().filter(T::fits).ok_or_else(|| format!("{name} in your storage cannot be read, so it is left as it is"))?),
+                None => None,
+            };
+            let new = make(there);
+            if !new.fits() { return Err("not a record of this kind".to_string()); }
+            let bytes = serde_json::to_vec(&new).map_err(|e| e.to_string())?;
+            out = Some(new);
+            Ok(Some(bytes))
+        })?;
+        out.ok_or_else(|| "nothing was written".to_string())
     }
 
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> { b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?) }
@@ -1185,10 +1263,8 @@ impl Music {
     fn say_subscriptions(&mut self, mine: &Mine, change: Subscriptions) -> Result<(), String> {
         if !change.valid() { return Err("not a podcast".into()); }
         let n = Personal::podcasts();
-        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Subscriptions>(&b).ok()).filter(Subscriptions::valid).unwrap_or_default();
-        let merged = self.local.own.subscriptions.merge(&there).merge(&change);
-        if !merged.valid() { return Err("too many podcasts".into()); }
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let here = self.local.own.subscriptions.clone();
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Subscriptions>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many podcasts".to_string() } else { e })?;
         self.local.own.subscriptions = merged;
         self.save()
     }
@@ -1198,10 +1274,8 @@ impl Music {
     fn say_servers(&mut self, mine: &Mine, change: Servers) -> Result<(), String> {
         if !change.valid() { return Err("not a server".into()); }
         let n = Personal::servers();
-        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Servers>(&b).ok()).filter(Servers::valid).unwrap_or_default();
-        let merged = self.local.own.servers.merge(&there).merge(&change);
-        if !merged.valid() { return Err("too many servers".into()); }
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let here = self.local.own.servers.clone();
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Servers>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many servers".to_string() } else { e })?;
         self.local.own.servers = merged;
         self.save()
     }
@@ -1265,8 +1339,7 @@ impl Music {
     pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String> {
         if !p.valid() { return Err("not a playlist".into()); }
         let n = Personal::playlist(&p.id).ok_or("not a playlist")?;
-        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Playlist>(&b).ok()) { Some(there) => p.merge(&there), None => p };
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Playlist>| match there { Some(there) => p.merge(&there), None => p.clone() })?;
         let here = match self.local.own.playlists.get(&merged.id) { Some(h) => h.merge(&merged), None => merged };
         self.local.own.playlists.insert(here.id.clone(), here);
         self.save()
@@ -1278,10 +1351,8 @@ impl Music {
         m.items.insert(item.key(), Mark { star, rating, at: now });
         if !m.valid() { return Err("not a mark".into()); }
         let n = Personal::marks(&self.space).ok_or("not a space")?;
-        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Marks>(&b).ok()).unwrap_or_default();
         let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
-        let merged = here.merge(&there).merge(&m);
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Marks>| here.merge(&there.unwrap_or_default()).merge(&m))?;
         self.local.own.marks.insert(self.space.clone(), merged);
         self.save()
     }
@@ -1293,11 +1364,14 @@ impl Music {
         if self.local.own.settings.history_paused || !history::counts(len, secs) { return Ok(false); }
         let n = Personal::history(device, &history::month(at)).ok_or("not a device")?;
         let line = Play { at, track: TrackRef::new(&self.space, track), secs, device: device.into() };
-        let there = mine.0.get(n.as_str()).ok().and_then(|b| history::decode(&b)).unwrap_or_default();
         let here = self.local.own.history.get(n.as_str()).cloned().unwrap_or_default();
-        let merged = history::merge(&history::merge(&here, &there), &[line]);
-        if merged.len() > history::MAX_LINES { return Err("this month's history is full".into()); }
-        mine.0.put(n.as_str(), &history::encode(&merged))?;
+        let mut merged = Vec::new();
+        mine.0.update(n.as_str(), join_history, &mut |now| {
+            let there = match now { Some(b) => history::decode(b).ok_or_else(|| format!("{} in your storage cannot be read, so it is left as it is", n.as_str()))?, None => Vec::new() };
+            merged = history::merge(&history::merge(&here, &there), std::slice::from_ref(&line));
+            if merged.len() > history::MAX_LINES { return Err("this month's history is full".to_string()); }
+            Ok(Some(history::encode(&merged)))
+        })?;
         self.local.own.history.insert(n.as_str().into(), merged);
         self.save()?;
         Ok(true)
@@ -1307,16 +1381,14 @@ impl Music {
     pub fn set_queue(&mut self, mine: &Mine, q: Queue) -> Result<(), String> {
         if !q.valid() { return Err("not a queue".into()); }
         let n = Personal::queue();
-        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Queue>(&b).ok()) { Some(there) => q.merge(&there), None => q };
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Queue>| match there { Some(there) => q.merge(&there), None => q.clone() })?;
         self.local.own.queue = Some(match &self.local.own.queue { Some(h) => h.merge(&merged), None => merged });
         self.save()
     }
 
     pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
         let n = Personal::settings();
-        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()) { Some(there) => s.merge(&there), None => s };
-        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
         self.local.own.settings = self.local.own.settings.merge(&merged);
         self.save()
     }

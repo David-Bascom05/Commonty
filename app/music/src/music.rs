@@ -466,6 +466,16 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
+    // read as every device left it (conflict copies joined in), changed and written with the
+    // client held, so nothing arrives between (commonty_storage::merged::update)
+    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| {
+            let now = commonty_storage::merged::update(c, name, join, change)?;
+            c.save().map_err(|e| e.to_string())?;
+            Ok(now)
+        })
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))

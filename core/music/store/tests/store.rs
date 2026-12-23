@@ -950,3 +950,117 @@ fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by
     for i in 0..30 { let _ = a.add_server(&mine, &format!("n{i}"), src("n", "https://x.example", "u", "p", 600 + i)); }
     assert!(a.servers().items.len() <= 20);
 }
+
+// ---- the person's own records under music/p/: copies left by two devices, and a record that cannot be read
+
+// storage as the person's own answers it: a record two devices wrote at once is kept as a
+// conflict copy, and `update` folds the copies into it with the caller's join
+// (`commonty_storage::merged::update`)
+#[derive(Default)]
+struct Copies(Mem);
+impl Copies {
+    fn leave(&self, name: &str, who: &str, bytes: &[u8]) { self.0.put(&format!("{name} (conflict from {who})"), bytes).unwrap(); }
+    fn names(&self) -> Vec<String> { self.0.list("music/p/").unwrap().into_iter().map(|x| x.0).collect() }
+}
+impl Blobs for Copies {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        let copies: Vec<String> = self.0.list(&format!("{name} (conflict from ")).unwrap().into_iter().map(|x| x.0).collect();
+        let mut now = self.0.get(name).ok();
+        let folded = !copies.is_empty();
+        for c in copies {
+            let theirs = self.0.get(&c)?;
+            now = Some(match now { Some(mine) => join(None, &mine, &theirs).ok_or("not the record")?, None => theirs });
+            self.0.delete(&c)?;
+        }
+        if folded { if let Some(n) = &now { self.0.put(name, n)?; } }
+        match change(now.as_deref())? {
+            Some(new) if Some(&new) != now.as_ref() => { self.0.put(name, &new)?; Ok(Some(new)) }
+            _ => Ok(now),
+        }
+    }
+}
+
+#[test]
+fn own_records_left_as_conflict_copies_are_joined_and_every_device_gets_them() {
+    let (lib, mine) = (Mem::default(), Copies::default());
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut a, mut b) = (own(d1.path(), 1), own(d2.path(), 2));
+    let r = |id: &str| TrackRef::new("me", id);
+    a.save_playlist(&Mine(&mine), Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false }).unwrap();
+    a.subscribe(&Mine(&mine), "https://f.example/one.xml", "One", 100).unwrap();
+    // another device wrote the same records at the same time: storage kept its versions as copies
+    let later = Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y"), r("x")], changed: 12, deleted: false };
+    mine.leave("music/p/pl/p1", "phone", &serde_json::to_vec(&later).unwrap());
+    let subs = br#"{"feeds":{"https://f.example/two.xml":{"title":"Two","added":150,"at":150}}}"#;
+    mine.leave("music/p/podcasts", "phone", subs);
+    // a device that has never looked
+    b.refresh(&lib, &Mine(&mine), &none, 500).unwrap();
+    assert_eq!(b.playlists().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["B"], "the later playlist, from the copy");
+    assert_eq!(b.subscriptions().active().count(), 2, "both podcasts, one from the copy");
+    // and the copies are folded away, so the one that wrote first gets them too
+    assert!(mine.names().iter().all(|n| !n.contains("(conflict from")), "{:?}", mine.names());
+    a.refresh(&lib, &Mine(&mine), &none, 600).unwrap();
+    assert_eq!(a.playlists().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["B"]);
+    assert_eq!(a.subscriptions().active().count(), 2);
+    // a copy that cannot be joined is left where it is, and not taken as read: a later look takes it
+    a.set_queue(&Mine(&mine), Queue { tracks: vec![r("x")], index: 0, position_ms: 1, shuffle: false, repeat: Repeat::Off, changed: 650, device: "laptop".into() }).unwrap();
+    mine.leave("music/p/queue", "phone", b"not a queue");
+    b.refresh(&lib, &Mine(&mine), &none, 700).unwrap();
+    assert!(mine.names().iter().any(|n| n.contains("(conflict from")), "left as it is");
+    mine.0.delete("music/p/queue (conflict from phone)").unwrap();
+    let q = Queue { tracks: vec![r("x")], index: 0, position_ms: 5, shuffle: false, repeat: Repeat::Off, changed: 800, device: "phone".into() };
+    mine.leave("music/p/queue", "tablet", &serde_json::to_vec(&q).unwrap());
+    b.refresh(&lib, &Mine(&mine), &none, 900).unwrap();
+    assert_eq!(b.queue().map(|q| q.position_ms), Some(5), "a copy left later is taken");
+}
+
+// storage that cannot give a record (it is there, and the read fails), or gives what is not the record
+struct Unreadable<'a> { inner: &'a Mem, fail: Mutex<Option<String>> }
+impl Blobs for Unreadable<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        if self.fail.lock().unwrap().as_deref() == Some(n) { return Err("storage cannot be reached".into()); }
+        self.inner.get(n)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.inner.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.inner.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.inner.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_never_written_over() {
+    type Op = Box<dyn Fn(&mut Music, &Mine) -> Result<(), String>>;
+    let r = |id: &str| TrackRef::new("me", id);
+    let ops: Vec<(&str, Op, Op)> = vec![
+        ("music/p/podcasts", Box::new(|m, mi| m.subscribe(mi, "https://f.example/a.xml", "A", 10)), Box::new(|m, mi| m.subscribe(mi, "https://f.example/b.xml", "B", 20))),
+        ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
+            Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
+        ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
+            Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),
+        ("music/p/marks/me", Box::new(|m, mi| m.mark(mi, &Item::Track("t1".into()), true, None, 10)), Box::new(|m, mi| m.mark(mi, &Item::Track("t2".into()), true, Some(4), 20))),
+        ("music/p/queue", Box::new(move |m, mi| m.set_queue(mi, Queue { tracks: vec![r("x")], index: 0, position_ms: 1, shuffle: false, repeat: Repeat::Off, changed: 10, device: "d".into() })),
+            Box::new(move |m, mi| m.set_queue(mi, Queue { tracks: vec![r("y")], index: 0, position_ms: 2, shuffle: false, repeat: Repeat::Off, changed: 20, device: "d".into() }))),
+        ("music/p/settings", Box::new(|m, mi| m.set_settings(mi, Settings { history_paused: true, changed: 10, ..Settings::default() })), Box::new(|m, mi| m.set_settings(mi, Settings { history_paused: false, changed: 20, ..Settings::default() }))),
+    ];
+    for (name, first, second) in &ops {
+        for garbage in [false, true] {
+            let (lib, mem) = (Mem::default(), Mem::default());
+            let d = tempfile::tempdir().unwrap();
+            let mut m = own(d.path(), 1);
+            let _ = add(&mut m, &lib, &bytes(READ as usize + 9, 5), None, "T");
+            let u = Unreadable { inner: &mem, fail: Mutex::new(None) };
+            first(&mut m, &Mine(&u)).unwrap();
+            let before = mem.get(name).unwrap();
+            if garbage { mem.put(name, b"\x00 not the record").unwrap(); } else { *u.fail.lock().unwrap() = Some((*name).to_string()); }
+            let kept = mem.get(name).unwrap();
+            assert!(second(&mut m, &Mine(&u)).is_err(), "{name} (garbage: {garbage}): refused");
+            assert_eq!(mem.get(name).unwrap(), kept, "{name} (garbage: {garbage}): left as it is");
+            assert!(garbage || kept == before);
+        }
+    }
+}
