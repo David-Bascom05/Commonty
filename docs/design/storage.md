@@ -891,7 +891,8 @@ Existing history behavior (subject to the retention requirement above):
   answer, for saving five minutes. It writes down when that was and how long
   the log was, so a restart in between changes nothing; a copy that does not
   go as far counts from its own signed time. A clock set back does not
-  lengthen it. A box with no copy, or
+  lengthen it; one that stood still while the box was off (a dead battery and
+  no network time) does, by that long. A box with no copy, or
   an older one, serves no member until the service answers. Besides, a box
   serves the owners its own sealed secrets list (the admin's, from before the
   users service: storage accounts no account of the log holds), and none it
