@@ -1635,10 +1635,12 @@ crate::repair: impl Throttle :: pub fn new(rate: u64) -> Throttle
 crate::repair: impl Throttle :: pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool
 crate::repair: impl Throttle :: pub fn waiting(&self) -> usize
 crate::repair: pub const LEASE_FOR: u64
+crate::repair: pub const NOTES: &str
 crate::repair: pub const READ: &str
 crate::repair: pub const SPOT_EVERY: u32
 crate::repair: pub const STALE_AFTER: u64
 crate::repair: pub const WEEK: u64
+crate::repair: pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
 crate::repair: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
 crate::repair: pub fn missing(mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize) -> std::io::Result<Missing>
 crate::repair: pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)>
@@ -1674,7 +1676,9 @@ crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -
 crate::repair: pub trait Frames
 crate::repair: pub trait Frames :: fn look(&self)
 crate::repair: pub trait Frames :: fn looked(&self) -> bool
+crate::repair: pub trait Frames :: fn notes(&self) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
+crate::repair: pub type Again = BTreeMap<u64, (u64, u64)>
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence

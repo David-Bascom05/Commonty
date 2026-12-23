@@ -682,6 +682,11 @@ pub trait Frames {
     fn looked(&self) -> bool {
         false
     }
+    // whether this is a box's own round, which keeps notes (deliver); a
+    // device repairing by hand does not, no later round of it is sure
+    fn notes(&self) -> bool {
+        false
+    }
 }
 
 // every box is asked, always
@@ -1288,6 +1293,7 @@ pub fn run_box_names(
             report.put_off += tasks.len();
             tasks.clear();
         }
+        let rebuilt_before = report.rebuilt;
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep
             // one reconstruction for the admitted tasks in this stripe.
@@ -1426,10 +1432,25 @@ pub fn run_box_names(
         if changed {
             st.rev += 1;
             let bytes = st.encode();
-            for place in places {
+            // after a rebuild a box must not go on without the record: the
+            // target keeps its piece on no list until it comes, and a sibling
+            // counts the piece as missing. One long away learns it when back
+            let owed = |p: u64| h.frames.notes() && report.rebuilt > rebuilt_before && p != my_place && silence(p) < URGENT_AFTER;
+            // the note, then the record here, then the others: cut anywhere,
+            // a record that names a box is never without the note that the box
+            // may not have it. With no room for either, nobody is told, and
+            // the next round finds the piece missing as before
+            let noted = places.iter().filter(|p| owed(**p)).all(|p| mine.put(&note_name(*p, &name), b"1").is_ok());
+            if !noted || mine.put(&name, &bytes).is_err() {
+                report.waiting += 1;
+                continue;
+            }
+            for place in places.into_iter().filter(|p| *p != my_place) {
                 if let Some(s) = fleet.store(place) {
                     give(place, s);
-                    let _ = s.put(&name, &bytes);
+                    if hand(s.as_ref(), &name, &st).is_ok() && owed(place) {
+                        let _ = mine.delete(&note_name(place, &name));
+                    }
                 }
             }
             if !st.holders.iter().any(|h| h.place == my_place) {
@@ -1452,6 +1473,111 @@ pub fn run_box_names(
         }
     }
     (report, names.len())
+}
+
+// "box `place` has not confirmed the record of this stripe", kept on this
+// box's own disk in the owner's space: a piece sent waits there, on no list,
+// until its record comes. One for each box of a stripe at most
+pub const NOTES: &str = "unsent/";
+fn note_name(place: u64, stripe: &str) -> String {
+    format!("{NOTES}{place}/{}", stripe.trim_start_matches("stripes/"))
+}
+
+// this record given to a box, which has it or a newer one when this is Ok
+fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
+    s.put(name, &st.encode()).or_else(|e| {
+        // only a box that answered no can have a newer one
+        let newer = e.kind() == std::io::ErrorKind::PermissionDenied
+            && s.get(name).ok().and_then(|b| Stripe::decode(&b).ok()).is_some_and(|t| t.rev >= st.rev);
+        if newer { Ok(()) } else { Err(e) }
+    })
+}
+
+// When a box that did not take a record is asked again: place -> (not
+// before, the wait), doubled up to a day
+pub type Again = BTreeMap<u64, (u64, u64)>;
+const AGAIN: (u64, u64) = (900, 86_400);
+// the frames one record takes: the account, the record, a look at a newer one
+const NOTE_FRAMES: u32 = 3;
+
+// The records noted, before a round looks for anything new: each as it is here
+// now, never as it was when noted. A note goes when the box has this record or
+// a newer one, or is no longer to have it. A box that fails is left for the
+// rest of the round; one away is not asked until it is heard from
+pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report {
+    let mut report = Report::default();
+    let Some(mine) = fleet.stores.first().and_then(|s| s.clone()) else { return report };
+    let account = mine.get(ACCOUNT).ok();
+    let mut given = BTreeSet::new();
+    // the boxes left for this round, and whether for want of frames
+    let mut passed: BTreeMap<u64, bool> = BTreeMap::new();
+    let mut after = String::new();
+    while let Ok(page) = mine.list_page(NOTES, &after, 512) {
+        let Some(last) = page.last().cloned() else { break };
+        for note in page {
+            let Some((place, rest)) = note.strip_prefix(NOTES).and_then(|n| n.split_once('/')).and_then(|(p, r)| Some((p.parse::<u64>().ok()?, r))) else { continue };
+            // a list naming no other box is an old one, and says nothing
+            if fleet.places.len() > 1 && fleet.places.iter().all(|p| p.id != place) {
+                let _ = mine.delete(&note);
+                continue;
+            }
+            if silence(place) >= URGENT_AFTER {
+                again.remove(&place);
+                continue;
+            }
+            let name = format!("stripes/{rest}");
+            let st = match mine.get(&name) {
+                Ok(b) => Stripe::decode(&b).ok(),
+                Err(e) if crate::boxes::says_absent(&e) => {
+                    let _ = mine.delete(&note);
+                    continue;
+                }
+                Err(_) => None,
+            };
+            let Some(st) = st else { continue };
+            if !st.holders.iter().any(|h| h.place == place) {
+                let _ = mine.delete(&note);
+                continue;
+            }
+            if let Some(unasked) = passed.get(&place) {
+                report.put_off += usize::from(*unasked);
+                continue;
+            }
+            if again.get(&place).is_some_and(|(at, _)| now < *at) {
+                continue;
+            }
+            let Some(s) = fleet.store(place) else { continue };
+            if over() {
+                report.waiting += 1;
+                return report;
+            }
+            // refused, only a box reached directly answers
+            frames.rebuild(NOTE_FRAMES);
+            if let Some(a) = account.as_ref().filter(|_| given.insert(place)) {
+                let _ = s.put(ACCOUNT, a);
+            }
+            match hand(s.as_ref(), &name, &st) {
+                Ok(()) => {
+                    let _ = mine.delete(&note);
+                    again.remove(&place);
+                    report.records_sent += 1;
+                }
+                Err(e) => {
+                    let unasked = crate::boxes::not_asked(&e);
+                    passed.insert(place, unasked);
+                    if unasked {
+                        report.put_off += 1;
+                    } else {
+                        let wait = again.get(&place).map_or(AGAIN.0, |(_, w)| (w * 2).min(AGAIN.1));
+                        again.insert(place, (now + wait, wait));
+                        report.waiting += 1;
+                    }
+                }
+            }
+        }
+        after = last;
+    }
+    report
 }
 
 // every piece of a stripe, rebuilt from any k good ones the siblings hold

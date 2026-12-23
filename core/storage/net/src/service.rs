@@ -10,7 +10,7 @@ use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
-use commonty_storage::repair::{missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
+use commonty_storage::repair::{deliver, missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
 use commonty_storage_core::repair::URGENT_AFTER;
 use commonty_storage_core::disks::{disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
@@ -213,6 +213,8 @@ pub struct Repairer {
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     // the stripes missing a piece, as this box's own records tell
     behind: Mutex<Behind>,
+    // boxes that did not take a record they were to have (repair::deliver)
+    again: Mutex<commonty_storage::repair::Again>,
     // how long each holder has not served its piece (repair::Quiet)
     quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
@@ -286,6 +288,9 @@ impl Frames for Shared {
     }
     fn looked(&self) -> bool {
         sent_here() != self.sent.get()
+    }
+    fn notes(&self) -> bool {
+        true
     }
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;
@@ -410,6 +415,7 @@ impl Repairer {
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
             behind: Mutex::default(),
+            again: Mutex::default(),
             quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
@@ -931,6 +937,14 @@ impl Repairer {
             sent: Default::default(),
             until: t + REBUILD_FOR,
         };
+        // a piece sent whose record did not arrive is of no use there: before
+        // anything new is begun
+        let before = frames(None);
+        for owner in &owners {
+            let over = || asks.over() || now() >= before.until;
+            let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
+            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &silence, &before, &mut again, t, &over)));
+        }
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
         // the regular scan, a stripe of it asked after over the relay
         let mut pick = [0u8; 1];
@@ -1012,6 +1026,7 @@ impl Repairer {
 impl Repairer {
     // The stripes that miss a piece since a box went, by this box's records,
     // and as many of those it is to rebuild as there is time and frames for
+    #[allow(clippy::too_many_arguments)]
     fn rebuild_first(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) {
         let me = fleet.places[0].id;
         let places: Vec<u64> = self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).places().collect();
