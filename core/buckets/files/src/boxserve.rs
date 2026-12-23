@@ -5,8 +5,10 @@
 use crate::publish::{AsReader, FromBoxes};
 use crate::serving::{Serving, Site, MOST, UPLOAD};
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{header::HOST, HeaderMap, StatusCode};
+use axum::middleware::Next;
+use axum::response::Response;
 use commonty_accounts::transport::Transport;
 use commonty_accounts::Users;
 use commonty_accounts_keys::content::BoxStore;
@@ -58,6 +60,30 @@ pub struct Config {
     /// The fleet's boxes, as the storage catalog names them (`net:...`).
     pub boxes: Vec<String>,
     pub sites: Vec<SiteConfig>,
+    /// A tunnel on this box carries visitors in and says who each is.
+    #[serde(default)]
+    pub tunnelled: bool,
+}
+
+/// Where the tunnel says a visitor is.
+const VISITOR: &str = "cf-connecting-ip";
+
+/// Whose requests these are, for the abuse limits: the tunnel's word only from
+/// this machine, where it runs. Else every visitor through it would count as one.
+pub fn visitor(peer: SocketAddr, said: Option<&str>) -> SocketAddr {
+    match said.and_then(|s| s.parse().ok()) {
+        Some(ip) if peer.ip().is_loopback() => SocketAddr::new(ip, 0),
+        _ => peer,
+    }
+}
+
+async fn through_tunnel(mut request: Request, next: Next) -> Response {
+    if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        let said = request.headers().get(VISITOR).and_then(|v| v.to_str().ok());
+        let who = visitor(peer, said);
+        request.extensions_mut().insert(ConnectInfo(who));
+    }
+    next.run(request).await
 }
 
 fn key(hex: &str) -> Result<[u8; 32], String> {
@@ -150,7 +176,11 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
             tokio::time::sleep(LOAD).await;
         }
     });
-    let app = taking.merge(public_router(public, chunks)).into_make_service_with_connect_info::<SocketAddr>();
+    let mut routes = taking.merge(public_router(public, chunks));
+    if config.tunnelled {
+        routes = routes.layer(axum::middleware::from_fn(through_tunnel));
+    }
+    let app = routes.into_make_service_with_connect_info::<SocketAddr>();
     let served = axum::serve(listener, app).await.map_err(|e| e.to_string());
     loading.abort();
     served

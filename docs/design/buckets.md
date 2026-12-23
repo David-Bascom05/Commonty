@@ -213,7 +213,10 @@ Built:
   A device gives it a new list with `PUT /.commonty/list/<SHA-256>` on the
   site's own address: the box reads it only if the Worker's current order names
   that digest, and keeps it only if the site's member signed it.
-  No box's configuration starts it yet.
+  A box runs it once its facts name sites (`os/services/buckets`, facts
+  `"buckets": {"sites": [...], "boxes": ["net:..."]}`), on 127.0.0.1, behind a
+  tunnel whose token is the box secret `buckets-tunnel-token`; the tunnel's
+  routes are set at Cloudflare. No box has been given either.
 - Publishing from the app (Files → Buckets): make public at a site, send
   changes, make private, and the box's setting to copy. The list's signing key
   and the site are kept sealed on the device that published; another device

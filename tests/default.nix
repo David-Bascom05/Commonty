@@ -411,6 +411,37 @@ in
       == "Replicated";
     pkgs.writeText "mail-config" "ok";
 
+  # a box serves public buckets only once its facts name sites; it then reads
+  # nothing of its own store, and the tunnel runs only with its token
+  buckets-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+      };
+      key = "6666666666666666666666666666666666666666666666666666666666666666";
+      place.buckets = {
+        sites = [ { host = "files.example.invalid"; member = key; account = key; id = key; } ];
+        boxes = [ "net:${key}" ];
+      };
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      tunnel = builtins.toFile "box.yaml" "buckets-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place none;
+      reached = storageOf service place tunnel;
+      unit = box.systemd.services.commonty-buckets.serviceConfig;
+      settings = builtins.fromJSON box.environment.etc."commonty-buckets/box.json".source.text;
+    in
+    assert !(storageOf service { } none).commonty.buckets.enable;
+    assert box.commonty.buckets.enable;
+    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
+    assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
+    assert !(box.systemd.services ? commonty-buckets-tunnel);
+    assert reached.systemd.services ? commonty-buckets-tunnel;
+    pkgs.writeText "buckets-config" "ok";
+
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
   # boots Windows guests and offers it; one with 8 GiB or an ARM box does not.

@@ -158,6 +158,7 @@ jobs:
           .#checks.x86_64-linux.arm
           .#checks.x86_64-linux.storage-config
           .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.buckets-config
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
 

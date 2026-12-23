@@ -19,6 +19,7 @@ crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub l
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub sites: Vec<SiteConfig>
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub takedown_keys: Vec<String>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub tunnelled: bool
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub account: String
@@ -28,6 +29,7 @@ crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Site
 crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub member: String
 crate::boxserve: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
 crate::boxserve: pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String>
+crate::boxserve: pub fn visitor(peer: SocketAddr, said: Option<&str>) -> SocketAddr
 crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication
 crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub host: String
 crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub id: [u8; 32]

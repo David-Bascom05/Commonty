@@ -590,6 +590,7 @@ fn the_box_program_serves_from_other_boxes_over_the_network() {
         names_key: hex::encode(Speaker::public(&key(77))),
         admins: vec![admin.public_key().to_openssh().unwrap()],
         takedown_keys: vec![],
+        tunnelled: true,
         lists,
         boxes: real_boxes(&world, &dir, &rt),
         sites: vec![SiteConfig {
@@ -675,4 +676,15 @@ fn a_publication_keeps_its_key_and_says_what_a_box_needs() {
     assert!(!p.serve_at("../x") && p.serve_at("films.example"));
     let site = serde_json::to_string(&p.site(&[3; 32])).unwrap();
     assert!(site.contains("films.example") && !site.contains(&hex::encode([1; 32])), "no secret in it: {site}");
+}
+
+#[test]
+fn only_the_tunnel_on_this_box_says_who_a_visitor_is() {
+    use commonty_buckets_files::boxserve::visitor;
+    let here: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let afar: std::net::SocketAddr = "192.0.2.1:5000".parse().unwrap();
+    assert_eq!(visitor(here, Some("198.51.100.7")).ip().to_string(), "198.51.100.7");
+    assert_eq!(visitor(afar, Some("198.51.100.7")), afar);
+    assert_eq!(visitor(here, Some("not an address")), here);
+    assert_eq!(visitor(here, None), here);
 }

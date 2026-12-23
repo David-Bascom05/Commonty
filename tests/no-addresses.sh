@@ -13,6 +13,7 @@ workers/storage/worker.js 3 region and homes (until homes leave it), the slot ra
 core/accounts/worker/src/glue.rs 1 password logins counted per source, in memory
 core/control/worker/src/glue.rs 2 homes and join-code sources (until placement leaves it)
 core/git/box/src/http.rs 1 a box behind its tunnel, rate limits in memory; not a Worker
+core/buckets/files/src/boxserve.rs 1 a box behind its tunnel, abuse limits in memory; not a Worker
 '
 failed=0
 readers=0
