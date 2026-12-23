@@ -77,8 +77,9 @@ struct Object {
     now: u64,
     // the next request is taken, and its answer lost on the way back
     lose_answer: bool,
-    // every batch ever sent, for someone to send again or alter
-    sent: Vec<Vec<u8>>,
+    // every batch ever sent, and whether it was taken, for someone to send
+    // again or alter
+    sent: Vec<(Vec<u8>, bool)>,
     // refused records the client's replay would have taken, and why the
     // Worker refused each
     taken_anyway: Vec<String>,
@@ -152,7 +153,7 @@ impl Transport for Net {
         let s = o.service.get_or_insert_with(|| cold_start(&o.stored));
         let answer = handle(s, &mut o.stored, method, path, body, o.now);
         if path == "/v1/batch" {
-            o.sent.push(body.to_vec());
+            o.sent.push((body.to_vec(), answer.status == 200));
             if answer.status != 200 {
                 if let Some(taken) = forced_in(s, &o.stored, body, o.now) {
                     o.taken_anyway.push(format!("{taken}: {}", String::from_utf8_lossy(&answer.body)));
@@ -268,6 +269,10 @@ struct World {
     next_name: u32,
 }
 
+fn machine_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
 fn client(object: &Arc<Mutex<Object>>, dir: &tempfile::TempDir) -> Users {
     let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
     u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
@@ -278,7 +283,12 @@ impl World {
     fn new() -> World {
         // the client dates some steps by this machine's clock, so the
         // Worker's starts there
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        World::starting(0)
+    }
+
+    // the Worker's clock `behind` seconds behind this machine's
+    fn starting(behind: u64) -> World {
+        let now = machine_now() - behind;
         let object = Arc::new(Mutex::new(Object { service: None, stored: BTreeMap::new(), now, lose_answer: false, sent: Vec::new(), taken_anyway: Vec::new() }));
         let dir = tempfile::tempdir().unwrap();
         let users = client(&object, &dir);
@@ -537,7 +547,11 @@ impl World {
             o.stored.remove(k);
         }
         o.stored.extend(expired.put);
-        let body = altered(&o.sent[which as usize % o.sent.len()], alter);
+        let (sent, taken) = &o.sent[which as usize % o.sent.len()];
+        // a request refused is still its signer's, and may be taken when what
+        // stood in its way is gone: only a forged signature is sure to fail
+        let alter = if *taken { alter } else { 7 };
+        let body = altered(sent, alter);
         let before = o.stored.clone();
         let a = handle(s, &mut o.stored, "POST", "/v1/batch", &body, o.now);
         if let Some(taken) = forced_in(s, &o.stored, &body, o.now) {
@@ -1259,6 +1273,260 @@ fn organisations_give_keys_to_those_granted_and_the_mailbox_holds_one_message() 
     assert!(done.iter().all(|d| *d >= 10), "a world where these hardly happen tests little of them: {done:?}");
 }
 
+// ---- the worst day: every device lost, or the recovery key ----
+
+#[derive(Clone, Debug)]
+struct Worst {
+    before: Vec<Op>,
+    who: u8,
+    // under way at that moment: an organisation the person founded, a device
+    // asked to be removed (by which of theirs, which), and a new recovery key
+    // asked for by one of theirs
+    organisation: bool,
+    removal: Option<(u8, u8)>,
+    hand_over: Option<u8>,
+    // None: every device lost, the recovery key kept. Some: that device kept,
+    // the recovery key lost
+    kept: Option<u8>,
+}
+
+fn worst() -> impl Strategy<Value = Worst> {
+    // the days pass in the recovery itself, and no answer is lost there
+    let before = op().prop_filter("neither", |o| !matches!(o, Op::DaysPass { .. } | Op::LoseNextAnswer));
+    let ways = (prop::option::of((0..4u8, 0..4u8)), prop::option::of(0..4u8), prop::option::of(0..4u8));
+    (prop::collection::vec(before, 0..15), 0..PEOPLE, any::<bool>(), ways).prop_map(|(before, who, organisation, (removal, hand_over, kept))| {
+        Worst { before, who, organisation, removal, hand_over, kept }
+    })
+}
+
+impl World {
+    // the account's devices listed now
+    fn devices_in(&self, i: usize) -> Vec<u32> {
+        let st = self.users.state().unwrap();
+        let p = &self.people[i];
+        p.devices.iter().copied().filter(|d| listed(&st, &p.account, &public(*d))).collect()
+    }
+
+    fn vouched(&self, i: usize, d: u32) -> bool {
+        let st = self.users.state().unwrap();
+        signin::find(&st.signin, &self.people[i].account).is_some_and(|a| st.signin.accounts[a].vouched.contains(&public(d)))
+    }
+
+    fn waiting(&self, i: usize, d: u32) -> bool {
+        let st = self.users.state().unwrap();
+        signin::find(&st.signin, &self.people[i].account).is_some_and(|a| st.signin.accounts[a].pending.iter().any(|q| q.key == public(d)))
+    }
+
+    // the Worker's clock comes up to this machine's: more than any wait
+    fn wait_out(&self) {
+        let mut o = self.object.lock().unwrap();
+        o.now = o.now.max(machine_now());
+    }
+
+    // `by` removes `target`, asked first when the rules make it wait. The
+    // recovery key asks once an hour, so each comes an hour on
+    fn ask_out(&self, i: usize, by: u32, target: u32) -> Result<(), String> {
+        self.object.lock().unwrap().now += 3600;
+        self.users.remove_way(&self.people[i].account, &key(by), &public(target))
+    }
+}
+
+#[derive(Debug, Default)]
+struct Days {
+    // days recovered from: by the recovery key, by a device; with a removal,
+    // a hand-over and an organisation under way
+    by: [usize; 5],
+}
+
+// One worst day: the person gets back in by the steps accounts.md gives, and
+// nobody else does
+fn one_day(day: &Worst, days: &mut Days) -> Result<(), String> {
+    let mut w = World::starting(30 * 86_400);
+    for op in &day.before {
+        w.run(op);
+        w.check();
+    }
+    let i = day.who as usize % w.people.len();
+    let st = w.users.state().unwrap();
+    let account = w.people[i].account;
+    if w.people[i].removed || !matches!(st.closed(&account), commonty_accounts_worker::closing::Status::Open) {
+        return Ok(());
+    }
+    // two vouched devices at least, so that one can ask of the other
+    let root = w.people[i].root;
+    let listed_now = w.devices_in(i);
+    if !listed_now.iter().any(|d| w.vouched(i, *d)) {
+        return Ok(());
+    }
+    let first = *listed_now.iter().find(|d| w.vouched(i, **d) && !w.waiting(i, **d)).unwrap_or(&listed_now[0]);
+    let second = w.fresh();
+    if w.users.add_way(&account, &key(first), &key(second), signin::DEVICE, None).is_ok() {
+        w.people[i].devices.push(second);
+    }
+
+    let mut org = None;
+    if day.organisation {
+        let name = format!("org-of-{}", day.who);
+        // one of the person's own, where their account may found now
+        if let Ok(o) = w.users.found(&account, &key(root), &name) {
+            if let Ok(record) = w.users.access_create(&account, &key(root), &o, Record_::Work) {
+                org = Some(Org { record, founder: i, granted: BTreeSet::new(), epochs: [0; 2] });
+            }
+        }
+    }
+    let devices = w.devices_in(i);
+    let which = |n: u8| devices[n as usize % devices.len()];
+    let kept = day.kept.map(which);
+    // (a removal under way of a device that is not the one kept)
+    if let Some((by, target)) = day.removal {
+        let (by, target) = (which(by), which(target));
+        if by != target && Some(target) != kept {
+            let _ = w.ask_out(i, by, target);
+        }
+    }
+    let removal = devices.iter().any(|d| w.waiting(i, *d));
+    if let Some(by) = day.hand_over {
+        let new = w.fresh();
+        let _ = w.users.ask_root(&account, &key(which(by)), &key(new));
+    }
+    let st = w.users.state().unwrap();
+    let hand_over = signin::find(&st.signin, &account).is_some_and(|a| st.signin.accounts[a].root_ask.is_some());
+
+    let new_root = w.fresh();
+    let has = match kept {
+        // every device lost
+        None => {
+            let new = w.fresh();
+            w.users.add_way(&account, &key(root), &key(new), signin::DEVICE, None).map_err(|e| format!("LOCKED OUT: the recovery key adds no device: {e}"))?;
+            w.people[i].devices.push(new);
+            if hand_over {
+                w.users.cancel_root(&account, &key(root)).map_err(|e| format!("the recovery key cannot call off a hand-over: {e}"))?;
+            }
+            // (those no device approved first: they go at once, and take the
+            // removals they asked with them)
+            let mut order = devices.clone();
+            order.sort_by_key(|d| w.vouched(i, *d));
+            for d in &order {
+                if w.devices_in(i).contains(d) {
+                    if let Err(e) = w.ask_out(i, root, *d) {
+                        // unless the key asked for it already, and waits
+                        if !w.waiting(i, *d) {
+                            return Err(format!("LOCKED OUT: a lost device cannot be asked out: {e}"));
+                        }
+                    }
+                }
+            }
+            // (two weeks, where the key asks again after a contest)
+            w.object.lock().unwrap().now += 15 * 86_400;
+            for d in &devices {
+                if w.devices_in(i).contains(d) {
+                    w.ask_out(i, root, *d).map_err(|e| format!("LOCKED OUT: a lost device cannot be removed after the wait: {e}"))?;
+                }
+            }
+            // (the waits were all behind this machine's clock, which a new
+            // recovery key and the organisation's requests are dated by)
+            w.wait_out();
+            let sent = w.users.rotate_root_signed(&account, &key(root), &key(new_root), &key(new)).and_then(|s| w.users.send_signed(&s));
+            sent.map_err(|e| format!("LOCKED OUT: the recovery key is not replaced: {e}"))?;
+            days.by[0] += 1;
+            new
+        }
+        // the recovery key lost
+        Some(me) => {
+            if !w.vouched(i, me) {
+                return Ok(());
+            }
+            // as the app does at every unlock: an ask by the recovery key or a
+            // device it added is called off by this device's word
+            if w.waiting(i, me) {
+                let _ = w.users.contest(&account, &key(me));
+                // (a day where one still waits is not covered here)
+                if w.waiting(i, me) {
+                    return Ok(());
+                }
+            }
+            if hand_over {
+                w.users.cancel_root(&account, &key(me)).map_err(|e| format!("a device cannot call off a hand-over: {e}"))?;
+            }
+            w.users.ask_root(&account, &key(me), &key(new_root)).map_err(|e| format!("LOCKED OUT: the device left cannot ask for a new recovery key: {e}"))?;
+            w.wait_out();
+            let sent = w.users.rotate_root_by_device(&account, &key(me), &key(new_root)).and_then(|s| w.users.send_signed(&s));
+            sent.map_err(|e| format!("LOCKED OUT: the device left cannot replace the recovery key: {e}"))?;
+            days.by[1] += 1;
+            me
+        }
+    };
+    w.dead.insert((account, root));
+    w.people[i].root = new_root;
+    days.by[2] += usize::from(removal);
+    days.by[3] += usize::from(hand_over);
+
+    // the organisation is theirs still, and they can change it
+    if let Some(mut o) = org {
+        w.check_org(&mut o)?;
+        let (_, next) = w.users.access_state(&o.record, &account, &key(has)).map_err(|e| format!("LOCKED OUT of the organisation: {e}"))?;
+        if let Some(target) = w.people.iter().find(|p| p.account != account && !p.removed && !p.guest).map(|p| p.account) {
+            let change = json!({ "do": "grant", "who": {"person": hex::encode(target)}, "rung": "write", "at": {"service": "git"} });
+            w.users.access_change(&o.record, next, &account, &key(has), &change).map_err(|e| format!("LOCKED OUT of the organisation: no grant: {e}"))?;
+        }
+        days.by[4] += 1;
+    }
+
+    // what is left of the lost ones goes (a new recovery key drops every ask,
+    // so each is asked again)
+    let lost: Vec<u32> = w.people[i].devices.iter().copied().filter(|d| *d != has && w.devices_in(i).contains(d)).collect();
+    for d in &lost {
+        if w.devices_in(i).contains(d) {
+            w.ask_out(i, has, *d).map_err(|e| format!("a lost device cannot be asked out: {e}"))?;
+        }
+    }
+    w.object.lock().unwrap().now += 15 * 86_400;
+    for d in &lost {
+        if w.devices_in(i).contains(d) {
+            w.ask_out(i, has, *d).map_err(|e| format!("a lost device cannot be removed: {e}"))?;
+        }
+    }
+    if w.devices_in(i) != [has] {
+        return Err(format!("devices left: {:?}, not {has} alone", w.devices_in(i)));
+    }
+
+    // they are in: they add a device; nobody else's key does anything here
+    let another = w.fresh();
+    w.users.add_way(&account, &key(has), &key(another), signin::DEVICE, None).map_err(|e| format!("LOCKED OUT: no new device: {e}"))?;
+    w.people[i].devices.push(another);
+    let st = w.users.state().unwrap();
+    let others: Vec<u32> = w.people.iter().filter(|p| p.account != account).flat_map(|p| p.devices.iter().copied().chain([p.root])).collect();
+    for k in others {
+        if w.lets_in(&st, &account, k).0 == 200 {
+            return Err(format!("WRONG ACCESS: another person's key {k} adds devices"));
+        }
+    }
+    // the dead stay dead, storage is told of the new root
+    w.check();
+    Ok(())
+}
+
+#[test]
+fn on_the_worst_day_the_person_gets_back_in_and_nobody_else_does() {
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+    let config = Config { cases, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    let days = Mutex::new(Days::default());
+    let result = runner.run(&worst(), |day| {
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_day(&day, &mut days.lock().unwrap_or_else(|e| e.into_inner()))));
+        checked
+            .unwrap_or_else(|p| Err(p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))
+            .map_err(TestCaseError::fail)
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+    let days = days.into_inner().unwrap_or_else(|e| e.into_inner()).by;
+    eprintln!("recovered by the key, by a device, with a removal, a hand-over, an organisation: {days:?}");
+    assert!(days.iter().all(|d| *d >= 20), "a kind of day that hardly happens is hardly tested: {days:?}");
+}
+
 // ---- a log written once, read by every later version ----
 
 // Every kind of step the world takes, in one fixed order
@@ -1478,7 +1746,7 @@ fn whatever_is_sent_nothing_breaks_and_a_refusal_changes_nothing() {
     }
     let (stored, batches, now) = {
         let o = w.object.lock().unwrap();
-        (o.stored.clone(), o.sent.clone(), o.now)
+        (o.stored.clone(), o.sent.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>(), o.now)
     };
     let config = Config { cases: 3000, failure_persistence: None, ..Config::default() };
     let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
