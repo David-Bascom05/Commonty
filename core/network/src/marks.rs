@@ -43,10 +43,22 @@ impl<K: Ord> Marks<K> {
         }
     }
 
-    /// Whether a record of `key` may be taken with `most` things remembered:
-    /// a full list takes no new thing, and forgets none for one
-    pub fn room(&self, key: &K, most: usize) -> bool {
-        self.0.len() < most || self.0.contains_key(key)
+    /// Whether a record of `key` may be taken when its owner, whose keys are
+    /// those `from` on that `theirs` says, may have `most` things remembered:
+    /// a full share takes no new thing, and forgets none for one. Nobody
+    /// else's share counts
+    pub fn room(&self, key: &K, from: &K, theirs: impl Fn(&K) -> bool, most: usize) -> bool {
+        self.0.contains_key(key) || self.0.range(from..).take_while(|(k, _)| theirs(k)).take(most).count() < most
+    }
+
+    /// Those of an owner nothing is taken from any more: forgotten
+    pub fn forget(&mut self, from: &K, theirs: impl Fn(&K) -> bool) -> bool
+    where
+        K: Clone,
+    {
+        let gone: Vec<K> = self.0.range(from..).map(|(k, _)| k).take_while(|k| theirs(k)).cloned().collect();
+        gone.iter().for_each(|k| drop(self.0.remove(k)));
+        !gone.is_empty()
     }
 
     pub fn len(&self) -> usize {
@@ -173,19 +185,25 @@ mod tests {
         assert_eq!(taken, [[false, true, true], [false, true, true], [false, true, true], [false, false, true]]);
     }
 
-    // Others' things came first and filled the list; then the disk is read
+    // Things of owner 1 are 10 to 19, of owner 2 20 to 29. One fills their
+    // share; then the disk is read
     #[test]
-    fn a_full_list_forgets_nothing_and_takes_nothing_new() {
+    fn a_full_share_forgets_nothing_takes_nothing_new_and_is_ones_own() {
         let mut m = Marks::default();
-        for other in 0..4 {
-            assert!(m.room(&other, 4));
-            m.raise(other, 1);
+        let room = |m: &Marks<u8>, k: u8| m.room(&k, &(k / 10 * 10), |o| o / 10 == k / 10, 4);
+        for one in 10..14 {
+            assert!(room(&m, one));
+            m.raise(one, 1);
         }
-        assert!(!m.room(&9, 4) && m.room(&3, 4));
-        m.join([(9, 7), (3, 1), (2, 5)]);
+        assert!(!room(&m, 14) && room(&m, 13), "nothing new, what is known goes on");
+        assert!(room(&m, 20) && room(&m, 5), "another's is their own");
+        m.join([(19, 7), (13, 1), (12, 5)]);
         assert_eq!(m.len(), 5);
-        assert!(!m.passes(&9, 6, None) && !m.passes(&2, 4, None), "what the disk knew is known");
-        assert!((0..4).all(|k| !m.passes(&k, 0, None)));
-        assert!(!m.room(&10, 4) && m.room(&9, 4));
+        assert!(!m.passes(&19, 6, None) && !m.passes(&12, 4, None), "what the disk knew is known");
+        assert!((10..14).all(|k| !m.passes(&k, 0, None)));
+        assert!(!room(&m, 14) && room(&m, 19) && room(&m, 20));
+        m.raise(20, 3);
+        assert!(m.forget(&10, |k| k / 10 == 1) && !m.forget(&10, |k| k / 10 == 1));
+        assert!(m.len() == 1 && !m.passes(&20, 2, None));
     }
 }

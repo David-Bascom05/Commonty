@@ -27,6 +27,7 @@ use commonty_transport::{Kind as PeerKind, NodeAddr, NodeKey, Peer, Roster, Tran
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -480,6 +481,52 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     assert!(!game(&k).carries(&nk(gus.device())));
     assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(false));
     assert_eq!(w.keeper().guest_reaches(&nk(gus.device()).0, &craft), None, "no ledger held, no answer");
+}
+
+// One owner who made servers under ever new names has used up their own
+// room, a person's or an organisation's: another member's new server is
+// placed and gets its list all the same. When the owner is removed their
+// numbers go, and nothing they had signed counts again
+#[test]
+fn a_full_share_of_names_is_ones_own() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+    k.take(&w.all(), now());
+    let numbers = |owner: &Key| {
+        let kept = commonty_storage::kept::read_twice(&path.with_extension("marks"), |b| serde_json::from_slice::<(BTreeMap<String, u64>, BTreeMap<String, u64>)>(b).ok()).unwrap().unwrap();
+        let of = hex::encode(owner);
+        (kept.0.keys().filter(|n| n.starts_with(&of)).count(), kept.1.keys().filter(|n| n.contains(&of)).count())
+    };
+    for owner in [w.bob.id(), w.acme] {
+        let many: Vec<Vec<u8>> = (0..kept::MOST_NAMES_PER_OWNER).map(|i| game_place(&w, &owner, &format!("s{i}"), BOX1)).collect();
+        assert!(k.take(&many, now()).1.is_empty());
+        assert_eq!(k.take(&[game_place(&w, &owner, "one-more", BOX1)], now()).1, vec![Refused::Stale]);
+        // what is known goes on
+        let mut later = Placement { owner: hex::encode(owner), name: "s7".into(), kind: "game-server".into(), carrier: hex::encode(public(&key(BOX2))), thing: commonty_accounts_guests::game_thing(&owner, "s7"), until: now() + 3600, seq: now() + 1, gone: false };
+        assert!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &later)).encode()], now()).1.is_empty());
+        later.seq -= 5;
+        assert_eq!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &later)).encode()], now()).1, vec![Refused::Stale]);
+    }
+    let list = |owner: &Key, by: &SigningKey, v: u64| {
+        let thing = commonty_accounts_guests::game_thing(owner, if *owner == w.bob.id() { "s7" } else { "new" });
+        kept::sign_invites(by, &kept::Invites { thing, version: v, managers: vec![], invited: vec![] }).encode()
+    };
+    assert!(k.take(&[game_place(&w, &w.alice.id(), "new", BOX2)], now()).1.is_empty());
+    assert!(k.take(&[list(&w.alice.id(), w.alice.device(), 1)], now()).1.is_empty());
+    assert!(k.take(&[list(&w.bob.id(), w.bob.device(), 3)], now()).1.is_empty());
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((kept::MOST_NAMES_PER_OWNER, 1), (1, 1)));
+    // bob is removed
+    w.u.remove_member(&w.alice.id(), w.alice.device(), &w.bob.id()).unwrap();
+    w.u.state().unwrap();
+    k.take(&w.log(), now());
+    k.take(&[game_place(&w, &w.alice.id(), "newer", BOX2)], now());
+    assert_eq!((numbers(&w.bob.id()), numbers(&w.alice.id())), ((0, 0), (2, 1)), "bob's are gone, nobody else's");
+    for v in [2, 3, 9] {
+        assert!(!k.take(&[list(&w.bob.id(), w.bob.device(), v)], now()).1.is_empty(), "list {v} of a removed member");
+    }
+    assert!(!on_any(&k, &nk(w.bob.device())));
 }
 
 // One member signing list after list fills only their own servers' room:
