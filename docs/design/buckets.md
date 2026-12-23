@@ -195,6 +195,10 @@ Built:
   against their hashes, ranges, conditions, caching, the page sandbox, listing,
   limits, admin takedown. Nix reads a public bucket as a binary cache.
 - The users Worker orders key lists and public lists (`/v1/ordered`).
+- The public list made from a bucket's space (`core/buckets/files`,
+  `publish.rs`): each chunk has an opener that reads it alone, so the box holds
+  no key of the space. An opener carries the space's salt, so only a space
+  that is public as a whole may give them.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any

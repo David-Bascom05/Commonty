@@ -254,3 +254,57 @@ fn an_accounts_own_record_holds_a_bucket_too() {
     assert_eq!(store.put(&DOCS, "a", object(b"one", "e1", "k"), &Expect::Absent), Ok(true));
     assert_eq!(store.get(&DOCS, "a").unwrap().unwrap().data.as_slice(), b"one");
 }
+
+#[test]
+fn a_box_serves_a_bucket_made_public_and_holds_no_key_of_it() {
+    use commonty_buckets::public::{checked, Body, Order, Public, Request};
+    use commonty_buckets_files::publish::{list, FromBoxes};
+
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    // more than one chunk, and an empty file
+    let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    assert_eq!(store.put(&DOCS, "films/a.bin", object(&big, "e1", "k"), &Expect::Absent), Ok(true));
+    assert_eq!(store.put(&DOCS, "empty", object(b"", "e2", "k"), &Expect::Absent), Ok(true));
+    let first = world.content(|c| list(c, &DOCS, 1, false, false, None)).unwrap();
+    assert_eq!(first.files.keys().collect::<Vec<_>>(), ["empty", "films/a.bin"], "the bucket's own files are not listed");
+    assert_eq!(first.files["films/a.bin"].chunks.len(), 2);
+    assert_eq!(first.files["films/a.bin"].kind, "text/plain");
+
+    // the box: the boxes' stores, the signed list and the Worker's order only
+    let member = key(9);
+    let signed = first.sign(&member);
+    let order = Order { public: true, number: 1, digest: signed.digest(), at: 1000 };
+    let public = Public::new(vec![], move |_| Some(order));
+    public.add("h", member.verifying_key().to_bytes(), 0);
+    assert!(public.take("h", &signed));
+    let headers: Vec<(String, String)> = Vec::new();
+    let request = Request { method: "GET", host: "h", path: "/films/a.bin", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
+    let answer = public.serve(&request, 1000);
+    assert_eq!(answer.status, 200);
+    let boxes = FromBoxes(world.boxes.clone());
+    let Body::Chunks(parts) = answer.body else { panic!("chunks") };
+    let mut served = Vec::new();
+    for (chunk, from, to) in &parts {
+        served.extend(checked(&boxes, chunk, *from, *to).unwrap());
+    }
+    assert_eq!(served, big);
+
+    // published again: what was there is not read, so a cut box does not matter
+    let again = world.content(|c| list(c, &DOCS, 2, false, false, Some(&first))).unwrap();
+    assert_eq!(again.files, first.files);
+
+    // an opener altered to read past a chunk, or another kind of object, reads nothing
+    let chunk = &parts[0].0;
+    for (field, value) in [("size", json!(1u64 << 40)), ("piece_len", json!(1u64 << 40)), ("prefix", json!("s/../../")), ("pieces", json!(["x", "y", "z"]))] {
+        let mut opener: serde_json::Value = serde_json::from_str(&chunk.key).unwrap();
+        opener[field] = value;
+        let mut altered = chunk.clone();
+        altered.key = opener.to_string();
+        assert!(checked(&boxes, &altered, 0, chunk.len).is_none(), "{field}");
+    }
+    // another file's opener under this chunk's hash is caught by the hash
+    let mut swapped = chunk.clone();
+    swapped.key = parts[1].0.key.clone();
+    assert!(checked(&boxes, &swapped, 0, chunk.len).is_none());
+}

@@ -13,6 +13,7 @@ crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
 crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub name: String
 crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub size: u64
 crate::content: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub time: u64
+crate::content: #[derive(Clone, Serialize, Deserialize)] pub struct Opener
 crate::content: #[derive(Serialize, Deserialize)] pub struct FileEdit
 crate::content: #[derive(Serialize, Deserialize)] pub struct FileEdit :: pub base: Option<Key>
 crate::content: #[derive(Serialize, Deserialize)] pub struct FileEdit :: pub bytes: Vec<u8>
@@ -33,10 +34,14 @@ crate::content: impl Drop for FileEdit
 crate::content: impl FileEdit
 crate::content: impl FileEdit :: pub fn new(namespace: Namespace, name: &str, bytes: &[u8], time: u64) -> Result<Self, String>
 crate::content: impl KeyId
+crate::content: impl Opener
+crate::content: impl Opener :: pub fn read(&self, boxes: &[BoxStore]) -> Result<Vec<u8>, String>
+crate::content: impl Opener :: pub fn size(&self) -> usize
 crate::content: impl Prepared
 crate::content: impl Prepared :: pub fn reader(&self) -> &Zeroizing<Key>
 crate::content: impl Read for ContentReader<'_, '_>
 crate::content: impl SharedFile
+crate::content: impl SharedFile :: pub fn openers(&self) -> Vec<Opener>
 crate::content: impl SharedFile :: pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn size(&self) -> u64
 crate::content: impl Speaker for ReaderKey

@@ -11,6 +11,7 @@ commonty-buckets = { path = ".." }
 commonty-accounts-keys = { path = "../../accounts/keys" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 hex = "0.4"
 
 [dev-dependencies]
