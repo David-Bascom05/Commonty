@@ -8,6 +8,7 @@ import io
 import os
 import re
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -38,13 +39,20 @@ def job(**over):
     return j
 
 
-def read(r=None, jobs=None, ci=CI):
+def paged(path, all_of_them):
+    page = int(re.search(r"[?&]page=([0-9]+)", path).group(1))
+    return all_of_them[(page - 1) * 100:page * 100]
+
+
+def read(r=None, jobs=None, ci=CI, runs=None, attempts=None):
     def api(path):
         if "/workflows/" in path:
-            return {"workflow_runs": [r or run()]}
+            return {"workflow_runs": paged(path, runs if runs is not None else [r or run()])}
         if "/git/trees/" in path:
             return {"tree": [{"path": ".github", "sha": ci}]}
-        return {"jobs": jobs if jobs is not None else [job()]}
+        if attempts is not None:
+            return {"jobs": paged(path, attempts[int(re.search(r"/attempts/([0-9]+)/", path).group(1))])}
+        return {"jobs": paged(path, jobs if jobs is not None else [job()])}
     with mock.patch.object(passed, "api", api), mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "99"}):
         return passed.records("vm", [CI, MAIN_CI], NOW)
 
@@ -52,7 +60,7 @@ def read(r=None, jobs=None, ci=CI):
 class Record(unittest.TestCase):
     def test_a_queue_runs_pass_counts(self):
         self.assertEqual(read(), [(7, "vm (git)", KEY, True, 1)])
-        self.assertEqual(passed.vm(read()), {"vm (git)": [KEY]})
+        self.assertEqual(passed.vm(read()), {"vm (git)": {KEY: 7}})
         self.assertEqual(len(read(ci=MAIN_CI)), 1)
 
     def test_runs_that_are_not_the_queues(self):
@@ -79,29 +87,48 @@ class Record(unittest.TestCase):
         failed = read(jobs=[job(conclusion="failure")])
         self.assertEqual(passed.vm(failed), {})
         self.assertEqual(passed.vm(read() + failed), {})
-        self.assertFalse(passed.hit(read() + failed, KEY, ["vm (git)"]))
+        self.assertIsNone(passed.hit(read() + failed, KEY, ["vm (git)"]))
 
     def test_another_jobs_pass_is_not_this_ones(self):
-        self.assertFalse(passed.hit(read(), KEY, ["linux"]))
+        self.assertIsNone(passed.hit(read(), KEY, ["linux"]))
         self.assertEqual(passed.vm([(7, "linux", KEY, True, 1)]), {})
+
+    def test_every_page_and_every_attempt_is_read(self):
+        other = [job(name="x", steps=[])] * 100
+        self.assertEqual(len(read(jobs=other + [job()])), 1)
+        self.assertEqual(len(read(runs=[run(event="push")] * 100 + [run()])), 1)
+        # it failed in the first attempt and passed in the second
+        flaky = read(run(run_attempt=2), attempts={1: [job(conclusion="failure")], 2: [job()]})
+        self.assertEqual(passed.vm(flaky), {})
+        self.assertIsNone(passed.hit(flaky, KEY, ["vm (git)"]))
+        # an old failure still counts, an old pass does not
+        old = "2030-01-01T00:00:00Z"
+        self.assertEqual(passed.vm(read(jobs=[job(conclusion="failure", completed_at=old), job()])), {})
+        self.assertEqual(read(jobs=[job(completed_at=old)]), [])
+
+    def test_more_than_is_read_takes_nothing(self):
+        for over in ({"runs": [run(event="push")] * 100 * passed.PAGES}, {"jobs": [job()] * 100 * passed.PAGES},
+                     {"r": run(run_attempt=passed.ATTEMPTS + 1)}):
+            with self.assertRaises(RuntimeError):
+                read(**over)
 
     def test_a_flaky_test_is_never_taken(self):
         with mock.patch.object(passed, "FLAKY", ("vm (git)",)):
             self.assertEqual(passed.vm(read()), {})
-            self.assertFalse(passed.hit(read(), KEY, ["vm (git)"]))
+            self.assertIsNone(passed.hit(read(), KEY, ["vm (git)"]))
 
     def test_every_leg_and_every_job_in_one_run(self):
         k = "a" * 40
         one, two = (7, "walk (1)", k, True, 2), (7, "walk (2)", k, True, 2)
-        self.assertTrue(passed.hit([one, two], k, ["walk"]))
-        self.assertFalse(passed.hit([one], k, ["walk"]))
-        self.assertFalse(passed.hit([one, (8, "walk (2)", k, True, 2)], k, ["walk"]))
-        self.assertFalse(passed.hit([one, two], "b" * 40, ["walk"]))
+        self.assertEqual(passed.hit([one, two], k, ["walk"]), 7)
+        self.assertIsNone(passed.hit([one], k, ["walk"]))
+        self.assertIsNone(passed.hit([one, (8, "walk (2)", k, True, 2)], k, ["walk"]))
+        self.assertIsNone(passed.hit([one, two], "b" * 40, ["walk"]))
         tests = [(7, "platforms (windows-latest)", k, True, 1)]
         lint = (7, "platforms-lint", k, True, 1)
-        self.assertFalse(passed.hit(tests, k, ["platforms", "platforms-lint"]))
-        self.assertFalse(passed.hit([lint], k, ["platforms", "platforms-lint"]))
-        self.assertTrue(passed.hit(tests + [lint], k, ["platforms", "platforms-lint"]))
+        self.assertIsNone(passed.hit(tests, k, ["platforms", "platforms-lint"]))
+        self.assertIsNone(passed.hit([lint], k, ["platforms", "platforms-lint"]))
+        self.assertEqual(passed.hit(tests + [lint], k, ["platforms", "platforms-lint"]), 7)
 
     def test_the_step_says_how_many_legs(self):
         k = "a" * 40
@@ -181,8 +208,39 @@ class Keys(unittest.TestCase):
                 self.assertRegex(found[name], r"- name: key \$\{\{ needs\.changes\.outputs\.\w+_key \}\} "
                                  r"of \$\{\{ strategy\.job-total \}\}", name)
 
-    def test_vm_records_what_the_action_says_it_tests(self):
-        self.assertIn("- name: key ${{ steps.vm.outputs.key }}", self.jobs_of("vm")["vm"])
+    def test_vm_records_its_key_before_the_test_runs(self):
+        job = self.jobs_of("vm")["vm"]
+        order = [job.index(x) for x in ("uses: ./.github/actions/vm-kind", "- name: key ${{ steps.kind.outputs.key }}",
+                                        "- name: reused ${{ steps.kind.outputs.reused }}", "uses: ./.github/actions/vm-test")]
+        self.assertEqual(order, sorted(order))
+        # nothing is tested by the action that says what is
+        with open(os.path.join(ROOT, ".github/actions/vm-kind/action.yml")) as f:
+            self.assertNotRegex(f.read(), r"nix build|nixos-test-driver")
+
+    # the release gates follow a reuse to its run: none may go unsaid
+    def test_every_job_left_out_says_which_run_tested_it(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "release"))
+        import gate
+        k = "a" * 40
+        for workflow in ("app", "storage", "os"):
+            found = self.jobs_of(workflow)["passed"]
+            outputs = re.findall(r"(?m)^      (\w+): \$\{\{ steps\.read\.outputs", found)
+            names = [n for n in outputs if not n.endswith(("_key", "_from"))]
+            self.assertEqual(set(names), set(passed.asked(workflow, k)))
+            for n in names:
+                self.assertIn(f'- name: "reused ${{{{ steps.read.outputs.{n}_from }}}} {n}: ${{{{ steps.read.outputs.{n}_key }}}}"\n'
+                              f"        if: steps.read.outputs.{n} == 'true'\n", found)
+                self.assertEqual(gate.markers([{"name": "passed", "steps": [{"name": f"reused 7 {n}: {k}", "conclusion": "success"}]}]),
+                                 [(7, n, k)])
+                self.assertEqual(gate.FAMILIES.get(n, [n]), passed.asked(workflow, k)[n][1])
+
+    def test_a_dead_passed_job_never_passes_a_gate(self):
+        for workflow, gate_job in (("app", "app-required"), ("storage", "storage-required"), ("os", "os-required"),
+                                   ("vm", "vm-required")):
+            found = self.jobs_of(workflow)
+            self.assertIn("if: always()", found[gate_job])
+            self.assertRegex(found[gate_job], r"CHANGES: \$\{\{ needs\.changes\.result \}\}")
+            self.assertRegex(found[gate_job], r'"\$CHANGES" (=|!=) success', workflow)
 
 
 if __name__ == "__main__":

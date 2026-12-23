@@ -140,6 +140,13 @@ pub struct Candidate {
     /// `actions/runs/<id>/attempts/<n>/jobs` for every attempt of each floor
     /// workflow's newest run, by (run id, attempt)
     pub jobs: BTreeMap<(u64, u64), Vec<Value>>,
+    /// the earlier runs those jobs say a pass was taken from, by run id:
+    /// `run`, `queue` (its commit's sha and message), `github` (its .github
+    /// tree) and `jobs` (every attempt's)
+    pub reused: BTreeMap<u64, Value>,
+    /// the .github trees such a run may have had: the queue commit's and its
+    /// base's
+    pub ci: Vec<String>,
 }
 
 /// What one attempt of a run says, from GitHub's job data: the rule the
@@ -279,6 +286,8 @@ fn runs_of(github: &Client, repo: &str, queue: Value, full: bool) -> Result<Cand
         runs: github.listed(&format!("{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch"), "workflow_runs")?,
         check_runs: github.listed(&format!("{repo}/commits/{sha}/check-runs?filter=all"), "check_runs")?,
         jobs: BTreeMap::new(),
+        reused: BTreeMap::new(),
+        ci: Vec::new(),
         queue,
         full,
     };
@@ -292,7 +301,180 @@ fn runs_of(github: &Client, repo: &str, queue: Value, full: bool) -> Result<Cand
             candidate.jobs.insert((id, a), jobs);
         }
     }
+    reused_facts(github, repo, &mut candidate)?;
     Ok(candidate)
+}
+
+/// The tree of .github at a commit
+fn dot_github(github: &Client, repo: &str, commit: &str) -> Result<Option<String>> {
+    let tree = github.get(&format!("{repo}/git/commits/{commit}"))?["tree"]["sha"].clone();
+    let tree = github.get(&format!("{repo}/git/trees/{}", tree.as_str().unwrap_or_default()))?;
+    Ok(tree["tree"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|e| e["path"] == ".github")
+        .and_then(|e| e["sha"].as_str().map(String::from)))
+}
+
+/// Reads the runs a queue commit's runs took passes from
+fn reused_facts(github: &Client, repo: &str, c: &mut Candidate) -> Result<()> {
+    let named: BTreeSet<u64> = c
+        .jobs
+        .values()
+        .flat_map(|jobs| markers(jobs))
+        .filter_map(|m| m.ok().map(|(run, ..)| run))
+        .collect();
+    if named.is_empty() || c.full {
+        return Ok(());
+    }
+    for id in named {
+        let run = github.get(&format!("{repo}/actions/runs/{id}"))?;
+        let sha = run["head_sha"].as_str().unwrap_or_default().to_string();
+        let queue = commit_of(&github.get(&format!("{repo}/git/commits/{sha}"))?);
+        let mut jobs = Vec::new();
+        for a in 1..=run["run_attempt"].as_u64().unwrap_or(1) {
+            jobs.extend(github.listed(&format!("{repo}/actions/runs/{id}/attempts/{a}/jobs"), "jobs")?);
+        }
+        let source = serde_json::json!({ "run": run, "queue": queue, "github": dot_github(github, repo, &sha)?, "jobs": jobs });
+        c.reused.insert(id, source);
+    }
+    let shas = [c.queue["sha"].clone(), c.queue["parents"][0].clone()];
+    for sha in shas.iter().filter_map(Value::as_str) {
+        c.ci.extend(dot_github(github, repo, sha)?);
+    }
+    Ok(())
+}
+
+/// A key a job records before it tests anything (.github/passed.py): a VM
+/// test's derivation, or a hash of what the job reads
+fn is_key(k: &str) -> bool {
+    k.strip_prefix("vm ").is_some_and(|d| !d.is_empty() && !d.contains(char::is_whitespace)) || sha1(k)
+}
+
+/// The steps that say a pass was taken from an earlier run, "reused <run>
+/// <job>: <key>" in the `passed` job or a vm job's own: (run, job, key); Err
+/// for one that cannot be read
+fn markers(jobs: &[Value]) -> Vec<Result<(u64, String, String), String>> {
+    let mut out = Vec::new();
+    for job in jobs {
+        let name = job["name"].as_str().unwrap_or_default();
+        if name != "passed" && !name.starts_with("vm (") {
+            continue;
+        }
+        for step in job["steps"].as_array().into_iter().flatten() {
+            let said = step["name"].as_str().unwrap_or_default();
+            let Some(rest) = said.strip_prefix("reused ") else {
+                continue;
+            };
+            if step["conclusion"] == "skipped" {
+                continue;
+            }
+            let read = rest.split_once(' ').and_then(|(run, rest)| {
+                let (job, key) = rest.split_once(": ")?;
+                if !is_key(key) {
+                    return None;
+                }
+                Some((run.parse::<u64>().ok()?, job.to_string(), key.to_string()))
+            });
+            out.push(match read {
+                Some(m) if step["conclusion"] == "success" => Ok(m),
+                _ => Err(name.to_string()),
+            });
+        }
+    }
+    out
+}
+
+/// The jobs one `passed` output stands for, where not the one of its name
+fn family(job: &str) -> Vec<&str> {
+    match job {
+        "platforms" => vec!["platforms", "platforms-lint"],
+        "cargo_nix" => vec!["cargo-nix"],
+        "rust_checks" => vec!["rust-checks"],
+        "ci_windows" => vec!["ci-windows"],
+        other => vec![other],
+    }
+}
+
+/// Why the earlier run does not prove `job` on `key` for a run of the
+/// workflow `path` (the same rule as `stands` in .github/release/gate.py,
+/// tested on the same cases, reused_cases.json)
+fn stands(source: &Value, path: &str, ci: &[String], job: &str, key: &str) -> Result<(), String> {
+    let run = &source["run"];
+    if run["path"].as_str() != Some(path) || !of_queue(run, &source["queue"]) {
+        return Err("not a queue run of this workflow".into());
+    }
+    if !source["github"].as_str().is_some_and(|t| ci.iter().any(|c| c == t)) {
+        return Err("its .github was neither this run's nor the base's".into());
+    }
+    for member in family(job) {
+        let mut legs = BTreeSet::new();
+        let mut total = 0;
+        for j in source["jobs"].as_array().into_iter().flatten() {
+            let name = j["name"].as_str().unwrap_or_default();
+            let leg = !member.starts_with("vm (") && name.strip_prefix(member).is_some_and(|r| r.starts_with(" ("));
+            if name != member && !leg {
+                continue;
+            }
+            for step in j["steps"].as_array().into_iter().flatten() {
+                let Some(rest) = step["name"].as_str().and_then(|n| n.strip_prefix("key ")) else {
+                    continue;
+                };
+                let (said, of) = rest.rsplit_once(" of ").unwrap_or((rest, "1"));
+                let Ok(of) = of.parse::<usize>() else {
+                    continue;
+                };
+                if said != key || step["conclusion"] != "success" {
+                    continue;
+                }
+                match j["conclusion"].as_str() {
+                    Some("failure" | "timed_out") => return Err(format!("{name} failed on this very input")),
+                    Some("success") => {
+                        legs.insert(name);
+                        total = total.max(of);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if legs.is_empty() || legs.len() != total {
+            return Err(format!("{member} did not pass it whole there"));
+        }
+    }
+    Ok(())
+}
+
+/// What is wrong with the passes a candidate's newest runs took over from
+/// earlier runs. A job left out for one counts only where that run proves it;
+/// a full run leaves out nothing
+fn reused_wrong(c: &Candidate, strict: bool) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (path, newest) in newest_runs(c) {
+        let jobs: Vec<Value> = c
+            .jobs
+            .iter()
+            .filter(|((run, _), _)| newest["id"].as_u64() == Some(*run))
+            .flat_map(|(_, jobs)| jobs.iter().cloned())
+            .collect();
+        for marker in markers(&jobs) {
+            let file = name_of(path);
+            match marker {
+                Err(job) => wrong.push(format!("{file}.yml {job}: an earlier pass it cannot name")),
+                Ok((_, job, _)) if strict => wrong.push(format!("{file}.yml {job}: a full run leaves out nothing")),
+                Ok((run, job, key)) => {
+                    let why = match c.reused.get(&run) {
+                        Some(source) => stands(source, path, &c.ci, &job, &key),
+                        None => Err("not read".into()),
+                    };
+                    if let Err(why) = why {
+                        wrong.push(format!("{file}.yml {job}: taken from run {run}, {why}"));
+                    }
+                }
+            }
+        }
+    }
+    wrong
 }
 
 /// The checks asked of a commit's runs: what main's protection names but the
@@ -437,6 +619,10 @@ fn judge_runs(c: &Candidate, contexts: &BTreeSet<String>, strict: bool) -> Resul
         .cloned()
         .collect();
     let check_runs = &kept;
+    let wrong = reused_wrong(c, strict);
+    if !wrong.is_empty() {
+        bail!("GitHub has not tested {rev} whole: {}. Nothing is signed", wrong.join(", "));
+    }
     ran(check_runs, &suites, rev, strict)?;
     let all = suites.values().copied().collect();
     checked(check_runs, contexts, &all, rev)
@@ -705,6 +891,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // a job left out for an earlier run's pass counts only where that run is
+    // read and proves it (.github/release/test_release.py, the same cases)
+    #[test]
+    fn a_pass_taken_from_an_earlier_run_is_followed_there() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!("reused_cases.json")).unwrap();
+        for case in cases {
+            let jobs = case["jobs"].as_array().unwrap();
+            let read: Vec<_> = markers(jobs);
+            let ci: Vec<String> = serde_json::from_value(case["ci"].clone()).unwrap();
+            let path = case["path"].as_str().unwrap();
+            let wrong = read.iter().any(|m| match m {
+                Err(_) => true,
+                Ok((run, job, key)) => {
+                    let source = &case["sources"][run.to_string()];
+                    source.is_null() || stands(source, path, &ci, job, key).is_err()
+                }
+            });
+            assert_eq!(wrong, case["wrong"] == true, "{}", case["why"]);
+        }
+    }
+
     const REV: &str = "cccccccccccccccccccccccccccccccccccccccc";
     // the merge's parents (main before, the pull request's head), and the
     // queue's commit of the same tree built from them
@@ -769,6 +976,8 @@ mod tests {
             c
         };
         Candidate {
+            reused: BTreeMap::new(),
+            ci: Vec::new(),
             queue: json!({ "sha": sha }),
             full: true,
             runs,
@@ -796,6 +1005,8 @@ mod tests {
 
     fn candidate() -> Candidate {
         Candidate {
+            reused: BTreeMap::new(),
+            ci: Vec::new(),
             queue: json!({ "sha": QUEUE, "tree": TREE, "parents": [BASE, HEAD],
                            "message": format!("queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n") }),
             full: false,

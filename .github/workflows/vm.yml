@@ -169,17 +169,26 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - id: vm
-        uses: ./.github/actions/vm-test
+      - id: kind
+        uses: ./.github/actions/vm-kind
         with:
           check: ${{ matrix.check }}
           base: ${{ needs.changes.outputs.base }}
           passed: ${{ toJSON(fromJSON(needs.changes.outputs.passed || '{}')[format('vm ({0})', matrix.check)]) }}
-      # GitHub's record of what this job tested, passed or failed: the step's
-      # name is what a later queue run reads
-      - name: key ${{ steps.vm.outputs.key }}
-        if: always() && steps.vm.outputs.key != ''
+      # GitHub's record, before anything is tested: what a later queue run and
+      # the release gates read
+      - name: key ${{ steps.kind.outputs.key }}
+        if: steps.kind.outputs.key != ''
         run: "true"
+      - name: reused ${{ steps.kind.outputs.reused }}
+        if: steps.kind.outputs.reused != ''
+        run: "true"
+      - uses: ./.github/actions/vm-test
+        with:
+          check: ${{ matrix.check }}
+          ref: ${{ steps.kind.outputs.ref }}
+          same: ${{ steps.kind.outputs.same }}
+          container: ${{ steps.kind.outputs.container }}
 
   vm-windows:
     needs: changes
@@ -205,9 +214,16 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - id: kind
+        uses: ./.github/actions/vm-kind
+        with:
+          check: ${{ matrix.check }}
       - uses: ./.github/actions/vm-test
         with:
           check: ${{ matrix.check }}
+          ref: ${{ steps.kind.outputs.ref }}
+          same: ${{ steps.kind.outputs.same }}
+          container: ${{ steps.kind.outputs.container }}
 
   # every test has a job of its own that passed: it ran, or it is main's
   vm-required:

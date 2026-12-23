@@ -23,6 +23,10 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 QUEUE_BOT = "github-actions[bot]"
 # nothing rests on an older pass
 DAYS = 3
+# pages of a hundred, and attempts of a run, read at most: more and nothing
+# is taken (a failure further on would not be seen)
+PAGES = 10
+ATTEMPTS = 10
 # jobs never taken from a pass, by their name's start: tests known to be flaky.
 # (A key that both passed and failed is refused without being listed.)
 FLAKY = ()
@@ -43,6 +47,17 @@ def api(path):
     return json.loads(r.stdout)
 
 
+def listed(path, of_what):
+    """every entry of a paged list, or nothing at all"""
+    out = []
+    for page in range(1, PAGES + 1):
+        got = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")[of_what]
+        out += got
+        if len(got) < 100:
+            return out
+    raise RuntimeError(f"{path}: more than {PAGES} pages")
+
+
 def key(job, asked, leave=VM_SCRIPTS):
     """A hash of the job, what it was asked to test, and every file of the tree
     it may read, the workflows and actions among them"""
@@ -55,6 +70,23 @@ def when(stamp):
     return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
+def recorded(r, job, since):
+    """what one job of a run says it tested: a pass of the last days, or a
+    failure of any age the run list reaches"""
+    done = job.get("completed_at")
+    if job.get("run_id") != r["id"] or job.get("conclusion") not in ("success", "failure", "timed_out") or not done:
+        return []
+    ok = job["conclusion"] == "success"
+    if ok and when(done) < since:
+        return []
+    out = []
+    for s in job.get("steps") or []:
+        m = re.fullmatch(r"key (vm [0-9a-z][0-9A-Za-z._+-]{20,}|[0-9a-f]{40})(?: of ([0-9]+))?", s.get("name") or "")
+        if m and s.get("conclusion") == "success":
+            out.append((r["id"], job["name"], m.group(1), ok, int(m.group(2) or 1)))
+    return out
+
+
 def records(workflow, ci, now=None):
     """[(run, job name, key, passed or not, its matrix's size)] of the queue's
     runs of a workflow whose .github is one of the trees `ci`: this commit's
@@ -62,8 +94,8 @@ def records(workflow, ci, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     since = now - datetime.timedelta(days=DAYS)
     out, same = [], {}
-    runs = api(f"repos/{REPO}/actions/workflows/{workflow}.yml/runs?event=workflow_dispatch&per_page=40"
-               f"&created=%3E%3D{since.strftime('%Y-%m-%d')}")["workflow_runs"]
+    runs = listed(f"repos/{REPO}/actions/workflows/{workflow}.yml/runs?event=workflow_dispatch"
+                  f"&created=%3E%3D{since.strftime('%Y-%m-%d')}", "workflow_runs")
     for r in runs:
         if ((r.get("path") or "").split("@")[0] != f".github/workflows/{workflow}.yml"
                 or (r.get("repository") or {}).get("id") is None
@@ -79,17 +111,11 @@ def records(workflow, ci, now=None):
                              for e in api(f"repos/{REPO}/git/trees/{tree}")["tree"])
         if not same[tree]:
             continue
-        for job in api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{r['run_attempt']}/jobs?per_page=100")["jobs"]:
-            done = job.get("completed_at")
-            if job.get("run_id") != r["id"] or job.get("conclusion") not in ("success", "failure", "timed_out") or not done:
-                continue
-            if when(done) < since:
-                continue
-            for s in job.get("steps") or []:
-                m = re.fullmatch(r"key (vm [0-9a-z][0-9A-Za-z._+-]{20,}|[0-9a-f]{40})(?: of ([0-9]+))?",
-                                 s.get("name") or "")
-                if m and s.get("conclusion") == "success":
-                    out.append((r["id"], job["name"], m.group(1), job["conclusion"] == "success", int(m.group(2) or 1)))
+        if r["run_attempt"] > ATTEMPTS:
+            raise RuntimeError(f"run {r['id']}: more than {ATTEMPTS} attempts")
+        for attempt in range(1, r["run_attempt"] + 1):
+            for job in listed(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs", "jobs"):
+                out += recorded(r, job, since)
     return out
 
 
@@ -99,28 +125,29 @@ def of(name, job):
 
 
 def hit(found, k, jobs):
-    """Whether one run passed every one of these jobs, every leg of each
-    matrix, on this key, and no run failed any of them on it"""
+    """The run that passed every one of these jobs, every leg of each matrix,
+    on this key; None when none did, or any run failed one of them on it"""
     mine = [(run, name, ok, total) for run, name, got, ok, total in found
             if got == k and any(of(name, j) for j in jobs)]
     if any(not ok or (FLAKY and name.startswith(FLAKY)) for _, name, ok, _ in mine):
-        return False
+        return None
 
     def whole(run, job):
         legs = {name: total for r, name, _, total in mine if r == run and of(name, job)}
         return bool(legs) and len(legs) == max(legs.values())
-    return any(all(whole(run, job) for job in jobs) for run, _, _, _ in mine)
+    return next((run for run, _, _, _ in mine if all(whole(run, job) for job in jobs)), None)
 
 
 def vm(found):
-    """{job name: [derivations it passed]}: those it also failed left out"""
+    """{job name: {derivation it passed: the run}}: those it also failed left
+    out"""
     failed = {(name, k) for _, name, k, ok, _ in found if not ok}
     out = {}
-    for _, name, k, ok, _ in found:
+    for run, name, k, ok, _ in found:
         flaky = bool(FLAKY) and name.startswith(FLAKY)
         if ok and (name, k) not in failed and not flaky and k.startswith("vm ") and name.startswith("vm ("):
-            out.setdefault(name, set()).add(k)
-    return {name: sorted(ks) for name, ks in sorted(out.items())}
+            out.setdefault(name, {})[k] = run
+    return dict(sorted(out.items()))
 
 
 def asked(workflow, base):
@@ -156,11 +183,13 @@ def main():
         print(f"passed={json.dumps(vm(found))}")
         return
     for name, (k, jobs) in want.items():
-        done = hit(found, k, jobs)
+        run = hit(found, k, jobs)
         print(f"{name}_key={k}")
-        print(f"{name}={str(done).lower()}")
-        if done:
-            print(f"::notice::{name}: passed in an earlier queue run on the same input; not run", file=sys.stderr)
+        print(f"{name}={str(run is not None).lower()}")
+        # the release gates follow the pass back to the run that did it
+        print(f"{name}_from={run or ''}")
+        if run:
+            print(f"::notice::{name}: passed in run {run} on the same input; not run", file=sys.stderr)
 
 
 if __name__ == "__main__":

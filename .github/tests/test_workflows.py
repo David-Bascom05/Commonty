@@ -48,7 +48,8 @@ class Workflows(unittest.TestCase):
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
-        action = (GITHUB / "actions/vm-test/action.yml").read_text()
+        # (Nix is set up by vm-kind, the machine by vm-test)
+        action = "".join((GITHUB / f"actions/{a}/action.yml").read_text() for a in ("vm-kind", "vm-test"))
         self.assertIn('KERNEL=="kvm"', action)
         self.assertRegex(action, r"system-features = .*\bkvm\b")
         self.assertRegex(action, r"system-features = .*\bnixos-test\b")

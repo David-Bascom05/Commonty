@@ -95,6 +95,20 @@ jobs:
               python3 -I ../passed.py app >> "$GITHUB_OUTPUT"
           }
           read_passed || echo "::warning::earlier passes not read: every test runs"
+      # a job left out for an earlier pass, and the run that made it: the
+      # release gates follow it there (.github/release/gate.py, reused)
+      - name: "reused ${{ steps.read.outputs.linux_from }} linux: ${{ steps.read.outputs.linux_key }}"
+        if: steps.read.outputs.linux == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.walk_from }} walk: ${{ steps.read.outputs.walk_key }}"
+        if: steps.read.outputs.walk == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.platforms_from }} platforms: ${{ steps.read.outputs.platforms_key }}"
+        if: steps.read.outputs.platforms == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.android_from }} android: ${{ steps.read.outputs.android_key }}"
+        if: steps.read.outputs.android == 'true'
+        run: "true"
 
   changes:
     needs: passed

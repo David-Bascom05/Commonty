@@ -62,6 +62,20 @@ jobs:
               python3 -I ../passed.py os >> "$GITHUB_OUTPUT"
           }
           read_passed || echo "::warning::earlier passes not read: every test runs"
+      # a job left out for an earlier pass, and the run that made it: the
+      # release gates follow it there (.github/release/gate.py, reused)
+      - name: "reused ${{ steps.read.outputs.boxes_from }} boxes: ${{ steps.read.outputs.boxes_key }}"
+        if: steps.read.outputs.boxes == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.cargo_nix_from }} cargo_nix: ${{ steps.read.outputs.cargo_nix_key }}"
+        if: steps.read.outputs.cargo_nix == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.rust_checks_from }} rust_checks: ${{ steps.read.outputs.rust_checks_key }}"
+        if: steps.read.outputs.rust_checks == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.ci_windows_from }} ci_windows: ${{ steps.read.outputs.ci_windows_key }}"
+        if: steps.read.outputs.ci_windows == 'true'
+        run: "true"
 
   changes:
     needs: passed
@@ -114,9 +128,12 @@ jobs:
       # it), never on main, which runs everything
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # a skipped changes job (what it needs died) is no "not needed"
+          CHANGES: ${{ needs.changes.result }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           echo "changes, boxes, cargo-nix, checks, rust-checks, ci-windows: $RESULTS"
+          if [ "$CHANGES" != success ]; then echo "::error::changes: $CHANGES"; exit 1; fi
           for r in $RESULTS; do
             case $r in
               success) ;;

@@ -1,0 +1,88 @@
+# Which derivation a VM test is, and whether it needs to run: vm.yml's test
+# jobs, before actions/vm-test. A step of its own, so that what is about to be
+# tested is recorded in the job before any of it runs
+name: vm-kind
+description: evaluate one VM test
+inputs:
+  check:
+    description: the check, a name under checks.x86_64-linux
+    required: true
+  base:
+    description: main's head, to leave the test out when its drv is the same there; empty runs it
+    required: false
+    default: ""
+  passed:
+    description: the derivations earlier queue runs passed, a JSON object of derivation to run
+    required: false
+    default: ""
+outputs:
+  ref:
+    description: the check's flake reference
+    value: ${{ steps.kind.outputs.ref }}
+  same:
+    description: '"true" when the test is not to run'
+    value: ${{ steps.kind.outputs.same }}
+  container:
+    description: '"true" when its box is a container'
+    value: ${{ steps.kind.outputs.container }}
+  key:
+    description: what is to be tested, "vm <derivation>"; empty when nothing is
+    value: ${{ steps.kind.outputs.key }}
+  reused:
+    description: '"<run> vm (<check>): vm <derivation>" when an earlier run''s pass stands for this one'
+    value: ${{ steps.kind.outputs.reused }}
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      with:
+        extra_nix_config: |
+          system-features = nixos-test benchmark big-parallel kvm
+          http-connections = 32
+    # the one flake reference (.github/vm-plan.py flake). With a base, main's
+    # head is evaluated beside the change, by main's own copy of the script:
+    # the same drv there is the same test, and nothing is built
+    # A test whose box is a container (tests/lib/box-container.nix) runs
+    # its driver as root here, so the box's VMs are two levels deep; the
+    # driver keeps the machines' state (a container's root) under
+    # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
+    - id: kind
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+        BASE: ${{ inputs.base }}
+        PASSED: ${{ inputs.passed }}
+      run: |
+        if [ -n "$BASE" ]; then
+          git fetch -q --depth=1 origin "$BASE"
+          git show "$BASE:.github/vm-plan.py" > "$RUNNER_TEMP/vm-plan.py"
+          python3 -I "$RUNNER_TEMP/vm-plan.py" drv "$CHECK" "$BASE" > "$RUNNER_TEMP/main-drv" &
+          main=$!
+        fi
+        ref="$(python3 .github/vm-plan.py flake)#checks.x86_64-linux.$CHECK"
+        found=$(nix eval --json --no-write-lock-file "$ref" --apply 'c: let box = c ? config && c.config.containers != { }; in { drv = c.drvPath; container = box; driver = if box then c.driver.outPath else ""; }')
+        drv=$(jq -r .drv <<<"$found")
+        echo "drv $drv"
+        # a box container's driver runs below, outside the sandbox: the drv
+        # must do nothing but run that same driver
+        if [ "$(jq -r .container <<<"$found")" = true ]; then
+          python3 .github/vm-plan.py named "$drv" "$(jq -r .driver <<<"$found")"
+        fi
+        same=false
+        if [ -n "$BASE" ]; then
+          if ! wait "$main"; then
+            echo "::warning::main's head did not evaluate $CHECK: it runs"
+          elif [ "$(cat "$RUNNER_TEMP/main-drv")" = "$drv" ]; then
+            same=true
+            echo "same as main ($BASE): not run"
+          fi
+        fi
+        key="vm $(basename "$drv")"
+        if [ "$same" != true ] && run=$(jq -er --arg k "$key" '.[$k] | numbers' <<<"$PASSED" 2>/dev/null); then
+          same=true
+          echo "reused=$run vm ($CHECK): $key" >> "$GITHUB_OUTPUT"
+          echo "::notice::$CHECK passed in run $run as this very derivation: not run"
+        fi
+        # what is about to be tested (vm.yml's key step)
+        if [ "$same" != true ]; then echo "key=$key" >> "$GITHUB_OUTPUT"; fi
+        { echo "ref=$ref"; echo "same=$same"; echo "container=$(jq -r .container <<<"$found")"; } >> "$GITHUB_OUTPUT"

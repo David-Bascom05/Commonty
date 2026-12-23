@@ -1540,21 +1540,35 @@ How it works:
 - A queue run does not repeat what an earlier queue run already passed
   (`.github/passed.py`): a batch that fell out on one line runs again only
   what that line reaches. A job records what it tests in the name of a step,
-  `key <k> of <legs>`, before it runs anything of the change: a VM test's
-  derivation, or for `app.yml`'s, `storage.yml`'s and `os.yml`'s jobs a
-  hash of the job's name, the run's base and every file of the tree
-  (`app.yml` and `storage.yml` leave out the VM tests' scripts,
-  `tests/**/*.py`, which their jobs never open). A later run leaves a job
-  out when one earlier run passed it, every leg, on the same key. Only
-  GitHub's record of runs, jobs and steps counts, never an artifact or a
-  cache: a run of this repository's workflow of that name, on a `queue/`
-  branch, dispatched by the queue's bot, whose `.github` is this commit's or
-  main's, and a job that itself concluded `success` within three days. A
-  key any such job failed on is never taken, nor a job listed in `FLAKY`.
-  Nothing chains: a job left out records nothing. The reading job (`passed`)
+  `key <k> of <legs>`, before it tests anything: a VM test's derivation
+  (`actions/vm-kind`, a step before the test), or for `app.yml`'s,
+  `storage.yml`'s and `os.yml`'s jobs a hash of the job's name, the run's
+  base and every file of the tree (`app.yml` and `storage.yml` leave out the
+  VM tests' scripts, `tests/**/*.py`, which their jobs never open). A later
+  run leaves a job out when one earlier run passed it, every leg, on the
+  same key. Only GitHub's record of runs, jobs and steps counts, never an
+  artifact or a cache: a run of this repository's workflow of that name, on
+  a `queue/` branch, dispatched by the queue's bot, whose `.github` is this
+  commit's or main's, and a job that itself concluded `success` within three
+  days. Every page of the three days' runs and every attempt is read, and
+  where there are more than that nothing is taken. A key any such job failed
+  on is never taken, nor a job listed in `FLAKY`. The reading job (`passed`)
   holds the token, checks nothing out and runs main's copy of the script;
-  outside a queue run, or when GitHub cannot be read, everything runs.
+  outside a queue run, or when GitHub cannot be read, everything runs. When
+  that job itself dies, `changes` is skipped (`app.yml`, `storage.yml`,
+  `os.yml`), and each gate job requires `changes` to have succeeded; on
+  `vm.yml` `changes` runs, the tests are skipped and `vm-required` fails.
   `storage.yml`'s coverage and `os.yml`'s flake checks always run.
+
+  **The release gates follow every reuse.** A job left out says so in a step
+  `reused <run> <job>: <key>` (in `passed`, or in the VM test's own job).
+  Both gates (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`,
+  on the same cases, `reused_cases.json`) read that run and refuse the
+  commit unless it is the queue's run of that workflow, its `.github` was
+  this run's or the base's, and every leg of the job recorded that key and
+  passed there, with no failure on it. A job that was itself left out
+  records no key, so nothing chains. `proven.py` marks no reused job proven:
+  a skipped job's `proven` step does not run.
 
   What it trusts that it did not before: a pass of up to three days ago,
   so a new runner image, tool or anything a test fetches from the network
@@ -1562,7 +1576,8 @@ How it works:
   sometimes stays passed until it has failed once on that key. A change to
   `.github` can write any step name it likes, but it can also report
   success outright: what guards that is review of `.github`, as before.
-  They are read only by a run whose own `.github`, or main's, is that very one.
+  Such names are read only by a run whose own `.github`, or main's, is that
+  very one.
 - After merging, main's cache builds: merges by GitHub's own token start no
   push runs, so the driver dispatches `app.yml`, `storage.yml` and
   `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.

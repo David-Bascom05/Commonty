@@ -227,6 +227,29 @@ class Gate(unittest.TestCase):
         for c in cases:
             self.assertEqual(classify(c["jobs"], c["gate"])[0], c["want"], c["case"])
 
+    # a job left out for an earlier run's pass counts only where that run is
+    # read and proves it (core/cli tests the same cases)
+    def test_a_pass_taken_from_an_earlier_run_is_followed_there(self):
+        import json
+        with open(os.path.join(REPO, "core/cli/src/releases/reused_cases.json")) as fh:
+            cases = json.load(fh)
+        for c in cases:
+            candidate = {"jobs": {(1, 1): c["jobs"]}, "ci": c["ci"],
+                         "sources": {int(k): v for k, v in c["sources"].items()}}
+            wrong = gate.reused_wrong(candidate, {c["path"]: {"id": 1}}, strict=False)
+            self.assertEqual(bool(wrong), c["wrong"], (c["why"], wrong))
+            # a full run leaves out nothing
+            if c["jobs"][0]["steps"][0]["conclusion"] != "skipped":
+                self.assertTrue(gate.reused_wrong(candidate, {c["path"]: {"id": 1}}, strict=True), c["why"])
+
+    def test_the_gate_refuses_a_skip_it_cannot_follow(self):
+        f = facts()
+        queue = f["candidates"][0]
+        jobs = next(iter(queue["jobs"].values()))
+        jobs.append({"name": "passed", "conclusion": "success", "runner_name": "r",
+                     "steps": [{"name": "reused 7 linux: " + "1" * 40, "conclusion": "success"}]})
+        self.assertIn("taken from run 7", gate.judge(f, REV))
+
     def test_every_required_check_passed_on_its_push_to_main(self):
         self.assertIsNone(gate.judge(facts(), REV))
 

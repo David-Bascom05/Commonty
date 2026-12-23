@@ -56,6 +56,11 @@ jobs:
               python3 -I ../passed.py storage >> "$GITHUB_OUTPUT"
           }
           read_passed || echo "::warning::earlier passes not read: every test runs"
+      # a job left out for an earlier pass, and the run that made it: the
+      # release gates follow it there (.github/release/gate.py, reused)
+      - name: "reused ${{ steps.read.outputs.tests_from }} tests: ${{ steps.read.outputs.tests_key }}"
+        if: steps.read.outputs.tests == 'true'
+        run: "true"
 
   # which jobs the change needs (.github/changes.py); "storage-required"
   # reports for the whole run, so a skipped job still ends in a result

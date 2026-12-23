@@ -245,6 +245,103 @@ def newest_runs(runs, counts):
     return out
 
 
+# A queue run leaves out what an earlier queue run passed on the same input
+# (.github/passed.py). A job left out so says which run did it, in a step
+# "reused <run> <job>: <key>" of the `passed` job or of its own (vm). The gate
+# follows each to that run: nothing is counted as tested for being skipped
+REUSED = re.compile(r"^reused ([0-9]+) ([^:]+): (vm \S+|[0-9a-f]{40})$")
+# the jobs one `passed` output stands for, where not the one of its name
+FAMILIES = {"platforms": ["platforms", "platforms-lint"], "boxes": ["boxes"], "cargo_nix": ["cargo-nix"],
+            "rust_checks": ["rust-checks"], "ci_windows": ["ci-windows"]}
+
+
+def markers(jobs):
+    """[(run, job, key)] of the steps that say a pass was taken from an
+    earlier run; (None, ...) for one that cannot be read"""
+    out = []
+    for j in jobs:
+        name = j.get("name") or ""
+        if name != "passed" and not name.startswith("vm ("):
+            continue
+        for s in j.get("steps") or []:
+            if (s.get("name") or "").startswith("reused ") and s.get("conclusion") != "skipped":
+                m = REUSED.match(s["name"])
+                ok = m is not None and s.get("conclusion") == "success"
+                out.append((int(m.group(1)), m.group(2), m.group(3)) if ok else (None, name, s["name"]))
+    return out
+
+
+def stands(source, path, ci, job, key):
+    """Why the run `source` does not prove `job` on `key` for a run of the
+    workflow `path`; None when it does"""
+    run, queue = source.get("run") or {}, source.get("queue") or {}
+    if run.get("path") != path or not of_queue(run, queue):
+        return "not a queue run of this workflow"
+    if not source.get("github") or source["github"] not in ci:
+        return "its .github was neither this run's nor the base's"
+    for member in FAMILIES.get(job, [job]):
+        legs, total = set(), 0
+        for j in source.get("jobs") or []:
+            name = j.get("name") or ""
+            if name != member and (member.startswith("vm (") or not name.startswith(member + " (")):
+                continue
+            for s in j.get("steps") or []:
+                m = re.match(r"^key (vm \S+|[0-9a-f]{40})(?: of ([0-9]+))?$", s.get("name") or "")
+                if m and m.group(1) == key and s.get("conclusion") == "success":
+                    if j.get("conclusion") in ("failure", "timed_out"):
+                        return f"{name} failed on this very input"
+                    if j.get("conclusion") == "success":
+                        legs.add(name)
+                        total = max(total, int(m.group(2) or 1))
+        if not legs or len(legs) != total:
+            return f"{member} did not pass it whole there"
+    return None
+
+
+def reused_wrong(c, newest_of, strict):
+    """What is wrong with the passes a candidate's newest runs took over"""
+    wrong = []
+    for path, newest in newest_of.items():
+        jobs = [j for (run, _), js in (c.get("jobs") or {}).items() if run == newest.get("id") for j in js]
+        for run, job, key in markers(jobs):
+            where = f"{name_of(path)}.yml {job}"
+            if run is None:
+                wrong.append(f"{where}: an earlier pass it cannot name")
+            elif strict:
+                wrong.append(f"{where}: a full run leaves out nothing")
+            else:
+                source = (c.get("sources") or {}).get(run)
+                why = "not read" if source is None else stands(source, path, c.get("ci") or [], job, key)
+                if why is not None:
+                    wrong.append(f"{where}: taken from run {run}, {why}")
+    return wrong
+
+
+def dot_github(gh, repo, commit):
+    """The tree of .github at a commit"""
+    tree = gh.get(f"{repo}/git/commits/{commit}")["tree"]["sha"]
+    return next((e["sha"] for e in gh.get(f"{repo}/git/trees/{tree}")["tree"] if e.get("path") == ".github"), None)
+
+
+def reused_facts(gh, repo, queue, found):
+    """The runs a queue commit's runs took passes from, and the two .github
+    trees they may have had: the queue commit's and its base's"""
+    named = {run for js in found["jobs"].values() for run, _, _ in markers(js) if run is not None}
+    if not named:
+        return {}
+    sources = {}
+    for run_id in named:
+        run = gh.get(f"{repo}/actions/runs/{run_id}")
+        q = gh.get(f"{repo}/git/commits/{run['head_sha']}")
+        jobs = []
+        for a in range(1, (run.get("run_attempt") or 1) + 1):
+            jobs += gh.listed(f"{repo}/actions/runs/{run_id}/attempts/{a}/jobs", "jobs")
+        sources[run_id] = {"run": run, "github": dot_github(gh, repo, run["head_sha"]), "jobs": jobs,
+                           "queue": {"sha": run["head_sha"], "message": q.get("message", "")}}
+    ci = [dot_github(gh, repo, sha) for sha in (queue["sha"], queue["parents"][0])]
+    return {"sources": sources, "ci": [t for t in ci if t]}
+
+
 def runs_facts(gh, repo, sha, counts):
     """A commit's runs, every attempt's jobs of each newest one, and every
     check run (filter=all: never only the latest of a name)"""
@@ -276,7 +373,8 @@ def link_facts(gh, repo, rev):
         queue = {"sha": sha, "tree": q["tree"]["sha"], "parents": [p["sha"] for p in q.get("parents") or []],
                  "message": q.get("message", "")}
         if bound(merge, queue):
-            candidates.append({"queue": queue, **runs_facts(gh, repo, sha, lambda r, q=queue: of_queue(r, q))})
+            found = runs_facts(gh, repo, sha, lambda r, q=queue: of_queue(r, q))
+            candidates.append({"queue": queue, **found, **reused_facts(gh, repo, queue, found)})
     return {"merge": merge, "candidates": candidates,
             "full": runs_facts(gh, repo, rev, lambda r: of_full(r, rev))}
 
@@ -412,6 +510,7 @@ def judge_runs(c, names, counts, rev, strict):
                 wrong.append(f"{name}: attempt {a} failed, and not for want of a machine")
             elif a < last and kind == "no machine":
                 set_aside.update(j.get("id") for j in jobs)
+    wrong += reused_wrong(c, newest_of, strict)
     checks = [k for k in c.get("check_runs") or [] if k.get("head_sha") == rev and k.get("id") not in set_aside]
     for path, must in MUST_RUN.items():
         suite = suites.get(path)
