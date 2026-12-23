@@ -3,6 +3,7 @@
 here until a workflow names it, or it is listed below with why not.
 Run: python3 -m unittest discover -s .github/tests -p 'test_*.py'"""
 import glob
+import importlib.util
 import json
 import os
 import pathlib
@@ -23,8 +24,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 ELSEWHERE = {
     "android-clippy": ("app.yml", "cargo clippy --no-deps --target aarch64-linux-android"),
     "boxes": ("os.yml", "nix eval --json .#nixosConfigurations"),
-    "merge-queue": ("vm.yml", "bash tests/ci/queue.sh"),
-    "proofs-current": ("proofs.yml", "\n  current:\n"),
+        "proofs-current": ("proofs.yml", "\n  current:\n"),
     "storage": ("storage.yml", "-p commonty-storage -p"),
     "transport": ("storage.yml", "-p commonty-transport"),
     "app": ("app.yml", "./check-native-ui.sh"),  # and app-audit, app-mail-frame in os.yml
@@ -66,7 +66,7 @@ FAILING = {
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
-    ".github/tests/test_*.py": (".github/workflows/vm.yml", "discover -s .github/tests -p 'test_*.py'"),
+    ".github/tests/test_*.py": (".github/workflows/os.yml", "discover -s .github/tests -p 'test_*.py'"),
     ".github/release/test_*.py": (".github/workflows/os.yml", "discover -s .github/release -p 'test_*.py'"),
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "test_runner.Setup"),
@@ -77,7 +77,7 @@ FILES = {
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
-    "tests/ci/queue.sh": (".github/workflows/vm.yml", "bash tests/ci/queue.sh"),
+    "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
@@ -126,17 +126,11 @@ def workflows():
 
 
 def checks():
-    """name -> whether it is a NixOS test (vm.yml finds and runs those), read
-    from tests/default.nix's attribute set"""
-    body = text("tests/default.nix")
-    body = body[body.index("\nin\n{\n") + len("\nin\n{\n"):]
-    out = {}
-    for m in re.finditer(r"^  ([a-z][a-z0-9-]*) =(.*(?:\n(?:   .*|)$)*)", body, re.M):
-        value = m.group(2).strip()
-        out[m.group(1)] = bool(re.match(r"(vm |fromEnrolled|enrolled\b)|.*runNixOSTest", value, re.S))
-    for m in re.finditer(r"^  inherit ([a-z0-9 -]+);", body, re.M):
-        out.update(dict.fromkeys(m.group(1).split(), True))  # the let's VM tests
-    return out
+    """name -> whether it is a NixOS test, as vm.yml reads them"""
+    spec = importlib.util.spec_from_file_location("vm_order", ROOT / ".github/vm-order.py")
+    order = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(order)
+    return order.checks(text("tests/default.nix"))
 
 
 def named():
@@ -173,12 +167,18 @@ class Checks(unittest.TestCase):
         for n in ran:
             self.assertIn(n, names, f"a workflow names {n}, which is no check")
 
-    @unittest.skipUnless(shutil.which("nix"), "no nix")
+    @unittest.skipUnless(shutil.which("nix") or os.environ.get("VM_PLAN_NEEDS_NIX"), "no nix")
     def test_the_names_read_are_the_flake_s(self):
-        out = subprocess.run(
-            ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-             "--apply", "builtins.attrNames"], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(sorted(checks()), sorted(json.loads(out)))
+        def flake(apply):
+            return json.loads(subprocess.run(
+                ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
+                 "--apply", apply], capture_output=True, text=True, check=True).stdout)
+
+        read = checks()
+        self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))
+        # a NixOS test has a driver: vm.yml runs exactly these
+        self.assertEqual(sorted(n for n, vm in read.items() if vm),
+                         sorted(flake("cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)")))
 
 
 class Files(unittest.TestCase):

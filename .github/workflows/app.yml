@@ -88,15 +88,6 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: The rules' own tests
-        run: |
-          python3 -B .github/tests/test_changes.py
-          python3 -B .github/tests/test_cache.py
-          python3 -B .github/tests/test_units.py
-          python3 -B .github/tests/test_api.py
-          python3 -B .github/tests/test_build_scripts.py
-          python3 -B .github/tests/test_macos.py
-          python3 -B .github/tests/test_web.py
       # no icon but the ones app/logo makes, and Tauri's default nowhere
       - name: The icons
         run: python3 -B app/logo/scan.py
