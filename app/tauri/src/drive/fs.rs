@@ -665,9 +665,13 @@ impl Fs {
         })
     }
 
+    // a scratch, counted as being written from before anyone can see it: a
+    // clean-up never takes it until its writer lets go (`writing(false)`),
+    // by which time it is staged or read back, or not needed
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
         let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
         let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
+        s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
         Ok(s)
     }
@@ -705,14 +709,17 @@ impl Fs {
         {
             let mut stage = lock(&self.stage);
             let now = self.backend.now();
-            match base {
+            let recorded = match base {
                 Some(base) => stage.wrote_on(&snap.tree, spot.clone(), s.id, base, &h.program, now),
                 None => stage.record(&snap.tree, Event::Wrote { at: Target::Store(spot.clone()), stage: s.id }, &h.program, now),
+            };
+            if let Err(r) = recorded {
+                // not a change: the scratch is let go, for the clean-up
+                s.writing(false);
+                return Err(errno(r));
             }
-            .map_err(errno)?;
             stage.hold(&spot);
         }
-        s.writing(true);
         h.wrote.store(true, Ordering::SeqCst);
         *body = HBody::Scratch(s.clone());
         *lock(&h.memo) = None;
@@ -1159,19 +1166,31 @@ impl Fs {
         if self.restored_or_staged(&item) {
             return Ok(());
         }
+        // counted as being written until it is in `restored`; on an error it
+        // is let go with no staging item named, so its staging stays
         let s = self.new_scratch(None)?;
         let mut buf = vec![0u8; 1 << 20];
         let mut at_byte = 0u64;
-        loop {
-            let n = from.read(&mut buf).map_err(|_| Errno::EIO)?;
+        let read = loop {
+            let n = match from.read(&mut buf) {
+                Ok(n) => n,
+                Err(_) => break Err(Errno::EIO),
+            };
             if n == 0 {
-                break;
+                break Ok(());
             }
-            s.write(at_byte, &buf[..n]).map_err(|e| read_errno(&e))?;
+            if let Err(e) = s.write(at_byte, &buf[..n]) {
+                break Err(read_errno(&e));
+            }
             at_byte += n as u64;
+        };
+        if let Err(e) = read {
+            s.writing(false);
+            return Err(e);
         }
         s.set_durable(Some((item, super::linux::staged_path(&at))));
-        lock(&self.restored).push((at, base, s, false));
+        lock(&self.restored).push((at, base, s.clone(), false));
+        s.writing(false);
         Ok(())
     }
 
@@ -1257,13 +1276,27 @@ impl Fs {
 
     /// Every staged file's bytes still waited on or written now; the rest go
     pub fn drop_unused_scratches(&self) {
-        let used = self.ids_in_use();
-        lock(&self.scratches).retain(|id, s| used.contains(id) || s.writers() > 0);
+        self.take_unused();
+    }
+
+    /// The scratches no change needs any more, out of the map and back: the
+    /// ones in use taken and the rest removed under one hold of the locks
+    /// (what was read back, the stage, the scratches), so nothing registered
+    /// meanwhile is taken; one being written is counted from its first byte
+    pub fn take_unused(&self) -> Vec<Arc<Scratch>> {
+        let restored = lock(&self.restored);
+        let stage = lock(&self.stage);
+        let mut used = stage.stage_ids();
+        used.extend(restored.iter().map(|(_, _, s, _)| s.id));
+        let mut scratches = lock(&self.scratches);
+        let going: Vec<StageId> = scratches.iter().filter(|(id, s)| !used.contains(id) && s.writers() == 0).map(|(id, _)| *id).collect();
+        going.iter().filter_map(|id| scratches.remove(id)).collect()
     }
 
     /// The scratches a change still needs: staged ones, and those read back
     /// after a restart and not in the stage yet (`restore`). Locks as
     /// `record_restored` does: what was read back, then the stage
+    #[cfg(test)]
     pub fn ids_in_use(&self) -> std::collections::HashSet<StageId> {
         let restored = lock(&self.restored);
         let mut used = lock(&self.stage).stage_ids();

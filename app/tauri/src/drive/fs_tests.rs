@@ -1681,3 +1681,69 @@ fn a_file_deleted_before_it_went_never_comes_back_after_a_restart() {
     assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["plan.txt"], "nothing restored");
     assert!(w.space.bytes(&Spot::space(ACME, "oops.jpg")).is_none(), "nothing sent");
 }
+
+// Saves read back after a restart while the worker's clean-up runs on every
+// turn, many at once: a save being read back is never taken before it is
+// recorded as read back, so no file that was never sent goes missing
+// (thousands of rounds, clean-ups in loops on other threads)
+#[test]
+fn threat_a_save_read_back_is_never_taken_by_a_cleanup_meanwhile() {
+    let w = world();
+    let dev = w.dir.path().join("dev");
+    let stop = Arc::new(AtomicBool::new(false));
+    let cleaners: Vec<_> = (0..3)
+        .map(|_| {
+            let (fs, dev, stop) = (w.fs.clone(), dev.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    drop_staged(&fs, &dev);
+                }
+            })
+        })
+        .collect();
+    let body = data(64 << 10, 41);
+    for i in 0..2000 {
+        let path = format!("Family/{i}.jpg");
+        let mut st = commonty_storage::staging::stage(&dev, &commonty_storage::staging::space_path(ACME, &path), None, T0).unwrap();
+        std::io::Write::write_all(&mut st, &body[..1024]).unwrap();
+        let item = st.finish().unwrap();
+        w.fs.restore(Spot::space(ACME, &path), None, &mut &body[..], item.clone()).unwrap();
+        let back = w.fs.ids_in_use().into_iter().find(|id| w.fs.scratch(*id).is_some_and(|s| s.durable().is_some_and(|(n, _)| n == item)));
+        assert!(back.is_some(), "round {i}: the save read back was taken");
+        assert!(dev.join(commonty_storage::staging::STAGING).join(&item).exists(), "round {i}: its staged copy went");
+    }
+    stop.store(true, Ordering::SeqCst);
+    for c in cleaners {
+        c.join().unwrap();
+    }
+}
+
+// A file being written while the clean-up runs on other threads: its bytes
+// are counted from its first write, never taken before it is staged
+#[test]
+fn threat_a_file_being_written_is_never_taken_by_a_cleanup_meanwhile() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let dev = w.dir.path().join("dev");
+    let stop = Arc::new(AtomicBool::new(false));
+    let cleaners: Vec<_> = (0..3)
+        .map(|_| {
+            let (fs, dev, stop) = (w.fs.clone(), dev.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    drop_staged(&fs, &dev);
+                }
+            })
+        })
+        .collect();
+    for i in 0..1000 {
+        let name = format!("new {i}.txt");
+        let bytes = format!("written {i}");
+        w.write_new(&["Files"], &name, bytes.as_bytes());
+        assert_eq!(w.read_all(&["Files", &name]).unwrap(), bytes.as_bytes(), "round {i}");
+    }
+    stop.store(true, Ordering::SeqCst);
+    for c in cleaners {
+        c.join().unwrap();
+    }
+}
