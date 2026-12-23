@@ -233,6 +233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-pages" = rec {
+      packageId = "commonty-app-pages";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-pages";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-passwords" = rec {
       packageId = "commonty-app-passwords";
       build = internal.buildRustCrateWithFeatures {
@@ -5180,6 +5190,10 @@ rec {
             packageId = "commonty-app-org";
           }
           {
+            name = "commonty-app-pages";
+            packageId = "commonty-app-pages";
+          }
+          {
             name = "commonty-app-passwords";
             packageId = "commonty-app-passwords";
           }
@@ -5639,6 +5653,18 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-pages-core";
+            packageId = "commonty-pages-core";
+          }
+          {
+            name = "commonty-pages-engine";
+            packageId = "commonty-pages-engine";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -5681,6 +5707,10 @@ rec {
             packageId = "commonty-mail-core";
           }
           {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }
@@ -5691,6 +5721,10 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -6574,6 +6608,38 @@ rec {
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-pages" = rec {
+        crateName = "commonty-app-pages";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/pages; };
+        libName = "commonty_app_pages";
+        dependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
           {
             name = "tempfile";
             packageId = "tempfile";

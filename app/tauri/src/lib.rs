@@ -88,6 +88,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::pages,
         commands::apps,
         commands::agent,
         commands::network,

@@ -638,6 +638,42 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 }
 
+/// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
+/// A change is kept on this device before this returns and leaves it, with a
+/// sync, within seconds (not only at the next timer, and not only while Pages is open)
+#[tauri::command(async)]
+pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let out = device.pages(&action)?;
+    if commonty_app_pages::writes(&action) {
+        sync_soon(&app);
+    }
+    Ok(out)
+}
+
+/// A sync in a couple of seconds, one at a time however many saves come
+/// before it: what was just saved leaves the device behind the window's call
+fn sync_soon(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        PENDING.store(false, Ordering::SeqCst);
+        // a sync already under way has the client: asked again shortly, a few times
+        for _ in 0..6 {
+            match tauri::Manager::state::<Device>(&app).sync_now() {
+                Some(Err(e)) => { eprintln!("sync after a save: {e}"); return; }
+                Some(Ok(())) => return,
+                None => std::thread::sleep(std::time::Duration::from_secs(2)),
+            }
+        }
+    });
+}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
@@ -714,6 +750,45 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
         return Ok(serde_json::json!({ "ok": true }));
     }
     device.passwords(&action)
+}
+
+#[cfg(test)]
+mod registered {
+    // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
+    // ("Command pages not found"); and a window script that invokes a name no command
+    // has fails the same way. Both are held here, for every app
+    #[test]
+    fn every_command_is_registered_and_every_name_the_screens_invoke_is_a_command() {
+        let lib = include_str!("lib.rs");
+        let commands = commonty_app_core::commands::COMMANDS;
+        for c in commands {
+            assert!(lib.contains(&format!("commands::{c},")), "{c} is a command but lib.rs's handler list lacks commands::{c}");
+        }
+        fn scripts(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n == "vendor") { continue; }
+                    scripts(&p, out);
+                } else if p.extension().is_some_and(|x| x == "js") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = vec![];
+        scripts(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web"), &mut files);
+        assert!(files.len() > 10, "the window's scripts were not found");
+        let mut seen = 0;
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap();
+            for part in text.split("invoke(\"").skip(1) {
+                let name = part.split('"').next().unwrap();
+                seen += 1;
+                assert!(commands.contains(&name), "{} invokes {name:?}, which is not a command", f.display());
+            }
+        }
+        assert!(seen > 20, "only {seen} invokes found: the scan reads nothing");
+    }
 }
 
 #[cfg(test)]

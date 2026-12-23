@@ -206,6 +206,7 @@ crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn status(&self) -> Status
 crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
+crate::device: impl Device :: pub fn sync_now(&self) -> Option<Result<(), String>>
 crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn tick(&self) -> bool
@@ -314,6 +315,7 @@ crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub key: [u8; 32]
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub removed: bool
+crate::hooks: pub fn after_sync(dir: &Path, client: &mut Client)
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
@@ -331,6 +333,7 @@ crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSe
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
 crate::hooks: pub trait Service: Sync + Send
+crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _dir: &Path, _client: &mut Client)
 crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])

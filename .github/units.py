@@ -36,6 +36,7 @@ WALKED = {
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],
+    "commonty-app-pages": ["shell"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -49,10 +50,12 @@ SCREENS = {
     "app/web/screens/git": ["git"],
     "app/web/screens/mail": ["mail"],
     "app/web/screens/movies": ["movies"],
+    "app/web/screens/pages": ["shell"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],
+    "app/web/screens/settings/pages.js": ["settings", "shell"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],

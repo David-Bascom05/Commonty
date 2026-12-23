@@ -126,6 +126,8 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-pages"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"

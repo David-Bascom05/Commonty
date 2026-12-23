@@ -58,6 +58,7 @@ members = [
     "app/org",
     "app/photos",
     "app/movies",
+    "app/pages",
     "app/mail",
     "app/git",
     "app/computers",

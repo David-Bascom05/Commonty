@@ -29,6 +29,7 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
@@ -65,6 +66,7 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...pagesScreens.screens,
   ...passwordsScreens.screens,
 };
 
@@ -115,7 +117,7 @@ function spaceBar(screen) {
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git", "movies"];
+const scoped = ["home", "search", "files", "file", "git", "movies", "pages"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);

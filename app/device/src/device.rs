@@ -679,10 +679,21 @@ impl Device {
         self.with_client_away(|client| self.after_sync(client))
     }
 
+    /// A sync now, outside the timer: what a service that just saved asks so
+    /// its change leaves this device within seconds. None when there was no
+    /// client to take (locked, or a sync already under way, which covers it)
+    pub fn sync_now(&self) -> Option<Result<(), String>> {
+        if !self.is_unlocked_now() {
+            return None;
+        }
+        self.sync_steps()
+    }
+
     // what a sync does once the catalogs are in, with the client
     fn after_sync(&self, client: &mut Client) -> Result<(), String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        crate::hooks::after_sync(&self.dir, client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
