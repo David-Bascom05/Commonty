@@ -31,7 +31,7 @@ fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
     assert!(per_save[2] <= per_save[0] + 20, "a save costs more the longer the history: {per_save:?}");
 }
 
-// Was in main, not in v0.46 or app-v0.12: each upload checked the signature of
+// Each upload once checked the signature of
 // every earlier bundle's keep records again, so a flush at 400 versions took
 // five times one at 30 (65 ms and 12.5 ms); it takes about twice that now. A
 // ratio, so the machine does not matter

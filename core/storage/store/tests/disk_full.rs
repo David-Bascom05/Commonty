@@ -5,8 +5,7 @@ use commonty_storage::boxes::Faults;
 use commonty_storage::Client;
 use std::sync::Arc;
 
-// Was in main, not in v0.46 or app-v0.12: a save that failed before its log
-// record was written dropped the record's entries, the new bundle's among them
+// A save that failed before its log record was written must not drop the record's entries, the new bundle's among them
 #[test]
 fn a_save_after_one_that_never_reached_the_log_reads_back() {
     let t = tempfile::tempdir().unwrap();
@@ -48,8 +47,8 @@ fn after_a_full_disk(step: u64) -> Vec<String> {
     Client::open(&dir).unwrap().list().into_iter().map(|l| l.name).collect()
 }
 
-// Was in v0.46, app-v0.12 and main: half a record stayed in the log at step
-// 1, later saves were appended after it, and reopening stopped at it
+// Half a record left in the log (step 1) must not have later saves appended
+// after it, where reopening would stop
 #[test]
 fn a_disk_full_anywhere_in_a_save_loses_nothing_later() {
     for step in 0..5 {
@@ -58,7 +57,7 @@ fn a_disk_full_anywhere_in_a_save_loses_nothing_later() {
     }
 }
 
-// Was in v0.46, app-v0.12 and main. A write that stops partway, as on a full disk: the process runs under a
+// A write that stops partway, as on a full disk: the process runs under a
 // file size limit, with its signal ignored, so write gives an error after
 // part of the bytes; prlimit then makes room again
 #[cfg(target_os = "linux")]

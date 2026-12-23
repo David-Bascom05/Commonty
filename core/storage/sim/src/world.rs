@@ -891,6 +891,13 @@ impl<'r> World<'r> {
         let mut batch = dev.stage.take(&dev.tree, now);
         if !batch.is_empty() {
             self.run.add("calls", batch.ops().count() as u64);
+            self.run.count("commits");
+            let saved = batch.ops().filter_map(|op| match op {
+                Op::Put { stage, .. } => self.staged.get(stage),
+                Op::Rename { then, .. } | Op::Copy { then, .. } => then.as_ref().and_then(|s| self.staged.get(s)),
+                _ => None,
+            });
+            self.run.add("bytes", saved.map(|c| c.len).sum());
             if self.run.telling() {
                 let calls: Vec<String> = batch.ops().map(describe).collect();
                 self.run.say(|| format!("device {d} commits: {}", calls.join("; ")));

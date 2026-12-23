@@ -76,10 +76,11 @@ nothing and counts for nothing. The speed test's runs are independent short
 households, so no run has a years-deep history, and the figure does not show how
 cost grows with one.
 
-Measured on 4 cores (release): 11 to 15 years a second, 250,000 to 310,000
-operations and 300,000 to 380,000 storage calls a second, with every fault on and
-renames off (runs with renames fail early today). A hundred years takes about
-7 seconds. The speed test fails under 8 years a second. The target is 40.
+What a year costs is held in counts, which are the same on any machine
+(`tests/speed.rs`): 26,477 store calls, 8,070 commits, 6,141 syncs and 2.9 GB
+saved, a change of more than +5 % or -10 % failing. Speed is printed and has
+no limit, a shared machine's varying by half: 7 to 15 years a second on 4
+cores (release) have been measured. The target is 40.
 
 About three quarters of the instructions are the real code: `tree::build`, the
 stage's record and take, and the index's merge, listing and heads. A tree, a
@@ -152,8 +153,7 @@ passing test and widen the gate to every kind.
 
 ## What it found
 
-**Fixed here: four ways a full disk lost saves** (`core/storage/store/tests/disk_full.rs`). The first
-two are in v0.46 and app-v0.12; the other two were in main only.
+**Fixed here: four ways a full disk lost saves** (`core/storage/store/tests/disk_full.rs`).
 
 - A record half written stayed in the log, later saves went after it, and
   reopening stopped there: all of them lost.
@@ -170,7 +170,7 @@ bundle's file is cut back to its recorded length before more goes into it.
 
 
 All in the Files drive on `files-drive` (the stage, the space store, or the
-client's calls made for the drive). v0.46 and app-v0.12 have none of this code.
+client's calls made for the drive).
 Each is a test in `tests/found.rs`; the first four are the bugs the task named,
 found from random seeds.
 
@@ -205,9 +205,7 @@ found from random seeds.
 12. A save a space refused, then moved out, leaves the stage waiting on the old
     name for ever.
 13. Trash offers the older deletion of a name when the newer one was made with
-    the clock behind: the head is picked by device time
-    (`Client::head_of`, a rule v0.46 and app-v0.12 also have, though neither
-    has Trash).
+    the clock behind: the head is picked by device time (`Client::head_of`).
 14. A deletion goes by name, without the version it was made on
     (`Op::Delete`'s base is not passed to the store): another device's newer
     save that synced in meanwhile is deleted unseen, and so is whatever holds
@@ -256,7 +254,7 @@ a day (`tests/years.rs` keeps the first):
   version of a file under 8 MiB. Over those five years a save went from 0.08
   to 0.21 ms, opening from 3 to 15 ms and rewriting the catalog from 2 to
   10 ms (tmpfs).
-- **The app never thins or cleans up** (v0.46, app-v0.12 and main): the only
+- **The app never thins or cleans up** (main): the only
   caller of `thin_history` and `gc` I found is the CLI's `clean`. So large,
   often-changed files are never thinned in the app, and space is never freed.
 - **Each `clean` publishes the index**, and a box retains every published
@@ -269,25 +267,23 @@ a day (`tests/years.rs` keeps the first):
 programs, one a release's and one this tree's, over the same boxes: saves,
 deletes, syncs, uploads, cleaning and an update partway. After syncing, both
 must list the same files, every save must be in its name's history and every
-listed file must read back. Nightly, against v0.46 and app-v0.12; it uses the
+listed file must read back. Nightly, against released programs; it uses the
 programs' own clocks and keys, so it is not byte for byte. 150 runs of each
 pairing found no refused command, lost version or disagreement.
 
-**Found and fixed: two conflict copies from one device shared a name** (v0.46
-and app-v0.12; `core/storage/store/tests/conflict_names.rs`). Only one opened
-by it. The oldest now keeps the name and later ones are numbered; released
-programs beside a new one still list them alike.
+**Conflict copies are listed each under its own name**
+(`core/storage/store/tests/conflict_names.rs`).
 
 ## Uploads slowed down with history (main; mostly fixed here)
 
 The same saves of 1,000-byte files to directory boxes, one flush each, on
 tmpfs:
 
-| saves | main | fixed | v0.46 | app-v0.12 |
-| ----- | ---- | ----- | ----- | --------- |
-| 100 | 22 ms | 10 ms | 1.1 ms | 1.0 ms |
-| 400 | 65 ms | 18 ms | 2.2 ms | 1.5 ms |
-| 800 | 122 ms | 30 ms | 3.9 ms | 2.2 ms |
+| saves | main | fixed |
+| ----- | ---- | ----- |
+| 100 | 22 ms | 10 ms |
+| 400 | 65 ms | 18 ms |
+| 800 | 122 ms | 30 ms |
 
 `check_recovery` asks for every bundle's keep record on each upload, and each
 box's copy had its signature checked again. A signature that held is now
@@ -336,12 +332,12 @@ it (a rebuild after ten minutes of silence or more is allowed).
 
 Seeds of 0..2000 that broke it, the first rule broken counted:
 
-| | main | with #478 | v0.46 | app-v0.12 |
-|---|---|---|---|---|
-| a good piece called damaged | yes | none | yes | yes |
-| a stripe's piece or record deleted | yes | none | yes | yes |
-| a copy signed away | yes | none | yes | yes |
-| a piece copied at once | yes | yes | yes | yes |
+| | main | with #478 |
+|---|---|---|
+| a good piece called damaged | yes | none |
+| a stripe's piece or record deleted | yes | none |
+| a copy signed away | yes | none |
+| a piece copied at once | yes | yes |
 
 Still so with #478, both kept in `tests/silent.rs`: a box that answers nothing
 at all, not even how much room it has, has its piece placed again at once by
@@ -349,13 +345,12 @@ the next recovery commit; and one that does say, while its reads and its
 retention authority do not answer, too (`retention_capability()` with no
 answer leaves the box out without noting that it did not say).
 
-The released versions have no recovery commits or quiet clock: the model was
-run on them without those calls. Chunk encryption is randomised, so a seed
+Chunk encryption is randomised, so a seed
 does not fix which box holds which piece: the kept runs are tried 30 times,
 and a failure found by a new seed may need several.
 
 Not covered: the network layer under the store interface (#478's `busy`
-answers between a box of 0.46 and one of main), and a second device.
+answers between boxes), and a second device.
 
 ## Space comes back
 
@@ -375,7 +370,7 @@ full-disk bugs, the shared conflict names and most of the upload slowdown.
 
 Not done:
 
-- The speed target of 40 simulated years a second: about 12 on 4 cores. See A
+- The speed target of 40 simulated years a second: 7 to 15 on 4 cores. See A
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
   compares them. See The client itself in the fast mode.

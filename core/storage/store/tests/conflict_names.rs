@@ -1,6 +1,6 @@
 //! Conflict copies are listed each under its own name. Found by the storage
 //! simulator's runs of an old client beside a new one (core/storage/sim,
-//! tests/mixed.rs): v0.46 and app-v0.12 list two copies from one device alike.
+//! tests/mixed.rs).
 use commonty_storage::boxes::MemStore;
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};

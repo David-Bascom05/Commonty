@@ -36,8 +36,7 @@ enum Kind {
     Lost,
     /// a listed file does not read back as something saved
     Unreadable,
-    /// the new program lists two files under one name (v0.46 and app-v0.12
-    /// do, for two conflict copies from one device)
+    /// the new program lists two files under one name
     SameName,
 }
 
