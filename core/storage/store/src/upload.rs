@@ -277,7 +277,7 @@ impl Client {
             .collect();
         PlaceView {
             protected: !self.store_first && self.protection_established(),
-            protected_places: self.protection_places().unwrap_or_default(),
+            protected_places: self.protection_homes().unwrap_or_default(),
             all,
             located: self.located(),
             stores: self.stores.clone(),

@@ -171,17 +171,20 @@ pub struct Parts {
 }
 
 // The client out of the device's state: back on every way out, a panic
-// included, unless the app locked meanwhile (then it is dropped, with its keys)
+// included, unless the app locked meanwhile (then it is dropped, with its keys,
+// unlocked again since or not)
 struct Lent<'a> {
     device: &'a Device,
     // there until `drop`
     client: Option<Client>,
+    // the sitting it was taken in
+    taken: u64,
     _out: crate::hooks::ClientOut,
 }
 
 impl Lent<'_> {
-    fn to<T>(device: &Device, client: Client, f: impl FnOnce(&mut Client) -> T) -> T {
-        let mut lent = Lent { device, client: Some(client), _out: crate::hooks::ClientOut::begin() };
+    fn to<T>(device: &Device, (client, taken): (Client, u64), f: impl FnOnce(&mut Client) -> T) -> T {
+        let mut lent = Lent { device, client: Some(client), taken, _out: crate::hooks::ClientOut::begin() };
         match lent.client.as_mut() {
             Some(c) => f(c),
             None => unreachable!("lent just now"),
@@ -194,7 +197,7 @@ impl Drop for Lent<'_> {
         let mut inner = self.device.inner();
         inner.away = false;
         inner.lent = false;
-        if inner.lock.is_unlocked() {
+        if inner.lock.is_unlocked() && inner.lock.epoch() == self.taken {
             if let Some(mut c) = self.client.take() {
                 self.device.came_back(&mut c, inner.lock.epoch());
                 inner.client = Some(c);
@@ -675,7 +678,7 @@ impl Device {
             // reads go on from this copy meanwhile (reads.rs)
             self.views.changed(&c, inner.lock.epoch());
             inner.away = true;
-            c
+            (c, inner.lock.epoch())
         };
         Some(Lent::to(self, client, f))
     }
@@ -723,7 +726,7 @@ impl Device {
             self.views.changed(&c, inner.lock.epoch());
             inner.away = true;
             inner.lent = true;
-            c
+            (c, inner.lock.epoch())
         };
         let waited = began.elapsed().as_millis();
         if waited >= 50 {
@@ -1738,6 +1741,30 @@ mod tests {
             commonty_app_authn::security_key(),
             commonty_app_authn::native_passkey(),
         )
+    }
+
+    #[test]
+    fn a_sync_from_before_a_lock_never_puts_its_client_into_the_next_sitting() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = std::sync::Arc::new(device(tmp.path()));
+        d.unlock_now(Some("123456"), &|_| Ok(())).unwrap();
+        let (out, taken) = std::sync::mpsc::channel();
+        let (back, wait) = std::sync::mpsc::channel::<()>();
+        let stale = d.clone();
+        let sync = std::thread::spawn(move || {
+            stale.with_client_away(|_| {
+                out.send(()).unwrap();
+                wait.recv().unwrap();
+            })
+        });
+        taken.recv().unwrap();
+        d.lock(Why::Asked);
+        d.unlock_now(Some("123456"), &|_| Ok(())).unwrap();
+        d.inner().client.as_mut().unwrap().limit = Some(7);
+        back.send(()).unwrap();
+        sync.join().unwrap();
+        assert_eq!(d.inner().client.as_ref().unwrap().limit, Some(7), "the earlier sitting's client is back");
     }
 
     #[test]
