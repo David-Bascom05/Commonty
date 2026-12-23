@@ -45,6 +45,9 @@ export function shortcut(text) {
 // page it was made on
 let queue = [];
 let flushing = false;
+// edits not yet kept: typed and still waiting, or on their way
+let inflight = 0;
+function waiting() { return queue.length > 0 || flushing || inflight > 0; }
 let shown = null;
 async function flush() {
   const batch = queue;
@@ -56,7 +59,8 @@ async function flush() {
     if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
     else runs.push({ page, edits: [edit] });
   }
-  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
+  inflight++;
+  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); } finally { inflight--; }
 }
 
 function send(edit) {
@@ -793,6 +797,68 @@ function pick(k) {
 
 // ---- drawing ----
 
+// where a place in `was` is in `now`, when another person's typing changed it: a change before the place moves it, one
+// after leaves it, and one around it puts it at the change
+function shift(was, now, at) {
+  let pre = 0;
+  while (pre < was.length && pre < now.length && was[pre] === now[pre]) pre++;
+  let suf = 0;
+  while (suf < was.length - pre && suf < now.length - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+  if (at <= pre) return at;
+  if (at >= was.length - suf) return at + (now.length - was.length);
+  return pre + Math.min(at - pre, now.length - pre - suf);
+}
+
+// Another person typing on the page (their changes come in with the app's sync): the open page asks every
+// few seconds whether it has changed since what it holds, and when it has, takes it in without moving the
+// caret, the selection or what this person typed and has not yet been kept. While edits wait to be kept, or
+// a word is being composed, it asks nothing: the answer would be about a page that is about to change
+function watchOthers(page, mirror, rev, title, body, focusAt) {
+  let composing = false;
+  body.addEventListener("compositionstart", () => { composing = true; });
+  body.addEventListener("compositionend", () => { composing = false; });
+  const tick = async () => {
+    if (!body.isConnected || shown !== page) return;
+    setTimeout(tick, 2500);
+    if (composing || waiting()) return;
+    let fresh;
+    try { fresh = await ask({ do: "read", page, since: rev }); } catch { return; }
+    // what was typed while the answer came is not in it: look again next time
+    if (fresh.same || waiting() || !body.isConnected || shown !== page) return;
+    rev = fresh.rev;
+    const at = document.activeElement;
+    const mine = at?.closest?.("[data-id]");
+    const focusId = at && body.contains(at) ? mine?.dataset.id : null;
+    const sel = focusId ? selection(mine.querySelector(".txt")) : null;
+    const was = focusId ? mirror.blocks.find((b) => b.id === focusId)?.text ?? "" : "";
+    if (fresh.title !== mirror.title) {
+      const hadTitle = at === title;
+      const c = hadTitle ? selection(title) : null;
+      const old = mirror.title;
+      mirror.title = fresh.title ?? "";
+      title.textContent = mirror.title;
+      const n = tree.find((x) => x.id === page);
+      if (n) { n.title = mirror.title; const l = document.querySelector(".pt.on .label"); if (l) l.textContent = mirror.title || "Untitled"; }
+      if (hadTitle && c) {
+        const r = document.createRange();
+        const p = Math.min(shift(old, mirror.title, c.end), mirror.title.length);
+        if (title.firstChild) { r.setStart(title.firstChild, p); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      }
+    }
+    mirror.blocks = fresh.blocks.map((b) => ({ ...b }));
+    const now = focusId ? mirror.blocks.find((b) => b.id === focusId)?.text : undefined;
+    drawBlocks(mirror);
+    if (focusId && now !== undefined) {
+      focusAt(focusId, sel ? { start: Math.min(shift(was, now, sel.start), now.length), end: Math.min(shift(was, now, sel.end), now.length) } : "end");
+    } else if (focusId) {
+      // the block the caret was in is gone: the one before it, or the first
+      const i = Math.max(0, mirror.blocks.findIndex((b) => b.id === focusId) - 1);
+      if (mirror.blocks[i]) focusAt(mirror.blocks[i].id, "end");
+    }
+  };
+  setTimeout(tick, 2500);
+}
+
 let drawBlocks = () => {};
 function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
 
@@ -832,6 +898,7 @@ function pageView(page, data, spaces) {
     if (focus) focusAt(focus, at);
   };
   drawBlocks(mirror);
+  watchOthers(page, mirror, data.rev, title, body, focusAt);
   // clicking the empty space under the last block adds one
   const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a block",
     onclick: () => {

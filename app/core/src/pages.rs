@@ -171,7 +171,7 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
-            Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
+            Some("read") => self.read(action["page"].as_str().ok_or("no page")?, action["since"].as_str()),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
@@ -210,7 +210,7 @@ impl Pages {
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
 
-    fn read(&mut self, page: &str) -> Result<Value, String> {
+    fn read(&mut self, page: &str, since: Option<&str>) -> Result<Value, String> {
         let (_, node) = self.find(page).ok_or("no such page")?;
         let id = unhex(page).ok_or("not a page")?;
         let blocks: Vec<Value> = self.page_doc(page)?.blocks().iter().map(block_json).collect();
@@ -221,7 +221,17 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
-        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks }))
+        // what the page holds now, as one short word: a window that has it asks "since" this and is told
+        // "same" when nothing of the page changed (another device's typing, once synced, changes it)
+        let rev = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&node.title, &node.icon).hash(&mut h);
+            serde_json::to_string(&blocks).unwrap_or_default().hash(&mut h);
+            format!("{:016x}", h.finish())
+        };
+        if since.is_some_and(|s| s == rev) { return Ok(json!({ "same": true, "rev": rev })); }
+        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks, "rev": rev }))
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
@@ -256,7 +266,7 @@ impl Pages {
 
     fn export(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
-        let read = self.read(page)?;
+        let read = self.read(page, None)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let blocks = read["blocks"].as_array().cloned().unwrap_or_default();
         // a PDF is bytes: it goes as base64, the name saying so
@@ -449,7 +459,7 @@ impl Pages {
     /// A copy of a page beside it (a template is a page that is copied)
     fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
-        let read = self.read(page)?;
+        let read = self.read(page, None)?;
         let (section, node) = self.find(page).ok_or("no such page")?;
         let parent = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).and_then(|(_, _, p)| p);
         let made = self.add_page(&json!({ "section": section, "parent": parent }))?;
@@ -911,6 +921,43 @@ pub(crate) mod tests {
         edit(&mut again, &page, json!([{ "do": "set_text", "block": b2, "text": "kept!" }]));
         assert_eq!(again.push(&mut ma).unwrap(), 1);
         assert_eq!(files.borrow().len(), before + 1);
+    }
+
+    // two people on one page at once: each types in the same block, in different places, while the other's
+    // changes arrive; both end with both, and a window asking "since" what it has is told when that is not so
+    #[test]
+    fn two_people_typing_in_one_block_at_once_both_keep_what_they_typed() {
+        let (mut ma, mut mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "Book the train" }]));
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        let read = |p: &mut Pages, since: Option<&str>| {
+            let mut act = json!({ "do": "read", "page": page });
+            if let Some(s) = since { act["since"] = json!(s); }
+            p.handle(&act).unwrap()
+        };
+        let (ra, rb) = (read(&mut a, None), read(&mut b, None));
+        let blk_b = rb["blocks"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(ra["rev"], rb["rev"]);
+        // nothing changed: "same", and no page sent again
+        assert_eq!(read(&mut a, ra["rev"].as_str())["same"], true);
+        // both type at once, before either has the other's: A at the front, B at the end
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "Please book the train" }]));
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": blk_b, "text": "Book the train early" }]));
+        a.push(&mut ma).unwrap();
+        b.push(&mut mb).unwrap();
+        a.pull(&ma).unwrap();
+        b.pull(&mb).unwrap();
+        let (na, nb) = (read(&mut a, ra["rev"].as_str()), read(&mut b, rb["rev"].as_str()));
+        assert!(na.get("same").is_none() && nb.get("same").is_none(), "what the other typed changes the page");
+        assert_eq!(na["blocks"][0]["text"], "Please book the train early");
+        assert_eq!(nb["blocks"][0]["text"], "Please book the train early");
+        assert_eq!(na["rev"], nb["rev"]);
+        // and the same afterwards
+        assert_eq!(read(&mut a, na["rev"].as_str())["same"], true);
     }
 
     #[test]

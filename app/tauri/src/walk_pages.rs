@@ -89,6 +89,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     let mut guard = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let p = guard.get_or_insert_with(|| seed(&spaces()));
     match action["do"].as_str().unwrap_or_default() {
+        // another person's typing on the open page, as the sync would bring it in: not something the window sent
+        "walk_remote" => {
+            let page = p.handle(&json!({ "do": "open" }))?["last"].as_str().ok_or("no page is open")?.to_string();
+            return p.handle(&json!({ "do": "edit", "page": page, "edits": action["edits"] }));
+        }
         // what the window sent so far, for the steps to read
         "walk_sent" => return Ok(Value::Array(SENT.lock().unwrap_or_else(|e| e.into_inner()).clone())),
         "edit" | "db_edit" => {
