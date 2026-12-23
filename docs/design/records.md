@@ -271,6 +271,24 @@ second one, wrote on: the log is closed at what the boxes hold, the device goes
 on with a new one, and the changes not yet sent are made again, or kept for the
 person where the same field was changed meanwhile.
 
+**The way back in.** A store whose journal will not open is opened with
+`Db::recover`. The journal is set aside as it was, under a name of its own;
+every entry that reads and opens is kept, wherever it lies; the stretches and
+batches that did not are named to the caller; and the device goes on with a new
+log, its unsent changes made again in it, numbered after all the old log had.
+The old log is closed once all a box holds of it is read; if it turns out
+closed below what had been sent, that part is made again too. A
+key that is not held is not damage: nothing is touched. A recovery that is
+stopped is finished by the next open.
+
+**What an app must call.** A change that cannot be put back by itself, because
+the same field was changed meanwhile, waits in `Db::unsent()`. An app shows that
+list on a screen, lets the person choose, and calls `Db::dismiss_unsent()`; when
+`Db::open` fails on the journal it offers `Db::recover` and shows what it names.
+No app stands on Records without all three: `.github/tests/test_records_apps.py`
+fails a crate that depends on the store and lacks one of the calls. It sees that
+the calls are made, not what the screen shows; the app's own tests show that.
+
 **What clean-up may delete on a box.** Batches go only once two listed devices
 agreed to the checkpoint over them, or the one that did is the only one listed,
 so losing one device loses nothing. A checkpoint is believed from a writer

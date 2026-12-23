@@ -89,6 +89,22 @@ pub struct Store {
     _lock: File,
 }
 
+/// The chain as the links held in `dir` give it, and the links
+fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
+        let held = std::fs::read(dir.join("access")).unwrap_or_default();
+        let mut r = Reader(&held);
+        let mut chain = Chain::default();
+        let mut links = Vec::new();
+        while !r.done() {
+            let plain = r.bytes().and_then(|sealed| commonty_records::Seal::open_local(keys, sealed)).ok_or(Error::Chain)?;
+            if !chain.take(&plain) {
+                return Err(Error::Chain);
+            }
+            links.push(plain);
+        }
+        Ok((chain, links))
+}
+
 /// Takes the store in `dir` for this program, until the file is dropped
 pub(crate) fn lock(dir: &Path) -> Result<File, Error> {
     std::fs::create_dir_all(dir)?;
@@ -125,7 +141,7 @@ fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Every name under `dir`, in order
-fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
+pub(crate) fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
     b.list(dir).map(|mut n| {
         n.sort_unstable();
         n
@@ -138,7 +154,7 @@ pub(crate) fn journal_path(dir: &Path, log: &LogId) -> PathBuf {
     dir.join(format!("journal-{}", commonty_storage::stripe::hex(log)))
 }
 
-fn new_log(dir: &Path) -> io::Result<LogId> {
+pub(crate) fn new_log(dir: &Path) -> io::Result<LogId> {
     let path = dir.join("log");
     if let Ok(held) = std::fs::read(&path) {
         if let Ok(log) = held.try_into() {
@@ -157,24 +173,25 @@ impl Store {
         Store::open_locked(dir, keys, accepts, lock)
     }
 
+    /// The keys told who signs each log, as the links held say, without
+    /// opening the journal
+    pub(crate) fn expect_writers(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
+        keys.expect(&read_links(dir, keys)?.0, log);
+        Ok(())
+    }
+
     /// [`Store::open`] once the caller holds [`lock`]
     pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
+        let (chain, links) = read_links(dir, &keys)?;
         let links_file = dir.join("access");
-        let held = std::fs::read(&links_file).unwrap_or_default();
-        let mut r = Reader(&held);
-        let mut chain = Chain::default();
-        let mut links = Vec::new();
-        while !r.done() {
-            let plain = r.bytes().and_then(|sealed| commonty_records::Seal::open_local(&keys, sealed)).ok_or(Error::Chain)?;
-            if !chain.take(&plain) {
-                return Err(Error::Chain);
-            }
-            links.push(plain);
-        }
         let log = new_log(dir)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock })
+        let mut store = Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock };
+        let after = store.after();
+        store.replica.raise(after);
+        store.finish_recovery()?;
+        Ok(store)
     }
 
     pub fn log(&self) -> LogId {
@@ -389,6 +406,7 @@ impl Store {
             self.pull(*b)?;
         }
         // after the pull, so that all they did that is here stays
+        self.close_left(*first)?;
         self.drop_departed(*first)?;
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
@@ -453,7 +471,7 @@ impl Store {
     }
 
     /// How many of this log's batches are known to have reached a box
-    fn sent(&self) -> u64 {
+    pub(crate) fn sent(&self) -> u64 {
         let plain = self.read_local("sent");
         let mut r = Reader(&plain);
         match r.array::<16>() {
@@ -544,6 +562,8 @@ impl Store {
             w.raw(&self.replica.log);
             w.varint(own);
             self.keep_local("sent", &w.0)?;
+            // the highest number that has left this device
+            self.keep_local("top", &self.replica.top().to_le_bytes())?;
         }
         self.publish(b)
     }

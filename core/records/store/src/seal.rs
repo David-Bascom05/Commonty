@@ -70,6 +70,11 @@ impl Keys {
         format!("{}{}", self.page_dir(), self.hidden("page", page))
     }
 
+    /// Whether the key of generation `g` is held
+    pub(crate) fn has(&self, g: u64) -> bool {
+        self.ring.gen(g).is_ok()
+    }
+
     /// Sealed and signed, to be kept as `name`
     pub fn seal_as(&self, name: &str, plain: &[u8]) -> Option<Vec<u8>> {
         let (generation, keys) = self.ring.current();

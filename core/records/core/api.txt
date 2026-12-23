@@ -113,6 +113,7 @@ crate::codec: pub fn padded(len: usize) -> usize
 crate::codec: pub struct Reader<'a>(pub &'a[u8])
 crate::disk: pub fn entries(journal: &[u8]) -> Entries<'_>
 crate::disk: pub fn frame(kind: u8, body: &[u8]) -> Vec<u8>
+crate::disk: pub fn salvage(journal: &[u8]) -> (Vec<Entry<'_>>, Vec<(usize, usize)>)
 crate::disk: pub struct Entries<'a>
 crate::disk: pub struct Entries<'a> :: pub damaged: bool
 crate::disk: pub struct Entries<'a> :: pub found: Vec<(u8, &'a[u8])>
@@ -122,6 +123,7 @@ crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8]) -> io::Result<
 crate::disk: pub trait Disk :: fn read(&self) -> io::Result<Vec<u8>>
 crate::disk: pub trait Disk :: fn replace(&mut self, bytes: &[u8]) -> io::Result<()>
 crate::disk: pub trait Disk :: fn sync(&mut self) -> io::Result<()>
+crate::disk: pub type Entry<'a> = (u8, &'a[u8])
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Disk
@@ -136,11 +138,13 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) ->
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
@@ -151,12 +155,20 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut s
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned
 crate::replica: pub fn head_pages(head: &[u8]) -> Option<Vec<Hash>>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
+crate::replica: pub struct Cleaned
+crate::replica: pub struct Cleaned :: pub base_unopened: Option<Vec<u8>>
+crate::replica: pub struct Cleaned :: pub journal: Vec<u8>
+crate::replica: pub struct Cleaned :: pub no_base: bool
+crate::replica: pub struct Cleaned :: pub passed: Vec<(usize, usize)>
+crate::replica: pub struct Cleaned :: pub unopened: Vec<(LogId, u64, Vec<u8>)>
 crate::replica: pub struct Replica<D: Disk, S: Seal>
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub log: LogId

@@ -5,11 +5,15 @@
 //! what it had not sent is written again where nobody changed it since, and
 //! the rest is kept for the person to choose.
 use crate::journal::Journal;
-use crate::store::{journal_path, own, Error, Store};
+use crate::store::{names, journal_path, lock, new_log, own, Accepts, Error, Store};
+use crate::seal::Keys;
+use commonty_records::replica::{clean, Cleaned};
+use std::fs::File;
 use commonty_records::codec::{Reader, Writer};
 use commonty_records::{Kind, LogId, Op, Replica, Seal};
 use commonty_storage::boxes::{atomic_write, PieceStore};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// How long a writer may be silent before its log is set aside
 pub const AWAY_MS: u64 = 180 * 24 * 3600 * 1000;
@@ -27,10 +31,146 @@ pub struct Unsent {
     pub value: Option<Vec<u8>>,
 }
 
+/// What a journal that would not open gave up
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// the journal as it was, kept under this name in the store's folder
+    pub aside: Option<PathBuf>,
+    /// the stretches of it nothing could be read from, as (from, length)
+    pub unreadable: Vec<(usize, usize)>,
+    /// batches that were whole and still did not open, as (log, number)
+    pub unopened: Vec<(LogId, u64)>,
+    /// the settled checkpoint could not be read: it comes back from a box
+    pub settled_lost: bool,
+}
+
 /// What this device last saw of each writer, and since when by its own clock
 type Heard = BTreeMap<LogId, (u64, u64)>;
 
 impl Store {
+    /// The way back into a store that refuses to open because of its journal.
+    /// The journal is set aside under a name of its own, every entry that
+    /// proves itself is kept, and the device goes on with a new log, its
+    /// unsent changes made again in it. Nothing is thrown away for want of a
+    /// key: that is [`Error::Keys`], and nothing is touched.
+    pub fn recover(dir: &Path, keys: Keys, accepts: Accepts) -> Result<(Store, Recovered), Error> {
+        let lock = lock(dir)?;
+        Store::recover_locked(dir, keys, accepts, lock)
+    }
+
+    pub(crate) fn recover_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<(Store, Recovered), Error> {
+        let log = new_log(dir)?;
+        let path = journal_path(dir, &log);
+        let journal = std::fs::read(&path).unwrap_or_default();
+        Store::expect_writers(dir, &keys, log)?;
+        let Cleaned { journal: whole, passed, unopened, base_unopened, no_base } = clean(&journal, &keys);
+        // whole bytes that do not open, sealed under a key not held: the key is
+        // what is missing
+        let keyless = |sealed: &[u8], name: &str| crate::envelope::read(name, sealed).is_some_and(|e| !keys.has(e.generation));
+        let local_keyless = |sealed: &[u8]| sealed.get(..8).is_some_and(|g| !keys.has(u64::from_le_bytes(g.try_into().unwrap_or_default())));
+        if unopened.iter().any(|(l, n, sealed)| keyless(sealed, &keys.batch_name(l, *n))) || base_unopened.as_deref().is_some_and(local_keyless) {
+            return Err(Error::Keys);
+        }
+        let damaged = !unopened.is_empty() || base_unopened.is_some() || commonty_records::disk::entries(&journal).damaged;
+        if !damaged {
+            return Ok((Store::open_locked(dir, keys, accepts, lock)?, Recovered::default()));
+        }
+        // the copy first: whatever stops this, the journal as it was is there
+        let name = (1..).map(|i| format!("damaged-{i}-{}", commonty_storage::stripe::hex(&log))).find(|n| !dir.join(n).exists()).ok_or(Error::Keys)?;
+        atomic_write(dir, &name, &journal, None)?;
+        // noted before the journal is replaced: whatever stops this, the next
+        // open goes on from here
+        let mut note = log.to_vec();
+        note.push(u8::from(!no_base));
+        atomic_write(dir, "recovering", &keys.seal_local(&note), None)?;
+        atomic_write(dir, path.file_name().and_then(|n| n.to_str()).ok_or(Error::Keys)?, &whole, None)?;
+        let store = Store::open_locked(dir, keys, accepts, lock)?;
+        let report = Recovered {
+            aside: Some(dir.join(name)),
+            unreadable: passed,
+            unopened: unopened.iter().map(|x| (x.0, x.1)).collect(),
+            settled_lost: no_base && base_unopened.is_some(),
+        };
+        Ok((store, report))
+    }
+
+    /// Finishes a recovery that replaced the journal
+    pub(crate) fn finish_recovery(&mut self) -> Result<(), Error> {
+        let note = self.read_local("recovering");
+        match note.split_last() {
+            Some((counted, log)) if log == self.replica.log => self.move_on(*counted != 0)?,
+            Some(_) => {}
+            None => return Ok(()),
+        }
+        std::fs::remove_file(self.dir.join("recovering"))?;
+        Ok(())
+    }
+
+    /// Goes on with a new log without a box: what was on one stays in the old
+    /// log, closed at the next sync; what was not is made again here
+    fn move_on(&mut self, counted: bool) -> Result<(), Error> {
+        let from = self.sent();
+        self.note_fork(from)?;
+        self.close_later(&self.replica.log, from)?;
+        self.switch(&[], counted)
+    }
+
+    /// Notes an own log to close; its first `sent` batches were taken to
+    /// count when its unsent changes were made again
+    fn close_later(&self, log: &LogId, sent: u64) -> Result<(), Error> {
+        let mut close = self.read_local("close");
+        if !close.chunks_exact(24).any(|c| c.starts_with(log)) {
+            close.extend_from_slice(log);
+            close.extend_from_slice(&sent.to_le_bytes());
+        }
+        self.keep_local("close", &close)
+    }
+
+    /// Closes an own log at what is held of it, if that is all `b` has under
+    /// it: a cut any lower would take confirmed writes from everyone
+    fn close(&mut self, b: &dyn PieceStore, log: LogId) -> Result<bool, Error> {
+        let there = names(b, &self.keys.log_dir(&log))?.iter().filter_map(|n| n.rsplit('/').next()?.parse::<u64>().ok()).max().map_or(0, |n| n + 1);
+        let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+        if head.count < there {
+            return Ok(false);
+        }
+        self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })
+    }
+
+    /// Closes the logs a recovery or a fork left, where it can by now
+    pub(crate) fn close_left(&mut self, first: &dyn PieceStore) -> Result<(), Error> {
+        let held = self.read_local("close");
+        if held.is_empty() || !self.admitted() {
+            return Ok(());
+        }
+        let mut left = Vec::new();
+        for entry in held.chunks_exact(24) {
+            let (Ok(log), Ok(sent)) = (LogId::try_from(&entry[..16]), entry[16..].try_into().map(u64::from_le_bytes)) else { continue };
+            let path = journal_path(&self.dir, &log);
+            if self.chain.signers.contains_key(&log) {
+                if self.chain.access.cut(&log).is_none() && !self.close(first, log)? {
+                    left.extend_from_slice(entry);
+                    continue;
+                }
+                // closed below what was taken to count, by a device that had
+                // not read all of it: that part is made again too
+                let cut = self.chain.access.cut(&log).map_or(sent, |c| c.0);
+                if cut < sent && path.exists() {
+                    let mut old = Replica::open(log, Journal::new(path.clone())?, self.keys.clone(), own(&self.chain, log))?;
+                    old.drop_own_from(sent);
+                    self.remake(&old, cut, true)?;
+                }
+            }
+            let _ = std::fs::remove_file(path);
+        }
+        self.keep_local("close", &left)
+    }
+
+    /// The number this device's writes go on past
+    pub(crate) fn after(&self) -> u64 {
+        self.read_local("after").try_into().map_or(0, u64::from_le_bytes).max(self.read_local("top").try_into().map_or(0, u64::from_le_bytes))
+    }
+
     pub(crate) fn read_local(&self, file: &str) -> Vec<u8> {
         let held = std::fs::read(self.dir.join(file)).unwrap_or_default();
         self.keys.open_local(&held).unwrap_or_default()
@@ -148,7 +288,15 @@ impl Store {
     /// written: a failure leaves the old log, and the next sync begins again
     /// with the same new one.
     pub(crate) fn rejoin(&mut self, able: &[&dyn PieceStore]) -> Result<(), Error> {
-        let Some(&first) = able.first() else { return Err(Error::NoBox) };
+        if able.is_empty() {
+            return Err(Error::NoBox);
+        }
+        self.switch(able, true)
+    }
+
+    /// To a new log, with the boxes there are; `counted`: whether what this log
+    /// had counted before can still be told
+    fn switch(&mut self, able: &[&dyn PieceStore], counted: bool) -> Result<(), Error> {
         let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
         // what counts of this log as this device holds it
         let Some(from) = [cut, self.fork()].into_iter().flatten().min() else { return Ok(()) };
@@ -168,7 +316,7 @@ impl Store {
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
-        match self.carry_over(&old, from, first, able) {
+        match self.carry_over(&old, from, able, counted) {
             Ok(()) => {}
             Err(e) => {
                 self.replica = old;
@@ -177,42 +325,70 @@ impl Store {
             }
         }
         atomic_write(&self.dir, "log", &log, None)?;
-        let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
+        // with no box, whether all that was sent counts is not known yet: the
+        // journal stays until the log's close is read
+        if !able.is_empty() || !self.chain.signers.contains_key(&old.log) {
+            let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
+        }
         let _ = std::fs::remove_file(self.dir.join("next"));
         let _ = std::fs::remove_file(self.dir.join("fork"));
         Ok(())
     }
 
-    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, first: &dyn PieceStore, able: &[&dyn PieceStore]) -> Result<(), Error> {
+    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, able: &[&dyn PieceStore], counted: bool) -> Result<(), Error> {
+        // numbered past all the old log had, read back yet or not
+        let after = old.top().max(self.after());
+        self.replica.raise(after);
+        self.keep_local("after", &after.to_le_bytes())?;
         self.replica.take_over(old);
-        // a forked log is closed at what the boxes hold of it
-        for _ in 0..64 {
-            self.read_chain(first)?;
-            if self.chain.access.cut(&old.log).is_some() || !self.chain.signers.contains_key(&old.log) {
-                break;
+        if let Some(&first) = able.first() {
+            // a forked log is closed, once what a box holds of it is read
+            for _ in 0..64 {
+                self.read_chain(first)?;
+                if self.chain.access.cut(&old.log).is_some() || !self.chain.signers.contains_key(&old.log) {
+                    break;
+                }
+                for b in able {
+                    self.pull(*b)?;
+                }
+                if self.close(first, old.log)? {
+                    break;
+                }
             }
+            if self.chain.access.cut(&old.log).is_none() && self.chain.signers.contains_key(&old.log) {
+                self.close_later(&old.log, 0)?;
+            }
+            self.admit(first)?;
             for b in able {
                 self.pull(*b)?;
             }
-            let head = self.replica.applied().get(&old.log).copied().unwrap_or_default();
-            self.append(first, crate::chain::Change::SetAside { log: old.log, count: head.count, last: head.last })?;
-        }
-        self.admit(first)?;
-        for b in able {
-            self.pull(*b)?;
         }
         // what it holds that counts is not lost with its log
         for (log, n, sealed) in old.batches() {
             if n < self.chain.access.upto(&log) && !(log == old.log && n >= from) {
-                first.put(&self.keys.batch_name(&log, n), sealed).or_else(|e| match first.exists(&self.keys.batch_name(&log, n)) {
-                    Ok(true) => Ok(()),
-                    _ => Err(e),
-                })?;
+                if let Some(first) = able.first() {
+                    first.put(&self.keys.batch_name(&log, n), sealed).or_else(|e| match first.exists(&self.keys.batch_name(&log, n)) {
+                        Ok(true) => Ok(()),
+                        _ => Err(e),
+                    })?;
+                }
                 self.replica.receive(log, n, sealed);
             }
         }
+        self.remake(old, from, counted)
+    }
+
+    /// Makes again what `old` held from its batch `from` on: written where
+    /// nothing changed it meanwhile, else left for the person
+    fn remake(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, counted: bool) -> Result<(), Error> {
         let (safe, mut unsure) = old.unsent(from, &self.replica);
         let mut again = Vec::new();
+        // with the count before unknown, adding again could count twice: the
+        // person says
+        let (safe, doubtful): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| counted || o.kind != Kind::Counter);
+        if !doubtful.is_empty() {
+            self.keep_unsent(&doubtful)?;
+        }
         for mut op in safe {
             if op.kind == Kind::Counter {
                 // what was added, under the new log's own count

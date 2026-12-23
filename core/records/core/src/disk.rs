@@ -68,6 +68,33 @@ fn next(rest: &[u8]) -> Next<'_> {
     Next::Entry(kind, body, end + 8)
 }
 
+/// An entry's kind and body
+pub type Entry<'a> = (u8, &'a [u8]);
+
+/// Every entry of a damaged journal that proves itself, wherever it lies, and
+/// the stretches passed over, as (from, length)
+pub fn salvage(journal: &[u8]) -> (Vec<Entry<'_>>, Vec<(usize, usize)>) {
+    let (mut found, mut passed) = (Vec::new(), Vec::<(usize, usize)>::new());
+    let mut at = 0;
+    while at < journal.len() {
+        // no entry is of kind 0, and a long run of zeros is read once
+        match (journal[at] != 0).then(|| next(&journal[at..])) {
+            Some(Next::Entry(kind, body, len)) => {
+                found.push((kind, body));
+                at += len;
+            }
+            _ => {
+                match passed.last_mut() {
+                    Some((from, len)) if *from + *len == at => *len += 1,
+                    _ => passed.push((at, 1)),
+                }
+                at += 1;
+            }
+        }
+    }
+    (found, passed)
+}
+
 pub fn entries(journal: &[u8]) -> Entries<'_> {
     let mut out = Entries { found: Vec::new(), good: 0, damaged: false };
     while out.good < journal.len() {

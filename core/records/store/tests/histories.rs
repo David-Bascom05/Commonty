@@ -87,6 +87,11 @@ impl Logs {
 }
 
 fn open(dir: &Path, n: usize, gone: &Gone, logs: &Logs) -> Store {
+    begin(dir, n, gone, logs, false)
+}
+
+/// Opens, or recovers when the journal will not open
+fn begin(dir: &Path, n: usize, gone: &Gone, logs: &Logs, recover: bool) -> Store {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(key(n)), "personal");
@@ -97,7 +102,14 @@ fn open(dir: &Path, n: usize, gone: &Gone, logs: &Logs) -> Store {
         _ => Standing::Never,
     };
     let home = dir.join(n.to_string());
-    let mut opened = Store::open(&home, keys, Box::new(accepts)).unwrap();
+    let mut opened = if recover {
+        Store::recover(&home, keys, Box::new(accepts)).unwrap().0
+    } else {
+        match Store::open(&home, keys.clone(), Box::new(accepts.clone())) {
+            Ok(store) => store,
+            Err(e) => panic!("open {e}"),
+        }
+    };
     let mut logs = logs.clone();
     opened.logs = Some(Box::new(move || logs.next()));
     opened
@@ -130,6 +142,10 @@ fn at(value: &Option<Vec<u8>>) -> Option<u64> {
 /// it back by itself
 fn waits(store: &Store, value: &Option<Vec<u8>>) -> bool {
     store.unsent().iter().any(|u| u.value == *value)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn copy(dir: &Path) -> Files {
@@ -202,7 +218,26 @@ fn history(seed: u64) {
                     d.wrote = if at(&then) > at(&d.synced) { then } else { d.synced.clone() };
                 }
             }
-            87..=93 => now += rng.below(100) * DAY,
+            87..=91 => now += rng.below(100) * DAY,
+            // one bit of the journal goes bad: it is said, and recovered from
+            92..=93 => {
+                d.store = None;
+                let home = dir.path().join(n.to_string());
+                let journal = std::fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).find(|p| p.file_name().unwrap().to_string_lossy() == format!("journal-{}", hex(&std::fs::read(home.join("log")).unwrap())));
+                let Some(path) = journal else { continue };
+                let mut bytes = std::fs::read(&path).unwrap();
+                if bytes.is_empty() {
+                    continue;
+                }
+                let at = rng.below(bytes.len() as u64) as usize;
+                bytes[at] ^= 1 << rng.below(8);
+                std::fs::write(&path, bytes).unwrap();
+                let store = begin(dir.path(), n, &gone, &logs, true);
+                // what it kept, or what a box already has
+                let kept = read(&store, n);
+                d.wrote = if self::at(&kept) > self::at(&d.synced) { kept } else { d.synced.clone() };
+                d.store = Some(store);
+            }
             _ => {
                 if (0..DEVICES).filter(|m| listed(&gone, *m)).count() > 2 {
                     gone.lock().unwrap().insert(public(n));
@@ -235,7 +270,9 @@ fn history(seed: u64) {
 fn what_listed_devices_wrote_is_read_by_all_of_them() {
     let env = |name: &str, or| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
     let (from, n) = (env("STORE_FROM", 0), env("STORE_SEEDS", if cfg!(debug_assertions) { 20 } else { 200 }));
-    for seed in from..from + n {
+    // and those that once lost a write: after a recovery, a log closed below
+    // what was sent of it (406), a restored folder left out of the box (98)
+    for seed in (from..from + n).chain([98, 406]) {
         history(seed);
     }
 }

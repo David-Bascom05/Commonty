@@ -18,6 +18,7 @@
 //! assert_eq!(db.text(&NOTES, note, TITLE).as_deref(), Some("Shopping"));
 //! # Ok(()) }
 //! ```
+use crate::rejoin::Recovered;
 use crate::seal::Keys;
 use crate::store::{Accepts, Error, Store};
 use commonty_records::codec::{Reader, Writer};
@@ -276,6 +277,18 @@ impl Db {
             }
         };
         Ok(Db { store, loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
+    }
+
+    /// [`Store::recover`], as an app opens: the way back in after
+    /// [`Db::open`] failed on the journal. An app shows what
+    /// [`Recovered`] names, and then [`Db::unsent`]
+    pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error> {
+        let declared = indexes.0;
+        let lock = crate::store::lock(dir)?;
+        let (store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
+        let view = copy::save(dir, &keys, &declared, &store)?;
+        let log = store.log();
+        Ok((Db { store: OnceLock::from(Ok(store)), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
     }
 
     /// The store, waiting for it if it is still loading

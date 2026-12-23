@@ -4,7 +4,7 @@ use commonty_records_rules::{self as rules, Cut, Need};
 use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH};
 use crate::checkpoint::{count, pages, Checkpoint, Frontier, Head};
 use crate::codec::{Reader, Writer};
-use crate::disk::{entries, frame, Disk};
+use crate::disk::{entries, frame, salvage, Disk};
 use crate::state::{Cells, Key, DELETED};
 use crate::{hash, Access, Hash, LogId, Seal};
 use std::collections::BTreeMap;
@@ -62,6 +62,8 @@ struct Agreed {
 }
 
 pub struct Replica<D: Disk, S: Seal> {
+    /// see [`Replica::raise`]
+    after: u64,
     pub log: LogId,
     pub disk: D,
     seal: S,
@@ -81,7 +83,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Opens what the journal holds; a torn tail is cut off. An unreadable
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
-        let mut r = Replica { log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
+        let mut r = Replica { after: 0, log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -270,6 +272,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Some(out)
     }
 
+    /// Lets go of this log's batches from `n` on, for one that reads a log
+    /// only to make its changes again
+    pub fn drop_own_from(&mut self, n: u64) {
+        let log = self.log;
+        self.held.retain(|(l, at), _| *l != log || *at < n);
+        self.refold();
+    }
+
     /// The logs whose writers agreed to the settled checkpoint
     pub fn agreed_by(&self) -> impl Iterator<Item = &LogId> {
         self.base.acks.keys()
@@ -435,6 +445,19 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.settle();
     }
 
+    /// The highest number this device has seen on a batch
+    pub fn top(&self) -> u64 {
+        let held = self.held.values().flatten().map(|h| h.batch.num).max();
+        self.fold.applied.values().map(|h| h.num).max().max(held).unwrap_or(0)
+    }
+
+    /// Writes from here are numbered past `num`: for a device going on with a
+    /// new log, so that what it writes next counts as after what it wrote
+    /// before, though it has not read that back yet
+    pub fn raise(&mut self, num: u64) {
+        self.after = self.after.max(num);
+    }
+
     /// Writes one batch: confirmed, on disk, when this returns
     pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
         let (n, plain, batch) = self.next(ops, time)?;
@@ -507,7 +530,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
             }
         }
-        let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).saturating_add(1);
+        let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).max(self.after).saturating_add(1);
         let batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
         let plain = batch.encode();
         if plain.len() > MOST_BATCH {
@@ -681,6 +704,49 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         (safe, unsure)
     }
+}
+
+/// A damaged journal made whole from what in it proves itself
+pub struct Cleaned {
+    pub journal: Vec<u8>,
+    /// the stretches no entry could be read from, as (from, length)
+    pub passed: Vec<(usize, usize)>,
+    /// whole entries whose batch does not open: each with its sealed bytes
+    pub unopened: Vec<(LogId, u64, Vec<u8>)>,
+    /// the settled checkpoint's entry was whole and did not open
+    pub base_unopened: Option<Vec<u8>>,
+    /// no settled checkpoint could be kept
+    pub no_base: bool,
+}
+
+pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned {
+    let (found, passed) = salvage(journal);
+    let mut out = Cleaned { journal: Vec::new(), passed, unopened: Vec::new(), base_unopened: None, no_base: true };
+    let (mut base, mut batches) = (Vec::new(), Vec::new());
+    for (kind, body) in found {
+        match kind {
+            E_BASE => match seal.open_local(body).as_deref().and_then(read_base) {
+                Some(_) => {
+                    out.no_base = false;
+                    base = frame(E_BASE, body);
+                }
+                None => out.base_unopened = Some(body.to_vec()),
+            },
+            E_BATCH => {
+                let mut r = Reader(body);
+                let (Some(log), Some(n)) = (r.array::<16>(), r.varint()) else { continue };
+                if seal.open(&log, n, r.0).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == log && b.n == n) {
+                    batches.extend_from_slice(&frame(E_BATCH, body));
+                } else {
+                    out.unopened.push((log, n, r.0.to_vec()));
+                }
+            }
+            // a checkpoint being agreed is on the boxes
+            _ => {}
+        }
+    }
+    out.journal = [base, batches].concat();
+    out
 }
 
 /// A plain write of one field

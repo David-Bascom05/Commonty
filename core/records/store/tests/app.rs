@@ -20,9 +20,7 @@ const PLAYS: Counter = Counter::new("plays");
 const ORDER: Bytes = Bytes::new("order");
 
 fn db(dir: &Path, n: u8) -> Db {
-    let mut ring = Ring::default();
-    ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
-    let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[n; 32])), "personal");
+    let keys = keys(n, 1);
     let indexes = Indexes::default().by_value(&SONGS, ARTIST).words(&SONGS, TITLE);
     Db::open(dir, keys, Box::new(|_| Standing::Now), indexes).unwrap()
 }
@@ -331,4 +329,119 @@ fn a_restored_folder_keeps_what_both_copies_counted() {
     let mut b = db(&dir.path().join("b"), 12);
     b.sync(&boxes).unwrap();
     assert_eq!((restored.total(&SONGS, song, PLAYS), b.total(&SONGS, song, PLAYS)), (115, 115));
+}
+
+fn journal(dir: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with("journal-")).unwrap()
+}
+
+fn keys(n: u8, generations: u64) -> Keys {
+    let mut ring = Ring::default();
+    for g in 0..generations {
+        // a key change keeps the naming key
+        ring.gens.insert(g, GenKeys::from_secret([5; 32], &[6 + g as u8; 32]));
+    }
+    Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[n; 32])), "personal")
+}
+
+fn titles(db: &Db) -> Vec<String> {
+    let mut out: Vec<String> = db.list(&SONGS, usize::MAX).into_iter().filter_map(|i| db.text(&SONGS, i, TITLE)).collect();
+    out.sort();
+    out
+}
+
+fn song(db: &mut Db, title: &str) {
+    db.edit(&SONGS, |e| {
+        let id = e.new_record();
+        e.put(id, TITLE, title);
+    })
+    .unwrap();
+}
+
+/// A journal that will not open has a way back in: the file is set aside as it
+/// was, everything else in it is kept, and writing goes on
+#[test]
+fn a_damaged_journal_is_recovered_from() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    // synced, then more that no box has
+    for synced in [0, 5] {
+        let at = dir.path().join(format!("a{synced}"));
+        let mut a = db(&at, 11);
+        a.sync(&boxes).unwrap();
+        for i in 0..10 {
+            song(&mut a, &format!("{synced}-{i}"));
+            if i + 1 == synced {
+                a.sync(&boxes).unwrap();
+            }
+        }
+        drop(a);
+        let _ = std::fs::remove_file(at.join("view"));
+        let path = journal(&at);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let middle = bytes.len() * 3 / 4;
+        bytes[middle] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        let open = || Db::open(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default());
+        assert!(open().is_err());
+
+        let (mut a, found) = Db::recover(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        assert_eq!(std::fs::read(found.aside.unwrap()).unwrap(), bytes, "the journal as it was");
+        assert_eq!(found.unreadable.len(), 1);
+        let kept: Vec<String> = titles(&a).into_iter().filter(|t| t.starts_with(&format!("{synced}-"))).collect();
+        assert_eq!(kept.len(), 9, "only the damaged entry is missing: {kept:?}");
+        song(&mut a, &format!("{synced}-after"));
+        a.sync(&boxes).unwrap();
+        a.sync(&boxes).unwrap();
+        drop(a);
+        let a = open().unwrap();
+        let mut b = db(&dir.path().join(format!("b{synced}")), 12);
+        b.sync(&boxes).unwrap();
+        for t in kept.iter().chain([&format!("{synced}-after")]) {
+            assert!(titles(&b).contains(t) && titles(&a).contains(t), "{t}");
+        }
+    }
+}
+
+/// A missing key is not damage: nothing is set aside for want of one
+#[test]
+fn a_missing_key_is_never_recovered_from() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let at = dir.path().join("a");
+    let open = |generations| Db::open(&at, keys(11, generations), Box::new(|_| Standing::Now), Indexes::default());
+    let mut a = open(2).unwrap();
+    song(&mut a, "one");
+    drop(a);
+    let before = std::fs::read(journal(&at)).unwrap();
+    let got = Db::recover(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default());
+    assert!(matches!(got, Err(Error::Keys)), "{:?}", got.map(|g| g.1));
+    assert_eq!(std::fs::read(journal(&at)).unwrap(), before);
+    assert_eq!(titles(&open(2).unwrap()), ["one"]);
+}
+
+/// A recovery that was stopped is finished by the next open
+#[test]
+fn a_stopped_recovery_is_finished_on_opening() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let at = dir.path().join("a");
+    let mut a = db(&at, 11);
+    for title in ["one", "two", "three"] {
+        song(&mut a, title);
+    }
+    drop(a);
+    let path = journal(&at);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    // the new log cannot be begun: recovery stops with the journal replaced
+    std::fs::create_dir_all(at.join("next").join("in-the-way")).unwrap();
+    assert!(Db::recover(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default()).is_err());
+    std::fs::remove_dir_all(at.join("next")).unwrap();
+    let mut a = db(&at, 11);
+    song(&mut a, "after");
+    let got = titles(&a);
+    assert!(got.contains(&"after".into()) && got.len() + a.unsent().len() >= 3, "{got:?}");
+    assert_ne!(journal(&at), path);
 }

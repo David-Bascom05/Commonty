@@ -21,6 +21,7 @@ crate::app: impl Db :: pub fn kept(&self, table: &Table, id: RecordId, field: Ke
 crate::app: impl Db :: pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId>
 crate::app: impl Db :: pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String>
 crate::app: impl Db :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error>
+crate::app: impl Db :: pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error>
 crate::app: impl Db :: pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId>
 crate::app: impl Db :: pub fn store(&self) -> Result<&Store, Error>
 crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
@@ -80,6 +81,11 @@ crate::journal: impl Disk for Journal
 crate::journal: impl Journal
 crate::journal: impl Journal :: pub fn new(path: PathBuf) -> io::Result<Journal>
 crate::journal: pub struct Journal
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub aside: Option<PathBuf>
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub settled_lost: bool
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub unopened: Vec<(LogId, u64)>
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub unreadable: Vec<(usize, usize)>
 crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent
 crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub field: String
 crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub member: Vec<u8>
@@ -88,6 +94,7 @@ crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub t
 crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub value: Option<Vec<u8>>
 crate::rejoin: impl Store
 crate::rejoin: impl Store :: pub fn dismiss_unsent(&mut self) -> Result<(), Error>
+crate::rejoin: impl Store :: pub fn recover(dir: &Path, keys: Keys, accepts: Accepts) -> Result<(Store, Recovered), Error>
 crate::rejoin: impl Store :: pub fn unsent(&self) -> Vec<Unsent>
 crate::rejoin: pub const AWAY_MS: u64
 crate::seal: #[derive(Clone)] pub struct Keys
