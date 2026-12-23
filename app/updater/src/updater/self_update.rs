@@ -280,9 +280,10 @@ fn an_installed_app_updates_itself_and_a_cut_leaves_one_that_starts() {
     assert!(ok && said.contains("NOTHING 0.14 is the newest"), "{said}");
 }
 
-/// An AppImage: one file, its version written at its end
-#[cfg(target_os = "linux")]
-mod system {
+/// A program that carries its version at its end, as the AppImage and the
+/// Windows app do here
+#[cfg(not(target_os = "macos"))]
+mod versioned {
     use super::*;
 
     const MARK: &str = "\ncommonty-test-version=";
@@ -293,20 +294,31 @@ mod system {
         tail.rsplit_once(MARK).expect("no version written").1.to_string()
     }
 
-    fn of_version(program: &Path, version: &str) -> Vec<u8> {
+    pub fn of_version(program: &Path, version: &str) -> Vec<u8> {
         [&std::fs::read(program).unwrap()[..], MARK.as_bytes(), version.as_bytes()].concat()
     }
 
+    pub fn install(program: &Path, image: &Path) {
+        // copied for its permissions, then given its version
+        std::fs::copy(program, image).unwrap();
+        std::fs::write(image, of_version(program, "0.13")).unwrap();
+    }
+}
+
+/// An AppImage: one file
+#[cfg(target_os = "linux")]
+mod system {
+    use super::*;
+    pub use super::versioned::own_version;
+
     pub fn install(tmp: &Path, program: &Path) -> PathBuf {
         let image = tmp.join("Commonty.AppImage");
-        // copied for its permissions, then given its version
-        std::fs::copy(program, &image).unwrap();
-        std::fs::write(&image, of_version(program, "0.13")).unwrap();
+        super::versioned::install(program, &image);
         image
     }
 
     pub fn new_release(_: &Path, program: &Path) -> Vec<u8> {
-        of_version(program, "0.14")
+        super::versioned::of_version(program, "0.14")
     }
 
     pub fn installed(image: &Path) -> Vec<u8> {
@@ -405,28 +417,18 @@ mod system {
     }
 }
 
-/// A folder an installer wrote; the release is an installer (stand-in.nsi)
-/// with the app's own hooks
+/// A folder an installer wrote, a command beside the app; the release is an
+/// installer (stand-in.nsi) with the app's own hooks
 #[cfg(windows)]
 mod system {
     use super::*;
-    use std::os::windows::process::CommandExt;
-
-    // the test's own, so that a real installation's entry is never touched
-    const PRODUCT: &str = "CommontySelfUpdateTest";
-    const BUNDLE: &str = "org.commonty.self-update-test";
-    const RUNONCE: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce";
-
-    pub fn own_version() -> String {
-        let exe = std::env::current_exe().unwrap();
-        std::fs::read_to_string(exe.with_file_name("version.txt")).unwrap()
-    }
+    pub use super::versioned::own_version;
 
     pub fn install(tmp: &Path, program: &Path) -> PathBuf {
         let folder = tmp.join("installed");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::copy(program, folder.join("app.exe")).unwrap();
-        std::fs::write(folder.join("version.txt"), "0.13").unwrap();
+        std::fs::write(folder.join("helper.exe"), "helper 0.13").unwrap();
+        super::versioned::install(program, &folder.join("app.exe"));
         folder.join("app.exe")
     }
 
@@ -443,16 +445,16 @@ mod system {
 
     pub fn new_release(tmp: &Path, program: &Path) -> Vec<u8> {
         let ours = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let out = tmp.join("setup.exe");
+        let (new, helper, out) = (tmp.join("new.exe"), tmp.join("new-helper.exe"), tmp.join("setup.exe"));
+        std::fs::write(&new, super::versioned::of_version(program, "0.14")).unwrap();
+        std::fs::write(&helper, "helper 0.14").unwrap();
         let define = |name: &str, value: &Path| format!("/D{name}={}", value.display());
         let built = Command::new(makensis())
             .arg(define("HOOKS", &ours.join(r"..\tauri\nsis-hooks.nsh")))
             .arg(define("DIR", &tmp.join("installed")))
-            .arg(define("NEW", program))
+            .arg(define("NEW", &new))
+            .arg(define("HELPER", &helper))
             .arg(define("OUT", &out))
-            .arg("/DVERSION=0.14")
-            .arg(format!("/DPRODUCTNAME={PRODUCT}"))
-            .arg(format!("/DBUNDLEID={BUNDLE}"))
             .arg(ours.join(r"src\updater\stand-in.nsi"))
             .output()
             .expect("makensis (NSIS) is needed to build the test's installer");
@@ -461,7 +463,7 @@ mod system {
     }
 
     pub fn installed(exe: &Path) -> Vec<u8> {
-        [std::fs::read(exe).unwrap(), std::fs::read(exe.with_file_name("version.txt")).unwrap()].concat()
+        std::fs::read(exe).unwrap()
     }
 
     /// no file limit on Windows: the cut is the installer's (`cut-here`)
@@ -469,17 +471,7 @@ mod system {
         Command::new(exe)
     }
 
-    /// What the next sign-in would run
-    fn run_once() -> Option<String> {
-        let out = Command::new("reg")
-            .args(["query", RUNONCE, "/v", &format!("!{PRODUCT}")])
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stdout);
-        let line = said.lines().find_map(|l| l.split_once("REG_SZ"))?;
-        Some(line.1.trim().to_string())
-    }
-
+    /// The installer outlives the app that started it
     fn wait_for(what: &str, done: impl Fn() -> bool) {
         let started = std::time::Instant::now();
         while !done() {
@@ -488,26 +480,24 @@ mod system {
         }
     }
 
-    pub fn update_through_a_cut(app: &Installed, _: &dyn Fn(&str)) {
+    pub fn update_through_a_cut(app: &Installed, still_old: &dyn Fn(&str)) {
         let folder = app.image.parent().unwrap().to_path_buf();
+        let staged = folder.join("new-version");
         std::fs::write(folder.join("cut-here"), "").unwrap();
         // the app hands over to the installer and ends
         let (ok, said) = app.run(true, None);
         assert!(ok && said.contains("STARTED 0.13"), "{said}");
-        // (it may be held while it is written: asked again)
-        let half = || match std::fs::read(&app.image) {
+        // (a file may be held while it is written: asked again)
+        wait_for("cut", || match std::fs::read(staged.join("app.exe")) {
             Ok(bytes) => bytes == b"half an app",
             Err(_) => false,
-        };
-        wait_for("cut", half);
+        });
+        still_old("stopped while the new app was being written");
 
-        // the next sign-in
-        let again = run_once().expect("nothing would finish the update");
-        assert!(again.ends_with("/P /UPDATE"), "{again}");
-        let status = Command::new("cmd").raw_arg(format!("/S /C \"{again}\"")).status().unwrap();
-        assert!(status.success());
-        wait_for("finished", || run_once().is_none());
-        assert!(std::fs::read(&app.image).unwrap() == std::fs::read(std::env::current_exe().unwrap()).unwrap());
-        assert_eq!(std::fs::read_to_string(folder.join("version.txt")).unwrap(), "0.14");
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains("STARTED 0.13"), "{said}");
+        wait_for("put in place", || !staged.exists());
+        let helper = std::fs::read_to_string(folder.join("helper.exe")).unwrap();
+        assert_eq!(helper, "helper 0.14", "the command beside the app");
     }
 }

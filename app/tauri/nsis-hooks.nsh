@@ -1,41 +1,68 @@
-; The installer writes the app's files where they are, so a power cut part
-; way leaves half an app. Before it writes, it keeps itself aside and is named
-; in RunOnce, so the next sign-in runs it again; once it has finished, both
-; go. The "!" keeps the entry until that run has ended
-!define /ifndef COMMONTY_RUNONCE "Software\Microsoft\Windows\CurrentVersion\RunOnce"
+; An update is written beside the app and put in its place at the end, so a
+; power cut leaves the app that was there, whole. Tauri's installer copies
+; its files by relative name after the first hook, so they land in the folder
+; that hook chooses. Only for updates (the app's own, /UPDATE): a first
+; install makes shortcuts, which would start in that folder
+
+; one file moved into place, on the disk first
+!macro COMMONTY_PUT NAME
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\new-version\${NAME}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p .R2'
+  System::Call 'kernel32::FlushFileBuffers(p R2)'
+  System::Call 'kernel32::CloseHandle(p R2)'
+  ; replacing what is there, and on the disk before it returns
+  System::Call 'kernel32::MoveFileExW(w "$INSTDIR\new-version\${NAME}", w "$INSTDIR\${NAME}", i 9) i .R3'
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  ; the installer asks this after the hook: asked first, so that one the person
-  ; calls off queues nothing
-  !ifmacrodef CheckIfAppIsRunning
-    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-  !endif
-  Push $R0
-  ${If} $EXEPATH != "$LOCALAPPDATA\${BUNDLEID}.setup.exe"
-    CopyFiles /SILENT "$EXEPATH" "$LOCALAPPDATA\${BUNDLEID}.setup.exe"
+  ${If} $UpdateMode = 1
+    SetOutPath "$INSTDIR\new-version"
   ${EndIf}
-  ; an update stays one: it keeps the person's shortcuts as they are
-  ClearErrors
-  ${GetOptions} $CMDLINE "/UPDATE" $R0
-  ${If} ${Errors}
-    StrCpy $R0 "/P"
-  ${Else}
-    StrCpy $R0 "/P /UPDATE"
-  ${EndIf}
-  WriteRegStr HKCU "${COMMONTY_RUNONCE}" "!${PRODUCTNAME}" '"$LOCALAPPDATA\${BUNDLEID}.setup.exe" $R0'
-  Pop $R0
 !macroend
 
-; an app taken off is not put back at the next sign-in
-!macro NSIS_HOOK_PREUNINSTALL
-  DeleteRegValue HKCU "${COMMONTY_RUNONCE}" "!${PRODUCTNAME}"
-!macroend
-
-; Windows keeps a program's icon cached by its path, so an update would go on
-; showing the old one: tell the shell its icons changed (SHCNE_ASSOCCHANGED)
+; The commands beside the app go first and the app last: cut between, the
+; app is still the old one, and its next check installs the whole again
 !macro NSIS_HOOK_POSTINSTALL
-  DeleteRegValue HKCU "${COMMONTY_RUNONCE}" "!${PRODUCTNAME}"
-  ; the run RunOnce started cannot remove itself: the next install writes over it
-  Delete "$LOCALAPPDATA\${BUNDLEID}.setup.exe"
+  ${If} $UpdateMode = 1
+    Push $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    SetOutPath $INSTDIR
+    Delete "$INSTDIR\*.old"
+    FindFirst $R0 $R1 "$INSTDIR\new-version\*.*"
+    ${DoWhile} $R1 != ""
+      ${If} $R1 != "."
+      ${AndIf} $R1 != ".."
+      ${AndIf} $R1 != "${MAINBINARYNAME}.exe"
+        !insertmacro COMMONTY_PUT $R1
+        ${If} $R3 = 0
+          ; a command that is running cannot be written over, only renamed
+          Rename "$INSTDIR\$R1" "$INSTDIR\$R1.old"
+          Rename "$INSTDIR\new-version\$R1" "$INSTDIR\$R1"
+        ${EndIf}
+      ${EndIf}
+      FindNext $R0 $R1
+    ${Loop}
+    FindClose $R0
+    !insertmacro COMMONTY_PUT "${MAINBINARYNAME}.exe"
+    ${If} $R3 = 0
+      Abort "the new version could not be put in place"
+    ${EndIf}
+    RMDir "$INSTDIR\new-version"
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  ${EndIf}
+  ; Windows keeps a program's icon cached by its path, so an update would go on
+  ; showing the old one: tell the shell its icons changed (SHCNE_ASSOCCHANGED)
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+; what a cut update left, so that the app's folder goes with the app
+!macro NSIS_HOOK_POSTUNINSTALL
+  Delete "$INSTDIR\new-version\*.*"
+  RMDir "$INSTDIR\new-version"
+  Delete "$INSTDIR\*.old"
+  RMDir "$INSTDIR"
 !macroend

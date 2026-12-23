@@ -173,9 +173,8 @@ Decided 2026-12-08 (David): most people will not want every app.
   over it, so a cut leaves the old app or the new one.
 - A Mac's app bundle is unpacked aside and exchanged with the old in one step
   (on a file system without that step, such as HFS+, by two renames).
-- Windows' installer writes over the app, so it keeps itself aside and is named
-  in RunOnce until it has finished: after a cut, the next sign-in finishes the
-  update (`app/tauri/nsis-hooks.nsh`).
+- Windows' installer writes an update into a folder beside the app, then
+  renames each file into place, the app last (`app/tauri/nsis-hooks.nsh`).
 
 ## Programs on this computer
 
