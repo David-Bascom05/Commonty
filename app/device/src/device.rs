@@ -1943,7 +1943,7 @@ mod tests {
         for round in 0..3000 {
             relit();
             let (a, b) = (d.clone(), d.clone());
-            let calls = [
+            let mut calls = vec![
                 std::thread::spawn(move || {
                     crate::hooks::keep_keys(&a);
                     crate::hooks::client_synced(&a);
@@ -1956,6 +1956,12 @@ mod tests {
             ];
             pause();
             pause();
+            // and every tenth locks with the keys surely given: on a busy
+            // machine no call may get there before a pause ends
+            if round % 10 == 0 {
+                calls.pop().unwrap().join().unwrap();
+                calls.pop().unwrap().join().unwrap();
+            }
             held += HELD.lock().unwrap().contains_key(&d.dir) as usize;
             d.lock(Why::Asked);
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: held after the lock");
