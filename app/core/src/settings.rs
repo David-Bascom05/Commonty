@@ -23,10 +23,17 @@ pub struct Settings {
     /// Home's order of the apps (apps.rs), this device's copy of the
     /// account's; changed by the `apps` command, never by `set`
     pub home_order: crate::apps::Order,
-    /// the most this device keeps of what was viewed recently and is held
-    /// on the boxes (the map's tiles and glyphs), in MB, the least recently
-    /// used going first; nothing large is kept on a device beyond it
-    pub cache_mb: u64,
+    /// "Space for recent things": one budget, in MB, for everything this
+    /// device keeps of what was opened or viewed lately and is held on the
+    /// boxes (the drive's files, Photos' and Movies' pictures, the map, Git's
+    /// copies), the least recently used going first; files kept on this
+    /// device never count. None: 5 GB or a tenth of the disk, whichever is
+    /// smaller
+    pub recent_mb: Option<u64>,
+    /// "Keep recently viewed" before it became the one budget: read once,
+    /// never written
+    #[serde(rename = "cacheMb", skip_serializing)]
+    old_cache_mb: Option<u64>,
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
@@ -43,6 +50,8 @@ pub struct Settings {
     /// a report has been shown to the person, so Always send may be offered.
     /// Set by the `crash` command, never by `set`
     pub crash_seen: bool,
+    /// Files in the system's file manager (docs/design/files-drive.md)
+    pub drive: bool,
     /// Passwords on this device (docs/design/passwords.md): off until the
     /// person turns it on in Settings while it is being built; changed by
     /// the `passwords` command, never by `set`
@@ -83,12 +92,14 @@ impl Default for Settings {
             developer: false,
             apps: Default::default(),
             home_order: Default::default(),
-            cache_mb: DEFAULT_CACHE_MB,
+            recent_mb: None,
+            old_cache_mb: None,
             previews: Default::default(),
             services: None,
             crash_reports: false,
             crash_always: false,
             crash_seen: false,
+            drive: true,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
@@ -98,7 +109,9 @@ impl Default for Settings {
 }
 
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
-pub const DEFAULT_CACHE_MB: u64 = 200;
+/// "Keep recently viewed"'s default before the one budget: a device that
+/// still had it had not chosen, and gets the new default
+pub const OLD_DEFAULT_CACHE_MB: u64 = 200;
 pub const MOST_CACHE_MB: u64 = 100_000;
 
 impl Settings {
@@ -119,7 +132,14 @@ impl Settings {
 
     /// A damaged file is the defaults, not a failure to start
     pub fn parse(bytes: &[u8]) -> Settings {
-        serde_json::from_slice(bytes).unwrap_or_default()
+        let mut s: Settings = serde_json::from_slice(bytes).unwrap_or_default();
+        // "Keep recently viewed" chosen before the one budget is its value
+        if let Some(mb) = s.old_cache_mb.take() {
+            if s.recent_mb.is_none() && mb != OLD_DEFAULT_CACHE_MB {
+                s.recent_mb = Some(mb.min(MOST_CACHE_MB));
+            }
+        }
+        s
     }
 
     /// One change from the window: a name and a value
@@ -134,14 +154,15 @@ impl Settings {
                 }
                 self.idle_minutes = m;
             }
-            "cacheMb" => {
+            "recentMb" => {
                 let mb = value.as_u64().ok_or("megabytes are a whole number")?;
-                // 0 keeps nothing viewed on this device
+                // 0 keeps nothing recent on this device
                 if mb > MOST_CACHE_MB {
                     return Err(format!("at most {MOST_CACHE_MB} MB"));
                 }
-                self.cache_mb = mb;
+                self.recent_mb = Some(mb);
             }
+            "drive" => self.drive = value.as_bool().ok_or("the drive is on or off")?,
             "space" => {
                 self.space = match value {
                     serde_json::Value::Null => None,
@@ -236,11 +257,28 @@ mod tests {
     fn defaults_and_damage() {
         let d = Settings::default();
         assert!(d.background && d.autostart && d.idle_minutes == 30 && !d.developer);
-        assert_eq!(d.cache_mb, 200);
-        assert_eq!(Settings::parse(br#"{"background":false}"#).cache_mb, 200);
+        assert_eq!(d.recent_mb, None);
+        assert_eq!(Settings::parse(br#"{"background":false}"#).recent_mb, None);
         assert_eq!(Settings::parse(b"not json"), d);
         assert!(!Settings::parse(br#"{"background":false}"#).background);
         assert_eq!(Settings::parse(br#"{"background":false}"#).idle_minutes, 30);
+        // the drive is on by default, also on a device set up before it
+        assert!(d.drive && Settings::parse(br#"{"background":false}"#).drive);
+    }
+
+    // one budget for recent things: "Keep recently viewed" chosen before is
+    // its value; the old default was no choice, and the old name is never
+    // written again
+    #[test]
+    fn keep_recently_viewed_becomes_the_one_budget() {
+        assert_eq!(Settings::parse(br#"{"cacheMb":1000}"#).recent_mb, Some(1000));
+        assert_eq!(Settings::parse(br#"{"cacheMb":0}"#).recent_mb, Some(0), "nothing kept stays nothing kept");
+        assert_eq!(Settings::parse(br#"{"cacheMb":200}"#).recent_mb, None, "the old default");
+        assert_eq!(Settings::parse(br#"{"cacheMb":5000,"recentMb":2000}"#).recent_mb, Some(2000));
+        let s = Settings::parse(br#"{"cacheMb":1000}"#);
+        let written = serde_json::to_string(&s).unwrap();
+        assert!(!written.contains("cacheMb") && written.contains(r#""recentMb":1000"#), "{written}");
+        assert_eq!(Settings::parse(written.as_bytes()), s);
     }
 
     #[test]
@@ -265,16 +303,20 @@ mod tests {
         }
         assert!(s.set("apps", &json!({ "git": { "on": false, "at": 1 } })).is_err(), "only by the apps command");
         assert_eq!(s.idle_minutes, 5);
-        s.set("cacheMb", &json!(1000)).unwrap();
-        assert_eq!(s.cache_mb, 1000);
-        // 0 keeps nothing viewed on this device
-        s.set("cacheMb", &json!(0)).unwrap();
-        assert_eq!(s.cache_mb, 0);
-        s.set("cacheMb", &json!(1000)).unwrap();
+        s.set("recentMb", &json!(1000)).unwrap();
+        assert_eq!(s.recent_mb, Some(1000));
+        // 0 keeps nothing recent on this device
+        s.set("recentMb", &json!(0)).unwrap();
+        assert_eq!(s.recent_mb, Some(0));
+        s.set("recentMb", &json!(1000)).unwrap();
         for bad in [json!(MOST_CACHE_MB + 1), json!("big"), json!(-5), json!(1.5)] {
-            assert!(s.set("cacheMb", &bad).is_err(), "{bad}");
+            assert!(s.set("recentMb", &bad).is_err(), "{bad}");
         }
-        assert_eq!(s.cache_mb, 1000);
+        assert_eq!(s.recent_mb, Some(1000));
+        assert!(s.set("cacheMb", &json!(10)).is_err() && s.set("driveCacheMb", &json!(10)).is_err(), "one budget, one name");
+        s.set("drive", &json!(false)).unwrap();
+        assert!(!s.drive);
+        assert!(s.set("drive", &json!("off")).is_err());
         let k = "ab".repeat(32);
         s.set("space", &json!(k)).unwrap();
         assert_eq!(s.space.as_deref(), Some(k.as_str()));

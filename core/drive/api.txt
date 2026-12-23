@@ -1,0 +1,404 @@
+# commonty-drive: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod cache
+crate: pub mod client
+crate: pub mod diff
+crate: pub mod guard
+crate: pub mod names
+crate: pub mod photos
+crate: pub mod retry
+crate: pub mod space
+crate: pub mod stage
+crate: pub mod store
+crate: pub mod tree
+crate: pub use commonty_storage_core::index::VersionId
+crate::cache: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room
+crate::cache: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub free: u64
+crate::cache: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub total: u64
+crate::cache: #[derive(Clone, Debug, Default)] pub struct Cache
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Arrived
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Arrived :: pub drop: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Arrived :: pub fetch: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LockPlan
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LockPlan :: pub dehydrate: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LockPlan :: pub restore: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LockPlan :: pub seal_first: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LockPlan :: pub still_open: Vec<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Pins
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Pins :: pub files: BTreeSet<Id>
+crate::cache: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Pins :: pub folders: BTreeSet<Id>
+crate::cache: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NoRoom
+crate::cache: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NoRoom :: pub free: u64
+crate::cache: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NoRoom :: pub needed: u64
+crate::cache: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NoRoom :: pub pinned: u64
+crate::cache: impl Cache
+crate::cache: impl Cache :: pub fn arrived(&mut self, tree: &Tree) -> Arrived
+crate::cache: impl Cache :: pub fn budget(&self) -> u64
+crate::cache: impl Cache :: pub fn closed(&mut self, id: &Id) -> Option<bool>
+crate::cache: impl Cache :: pub fn evict(&mut self, room: Room) -> Vec<Id>
+crate::cache: impl Cache :: pub fn fetched(&mut self, id: &Id, size: u64)
+crate::cache: impl Cache :: pub fn freed(&mut self, id: &Id)
+crate::cache: impl Cache :: pub fn is_kept(&self, id: &Id) -> bool
+crate::cache: impl Cache :: pub fn is_open(&self, id: &Id) -> bool
+crate::cache: impl Cache :: pub fn is_unsaved(&self, id: &Id) -> bool
+crate::cache: impl Cache :: pub fn kept(&self) -> Vec<(Id, u64, bool)>
+crate::cache: impl Cache :: pub fn kept_bytes(&self) -> u64
+crate::cache: impl Cache :: pub fn lock(&mut self, sys: System) -> LockPlan
+crate::cache: impl Cache :: pub fn new(budget: u64, pins: Pins) -> Cache
+crate::cache: impl Cache :: pub fn opened(&mut self, id: &Id, size: u64)
+crate::cache: impl Cache :: pub fn pin(&mut self, tree: &Tree, id: &Id, room: Room) -> Result<Vec<Id>, NoRoom>
+crate::cache: impl Cache :: pub fn pinned(&self, id: &Id) -> bool
+crate::cache: impl Cache :: pub fn pinned_bytes(&self, tree: &Tree) -> u64
+crate::cache: impl Cache :: pub fn pins(&self) -> &Pins
+crate::cache: impl Cache :: pub fn recent_bytes(&self) -> u64
+crate::cache: impl Cache :: pub fn renamed(&mut self, from: &Id, to: &Id)
+crate::cache: impl Cache :: pub fn set_budget(&mut self, b: u64)
+crate::cache: impl Cache :: pub fn set_others(&mut self, bytes: u64)
+crate::cache: impl Cache :: pub fn share(&self) -> u64
+crate::cache: impl Cache :: pub fn staged(&mut self, id: &Id, size: u64)
+crate::cache: impl Cache :: pub fn stored(&mut self, id: &Id)
+crate::cache: impl Cache :: pub fn unlock(&mut self) -> Vec<Id>
+crate::cache: impl Cache :: pub fn unpin(&mut self, tree: &Tree, id: &Id)
+crate::cache: impl Cache :: pub fn upload_failed(&mut self, id: &Id)
+crate::cache: impl Room
+crate::cache: impl std::fmt::Display for NoRoom
+crate::cache: pub const DEFAULT_MOST: u64
+crate::cache: pub const MB: u64
+crate::cache: pub fn default_budget(disk_total: u64) -> u64
+crate::cache: pub fn words(b: u64) -> String
+crate::client: impl DriveStore for Own<'_>
+crate::client: impl Own<'_>
+crate::client: pub fn file(l: commonty_storage::client::Listed) -> File
+crate::client: pub struct Own<'a>
+crate::client: pub struct Own<'a> :: pub client: &'a mut Client
+crate::client: pub struct Own<'a> :: pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>
+crate::diff: #[derive(Clone, Debug, PartialEq)] pub enum Change
+crate::diff: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Create(Node)
+crate::diff: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Delete(Id)
+crate::diff: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Update(Node)
+crate::diff: impl Change
+crate::diff: impl Change :: pub fn id(&self) -> &Id
+crate::diff: pub fn apply(tree: &Tree, changes: &[Change]) -> Tree
+crate::diff: pub fn batches(changes: &[Change], n: usize) -> impl Iterator<Item = &[Change]>
+crate::diff: pub fn diff(old: &Tree, new: &Tree) -> Vec<Change>
+crate::guard: #[derive(Clone, Debug, Default)] pub struct Guard
+crate::guard: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Question
+crate::guard: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Question :: pub deletions: usize
+crate::guard: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Question :: pub program: String
+crate::guard: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Question :: pub rewrites: usize
+crate::guard: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Question :: pub upto: u64
+crate::guard: impl Guard
+crate::guard: impl Guard :: pub fn allow(&mut self, program: &str, upto: u64)
+crate::guard: impl Guard :: pub fn committed(&mut self, program: &str, at: Spot, version: VersionId, now: u64)
+crate::guard: impl Guard :: pub fn deleted(&mut self, program: &str, now: u64) -> u64
+crate::guard: impl Guard :: pub fn holding(&self, program: &str) -> bool
+crate::guard: impl Guard :: pub fn holds(&self, program: &str, id: u64) -> bool
+crate::guard: impl Guard :: pub fn last(&self, program: &str) -> u64
+crate::guard: impl Guard :: pub fn put_back(&mut self, program: &str, upto: u64) -> Vec<(Spot, VersionId)>
+crate::guard: impl Guard :: pub fn questions(&mut self, now: u64) -> Vec<Question>
+crate::guard: impl Guard :: pub fn rewrote(&mut self, program: &str, now: u64)
+crate::guard: impl Seen
+crate::guard: pub const MOST: usize
+crate::guard: pub const WINDOW: u64
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum System
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum System :: Android
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum System :: Linux
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum System :: MacOs
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum System :: Windows
+crate::names: impl System
+crate::names: impl System :: pub fn allows(self, name: &str) -> bool
+crate::names: impl System :: pub fn here() -> System
+crate::names: impl System :: pub fn ignores_case(self) -> bool
+crate::names: impl System :: pub fn key(self, name: &str) -> String
+crate::names: pub const ALL: [System; 4]
+crate::names: pub fn part_ok(part: &[u8]) -> bool
+crate::names: pub fn path_ok(path: &[u8]) -> bool
+crate::names: pub fn settle(shown: &[String], fixed: &[String], sys: System) -> Vec<String>
+crate::names: pub fn short_hash(bytes: &[u8], hex_len: usize) -> String
+crate::names: pub fn shown(part: &[u8], sys: System) -> (String, bool)
+crate::names: pub fn stored_from_new(local: &str) -> Result<String, String>
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Delete { entry: [u8; 32] }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: DropFolder { files: Vec<(String, StageId)> }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: DropIn { name: String, stage: StageId }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: FromFiles { from: Spot, version: Option<VersionId> }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: MoveOut { entry: [u8; 32] }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Rename { entry: [u8; 32], name: String }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Rewrite { entry: [u8; 32], stage: StageId }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: ToFiles { entry: [u8; 32], to: Spot }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Import { name: String, stage: StageId }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: ImportFlat { imports: Vec<(String, StageId)>, left: Vec<String> }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: ImportFromFiles { from: Spot, version: Option<VersionId> }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: NewOriginal { entry: [u8; 32], stage: StageId }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: NotMedia { name: String }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Rename { entry: [u8; 32], name: String }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: SaveToFilesThenTrash { entry: [u8; 32], to: Spot }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Trash { entry: [u8; 32] }
+crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: TrashAfterDownload { entry: [u8; 32] }
+crate::photos: pub const KINDS: &[&str]
+crate::photos: pub fn change(a: Action) -> Change
+crate::photos: pub fn is_media(name: &str) -> bool
+crate::retry: #[derive(Clone, Debug, Default)] pub struct Retry
+crate::retry: impl Retry
+crate::retry: impl Retry :: pub fn changed(&mut self)
+crate::retry: impl Retry :: pub fn done(&mut self, root: &Root)
+crate::retry: impl Retry :: pub fn held(&self, now: u64) -> Vec<Root>
+crate::retry: impl Retry :: pub fn new() -> Retry
+crate::retry: impl Retry :: pub fn refusals(&self, root: &Root) -> u32
+crate::retry: impl Retry :: pub fn refused(&mut self, root: &Root, now: u64, chance: f64) -> u64
+crate::retry: impl Retry :: pub fn waiting(&self, root: &Root, now: u64) -> bool
+crate::retry: pub const FIRST_MS: u64
+crate::retry: pub const MOST_MS: u64
+crate::space: impl DriveStore for SpaceStore<'_>
+crate::space: impl SpaceStore<'_>
+crate::space: pub const NO_FILE: &str
+crate::space: pub fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String>
+crate::space: pub fn version_id(v: [u8; 32]) -> VersionId
+crate::space: pub struct SpaceStore<'a>
+crate::space: pub struct SpaceStore<'a> :: pub listing: &'a[Space]
+crate::space: pub struct SpaceStore<'a> :: pub spaces: &'a dyn Spaces
+crate::space: pub struct SpaceStore<'a> :: pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>
+crate::space: pub struct SpaceStore<'a> :: pub things: &'a HashMap<Spot, String>
+crate::space: pub trait SharedFiles
+crate::space: pub trait SharedFiles :: fn commit(&mut self) -> Result<(), String>
+crate::space: pub trait SharedFiles :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::space: pub trait SharedFiles :: fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String>
+crate::space: pub trait SharedFiles :: fn put(&mut self, name: &str, from: &mut dyn Read, time: u64) -> Result<(), String>
+crate::space: pub trait SharedFiles :: fn remove(&mut self, name: &str) -> Result<(), String>
+crate::space: pub trait Spaces
+crate::space: pub trait Spaces :: fn new_thing(&self) -> Result<String, String>
+crate::space: pub trait Spaces :: fn now(&self) -> u64
+crate::space: pub trait Spaces :: fn open(&self, record: &str, thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String>
+crate::space: pub trait Spaces :: fn own_delete(&self, path: &str, folder: bool) -> Result<(), String>
+crate::space: pub trait Spaces :: fn own_get(&self, path: &str) -> Result<Vec<u8>, String>
+crate::space: pub trait Spaces :: fn own_put(&self, path: &str, bytes: &[u8]) -> Result<VersionId, String>
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub committed: Vec<Op>
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub later: Option<String>
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub questions: Vec<Question>
+crate::stage: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub refused: Vec<(Spot, String)>
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Deleted { at: Target }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: DroppedFolder { files: Vec<(String, StageId)> }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Link { at: Target }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Made { at: Target }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: MovedOut { at: Target }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Renamed { from: Target, to: Target }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Wrote { at: Target, stage: StageId }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: Copy { from: Spot, to: Spot, then: Option<StageId> }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: Delete { at: Spot, folder: bool, base: Option<VersionId> }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: MakeFolder { at: Spot }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: Put { at: Spot, base: Option<VersionId>, stage: StageId }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: Rename { from: Spot, to: Spot, over: Option<VersionId>, then: Option<StageId> }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: RenameFolder { from: Spot, to: Spot }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Op :: Restore { at: Spot, version: VersionId }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Outcome
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Outcome :: LocalOnly
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Outcome :: Photos(photos::Change)
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Outcome :: Staged
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Fixed
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Link
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Name(String)
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: NotFound
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: NotMedia(String)
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: ReadOnly
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Top
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Staged
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Staged :: File { stage: Option<StageId>, origin: Option<(Spot, Option<VersionId>)> }
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Staged :: Folder
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Staged :: Gone
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target :: NewPhoto(String)
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target :: Photo([u8; 32])
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target :: Store(Spot)
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Planned
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Planned :: pub op: Op
+crate::stage: #[derive(Debug, Default)] pub struct Batch
+crate::stage: #[derive(Default)] pub struct Stage
+crate::stage: #[derive(Default)] pub struct Stage :: pub guard: Guard
+crate::stage: impl Batch
+crate::stage: impl Batch :: pub fn hold(&mut self, roots: impl IntoIterator<Item = Root>)
+crate::stage: impl Batch :: pub fn is_empty(&self) -> bool
+crate::stage: impl Batch :: pub fn ops(&self) -> impl Iterator<Item = &Op>
+crate::stage: impl Batch :: pub fn run(&mut self, store: &mut dyn DriveStore)
+crate::stage: impl Batch :: pub fn run_where(&mut self, store: &mut dyn DriveStore, pick: &dyn Fn(&Op) -> bool)
+crate::stage: impl Batch :: pub fn stopped(&self) -> &HashSet<Root>
+crate::stage: impl Op
+crate::stage: impl Op :: pub fn root(&self) -> &Root
+crate::stage: impl Op :: pub fn roots(&self) -> Vec<&Root>
+crate::stage: impl Stage
+crate::stage: impl Stage :: pub fn answer(&mut self, tree: &Tree, program: &str, delete: bool, now: u64) -> Vec<Spot>
+crate::stage: impl Stage :: pub fn answer_upto(&mut self, tree: &Tree, program: &str, delete: bool, upto: u64, _now: u64) -> Vec<Spot>
+crate::stage: impl Stage :: pub fn commit(&mut self, tree: &Tree, store: &mut dyn DriveStore, now: u64) -> Report
+crate::stage: impl Stage :: pub fn deletions(&self) -> usize
+crate::stage: impl Stage :: pub fn finish(&mut self, batch: Batch, now: u64) -> Report
+crate::stage: impl Stage :: pub fn hold(&mut self, s: &Spot)
+crate::stage: impl Stage :: pub fn is_empty(&self) -> bool
+crate::stage: impl Stage :: pub fn len(&self) -> usize
+crate::stage: impl Stage :: pub fn new() -> Stage
+crate::stage: impl Stage :: pub fn pending(&self, s: &Spot) -> bool
+crate::stage: impl Stage :: pub fn plan(&self, tree: &Tree, now: u64) -> Vec<Planned>
+crate::stage: impl Stage :: pub fn record(&mut self, tree: &Tree, ev: Event, program: &str, now: u64) -> Result<Outcome, Refused>
+crate::stage: impl Stage :: pub fn spots(&self) -> HashSet<Spot>
+crate::stage: impl Stage :: pub fn stage_ids(&self) -> HashSet<StageId>
+crate::stage: impl Stage :: pub fn staged(&self, s: &Spot) -> Option<Staged>
+crate::stage: impl Stage :: pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)>
+crate::stage: impl Stage :: pub fn staged_in(&self, dir: &Spot) -> Vec<(Spot, Staged)>
+crate::stage: impl Stage :: pub fn take(&mut self, tree: &Tree, now: u64) -> Batch
+crate::stage: impl Stage :: pub fn take_photos(&mut self) -> Vec<photos::Change>
+crate::stage: impl Stage :: pub fn unhold(&mut self, s: &Spot, now: u64)
+crate::stage: impl Stage :: pub fn wrote_on(&mut self, tree: &Tree, s: Spot, stage: StageId, base: Option<VersionId>, program: &str, now: u64) -> Result<Outcome, Refused>
+crate::stage: impl Target
+crate::stage: impl Target :: pub fn child(&self, local: &str) -> Result<Target, Refused>
+crate::stage: impl std::fmt::Display for Refused
+crate::stage: pub const MOST_WAIT: u64
+crate::stage: pub const SETTLE: u64
+crate::stage: pub const SETTLE_DELETE: u64
+crate::stage: pub fn litter(name: &str, open: bool) -> bool
+crate::stage: pub fn target_in(tree: &Tree, folder: &Id, local: &str) -> Result<Target, Refused>
+crate::stage: pub fn target_of(tree: &Tree, id: &Id) -> Option<Target>
+crate::stage: pub fn writable(tree: &Tree, root: &Root) -> bool
+crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub struct StageId(pub u64)
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub away: BTreeSet<Root>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub calls: Vec<String>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub down: bool
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub files: BTreeMap<Spot, MemFile>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub folders: BTreeSet<Spot>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub history: BTreeMap<Spot, Vec<(VersionId, bool, Vec<u8>)>>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub now: u64
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub refuse: BTreeSet<Root>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub seq: u64
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub stages: HashMap<StageId, Vec<u8>>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub why_later: Option<String>
+crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing
+crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing :: pub files: Vec<File>
+crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing :: pub folders: Vec<Vec<u8>>
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StoreError
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StoreError :: Later(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StoreError :: Missing(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StoreError :: Refused(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct MemFile
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct MemFile :: pub bytes: Vec<u8>
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct MemFile :: pub time: u64
+crate::store: #[derive(Clone, Debug, PartialEq, Eq)] pub struct MemFile :: pub version: VersionId
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Root
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Root :: Own
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub enum Root :: Space(String)
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub struct Spot
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub struct Spot :: pub path: String
+crate::store: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub struct Spot :: pub root: Root
+crate::store: impl DriveStore for MemStore
+crate::store: impl MemStore
+crate::store: impl MemStore :: pub fn bytes(&self, at: &Spot) -> Option<&[u8]>
+crate::store: impl MemStore :: pub fn deletions(&self) -> usize
+crate::store: impl MemStore :: pub fn seed(&mut self, at: &Spot, bytes: &[u8]) -> VersionId
+crate::store: impl Spot
+crate::store: impl Spot :: pub fn child(&self, name: &str) -> Spot
+crate::store: impl Spot :: pub fn inside(&self, dir: &Spot) -> bool
+crate::store: impl Spot :: pub fn moved(&self, from: &Spot, to: &Spot) -> Spot
+crate::store: impl Spot :: pub fn name(&self) -> &str
+crate::store: impl Spot :: pub fn own(path: &str) -> Spot
+crate::store: impl Spot :: pub fn space(record: &str, path: &str) -> Spot
+crate::store: impl std::fmt::Display for StoreError
+crate::store: pub trait DriveStore
+crate::store: pub trait DriveStore :: fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError>
+crate::store: pub trait DriveStore :: fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError>
+crate::store: pub trait DriveStore :: fn list(&self, root: &Root) -> Result<Listing, StoreError>
+crate::store: pub trait DriveStore :: fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError>
+crate::store: pub trait DriveStore :: fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError>
+crate::store: pub trait DriveStore :: fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError>
+crate::store: pub trait DriveStore :: fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError>
+crate::store: pub trait DriveStore :: fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError>
+crate::tree: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
+crate::tree: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: File
+crate::tree: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Folder
+crate::tree: #[derive(Clone, Debug)] pub struct Space
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub files: Vec<File>
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub files_hidden: bool
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub folders: Vec<Vec<u8>>
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub name: String
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub record: String
+crate::tree: #[derive(Clone, Debug)] pub struct Space :: pub rung: Rung
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a>
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub files: Vec<File>
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub files_off: bool
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub folders: Vec<Vec<u8>>
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub photos: Option<&'a Library>
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub photos_off: bool
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Sources<'a> :: pub spaces: Vec<Space>
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Tree
+crate::tree: #[derive(Clone, Debug, Default)] pub struct Tree :: pub refused: usize
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub conflict: bool
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub created: i64
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub fixed: bool
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub home: Home
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub id: Id
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub kind: Kind
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub modified: i64
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub name: String
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub parent: Option<Id>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub photo: Option<PhotoMeta>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub read_only: bool
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub size: u64
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct Node :: pub version: Option<VersionId>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub camera: Option<String>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub caption: Option<String>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub height: u32
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub kind: String
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub offset_minutes: i16
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub place: Option<(f64, f64)>
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub taken: i64
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub video: bool
+crate::tree: #[derive(Clone, Debug, PartialEq)] pub struct PhotoMeta :: pub width: u32
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Files
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Own(Vec<u8>)
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Photo([u8; 32])
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Photos
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Root
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Home :: Space { record: String, path: Vec<u8> }
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub conflict: bool
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub path: Vec<u8>
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub size: u64
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub time: u64
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub version: Option<VersionId>
+crate::tree: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)] pub struct Id(pub String)
+crate::tree: #[derive(Default)] pub struct Shared(Mutex<Arc<Tree>>)
+crate::tree: impl Builder
+crate::tree: impl Id
+crate::tree: impl Id :: pub fn files() -> Id
+crate::tree: impl Id :: pub fn own(path: &[u8], folder: bool) -> Id
+crate::tree: impl Id :: pub fn photo(entry: &[u8; 32]) -> Id
+crate::tree: impl Id :: pub fn photos() -> Id
+crate::tree: impl Id :: pub fn root() -> Id
+crate::tree: impl Id :: pub fn space(record: &str, path: &[u8], folder: bool) -> Id
+crate::tree: impl PartialEq for Tree
+crate::tree: impl Shared
+crate::tree: impl Shared :: pub fn get(&self) -> Arc<Tree>
+crate::tree: impl Shared :: pub fn new(t: Tree) -> Shared
+crate::tree: impl Shared :: pub fn swap(&self, t: Tree) -> Arc<Tree>
+crate::tree: impl Tree
+crate::tree: impl Tree :: pub fn at(&self, parts: &[&str]) -> Option<&Node>
+crate::tree: impl Tree :: pub fn child(&self, folder: &Id, name: &str) -> Option<&Node>
+crate::tree: impl Tree :: pub fn depth(&self, id: &Id) -> usize
+crate::tree: impl Tree :: pub fn files_in(&self, id: &Id) -> Vec<&Node>
+crate::tree: impl Tree :: pub fn get(&self, id: &Id) -> Option<&Node>
+crate::tree: impl Tree :: pub fn is_empty(&self) -> bool
+crate::tree: impl Tree :: pub fn len(&self) -> usize
+crate::tree: impl Tree :: pub fn list(&self, folder: &Id) -> Vec<&Node>
+crate::tree: impl Tree :: pub fn nodes(&self) -> impl Iterator<Item = &Node>
+crate::tree: impl Tree :: pub fn path(&self, id: &Id) -> Vec<String>
+crate::tree: impl Tree :: pub fn system(&self) -> Option<System>
+crate::tree: impl Tree :: pub fn under(&self, id: &Id) -> Vec<&Node>
+crate::tree: impl Tree :: pub fn within(&self, id: &Id, folder: &Id) -> bool
+crate::tree: pub const HIDDEN: &[&str]
+crate::tree: pub fn build(src: &Sources<'_>, sys: System) -> Tree
+crate::tree: pub fn from_nodes(nodes: HashMap<Id, Node>, sys: Option<System>) -> Tree
+crate::tree: pub fn shows(name: &str) -> bool
+crate::tree: pub fn writes(rung: Rung) -> bool

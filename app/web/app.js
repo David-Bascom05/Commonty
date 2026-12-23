@@ -16,7 +16,9 @@ import "./kit/row.js";
 import "./kit/badge.js";
 import "./kit/toggle.js";
 import "./kit/stage.js";
+import "./kit/sidebar.js";
 import { el } from "./kit/dom.js";
+import { readNotes, screenChanged } from "./drive.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
@@ -76,6 +78,8 @@ const screens = {
 };
 
 let current = null;
+// the app screen Settings was opened from, for its "Back to <app>"
+let from = null;
 
 // the corner button: in every app once unlocked, never on the lock or sign-in screens
 let corner = null;
@@ -96,16 +100,20 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  if (screen.service === "Settings" && current?.screen.frame === "app" && current.screen.service !== "Settings") {
+    from = { name: current.name, params: current.params, service: current.screen.service ?? "Commonty" };
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
+  screenChanged();
   const header = $("header");
   header.hidden = screen.frame !== "app";
   if (screen.frame === "app") {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "",
+      placeholder: screen.placeholder ?? "", searchMonty: screen.searchMonty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
   }
   renderBanner();
@@ -119,6 +127,11 @@ export function go(name, params = {}) {
 }
 
 export function here() { return current?.name; }
+
+// where Settings goes back to: the app screen it was opened from, else Home
+export function cameFrom() {
+  return from && screens[from.name] && screenOn(screens[from.name].service) ? from : { name: "home", params: {}, service: "Commonty" };
+}
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
@@ -207,6 +220,7 @@ export async function refresh() {
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
+  if (status.setUp) readNotes();
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();

@@ -39,6 +39,7 @@ pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
 pub mod spot;
+pub mod staging;
 pub mod stripe;
 pub mod time_evidence;
 

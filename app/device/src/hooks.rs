@@ -18,11 +18,19 @@ pub trait Service: Sync + Send {
     fn forget_keys(&self, _dir: &Path) {}
     /// Locked: everything the service holds of the sitting, gone
     fn forget(&self, _device: &Device) {}
-    /// What its copies take of the recently viewed budget (Settings,
-    /// cacheMb), in bytes
+    /// What its copies take of the space for recent things (Settings,
+    /// recentMb; recent.rs), in bytes
     fn held(&self, _device: &Device) -> u64 {
         0
     }
+    /// The boxes reached, or a sync finished: what the service reads of the
+    /// client's new state (the drive's tree)
+    fn client_synced(&self, _device: &Device, _client: &Client) {}
+    /// The unlock's sync, with the account's content: big saves staged
+    /// before this sitting taken in (the drive's)
+    fn take_staged(&self, _client: &mut Client) {}
+    /// This device is no longer a member of the account
+    fn revoked(&self) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
     fn users_ready(&self, _device: &Device) {}
@@ -112,6 +120,18 @@ pub fn after_unlock(device: &Device) {
 
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
+}
+
+pub fn client_synced(device: &Device, client: &Client) {
+    services().into_iter().for_each(|(_, s)| s.client_synced(device, client));
+}
+
+pub fn take_staged(client: &mut Client) {
+    services().into_iter().for_each(|(_, s)| s.take_staged(client));
+}
+
+pub fn revoked() {
+    services().into_iter().for_each(|(_, s)| s.revoked());
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {

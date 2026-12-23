@@ -24,6 +24,8 @@ mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod drive;
+mod drive_notes;
 mod walk_movies;
 
 // the device and the services, each a crate of its own (services.rs), by
@@ -97,6 +99,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::drive,
         commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -357,6 +360,8 @@ pub fn run() {
             app.manage(agent::Agent::default());
             app.manage(monty::Monty::default());
             agent::start(app.handle());
+            // ~/Commonty in the file manager, where this system has its layer
+            drive::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests

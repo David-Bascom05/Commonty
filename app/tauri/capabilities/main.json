@@ -38,6 +38,7 @@
     "allow-network",
     "allow-computers",
     "allow-crash",
+    "allow-drive",
     "allow-passwords"
   ]
 }

@@ -761,6 +761,13 @@ impl Net {
         Ok((p, used))
     }
 
+    /// Whether any box answered this device when last tried: none is
+    /// offline, and a read of what is not on the device fails at once
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn answering_any(&self) -> bool {
+        self.reached().1.values().any(|r| !r.is_away())
+    }
+
     /// Whether the box at `place` answered this device when last tried
     pub fn answering(&self, place: u64) -> bool {
         self.reached().1.get(&place).is_some_and(|r| !r.is_away())

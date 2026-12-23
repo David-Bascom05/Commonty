@@ -2,6 +2,7 @@
 //! the device. Whatever the window sends is checked here
 #[allow(unused_imports)]
 use crate::services::prelude::*;
+use crate::drive::DriveExt;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -156,8 +157,9 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
-    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
-    if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
+    // one budget for recent things: the drive's files, Photos' and Movies' pictures, the map's tiles, Git's copies and Games' covers
+    if name == "recentMb" { crate::drive::recap(&device); commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
+    if name == "drive" { crate::drive::switched(&device); }
     Ok(settings)
 }
 
@@ -418,6 +420,14 @@ pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<se
 pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.computers(&action)
+}
+
+/// The Files drive (docs/design/files-drive.md): what is kept on this
+/// device, and "Keep on this device" on a file or folder
+#[tauri::command(async)]
+pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.drive(&app, action)
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
