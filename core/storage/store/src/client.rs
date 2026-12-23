@@ -404,6 +404,9 @@ pub struct Client {
     // sealed bundles go up by `take_upload` and its steps (the app's
     // uploader), never inside a flush, so a sync holds the client briefly
     pub upload_elsewhere: bool,
+    /// Nothing is uploaded until a sync has taken in what the boxes hold
+    /// from the other devices: this device's folder may be older than that
+    pub take_in_first: bool,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -924,6 +927,7 @@ impl Client {
             account_service: None,
             flush_budget: None,
             upload_elsewhere: false,
+            take_in_first: false,
         }
     }
 
@@ -2448,6 +2452,7 @@ impl Client {
             account_service: self.account_service.clone(),
             flush_budget: self.flush_budget,
             upload_elsewhere: true,
+            take_in_first: false,
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
             ranker: self.ranker.clone(),
@@ -4567,7 +4572,7 @@ impl Client {
             .collect();
         // the app's uploader takes sealed bundles (upload.rs): this flush
         // only seals and migrates
-        let sealed = if self.upload_elsewhere { Vec::new() } else { sealed };
+        let sealed = if self.upload_elsewhere || self.take_in_first { Vec::new() } else { sealed };
         let began = std::time::Instant::now();
         // at least one bundle a flush, so a small budget still goes forward
         let spent = |b: &Option<std::time::Duration>, r: &FlushReport| r.uploaded + r.migrated > 0 && b.is_some_and(|b| began.elapsed() >= b);
@@ -5258,6 +5263,13 @@ impl Client {
         for c in theirs.values() {
             if !self.cat.retired.contains(&c.device) {
                 self.cat.absorb(c);
+            }
+        }
+        // what an unlock held back goes now, before it is told of as sent
+        if std::mem::take(&mut self.take_in_first) {
+            match self.flush() {
+                Ok(f) => report.more = f.more,
+                Err(e) => report.flush = Some(e.to_string()),
             }
         }
         self.find_coming();

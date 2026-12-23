@@ -300,6 +300,9 @@ impl Client {
     /// The same, the next after `after` (the one that last failed), so one
     /// bundle that cannot go up never holds the others back.
     pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload> {
+        if self.take_in_first {
+            return None;
+        }
         self.account.member(&self.device.public())?;
         let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed);
         let rec = after

@@ -667,6 +667,7 @@ crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>
 crate::client: pub struct Client :: pub stripped: bool
+crate::client: pub struct Client :: pub take_in_first: bool
 crate::client: pub struct Client :: pub throttle: Arc<repair::Throttle>
 crate::client: pub struct Client :: pub upload_elsewhere: bool
 crate::client: pub struct Client :: pub worker_key: Option<[u8; 32]>

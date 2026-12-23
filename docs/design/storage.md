@@ -177,6 +177,8 @@ independent expiry evidence.
   saves locally, and syncs when it can. A phone does not hold every file.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- After an unlock a device takes in what the others' catalogs hold before it
+  uploads anything of its own: its folder may be older than they are.
 
 ## Keys
 
