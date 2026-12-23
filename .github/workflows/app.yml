@@ -363,6 +363,26 @@ jobs:
           cargo build -p commonty-git -p commonty-agent --bins
           cargo build -p commonty-git-testing --bin commonty-test-agent
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # Passwords' contract test drives the real Bitwarden command line
+      # client: Bitwarden's standalone build at the version
+      # core/passwords/clients.toml pins, checked against its pinned sha256
+      # before it runs (no npm dependency tree to trust)
+      - name: The pinned Bitwarden command line client
+        if: contains(needs.changes.outputs.units, 'commonty-passwords')
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins="$GITHUB_WORKSPACE/core/passwords/clients.toml"
+          url=$(sed -n '/^\[cli\]/,/^\[/s/^url = "\(.*\)"/\1/p' "$pins")
+          want=$(sed -n '/^\[cli\]/,/^\[/s/^sha256 = "\(.*\)"/\1/p' "$pins")
+          dir="$RUNNER_TEMP/bw"
+          mkdir -p "$dir"
+          curl -sfL -o "$dir/bw.zip" "$url"
+          echo "$want  $dir/bw.zip" | sha256sum -c -
+          unzip -q "$dir/bw.zip" -d "$dir"
+          chmod +x "$dir/bw"
+          echo "COMMONTY_BW=$dir/bw" >> "$GITHUB_ENV"
       # The units' tests. The key store's, and getting back in, against a
       # software TPM and a private keyring (keystore/test-session.sh); the
       # inbox and mail tests run the mail Worker under node; Developer
@@ -377,6 +397,8 @@ jobs:
           # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          # Passwords' contract test against the pinned Bitwarden command line: required here
+          COMMONTY_CLI_TEST: "1"
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -580,7 +602,7 @@ jobs:
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
         run: |
-          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - timeout-minutes: 60
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -665,7 +687,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

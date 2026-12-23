@@ -37,6 +37,9 @@ pub trait Service: Sync + Send {
     /// service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
+    /// A sync pass ended, or the member's own space changed (a feed signal):
+    /// what the service holds open reads its records again (Passwords)
+    fn synced(&self, _device: &Device) {}
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
     /// The account's boxes as this device has them, after a sync and after
@@ -104,6 +107,8 @@ pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
     services().into_iter().for_each(|(_, s)| s.synced(device, changed));
+pub fn synced(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.synced(device));
 }
 
 pub fn boxes_changed() {

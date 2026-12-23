@@ -47,6 +47,9 @@
 .locked .state { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-4); }
 .locked .state .icon { width: 14px; height: 14px; }
 .locked c-pin, .locked c-button, .locked c-notice { align-self: stretch; }
+/* the same card over a page (Passwords' unlock): the page dimmed behind it */
+.locked.over { position: fixed; inset: 0; z-index: 60; background: rgba(15, 31, 51, .55); }
+.locked form { align-self: stretch; display: flex; flex-direction: column; gap: 18px; align-items: center; }
 
 @media (max-width: 720px) {
   .gate { align-items: flex-start; padding-top: 32px; }

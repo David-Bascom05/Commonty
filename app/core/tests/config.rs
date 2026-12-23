@@ -115,15 +115,20 @@ fn secret_fields_are_only_taken() {
         assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
         assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
         assert!(!text.contains(&format!("querySelector(\"#{id}\")")), "{id} read directly");
-        assert!(text.contains(&format!("take(\"{id}\")")), "{id} never taken");
+        // the PIN fields of the lock card are taken inside lockCard(), by the
+        // id each caller gives it (the lock screen's "pin")
+        let taken = text.contains(&format!("take(\"{id}\")")) || (id == "pin" && text.contains("id: \"pin\"") && text.contains("take(id)"));
+        assert!(taken, "{id} never taken");
     }
     // a taken value goes into an object literal of a call, never into a name
     for line in text.lines().filter(|l| l.contains("take(\"")) {
         assert!(!line.trim_start().starts_with("const ") || line.contains("invoke("), "{line}");
         assert!(!line.contains("let "), "{line}");
     }
-    // the unlock call takes the PIN in the call itself
-    assert!(text.contains("invoke(\"unlock\", { pin: status.needsPin ? take(\"pin\") : null })"));
+    // the lock card takes the PIN in the call to its caller's unlock itself,
+    // and the lock screen sends what it is given
+    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
 // the vendored mp4box.js is the pinned copy its VENDOR file names, with only

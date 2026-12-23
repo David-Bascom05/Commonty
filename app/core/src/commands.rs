@@ -40,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "passwords",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -634,10 +635,11 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 32);
+        assert_eq!(COMMANDS.len(), 33);
         assert!(COMMANDS.contains(&"opened_code"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
+        assert!(COMMANDS.contains(&"passwords"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));

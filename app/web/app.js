@@ -29,6 +29,7 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 import { askCrash } from "./crash.js";
@@ -64,6 +65,7 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...passwordsScreens.screens,
 };
 
 let current = null;
@@ -180,10 +182,10 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();

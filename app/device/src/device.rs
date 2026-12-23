@@ -800,6 +800,8 @@ impl Device {
             eprintln!("{e}");
             self.lock(Why::Asked);
         }
+        // the services' open indexes read their records again (Passwords, passwords.md, Push)
+        crate::hooks::synced(self);
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
@@ -846,6 +848,10 @@ impl Device {
             if let (Some(before), Ok(after)) = (before, self.read_copy()) {
                 self.refreshed(&before, after);
             }
+        }
+        // the services' open indexes read their records again after a signal of the member's own space
+        if own {
+            crate::hooks::synced(self);
         }
         // an album read again into Photos' cache; a shared library or
         // repository is read when its screen looks again
