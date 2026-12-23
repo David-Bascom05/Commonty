@@ -180,7 +180,7 @@ class Threads(unittest.TestCase):
 WRITES = {
     # can be the only copy: to be moved, these first
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
-    "app/mail/src/drafts.rs": (1, 0, "no: which draft is open"),
+    "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/photos/src/photos.rs": (0, 13, "yes: captions, albums and favourites, when storage refuses; an import's originals: no, at their source"),

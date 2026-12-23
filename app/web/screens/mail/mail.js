@@ -232,6 +232,7 @@ function drawDrafts() {
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
+      d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     return row;
   }));
@@ -585,15 +586,15 @@ export const compose = {
         keeper.now();
       } catch (e) { fail(e); }
     } }, icon("clip"), el("span", { text: "Attach" }));
-    const discard = el("button", { type: "button", className: "ghost", onclick: async () => {
+    const discard = el("button", { type: "button", className: "ghost", ariaLabel: "Discard", onclick: async () => {
       mine.closed = true;
       await keeper.stop();
       try {
         if (stamp) await mailDo({ do: "draftRemove", draft: { id, stamp } });
       } catch (e) { mine.closed = false; fail(e); return; }
       await done();
-    } }, el("span", { text: "Discard" }));
-    const closing = el("button", { type: "button", className: "ghost", onclick: close }, el("span", { text: "Close" }));
+    } }, icon("trash"), el("span", { text: "Discard" }));
+    const closing = el("button", { type: "button", className: "ghost", ariaLabel: "Close", onclick: close }, icon("x"), el("span", { text: "Close" }));
 
     const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
@@ -606,6 +607,8 @@ export const compose = {
         if (keeper.waiting || stamp) return;
         show(d);
         drawOthers(d.others ?? []);
+        // sent with no answer heard: the person decides, nothing is lost
+        if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
         const at = p.at?.id === id ? p.at : null;
         const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
         field.focus();

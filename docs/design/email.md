@@ -129,6 +129,13 @@ takes no files: an attached file goes into storage when it is picked
 (`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
 fails, the screen says so and tries again until it is saved.
 
+A send is written down on this device before the message goes and again once
+the mail service has it: cut off after that, the draft is let go at the next
+look. Cut off before an answer was heard, the draft stays and says it may
+already have been sent. An attached file a removal took that another device's
+draft still names is read back from what storage keeps of deleted files (90
+days) and put back.
+
 Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 `app/mail/src/e2e_mail.rs`):
 

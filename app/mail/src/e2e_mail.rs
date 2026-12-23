@@ -362,11 +362,43 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let text = DraftText { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), files: attached.clone() };
     let saved = ann.mail(&Mail::DraftSave { id: draft_id.clone(), text: text.clone(), on: None }).unwrap();
     assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["files"], 2);
+    // in storage, so that another device can name the files too
+    let give = || ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    give();
     let stamp = serde_json::from_value(saved["stamp"].clone()).unwrap();
-    ann.mail(&Mail::Send { to: text.to, subject: text.subject, body: text.body, confirm: None, files: attached, draft: Some(DraftRef { id: draft_id.clone(), stamp }) })
+    ann.mail(&Mail::Send { to: text.to, subject: text.subject, body: text.body, confirm: None, files: attached.clone(), draft: Some(DraftRef { id: draft_id.clone(), stamp }) })
         .unwrap();
     assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]), "the draft goes with the message");
-    assert_eq!(ann.mail(&Mail::DraftOpen { id: draft_id }).unwrap(), Value::Null);
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: draft_id.clone() }).unwrap(), Value::Null);
+    let mark = ann.dir.join("mail-sending").join(&draft_id);
+    assert!(!mark.exists(), "nothing left of the send to finish");
+
+    // a draft another device had not sent yet names the files the send took
+    // with it: they are read back from what storage keeps, and put back
+    let stored = |f: &DraftFile| format!("mail/drafts-files/{}", f.hash);
+    give();
+    assert!(!ann.file_exists(&stored(&attached[0])).unwrap(), "gone with the draft");
+    let late = "fedcba9876543210fedcba9876543210".to_string();
+    let text = DraftText { to: "bob".into(), body: "typed elsewhere".into(), files: attached.clone(), ..DraftText::default() };
+    let saved = ann.mail(&Mail::DraftSave { id: late.clone(), text, on: None }).unwrap();
+    ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap();
+    give();
+    assert!(ann.file_exists(&stored(&attached[0])).unwrap() && ann.file_exists(&stored(&attached[1])).unwrap(), "put back");
+    assert_eq!(crate::drafts::attached(ann, &attached).unwrap()[0].bytes, report);
+
+    // sent, no answer heard: the draft stays and says so
+    let mark = ann.dir.join("mail-sending").join(&late);
+    let stamp = saved["stamp"].as_str().unwrap().to_string();
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": false })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["maybeSent"], true);
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap()["maybeSent"], true);
+    // the service had it, and the app was cut off before the draft was let
+    // go: the next look does it
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": true })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]));
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late }).unwrap(), Value::Null);
+    assert!(!mark.exists());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
