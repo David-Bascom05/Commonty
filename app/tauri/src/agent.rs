@@ -495,6 +495,8 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
         Request::MailList { unread, sent, spam, label, text, limit } => {
             let filter = MailFilter { unread, sent, spam, label, text, ..Default::default() };
+            // a program asks once: new mail is taken in first, if it can be
+            let _ = device.mail(&Mail::TakeIn);
             let mut v = device.mail(&Mail::List { filter })?;
             if let (Some(n), Some(list)) = (limit, v["entries"].as_array_mut()) {
                 list.truncate(n as usize);

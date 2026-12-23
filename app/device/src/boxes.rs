@@ -4,11 +4,13 @@
 //! (storage's mine.rs); every request about one is signed by its slot's own
 //! key, so the Worker cannot tell whose it is
 use crate::device::Device;
+use crate::hooks::BoxSeen;
 use commonty_accounts_core::usage;
 use commonty_app_core::commands::{BoxView, Usage};
 use commonty_storage::client::Client;
 use commonty_storage::mine::MyBox;
 use commonty_storage_net::mine::{self, WorkerSlots};
+use commonty_storage_net::remote::parse_spec;
 
 /// What the account was granted beyond its boxes: none is granted yet, so
 /// the limit is what its boxes give (accounts.md, Storage limits)
@@ -62,6 +64,11 @@ impl Device {
         crate::hooks::boxes_changed();
         let r = self.with_client_mut(|c| mine::remove_box(c, &slots(c)?, id));
         crate::hooks::boxes_changed();
+        // said at once, not at the next sync: the box is refused from then
+        if r.is_ok() {
+            let boxes = self.with_client(|c| Ok(seen(c)))?;
+            crate::hooks::boxes_known(self, &boxes);
+        }
         r
     }
 
@@ -75,6 +82,27 @@ impl Device {
             Ok(Usage { used: c.stored_bytes(), limit })
         })
     }
+}
+
+/// Every box this account's catalog holds that is reached by a key, removed
+/// ones marked (the catalog only grows: removed boxes are `drained`)
+pub fn seen(c: &Client) -> Vec<BoxSeen> {
+    let changed = commonty_storage::mine::places_changed(c);
+    let mut out: std::collections::BTreeMap<[u8; 32], BoxSeen> = Default::default();
+    for b in &c.cat.boxes {
+        let Some((key, _)) = parse_spec(&b.path) else { continue };
+        let (mut at, removed) = changed.get(&b.place).copied().unwrap_or_default();
+        let drained = c.drained.get(&b.place);
+        if let Some(d) = drained {
+            at = at.max(*d);
+        }
+        let now = BoxSeen { key, at, removed: removed || drained.is_some() };
+        let one = out.entry(key).or_insert(now);
+        if (now.at, now.removed) > (one.at, one.removed) {
+            *one = now;
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Boxes taken off the account, settled at a sync: their pieces moved off as

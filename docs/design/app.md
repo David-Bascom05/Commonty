@@ -45,6 +45,12 @@ people's homes, so private things open only in code installed on the device.
   device holds (storage.md, Reading on the device), the network refreshes it
   behind, and the screen is told when something changed. A walk check
   holds every screen to drawing before any box answers.
+- The users service away, dropping or late is a normal state: the account
+  shows as the users log kept on this device last had it, and a question
+  that failed never reads as "there is none". It is asked again after 2 s,
+  doubling to 5 minutes, until it answers or the app locks; the answer is
+  drawn with no lock and unlock, and locks the app if it says removed
+  (`app/device/src/e2e_unlock.rs`).
 - Idle, the app leaves storage alone (2026-12-09: a 30-second loop on one
   idle desktop, public CI's look at every pull request, listed and read
   David's whole space on two boxes, about 23,000 Cloudflare requests a day).
