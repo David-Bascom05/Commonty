@@ -132,10 +132,23 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Placement knows each box's measured upload speed and places by spare
   upload, under the owner's upload cap (default about 20%).
 - Box owners can opt out of hosting for others (The box owner's view).
-- The 60% rule (decided 2026-12-08): an owner may pin at most 60% of each of
-  their boxes with My hardware only services. Past that, they cannot create
-  more pinned services there. Every box keeps at least 40% for the fleet.
-  The percentage is a fleet setting.
+- The half rule (David, 2026-12-23; it replaces 60%): with My hardware only
+  a member may reserve at most half of the whole cores and memory of all the
+  boxes they added, in total (not of the three quarters a box gives
+  computers). The limit is on the total alone: no even spread and no share of
+  each box. One computer may take all of it on one box that has the room, and
+  the others are then the fleet's. Which box takes how much is bounded only by
+  its room (three quarters of its cores, so none is ever taken whole, and of
+  its memory with 6 GiB at least kept): with two 24-core boxes, 24 cores in
+  all and at most 18 on one. Asked more than any box could take, the answer
+  says the most the largest can. What the controller
+  puts on the owner's box by itself (Any box) does not count against it, only
+  against the allowance. Past the half a new reservation is refused in words;
+  where the room is taken, the answer is "no room right now", and nothing
+  running is stopped for a reservation. One already above the half stays until
+  it is changed: it may shrink, not grow. Every active box of theirs counts
+  here, in the signed inventory or not, at its signed size. The number is a
+  fleet setting (`pinPercent`).
 
 ## Allowance
 
@@ -156,7 +169,7 @@ somewhere, for everything a member has added.)
   allowance less that, and less what they chipped in. What runs on a box
   that does not count is not held against the allowance, which it is no part
   of.
-- On their own boxes only room limits them: My hardware only at the 60% rule,
+- On their own boxes only room limits them: My hardware only at the half rule,
   Any box without a further limit. An organisation's sum of its own boxes is
   not built, and a box whose owner opts out of hosting for others (not built)
   is not to count.
@@ -476,8 +489,8 @@ Every feature here is on by default, and each can be turned off.
 - Opting out of hosting for others is phrased as the reason, such as "My
   internet plan doesn't allow servers".
 - An upload cap, default about 20%.
-- The 60% rule (Where things run). David rejected a 50/50 split and a
-  reward for contributing.
+- The half rule (Where things run). David rejected a reward for
+  contributing.
 
 ## CLI, API and import
 
@@ -555,7 +568,7 @@ Built:
 - The placement and allowance rules (`core/compute/core`, placement):
   where a computer, site or database may run (My hardware only never
   leaves the member's boxes; another owner's box must be attested genuine
-  and hosting for others; a leaving box takes nothing), the 60% pin cap
+  and hosting for others; a leaving box takes nothing), the half-of-their-boxes cap
   per box, the two allowance modes and their charge (standby and own
   hardware free), and chip-in. The numbers are fleet.json's `compute`.
 - The egress rules (`core/compute/core`, egress; `os/services/compute`):

@@ -115,6 +115,7 @@ crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub ours: bool
 crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted
 crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub all: Res
 crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub boxes: BTreeSet<u64>
+crate::compute: #[derive(Clone, Debug, Default)] pub struct Counted :: pub own: Res
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub allowances: BTreeMap<String, Counted>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub boxes: BTreeMap<String, BoxOrders>
@@ -209,7 +210,9 @@ crate::compute: pub const MOST: usize
 crate::compute: pub const MOST_ANSWER: usize
 crate::compute: pub const MOST_DONE: usize
 crate::compute: pub const MOST_PER_MEMBER: usize
+crate::compute: pub const MOST_RESERVED: &str
 crate::compute: pub const MOST_WAITING: usize
+crate::compute: pub const NO_ROOM: &str
 crate::compute: pub const OPERATION: &str
 crate::compute: pub const OSES: &[&str]
 crate::compute: pub const OVERHEAD: u64
@@ -219,6 +222,7 @@ crate::compute: pub fn image_of(k: &Kept) -> String
 crate::compute: pub fn image_os(id: &str) -> Option<&'static str>
 crate::compute: pub fn label(s: &str) -> String
 crate::compute: pub fn member_network(account: &[u8; 32]) -> String
+crate::compute: pub fn past_any_box(b: &Candidate, cap: Res) -> String
 crate::compute: pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res>
 crate::compute: pub fn size_of(capabilities: &[String]) -> Option<Res>
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter

@@ -11,8 +11,8 @@
 //   plan doesn't allow servers".
 // - A box leaving, banned or out of the fleet takes nothing new.
 // - On their own boxes an owner may pin ("My hardware only") at most
-//   `pin_percent` of each box, CPU and memory each: every box keeps the rest
-//   for the fleet. Work an owner placed on "any box" that lands on their own
+//   `pin_percent` of the whole cores and memory of all their boxes together,
+//   CPU and memory each: the rest stays for the fleet. Work an owner placed on "any box" that lands on their own
 //   box is not pinned.
 // - Own hardware is unlimited; other people's boxes are paid for from the
 //   member's allowance, in one of two modes (`Mode`). A database's standby

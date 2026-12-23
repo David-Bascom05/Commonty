@@ -1497,26 +1497,29 @@ impl Engine {
         let mut members: std::collections::BTreeSet<[u8; 32]> =
             self.compute.kept.values().flat_map(|k| std::iter::once(&k.owner).chain(k.chips.keys())).filter_map(|o| hex::decode(o).ok()?.try_into().ok()).collect();
         members.extend(asking.copied());
-        let counted: Vec<(&str, &str, commonty_compute_core::placement::Res, u64)> = self
+        let counted: Vec<(&str, &str, commonty_compute_core::placement::Res, u64, bool)> = self
             .state
             .nodes
             .values()
-            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && self.pinned.contains(&n.key))
+            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active)
             .filter(|n| n.seen != 0 && now.saturating_sub(n.seen) < BOX_GRACE)
             .filter_map(|n| {
                 let joined = self.fleet.boxes.get(&n.key).filter(|j| j.lifecycle == crate::fleet::Lifecycle::Active)?;
                 let size = crate::compute::size_of(&n.capabilities)?.core();
-                Some((n.key.as_str(), joined.owner_tag.as_str(), size, n.id))
+                Some((n.key.as_str(), joined.owner_tag.as_str(), size, n.id, self.pinned.contains(&n.key)))
             })
             .collect();
         let least = self.compute_policy.always_on.core();
         self.compute.allowances = members
             .iter()
             .map(|m| {
-                let theirs: Vec<_> = counted.iter().filter(|c| tag.tag(c.0, m) == c.1).collect();
-                let sizes: Vec<_> = theirs.iter().map(|c| c.2).collect();
+                let all_theirs: Vec<_> = counted.iter().filter(|c| tag.tag(c.0, m) == c.1).collect();
+                let sizes: Vec<_> = all_theirs.iter().map(|c| c.2).collect();
+                let own = crate::compute::Res::of(commonty_compute_core::placement::whole(&sizes, Default::default()));
+                let genuine: Vec<_> = all_theirs.iter().filter(|c| c.4).collect();
+                let sizes: Vec<_> = genuine.iter().map(|c| c.2).collect();
                 let all = crate::compute::Res::of(commonty_compute_core::placement::whole(&sizes, least));
-                (hex::encode(m), crate::compute::Counted { all, boxes: theirs.iter().map(|c| c.3).collect() })
+                (hex::encode(m), crate::compute::Counted { all, boxes: genuine.iter().map(|c| c.3).collect(), own })
             })
             .collect();
     }
@@ -2215,6 +2218,9 @@ mod allowance_tests {
         let mine = &e.compute.allowances[&hex::encode(me)];
         assert_eq!(mine.boxes, [1, 2].into());
         assert_eq!(mine.all.core(), Res { cpu_millis: 7000, memory: 12 << 30 });
+        // their own box outside the inventory (3) counts in what they may
+        // reserve on their own, and not in what may run elsewhere
+        assert_eq!(mine.own.core(), Res { cpu_millis: 11000, memory: 20 << 30 });
         // a member with no box has the least
         e.set_allowances(Some(&[9; 32]), now, &tag);
         assert_eq!(e.compute.allowances[&hex::encode([9u8; 32])].all, e.compute_policy.always_on);

@@ -651,6 +651,9 @@ in
     assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
     assert map (g: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { cpus = 8; memoryGiB = g; }) [ 12 16 32 64 ]
       == map (g: { cpuMillis = 6000; memoryMiB = 1024 * g; }) [ 6 10 24 48 ];
+    # no box gives computers more than three quarters of its cores
+    assert builtins.all (n: ((import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { cpus = n; memoryGiB = 32; }).cpuMillis <= 750 * n)
+      [ 1 2 3 4 6 8 24 ];
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)

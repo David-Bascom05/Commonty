@@ -617,7 +617,7 @@ import Passwords
 #print axioms Compute.Placement.others_genuine_and_willing
 #print axioms Compute.Placement.leaving_takes_nothing
 #print axioms Compute.Placement.pins_stay_under_cap
-#print axioms Compute.Placement.fleet_keeps_forty_percent
+#print axioms Compute.Placement.half_stays_unreserved
 #print axioms Compute.Isolation.always_isolated
 #print axioms Compute.Isolation.allowed_only_public
 #print axioms Compute.Placement.chip_ins_within_allowance

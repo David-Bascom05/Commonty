@@ -235,18 +235,20 @@ function newComputer() {
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
+  const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to half of what your boxes have, all together." });
   const where = segmented("Runs on", [["any", "Any box"], ["mine", "My hardware only"]], "any", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
   function fit() {
     const r = room?.[where.value];
     warn.hidden = where.value !== "any";
+    half.hidden = where.value !== "mine";
     if (r) {
       cores.limit(r.cores);
       memory.limit(r.memory);
       limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
     } else {
-      limit.textContent = where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
+      limit.textContent = "No room right now";
     }
     make.disabled = !r;
     sum();
@@ -262,7 +264,7 @@ function newComputer() {
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
     size,
-    field("Runs on", where, warn),
+    field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body,
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });

@@ -228,20 +228,6 @@ impl Computers {
         self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).count() as u64
     }
 
-    /// What the member pins on box `b` (My hardware only on their own box),
-    /// all but `except`
-    fn pinned_on(&self, b: u64, except: Option<&str>) -> Res {
-        self.kept
-            .iter()
-            .filter(|(id, k)| k.box_id == b && k.mine_only && k.trashed == 0 && Some(id.as_str()) != except)
-            .fold(Res::default(), |r, (_, k)| r.add(k.held()))
-    }
-
-    fn pin_ok(&self, b: &Candidate, cap: Res, res: Res, except: Option<&str>, policy: &Policy) -> bool {
-        use commonty_compute_core::placement::pin_allowed;
-        pin_allowed(cap.core(), self.pinned_on(b.id, except).core(), res.core(), policy.pin_percent)
-    }
-
     /// Whether a game server of `res`, `chips` given to it, may run on
     /// other people's boxes now, beside the member's other things there
     fn elsewhere_ok(&self, owner: &str, res: Res, chips: Res, except: Option<&str>, policy: &Policy) -> Result<(), String> {
@@ -266,6 +252,11 @@ impl Computers {
         let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts game servers yet".to_string();
+        // the largest box that may run it, and whether any could ever take it
+        let mut largest: Option<(&Candidate, Res)> = None;
+        let mut fits_one = false;
+        // more than they may still reserve, whichever box
+        let mut past_share = false;
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active {
@@ -281,13 +272,17 @@ impl Computers {
                 why = "no box that may run it has the games image ready".into();
                 continue;
             }
-            let used = self.running_on(b.id);
-            if !used.add(need).within(cap) {
-                why = "no box that may run it has room for it now".into();
+            if largest.is_none_or(|(_, l)| (cap.memory, cap.cpu_millis) > (l.memory, l.cpu_millis)) {
+                largest = Some((b, cap));
+            }
+            fits_one |= need.within(cap);
+            if mine_only && b.ours && !ask.res().within(self.reservable(owner, None, policy)) {
+                past_share = true;
                 continue;
             }
-            if mine_only && b.ours && !self.pin_ok(b, cap, ask.res(), None, policy) {
-                why = "your boxes keep their fleet share: no room for more on My hardware only".into();
+            let used = self.running_on(b.id);
+            if !used.add(need).within(cap) {
+                why = crate::compute::NO_ROOM.into();
                 continue;
             }
             if !b.ours {
@@ -301,7 +296,11 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or(why)
+        best.map(|(b, _, _)| b).ok_or_else(|| match largest {
+            _ if past_share => crate::compute::MOST_RESERVED.into(),
+            Some((b, cap)) if !fits_one => crate::compute::past_any_box(b, cap),
+            _ => why,
+        })
     }
 
     /// The settings a game server's box is ordered with
@@ -431,7 +430,7 @@ impl Computers {
                 used = used.less(Res { cpu_millis: old.held().cpu_millis, memory: old.held().memory + OVERHEAD });
             }
             if !used.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }).within(cap) {
-                return Err("its box has no room for it now".into());
+                return Err(crate::compute::NO_ROOM.into());
             }
         }
         if !k.ours {
@@ -473,12 +472,11 @@ impl Computers {
                 if to.running {
                     self.admit_game(id, &to, boxes, policy)?;
                 }
-                if to.mine_only && to.ours {
-                    if let Some((b, cap)) = boxes.iter().find(|b| b.id == to.box_id).and_then(|b| Some((b, b.capacity()?))) {
-                        if !self.pin_ok(b, cap, to.held(), Some(id), policy) {
-                            return Err("your boxes keep their fleet share: no room for more on My hardware only".into());
-                        }
-                    }
+                // one reserved past the share stays, and may shrink: only a
+                // change that takes more must fit it
+                let grows = cpu_millis > k.res.cpu_millis || memory > k.res.memory;
+                if to.mine_only && to.ours && grows && !to.res.within(self.reservable(&to.owner, Some(id), policy)) {
+                    return Err(crate::compute::MOST_RESERVED.into());
                 }
                 let me = crate::compute::label(member);
                 let settings = Self::game_settings(id, &to, &me);
@@ -1043,22 +1041,40 @@ mod tests {
         let mut c = Computers::default();
         let p = Policy::default();
         let mut mine = cand(6, true, false);
-        mine.capabilities = vec!["compute".into(), "compute-cpu:10000".into(), "compute-memory:20480".into()];
+        mine.capabilities = vec!["compute".into(), "compute-cpu:10000".into(), "compute-memory:20480".into(), "box-cpu:12000".into(), "box-memory:28672".into()];
         let id = "0123456789abcdef";
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { own: Res { cpu_millis: 12000, memory: 28 * GIB }, ..Default::default() });
         let only = GameAsk { place: "myHardwareOnly".into(), cpu_millis: 5000, memory: 2 * GIB, ..ask(id, "craft") };
         c.create_game(&A, "alice", &only, &mine, 100).unwrap();
         ack(&mut c, 6);
         c.change_game(&A, "alice", id, "stop", None, &[mine.clone()], &p, 101).unwrap();
         ack(&mut c, 6);
-        // 60% of 10 cores is 6: shrunk to one core, it holds 5 till its box answers
+        // half of 12 cores is 6: shrunk to one core, it holds 5 till its box answers
         c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), &[mine.clone()], &p, 102).unwrap();
         let comp = crate::compute::Ask {
             id: "1123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), image: None, cpu_millis: 2000, memory: GIB,
             root_bytes: 8 * GIB, home_bytes: GIB, place: "myHardwareOnly".into(), user: "dana".into(), ssh_keys: vec![SSH.into()],
         };
-        assert!(c.choose(&hex::encode(A), &comp, std::slice::from_ref(&mine), &p).unwrap_err().contains("fleet share"));
+        assert_eq!(c.choose(&hex::encode(A), &comp, std::slice::from_ref(&mine), &p).unwrap_err(), crate::compute::MOST_RESERVED);
         let (room, _) = c.room(&hex::encode(A), true, "nixos", std::slice::from_ref(&mine), &p).unwrap();
         assert_eq!(room.cpu_millis, 1000);
+    }
+
+    // a game server reserved past the half may shrink, and may not grow
+    #[test]
+    fn a_reservation_past_the_half_may_only_shrink() {
+        let (mut c, p) = (Computers::default(), Policy::default());
+        let mut mine = cand(6, true, false);
+        mine.capabilities = ["compute", "compute-cpu:10000", "compute-memory:20480", "box-cpu:12000", "box-memory:28672"].map(String::from).into();
+        let id = "0123456789abcdef";
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { own: Res { cpu_millis: 12000, memory: 28 * GIB }, ..Default::default() });
+        let only = GameAsk { place: "myHardwareOnly".into(), cpu_millis: 8000, memory: 2 * GIB, ..ask(id, "craft") };
+        // reserved before the limit came down
+        c.create_game(&A, "alice", &only, &mine, 100).unwrap();
+        ack(&mut c, 6);
+        let e = c.change_game(&A, "alice", id, "resize", Some((9000, 2 * GIB, 20 * GIB)), &[mine.clone()], &p, 101).unwrap_err();
+        assert_eq!(e, crate::compute::MOST_RESERVED);
+        c.change_game(&A, "alice", id, "resize", Some((7000, 2 * GIB, 20 * GIB)), &[mine.clone()], &p, 102).unwrap();
     }
 
     // taking back is the giver's alone: one who gave nothing, invited or

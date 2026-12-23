@@ -13,7 +13,8 @@ rec {
   # that would leave under keptMemoryGiB. CI jobs share this room: the
   # controller places neither on what the other holds (core/control/worker)
   capacity = { cpus, memoryGiB }: {
-    cpuMillis = 1000 * lib.max 1 (cpus * 3 / 4);
+    # whole cores, so at least a quarter of them always stays free
+    cpuMillis = lib.max 750 (1000 * (cpus * 3 / 4));
     memoryMiB = lib.min (1024 * memoryGiB * 3 / 4) (1024 * (memoryGiB - 6));
   };
   # the image's build: one core, at idle priority, in this much memory
