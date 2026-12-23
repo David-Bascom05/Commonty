@@ -676,6 +676,9 @@ in
     assert big.commonty.compute.enable;
     assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
     assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
+    # and the whole machine, hosting computers or not (the allowance)
+    assert builtins.elem "box-cpu:8000" big.commonty.control.capabilities;
+    assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
