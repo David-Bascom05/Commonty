@@ -1,0 +1,43 @@
+[package]
+name = "commonty-passwords"
+description = "Passwords: the Bitwarden-compatible server inside the app, on loopback behind a per-device secret and the device's certificate (docs/design/passwords.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+# the loopback HTTPS server and the device's certificate, shared with Music
+commonty-loopback = { path = "../loopback" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.2"
+zeroize = "1"
+# Bitwarden's formats (passwords.md, Keys and unlock): AES-256-CBC (aes and
+# cbc approved by David, 2026-12-20) with HMAC-SHA256, HKDF, RSA-OAEP-SHA1,
+# PBKDF2 and Argon2id for password-protected exports; one RustCrypto
+# generation, the one rsa 0.10 is on
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+hmac = "0.13"
+sha2 = "0.11"
+sha1 = "0.11"
+hkdf = "0.13"
+rsa = "0.10"
+argon2 = "0.5"
+# the system's randomness as rsa 0.10's key generation takes it
+getrandom-sys = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
+# imports (passwords.md, Import): zip entries (1Password, Bitwarden's zip
+# export) are inflated with flate2, which Photos and Git already use;
+# KeePass's XML is read by quick-xml (approved for Pages), its ChaCha20
+# stream by chacha20 (Photos' importer has it); all four are already in the tree
+flate2 = "1"
+quick-xml = "0.42"
+chacha20 = "0.10"
+# the notifications hub's WebSocket (handshake: the accept key)
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+tempfile = "3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

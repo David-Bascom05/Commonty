@@ -64,6 +64,8 @@ members = [
     "core/cli",
     "core/loopback",
     "core/monty",
+
+    "core/passwords",
     "core/updates/core",
     "core/updates/provenance",
     "app/core",
@@ -76,6 +78,7 @@ members = [
     "app/mail",
     "app/git",
     "app/computers",
+    "app/passwords",
     "app/games",
     "app/updater",
     "app/tauri",

@@ -231,6 +231,25 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// storage's copy behind the one drawn. An entry that does not come is left
+// out, said, and asked for again by itself, less often each time
+function refreshed(page, again, tries) {
+  const space = libSpace;
+  ask({ do: "refresh" }).then((n) => {
+    if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
+    if (n.unread) {
+      say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
+      if (tries < 5) setTimeout(() => { if (page.isConnected && libSpace === space) refreshed(page, again, tries + 1); }, 5000 * 2 ** tries);
+    } else if (tries) {
+      say(page, "");
+    }
+    if (!tries) ask({ do: "lookup" }).catch(() => {});
+  }, (e) => {
+    console.error(e);
+    say(page, "Showing what is on this device. The library could not be refreshed just now.", again);
+  });
+}
+
 // this device's copy, then storage's behind it, then TMDB; nothing asked
 // holds the page up, and a call that fails or takes long says so quietly
 function load(page, here) {
@@ -249,10 +268,7 @@ function load(page, here) {
     if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
-    ask({ do: "refresh" }).then((n) => {
-      if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
-      ask({ do: "lookup" }).catch(() => {});
-    }, () => say(page, "Showing what is on this device: storage did not answer.", again));
+    refreshed(page, again, 0);
   }, (e) => {
     opened = true;
     clearTimeout(slow);

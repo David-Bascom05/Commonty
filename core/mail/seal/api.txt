@@ -43,6 +43,7 @@ crate::index: impl Index :: pub fn encode(&self) -> Vec<u8>
 crate::index: impl Index :: pub fn get_mut(&mut self, id: &str) -> Option<&mut Entry>
 crate::index: impl Index :: pub fn list(&self, f: &Filter) -> Vec<&Entry>
 crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
+crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index
 crate::index: impl Index :: pub fn unread(&self) -> usize
 crate::keys: pub fn mail_public(g: &GenKeys) -> Result<Key, Error>
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key

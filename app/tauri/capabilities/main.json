@@ -26,6 +26,7 @@
     "allow-control",
     "allow-git",
     "allow-scan-code",
+    "allow-opened-code",
     "allow-org",
     "allow-agent",
     "allow-photos",
@@ -35,6 +36,7 @@
     "allow-guests",
     "allow-network",
     "allow-computers",
-    "allow-crash"
+    "allow-crash",
+    "allow-passwords"
   ]
 }
