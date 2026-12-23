@@ -74,7 +74,8 @@ pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         }
         let was = list(was).unwrap_or_default();
         // one order, whichever way round
-        let (first, second) = if Value::Array(x.clone()).to_string() >= Value::Array(y.clone()).to_string() { (x, y) } else { (y, x) };
+        let text = [&x, &y].map(|v| Value::Array(v.clone()).to_string());
+        let (first, second) = if text[0] >= text[1] { (x, y) } else { (y, x) };
         let ids = |l: &[Value]| l.iter().filter_map(|i| i.as_str().map(str::to_string)).collect::<BTreeSet<String>>();
         let (was, in_first, in_second) = (ids(&was), ids(&first), ids(&second));
         let new = |i: &Value| i.as_str().is_some_and(|i| !was.contains(i));
