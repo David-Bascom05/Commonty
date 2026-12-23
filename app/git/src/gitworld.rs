@@ -62,7 +62,7 @@ impl World {
                 c.add_box(&root.join(b), &format!("r{i}"), &format!("h{i}"), b).map_err(|e| format!("a box: {e}"))?;
             }
             c.sync().map_err(|e| format!("sync: {e}"))?;
-            let mut s = commonty_git::device::Settings::read(&storage);
+            let mut s = commonty_git::device::Settings::read(&storage)?;
             s.username = Some(username.into());
             s.write(&storage)?;
         }
