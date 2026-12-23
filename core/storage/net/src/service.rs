@@ -1,6 +1,6 @@
 use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
-use crate::relay_budget::{set_work, working, RelayBudget, Work};
+use crate::relay_budget::{sent_here, set_work, working, RelayBudget, Work};
 use crate::remote::{RemoteStore, Route};
 use crate::resource::{DiskSaid, Said};
 use crate::removed::{Removed, UsersLog};
@@ -273,13 +273,19 @@ struct Shared {
     // the stripe of the round to look after, if any
     pick: Option<usize>,
     at: std::cell::Cell<usize>,
+    // this thread's frames when the stripe's turn came
+    sent: std::cell::Cell<u64>,
     until: u64,
 }
 impl Frames for Shared {
     fn look(&self) {
         let at = self.at.replace(self.at.get() + 1);
         let check = self.pick == Some(at) && self.budget.may_check(now());
+        self.sent.set(sent_here());
         set_work(if check { Work::Check } else { Work::NoRelay });
+    }
+    fn looked(&self) -> bool {
+        sent_here() != self.sent.get()
     }
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;
@@ -287,6 +293,8 @@ impl Frames for Shared {
             // one begun is finished: cut short between a piece and its record,
             // the piece is on no list, and the next round sends it again
             set_work(Work::Rebuild(now() + REBUILD_WAIT));
+        } else {
+            set_work(Work::NoRelay);
         }
         there
     }
@@ -920,6 +928,7 @@ impl Repairer {
             budget: self.relay_budget.clone().unwrap_or_else(crate::relay_budget::global),
             pick,
             at: Default::default(),
+            sent: Default::default(),
             until: t + REBUILD_FOR,
         };
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);

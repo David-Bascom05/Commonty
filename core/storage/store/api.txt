@@ -1673,6 +1673,7 @@ crate::repair: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease,
 crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool
 crate::repair: pub trait Frames
 crate::repair: pub trait Frames :: fn look(&self)
+crate::repair: pub trait Frames :: fn looked(&self) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
