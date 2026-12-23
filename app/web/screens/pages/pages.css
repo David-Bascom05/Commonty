@@ -250,3 +250,7 @@
 .pages-screen .plost { margin: 18px 4px 0; padding: 10px 12px; border-radius: var(--r-sm); background: var(--panel); border-left: 4px solid var(--danger, #b3261e); font-size: 13px; color: var(--ink-2); }
 .pages-screen .plost p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .pages-screen .plostwhat { font-family: var(--mono, monospace); font-size: 12px; color: var(--ink-3); }
+.pages-screen .mvlist .hitem,
+.pages-pop .mvlist .hitem { flex-direction: row; align-items: center; gap: 8px; padding-left: calc(10px + var(--depth, 0) * 16px); }
+.pages-pop .mvlist .hitem b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.pages-pop .mvlist .hitem:disabled { opacity: .55; cursor: default; }

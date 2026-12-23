@@ -175,7 +175,9 @@ async function databaseView(page, spaces) {
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   return el("article", { className: "pbody pwide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
-    el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
+    el("span", { className: "crumb-acts" },
+      el("button", { type: "button", className: "plain-btn", onclick: () => movePage(page) }, icon("folder", 14), "Move"),
+      el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
   iconPicker(page, d.icon ?? ""), title, holder);
 }
 
@@ -509,6 +511,34 @@ function deletePage(page) {
       try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
       go("pages", { page: n?.parent ?? undefined });
     } });
+}
+
+// where a page can go: the top of its section, or inside any page of that section but itself and what is
+// under it (as a drag does, where there is no drag: a phone). A list in a popup, each place with its depth
+function movePage(page) {
+  const n = tree.find((x) => x.id === page);
+  if (!n) return;
+  const under = new Set([page]);
+  for (let grew = true; grew;) { grew = false; for (const x of tree) if (!under.has(x.id) && under.has(x.parent)) { under.add(x.id); grew = true; } }
+  const rows = [];
+  const walk = (parent, depth) => {
+    for (const x of tree.filter((t) => t.section === n.section && (t.parent ?? null) === parent && !under.has(t.id))) {
+      rows.push([x, depth]);
+      walk(x.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  const choose = async (parent) => {
+    try { await ask({ do: "move_page", page, ...(parent ? { parent } : {}) }); } catch (e) { fail(e); return; }
+    if (parent) open.add(parent);
+    p.close();
+    go("pages", { page });
+  };
+  const here = (n.parent ?? null);
+  const item = (label, parent, depth, icon_) => el("button", { type: "button", className: "hitem mvto", style: `--depth:${depth}`, disabled: parent === here,
+    ariaLabel: `Move to ${label}`, onclick: () => choose(parent) }, el("b", { text: label, title: label }), parent === here ? el("span", { text: "Where it is now" }) : null);
+  const body = el("div", { className: "hlist mvlist" }, item("Top level", null, 0), ...rows.map(([x, d]) => item(x.title || "Untitled", x.id, d + 1)));
+  const p = popup({ title: `Move "${n.title || "Untitled"}"`, className: "pages-pop", body });
 }
 
 // a Markdown file made into a new page
@@ -963,6 +993,7 @@ function pageView(page, data, spaces) {
         el("button", { type: "button", className: "plain-btn", onclick: () => historyPopup(page) }, icon("clock", 14), "History"),
         el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => movePage(page) }, icon("folder", 14), "Move"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
     iconPicker(page, data.icon ?? ""), title, body, tail);
 }
