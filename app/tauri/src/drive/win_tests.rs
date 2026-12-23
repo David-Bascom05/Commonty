@@ -804,6 +804,72 @@ fn explorer_pin_is_keep_and_free_up_space_unpins() {
     assert!(!w.state("Files\\a.bin").hydrated(), "freed");
 }
 
+// A pinned file a program deletes, the deletion committed, then a file made
+// at the same place: a new file, on no version of the old one; the old
+// placeholder's pin went with the path, and the new file's identity is its
+// own commit's
+#[test]
+fn threat_a_file_made_again_where_one_was_deleted_takes_no_identity_or_pin() {
+    let mut w = world();
+    w.put_up(&[("p.txt", b"pinned one"), ("keep.txt", b"k")]);
+    let id = Id::own(b"p.txt", false);
+    w.fake.pin(&w.drive.local.snap().tree, &id, true).unwrap();
+    w.drive.keep(&id, true).unwrap();
+    w.drive.hydrate_now();
+    let old = w.state("Files\\p.txt");
+    assert!(old.pinned() && old.hydrated());
+    let v1 = old.identity.unwrap().version;
+    cmd(&["del", "/F", "/Q", &w.p("Files\\p.txt").display().to_string()]);
+    w.until("the deletion staged", |w| w.drive.local.stage.lock().unwrap().deletions() == 1);
+    w.commit(SETTLE_DELETE + 1);
+    assert!(w.stored("p.txt").is_none(), "deleted");
+    // the worker's cache turn: a pin on a place the tree no longer has drops
+    let snap = w.drive.local.snap();
+    super::worker::cache_turn(&*w.drive, &mut w.fake.cache.lock().unwrap(), &snap, Room { free: 1 << 40, total: 1 << 41 }, 0);
+    assert!(!w.fake.pinned(&id), "the pin went with the path");
+    std::fs::write(w.p("Files\\p.txt"), b"another file").unwrap();
+    let s = w.state("Files\\p.txt");
+    assert!(!s.placeholder && s.identity.is_none() && !s.pinned(), "nothing of the old placeholder");
+    w.until("the new file staged", |w| w.staged() > 0);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("p.txt").unwrap(), b"another file");
+    assert!(w.c.list().iter().all(|l| !l.conflict), "a new file, no conflict with the one deleted");
+    let s = w.state("Files\\p.txt");
+    let now = w.drive.local.snap().tree.get(&id).unwrap().version;
+    assert!(s.placeholder && s.in_sync && !s.pinned());
+    assert_eq!(s.identity.unwrap().version, now, "its own commit's identity");
+    assert_ne!(now, v1);
+    assert!(!w.fake.pinned(&id), "not pinned again");
+}
+
+// The same done before the deletion is committed (a program replacing the
+// file whole): the new file carries no identity or pin of the placeholder
+// it replaced until its own commit converts it
+#[test]
+fn threat_a_file_made_again_before_the_deletion_went_takes_no_identity_until_its_commit() {
+    let mut w = world();
+    w.put_up(&[("p.txt", b"pinned one")]);
+    let id = Id::own(b"p.txt", false);
+    w.fake.pin(&w.drive.local.snap().tree, &id, true).unwrap();
+    w.drive.keep(&id, true).unwrap();
+    w.drive.hydrate_now();
+    let v1 = w.state("Files\\p.txt").identity.unwrap().version;
+    cmd(&["del", "/F", "/Q", &w.p("Files\\p.txt").display().to_string()]);
+    assert!(!w.p("Files\\p.txt").exists());
+    std::fs::write(w.p("Files\\p.txt"), b"made again").unwrap();
+    let s = w.state("Files\\p.txt");
+    assert!(!s.placeholder && s.identity.is_none() && !s.pinned(), "nothing of the old placeholder");
+    w.until("the new bytes staged", |w| matches!(w.drive.local.stage.lock().unwrap().staged(&Spot::own("p.txt")), Some(Staged::File { stage: Some(_), .. })));
+    w.commit(SETTLE_DELETE + 1);
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.stored("p.txt").unwrap(), b"made again");
+    let s = w.state("Files\\p.txt");
+    let now = w.drive.local.snap().tree.get(&id).unwrap().version;
+    assert!(s.placeholder && s.in_sync);
+    assert_eq!(s.identity.unwrap().version, now, "its own commit's identity");
+    assert_ne!(now, v1);
+}
+
 #[test]
 fn threat_revoked_device_keeps_nothing() {
     let mut w = world();

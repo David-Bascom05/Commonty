@@ -1056,6 +1056,11 @@ Built:
   - Changes from other devices: a changed file's placeholder updated with
     its new identity, its bytes dehydrated if hydrated, downloaded again at
     once when pinned; removed ones deleted when in sync.
+  - A file deleted and made again at the same place is a new file: it
+    carries no identity until its own commit converts it, and once the
+    deletion is committed it goes on no version of the old one (the version
+    last put at a place goes when the place leaves the tree) and its pin is
+    gone with the path.
   - A revoked device: the sealed chunks and the placeholders in sync go.
   - Found on the way: the filter tells the provider of no delete or rename
     the provider's own process makes (the app never deletes in the folder
@@ -1080,7 +1085,8 @@ Built:
     told as view only; a mass delete held and put back; hostile names
     mapped;
     no call waits on a held client; the ACL; links refused; Explorer's pin
-    and Free up space; a revoked device; 2,500 placeholders in batches;
+    and Free up space; a file made again where one was deleted takes no
+    identity or pin of it; a revoked device; 2,500 placeholders in batches;
     a photo never downloaded carries its date taken as its times, sorting
     by date reads no chunk and Explorer shows no Date taken for it, and a
     downloaded JPEG's Date taken and Camera model come from its bytes) and

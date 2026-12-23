@@ -172,13 +172,15 @@ impl WinDrive {
             match op {
                 PhOp::Delete { path, folder } => {
                     let p = self.path(&path);
-                    if cf::state(&p).is_some_and(|s| s.placeholder && (s.in_sync || folder)) {
-                        match cf::remove(&p, folder) {
-                            Ok(()) => {
-                                lock(&self.placed).remove(&key(&path));
-                            }
+                    match cf::state(&p) {
+                        Some(s) if s.placeholder && (s.in_sync || folder) => match cf::remove(&p, folder) {
+                            Ok(()) => self.unplaced(&path),
                             Err(e) => eprintln!("drive: placeholder not removed: {e}"),
-                        }
+                        },
+                        // gone from here too (its deletion committed): a file
+                        // made at the place later is a new one, on no version
+                        None => self.unplaced(&path),
+                        Some(_) => {}
                     }
                 }
                 PhOp::Update { path, node, content } => self.update(&path, &node, content),
@@ -196,6 +198,11 @@ impl WinDrive {
                 }
             }
         }
+    }
+
+    // the place and everything in it left the tree
+    fn unplaced(&self, rel: &str) {
+        lock(&self.placed).retain(|k, _| win::inside(rel, k).is_none());
     }
 
     fn placed(&self, rel: &str, n: &Node) {
