@@ -87,6 +87,8 @@ fn pin() -> Option<Zeroizing<String>> {
 }
 
 fn list(d: &Device, f: MailFilter) -> Value {
+    // as the screen does: the list, new mail taken in behind it, the list again
+    d.mail(&Mail::TakeIn).unwrap();
     d.mail(&Mail::List { filter: f }).unwrap()
 }
 
@@ -476,4 +478,19 @@ fn a_new_members_mail_arrives_with_nothing_set_by_hand() {
     assert!(refused.starts_with("list: HTTP 403"), "{refused}");
     assert_eq!(ann.test_box_fetch_as(&ann_dir, Box::new(two.clone())), Ok(1));
     assert_eq!(list(&ann, MailFilter::default())["entries"].as_array().unwrap().len(), 2);
+}
+
+// the list waits for neither the network nor the recovery step: a mail
+// service that accepts and never answers holds nothing up
+#[test]
+fn the_list_is_read_at_once_with_the_mail_service_dead() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    w.mail = format!("http://{}", silent.local_addr().unwrap());
+    let (ann, _) = w.member("ann");
+    let t = std::time::Instant::now();
+    let l = ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap();
+    assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
+    assert_eq!(l["entries"], json!([]));
 }

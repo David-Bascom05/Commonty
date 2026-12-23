@@ -112,6 +112,12 @@ fn raw_of(c: &Client, e: &Entry) -> Result<Vec<u8>, String> {
     Ok(raw)
 }
 
+const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
+
+fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
+    d.dir.join(format!("mail-aliases-{}.json", hex::encode(account)))
+}
+
 // this device's own copy of the account's list (lists.rs)
 fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
     d.dir.join(format!("mail-list-{}.sealed", hex::encode(account)))
@@ -196,7 +202,7 @@ pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
     #[cfg(target_os = "android")]
     fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>;
-    fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String>;
+    fn addresses(&self, account: &Key) -> Vec<String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
@@ -265,7 +271,7 @@ impl MailExt for Device {
         std::fs::write(&file, serde_json::to_vec(&want).unwrap_or_default()).map_err(|e| e.to_string())
     }
 
-    fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String> {
+    fn addresses(&self, account: &Key) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(st) = self.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if let Some(i) = commonty_accounts_core::log::account_of(&st.names.accounts, account) {
@@ -274,9 +280,12 @@ impl MailExt for Device {
                 out.extend(a.old.iter().map(|n| String::from_utf8_lossy(n.bytes()).into_owned()));
             }
         }
-        if let Ok(aliases) = self.aliases(account, key) {
-            out.extend(aliases.into_iter().map(|a| a.name));
-        }
+        // the aliases as last read (`TakeIn`): no list waits for the service
+        let aliases: Vec<String> = std::fs::read(aliases_file(self, account))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        out.extend(aliases);
         out
     }
 
@@ -297,7 +306,18 @@ impl MailExt for Device {
         let account = self.account_key()?;
         let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        let addresses = self.addresses(&account, &key);
+        // the aliases as they are now, kept for the lists (which wait for nothing)
+        match self.aliases(&account, &key) {
+            Ok(aliases) => {
+                let names: Vec<&str> = aliases.iter().map(|a| a.name.as_str()).collect();
+                let kept = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
+                if let Err(e) = std::fs::write(aliases_file(self, &account), kept) {
+                    eprintln!("mail: the addresses not kept: {e}");
+                }
+            }
+            Err(e) => eprintln!("mail: the addresses not read: {e}"),
+        }
+        let addresses = self.addresses(&account);
         let hold_keys = self.cfg.mail_keys.clone();
         let devices_of = |a: &Key| devices_in(st.as_ref(), a);
         let username_of = |a: &Key| st.as_ref().and_then(|st| st.username(a));
@@ -402,28 +422,35 @@ impl MailExt for Device {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let v = match op {
+            // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
-                let handoff=self.take_in_mail();
-                if let Err(e)=&handoff {eprintln!("mail protection pending: {e}");}
-                let protection=self.with_client(|c|Ok(c.protection_status()))?;
-                let protection_warning=if handoff.is_err() || (protection.established && !protection.current_protected) {
-                    Some("Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.".into())
-                } else if !protection.established {
-                    Some("Best effort: mail does not yet have protection against losing an entire home.".into())
-                } else {None};
+                let protection = self.with_client(|c| Ok(c.protection_status()))?;
                 let (list, behind) = listed(self, filter)?;
                 let protection_warning = if behind {
                     Some("Showing your mail as this device last had it.".into())
+                } else if protection.established && !protection.current_protected {
+                    Some(PENDING.into())
+                } else if !protection.established {
+                    Some("Best effort: mail does not yet have protection against losing an entire home.".into())
                 } else {
-                    protection_warning
+                    None
                 };
-                let addresses = self.addresses(&account, &key);
+                let addresses = self.addresses(&account);
                 json!(MailList {
                     protection_warning,
                     unread: list.1,
                     entries: list.0,
                     addresses,
                 })
+            }
+            Mail::TakeIn => {
+                let before = self.addresses(&account);
+                let taken = self.take_in_mail();
+                if let Err(e) = &taken {
+                    eprintln!("mail protection pending: {e}");
+                }
+                let changed = *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
             }
             Mail::Open { id } => {
                 let m = self.with_client_mut(|c| {

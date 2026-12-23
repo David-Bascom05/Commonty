@@ -79,6 +79,10 @@ collecting; a new member's mail waits for an admin.
 
 ## Reading
 
+Opening Mail draws the list this device already has and waits for neither the
+network nor the recovery step: new mail is taken in behind it (`takeIn`) and
+appears. Replies to outside addresses are not built yet; the message says so.
+
 - One inbox, in the app (app.md), with filters. Mail from members is marked as
   end to end.
 - The Worker only labels the sender checks. All filtering happens in the app,
