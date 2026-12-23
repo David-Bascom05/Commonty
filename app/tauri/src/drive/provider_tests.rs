@@ -437,10 +437,13 @@ fn threat_another_app_a_grant_never_reaches_a_file_deleted_and_made_again_elsewh
     assert!(provider::document(fs(&w), &x).is_err());
     assert_eq!(refused(&w), std::slice::from_ref(&x), "told to revoke");
     let again = at(&w, "x.txt");
+    // the listing that found it judged y's id there too: refused and
+    // revoked at once, before any prune
+    assert_eq!(refused(&w), std::slice::from_ref(&y), "the listing revokes y at once");
     assert_ne!(again, x, "the new file has an id of its own");
     assert_eq!(read_all(&w, &again).unwrap(), b"someone else's x");
-    // at a prune
-    assert_eq!(prune(&w), vec![y.clone()]);
+    // at a prune: nothing left to revoke
+    assert!(prune(&w).is_empty());
     assert!(provider::key_of(&w.fs, &y).is_none());
 }
 
@@ -707,11 +710,12 @@ fn threat_another_app_an_empty_folders_grant_takes_in_only_this_devices_files() 
 // lookup quickly, so a file manager's isChildDocument calls never wait
 #[test]
 fn speed_a_folder_of_10000_files_is_checked_in_milliseconds() {
-    let (mut w, _) = android();
-    for i in 0..10_000 {
-        w.c.put(&format!("big/f{i:05}.txt"), b"x").unwrap();
-    }
-    w.refresh();
+    let (w, _) = android();
+    // the listing as a sync would leave it, made directly (10,000 saves
+    // through the client would take the test seconds)
+    let files = (0..10_000u64).map(|i| File { path: format!("big/f{i:05}.txt").into_bytes(), version: Some(commonty_drive::VersionId { device: 7, seq: i + 1 }), size: 1, time: 1, conflict: false }).collect();
+    let tree = commonty_drive::tree::build(&commonty_drive::tree::Sources { files, ..Default::default() }, commonty_drive::names::System::Android);
+    w.fs.swap(super::local::Snap { tree: Arc::new(tree), unlocked: true, ..Default::default() });
     let big = at(&w, "big");
     let child = provider::children(fs(&w), &big).unwrap()[0].id.clone();
     let started = Instant::now();

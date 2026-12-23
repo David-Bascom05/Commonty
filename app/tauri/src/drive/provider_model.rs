@@ -587,14 +587,27 @@ pub(super) fn run(seed: u64, steps: usize) {
     }
 }
 
+// twelve seeds of 120 steps, in two tests that run side by side (each
+// about a second and a half)
 #[test]
 fn threat_another_app_document_ids_hold_against_the_model() {
-    for seed in 1..=12 {
+    for seed in 1..=6 {
         run(seed, 120);
     }
-    // seeds the long run found faults with, to where they were found: a
-    // folder renamed onto the name another left (1019), a file made where
-    // another was renamed away (1040)
+}
+
+#[test]
+fn threat_another_app_document_ids_hold_against_the_model_seeds_7_to_12() {
+    for seed in 7..=12 {
+        run(seed, 120);
+    }
+}
+
+// seeds the long run found faults with, to where they were found: a
+// folder renamed onto the name another left (1019), a file made where
+// another was renamed away (1040)
+#[test]
+fn threat_another_app_document_ids_hold_against_the_model_seeds_found_faults() {
     run(1019, 150);
     run(1040, 330);
 }
