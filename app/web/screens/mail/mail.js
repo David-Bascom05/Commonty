@@ -589,15 +589,15 @@ export const compose = {
         keeper.now();
       } catch (e) { fail(e); }
     } }, icon("clip"), el("span", { text: "Attach" }));
-    const discard = el("button", { type: "button", className: "ghost", onclick: async () => {
+    const discard = el("button", { type: "button", className: "ghost", ariaLabel: "Discard", onclick: async () => {
       mine.closed = true;
       await keeper.stop();
       try {
         if (stamp) await mailDo({ do: "draftRemove", draft: { id, stamp } });
       } catch (e) { mine.closed = false; fail(e); return; }
       await done();
-    } }, el("span", { text: "Discard" }));
-    const closing = el("button", { type: "button", className: "ghost", onclick: close }, el("span", { text: "Close" }));
+    } }, icon("trash"), el("span", { text: "Discard" }));
+    const closing = el("button", { type: "button", className: "ghost", ariaLabel: "Close", onclick: close }, icon("x"), el("span", { text: "Close" }));
 
     const mine = { keeper, closed: false, failed: false, hurry: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
