@@ -30,6 +30,7 @@ crate: pub mod erasure
 crate: pub mod health
 crate: pub mod homes
 crate: pub mod inbox
+crate: pub mod kept
 crate: pub mod keys
 crate: pub mod locate
 crate: pub mod merged
@@ -354,6 +355,10 @@ crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: 
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub folder: String
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub time: u64
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub value: T
+crate::catalog: #[derive(Default)] pub struct LogRead
+crate::catalog: #[derive(Default)] pub struct LogRead :: pub damaged: bool
+crate::catalog: #[derive(Default)] pub struct LogRead :: pub records: Vec<Vec<Entry>>
+crate::catalog: #[derive(Default)] pub struct LogRead :: pub whole: usize
 crate::catalog: impl Catalog
 crate::catalog: impl Catalog :: pub fn absorb(&mut self, other: &Catalog)
 crate::catalog: impl Catalog :: pub fn apply(&mut self, e: Entry)
@@ -375,7 +380,7 @@ crate::catalog: pub fn frame_record(payload: &[u8]) -> Vec<u8>
 crate::catalog: pub fn log_header(snapshot: u64) -> Vec<u8>
 crate::catalog: pub fn log_record(entries: &[Entry]) -> Vec<u8>
 crate::catalog: pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize)
-crate::catalog: pub fn read_log_with(bytes: &[u8], snapshot: u64, open: Option<&OpenRecord>) -> (Vec<Vec<Entry>>, usize)
+crate::catalog: pub fn read_log_with(bytes: &[u8], snapshot: u64, open: Option<&OpenRecord>) -> Result<LogRead, Error>
 crate::catalog: pub fn record_payload(entries: &[Entry]) -> Vec<u8>
 crate::catalog: pub type OpenRecord = dyn Fn(&[u8]) -> Option<Vec<u8>>
 crate::cli: #[derive(Parser)] pub struct Cli
@@ -506,6 +511,7 @@ crate::client: impl Client :: pub fn create(dir: &Path, device_name: &str, keys:
 crate::client: impl Client :: pub fn create_for(dir: &Path, device_name: &str, keys: Keys, owner: Key) -> Result<Client, Error>
 crate::client: impl Client :: pub fn create_with(dir: &Path, device_name: &str, keys: Keys, device: Arc<dyn DeviceKey>) -> Result<Client, Error>
 crate::client: impl Client :: pub fn create_with_for(dir: &Path, device_name: &str, keys: Keys, device: Arc<dyn DeviceKey>, owner: Key, fleet: FleetConfig) -> Result<Client, Error>
+crate::client: impl Client :: pub fn damaged_at(&self) -> Option<u64>
 crate::client: impl Client :: pub fn delete(&mut self, name: &str) -> Result<(), Error>
 crate::client: impl Client :: pub fn deleted_under(&self, prefix: &str) -> BTreeSet<String>
 crate::client: impl Client :: pub fn device_key(&self) -> Arc<dyn DeviceKey>
@@ -815,6 +821,9 @@ crate::inbox: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
 crate::inbox: pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error>
 crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error>
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
+crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>
+crate::kept: pub fn set_aside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf>
+crate::kept: pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()>
 crate::keys: #[derive(Clone)] pub struct Keys
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub devices: Vec<Key>

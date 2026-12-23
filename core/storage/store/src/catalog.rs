@@ -841,45 +841,101 @@ fn get_record(payload: &[u8], gens: bool, keys: bool) -> Result<Vec<Entry>, Erro
 // the whole records of a log for catalog save `snapshot`, and how many bytes
 // of the file they fill; a log for another save gives nothing
 pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
-    read_log_with(bytes, snapshot, None)
+    read_log_with(bytes, snapshot, None).map_or((vec![], 0), |l| (l.records, l.whole))
 }
 
 pub type OpenRecord = dyn Fn(&[u8]) -> Option<Vec<u8>>;
 
-// the same, each record's payload opened first (a log sealed at rest); one
-// that does not open ends the log there, as a torn one does
-pub fn read_log_with(
-    bytes: &[u8],
-    snapshot: u64,
-    open: Option<&OpenRecord>,
-) -> (Vec<Vec<Entry>>, usize) {
-    let head = log_header(snapshot);
-    let (gens, keys) = if bytes.starts_with(&head) {
-        (true, true)
-    } else if bytes.starts_with(&header_with(LOG_MAGIC_02, snapshot)) {
-        (true, false)
-    } else if bytes.starts_with(&header_with(LOG_MAGIC_01, snapshot)) {
-        (false, false)
-    } else {
-        return (vec![], 0);
+/// What a log holds for its catalog
+#[derive(Default)]
+pub struct LogRead {
+    pub records: Vec<Vec<Entry>>,
+    /// the bytes from the start that are whole records
+    pub whole: usize,
+    /// something was lost that a crash does not explain: a record that does
+    /// not read with good ones after it, or a log begun after another catalog
+    pub damaged: bool,
+}
+
+const HEAD: usize = 16;
+const FRAME: usize = 40;
+
+// the record framed at `at`, checked by its own hash: its payload and end
+fn framed(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
+    let head = bytes.get(at..at.checked_add(FRAME)?)?;
+    let len = usize::try_from(u64::from_le_bytes(head[..8].try_into().ok()?)).ok()?;
+    let end = (at + FRAME).checked_add(len)?;
+    let payload = bytes.get(at + FRAME..end)?;
+    (len > 0 && blake3::hash(payload).as_bytes() == &head[8..]).then_some((payload, end))
+}
+
+// where the next good record after a damaged one at `at` begins. A log sealed
+// at rest is looked through byte by byte, since nothing in it can pass for a
+// record; in a plain one only the damaged record's own length is believed
+fn after_damage(bytes: &[u8], at: usize, sealed: bool) -> Option<usize> {
+    if sealed {
+        return (at + 1..bytes.len()).find(|p| framed(bytes, *p).is_some());
+    }
+    let len = usize::try_from(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?)).ok()?;
+    let next = (at + FRAME).checked_add(len)?;
+    framed(bytes, next).map(|_| next)
+}
+
+/// The records of a log for catalog save `snapshot`, each opened first when
+/// the log is sealed at rest. A crash can cut the last record short, and it
+/// was never reported done: it is left out without a word. Any other record
+/// that does not read is `damaged`, and those after it are read all the same,
+/// each by its own check. A record of a newer version is an error: nothing of
+/// it may be dropped
+pub fn read_log_with(bytes: &[u8], snapshot: u64, open: Option<&OpenRecord>) -> Result<LogRead, Error> {
+    let mut out = LogRead::default();
+    // a log begun and not yet on the disk: none, cut in its header, or zeros
+    if bytes.len() < HEAD || bytes.iter().all(|b| *b == 0) {
+        return Ok(out);
+    }
+    let of = u64::from_le_bytes(bytes[8..HEAD].try_into().unwrap_or_default());
+    let now = (true, true);
+    let said = [(LOG_MAGIC, now), (LOG_MAGIC_02, (true, false)), (LOG_MAGIC_01, (false, false))].into_iter().find(|(m, _)| bytes.starts_with(&m[..])).map(|x| x.1);
+    // whether the first record opens under this very catalog, in this form
+    let reads = |(gens, keys): (bool, bool)| {
+        let first = framed(bytes, HEAD).and_then(|(p, _)| open?(p));
+        first.is_some_and(|p| get_record(&p, gens, keys).is_ok())
     };
-    let mut at = head.len();
-    let mut out = vec![];
-    while at + 40 <= bytes.len() {
-        let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
-        let Some(end) = usize::try_from(len)
-            .ok()
-            .and_then(|l| (at + 40).checked_add(l))
-        else {
-            break;
+    let (gens, keys) = match said {
+        Some(form) if of == snapshot && (form == now || open.is_none() || reads(form)) => {
+            out.whole = HEAD;
+            form
+        }
+        // its head is damaged, not its records
+        _ if reads(now) => {
+            out.damaged = true;
+            now
+        }
+        // the log before the catalog just saved, which holds all of it; one
+        // after a later catalog than this has saves this lacks
+        Some(_) if of != snapshot => {
+            out.damaged = of > snapshot && bytes.len() > HEAD;
+            return Ok(out);
+        }
+        None if !bytes.starts_with(&LOG_MAGIC[..6]) => {
+            out.damaged = true;
+            return Ok(out);
+        }
+        _ => return Err(newer()),
+    };
+    let mut at = HEAD;
+    while at < bytes.len() {
+        let Some((payload, end)) = framed(bytes, at) else {
+            match after_damage(bytes, at, open.is_some()) {
+                Some(next) => {
+                    out.damaged = true;
+                    at = next;
+                    continue;
+                }
+                None => break,
+            }
         };
-        if end > bytes.len() {
-            break;
-        }
-        let payload = &bytes[at + 40..end];
-        if blake3::hash(payload).as_bytes() != &bytes[at + 8..at + 40] {
-            break;
-        }
+        at = end;
         let opened;
         let payload = match open {
             Some(f) => match f(payload) {
@@ -887,17 +943,23 @@ pub fn read_log_with(
                     opened = p;
                     &opened[..]
                 }
-                None => break,
+                None => {
+                    out.damaged = true;
+                    continue;
+                }
             },
             None => payload,
         };
-        match get_record(payload, gens, keys) {
-            Ok(r) => out.push(r),
-            Err(_) => break,
+        out.records.push(get_record(payload, gens, keys).map_err(|_| newer())?);
+        if !out.damaged {
+            out.whole = end;
         }
-        at = end;
     }
-    (out, at)
+    Ok(out)
+}
+
+fn newer() -> Error {
+    Error::Refused("a newer version of Commonty saved files here: update the app to open them".into())
 }
 
 impl Catalog {
@@ -930,5 +992,27 @@ impl Catalog {
             }
             Entry::Seq(n) => self.seq = self.seq.max(n),
         }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_versions_log_is_an_error_not_an_empty_one() {
+        let record = log_record(&[Entry::Seq(7)]);
+        let ours = [log_header(3), record.clone()].concat();
+        let read = read_log_with(&ours, 3, None).unwrap();
+        assert_eq!((read.records.len(), read.whole, read.damaged), (1, ours.len(), false));
+        // a later form, then a later kind of entry in this one
+        let form = [&b"CTYLOG04"[..], &3u64.to_le_bytes(), &record].concat();
+        assert!(read_log_with(&form, 3, None).is_err());
+        let mut entry = record_payload(&[Entry::Seq(7)]);
+        entry[8] = 200;
+        assert!(read_log_with(&[log_header(3), frame_record(&entry)].concat(), 3, None).is_err());
+        // the log before this catalog holds nothing it lacks; one after a later catalog does
+        assert!(!read_log_with(&ours, 4, None).unwrap().damaged);
+        assert!(read_log_with(&ours, 2, None).unwrap().damaged);
     }
 }
