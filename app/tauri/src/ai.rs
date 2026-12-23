@@ -145,257 +145,11 @@ pub(crate) trait AiDevice {
     fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
     fn ai_send(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
     /// A request from a program over the agent socket (docs/design/ai.md, Commonty SDK)
-    fn ai_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
-}
-
-impl AiDevice for Device {
-    fn ai_load_settings(&self) -> Loaded<Settings> {
-        load_path(self, SETTINGS, |b| serde_json::from_slice::<Settings>(b).ok().map(Settings::clean), |a, b| Settings::merge(&a, &b))
-    }
-
-    fn ai_load_keys(&self) -> Loaded<Vec<Key>> {
-        load_path(self, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys)
-    }
-
-    fn ai_load_apps(&self) -> Loaded<Vec<AppKey>> {
-        load_path(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b))
-    }
-
-    fn ai_load_meta(&self, id: &str) -> Loaded<Meta> {
-        match chat::meta_path(id) {
-            Some(p) => load_path(self, &p, Meta::parse, |a, b| Meta::merge(&a, &b)),
-            None => Loaded::Unreadable,
-        }
-    }
-
-    fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.with_client_lent(|c| {
-            c.put(path, bytes).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())
-        })
-    }
-
-    fn ai_settings(&self) -> Settings {
-        self.ai_load_settings().for_view(Settings::default())
-    }
-
-    fn ai_keys(&self) -> Vec<Key> {
-        self.ai_load_keys().for_view(Vec::new()).into_iter().filter(|k| k.removed.is_none()).collect()
-    }
-
-    fn ai_apps(&self) -> Vec<AppKey> {
-        self.ai_load_apps().for_view(Vec::new())
-    }
-
-    fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
-        let merged = openai::merge_keys(&self.ai_load_apps().for_write(Vec::new())?, keys);
-        self.ai_write(APPS, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)
-    }
-
-    fn ai_chats(&self) -> Vec<Value> {
-        let metas: Vec<(String, Vec<u8>)> = self
-            .with_client(|c| {
-                Ok(c.list()
-                    .into_iter()
-                    .filter(|l| l.path.starts_with(chat::FOLDER) && l.path.ends_with("/meta") && !l.conflict)
-                    .filter_map(|l| Some((l.path.clone(), c.get(&l.path).ok()?)))
-                    .collect())
-            })
-            .unwrap_or_default();
-        let mut out: Vec<(u64, Value)> = metas
-            .into_iter()
-            .filter_map(|(path, b)| {
-                let id = path.strip_prefix(chat::FOLDER)?.strip_suffix("/meta")?.to_string();
-                let m = Meta::parse(&b)?;
-                chat::id_ok(&id).then(|| (m.at, json!({ "id": id, "title": m.title, "folder": m.folder, "at": m.at, "pin": m.pin })))
-            })
-            .collect();
-        out.sort_by_key(|b| std::cmp::Reverse(b.0));
-        out.into_iter().map(|(_, v)| v).collect()
-    }
-
-    fn ai_chat(&self, id: &str) -> Result<Chat, String> {
-        let folder = chat::chat_folder(id).ok_or("not a chat")?;
-        self.with_client(|c| {
-            let mut ch = Chat::default();
-            for l in c.list().into_iter().filter(|l| l.path.starts_with(&folder) && !l.path.ends_with("/meta")) {
-                // a record that cannot be read is an error, not a shorter chat: sending on a
-                // partial history would answer from, and branch off, the wrong thing
-                let bytes = c.get(&l.name).map_err(|e| e.to_string())?;
-                let r = Record::parse(&bytes).ok_or("a message in this chat cannot be read")?;
-                if l.path.ends_with(&r.id) {
-                    ch.add(r);
-                }
-            }
-            Ok(ch)
-        })
-    }
-
-    fn ai_meta(&self, id: &str) -> Meta {
-        self.ai_load_meta(id).for_view(Meta::default())
-    }
-
-    /// The window's `ai` command
-    fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String> {
-        match action["do"].as_str() {
-            Some("state") => {
-                let ai = app.state::<Ai>();
-                let ep = ai.endpoint.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.port);
-                Ok(json!({
-                    "settings": self.ai_settings(),
-                    "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
-                    "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
-                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
-                    "services": commonty_ai::route::SERVICES,
-                    "library": commonty_ai::connectors::Library::builtin().listed().collect::<Vec<_>>(),
-                    "endpoint": { "offered": crate::ai_endpoint::OFFERED, "port": ep },
-                }))
-            }
-            Some("set") => {
-                let mut s = self.ai_load_settings().for_write(Settings::default())?;
-                if let Some(w) = action.get("where") {
-                    s.where_ = serde_json::from_value::<Where>(w.clone()).map_err(|_| "where AI runs")?;
-                }
-                if let Some(svc) = action["service"].as_str() {
-                    if !commonty_ai::route::SERVICES.contains(&svc) {
-                        return Err("not a service chat reads".into());
-                    }
-                    let r: ServiceRoutes = serde_json::from_value(action["routes"].clone()).map_err(|_| "the service's routes")?;
-                    s.services.insert(svc.to_string(), r);
-                }
-                s.at = now();
-                self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
-                Ok(json!({ "settings": s }))
-            }
-            Some("addKey") => {
-                let pid = action["provider"].as_str().ok_or("which provider")?;
-                let p = provider::provider(pid).ok_or("not a provider Commonty knows")?;
-                let secret = action["secret"].as_str().map(str::trim).unwrap_or_default().to_string();
-                if secret.len() > 512 || secret.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                    return Err("that is not a key".into());
-                }
-                if secret.is_empty() && !p.base.is_empty() {
-                    return Err("paste the key".into());
-                }
-                let base = if p.base.is_empty() { Some(provider::base_ok(action["base"].as_str().unwrap_or(""))?.0) } else { None };
-                let name = action["name"].as_str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.to_string());
-                let key = Key { id: chat::new_id(), provider: pid.into(), name, secret, base, removed: None, added: now() };
-                // checked once with the provider's model list
-                let req = provider::models_request(&key)?;
-                let (status, mut body) = Https.send(&req)?;
-                let mut text = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut body, 4 << 20), &mut text);
-                if status != 200 {
-                    return Err(match status {
-                        401 | 403 => "The provider refused the key".to_string(),
-                        _ => format!("The provider answered {status}"),
-                    });
-                }
-                let models = provider::parse_models(&text);
-                // read again just before writing: unreadable stops here, nothing is written over it
-                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
-                keys.push(key.clone());
-                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
-                Ok(json!({ "key": key.view(), "models": models }))
-            }
-            Some("removeKey") => {
-                let id = action["id"].as_str().ok_or("which key")?;
-                // a removal is kept as a mark, so another device's older copy cannot bring the key back
-                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
-                for k in keys.iter_mut().filter(|k| k.id == id) {
-                    k.removed = Some(now());
-                    k.secret.clear();
-                }
-                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
-                Ok(json!({ "ok": true }))
-            }
-            Some("models") => {
-                let id = action["key"].as_str().ok_or("which key")?;
-                let key = self.ai_keys().into_iter().find(|k| k.id == id).ok_or("no such key")?;
-                let (status, mut body) = Https.send(&provider::models_request(&key)?)?;
-                let mut text = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut body, 4 << 20), &mut text);
-                if status != 200 {
-                    return Err(format!("The provider answered {status}"));
-                }
-                Ok(json!({ "models": provider::parse_models(&text) }))
-            }
-            Some("chats") => Ok(json!({ "chats": self.ai_chats() })),
-            Some("open") => {
-                let id = action["chat"].as_str().ok_or("which chat")?;
-                let ch = self.ai_chat(id)?;
-                Ok(json!({ "meta": self.ai_meta(id), "records": ch.records.values().collect::<Vec<_>>(), "leaf": ch.latest_leaf().map(|r| r.id.clone()) }))
-            }
-            Some("send") => self.ai_send(app, action),
-            Some("stop") => {
-                let id = action["id"].as_str().ok_or("which answer")?;
-                app.state::<Ai>().stopping.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
-                Ok(json!({ "ok": true }))
-            }
-            Some("rename") | Some("pin") => {
-                let id = action["chat"].as_str().ok_or("which chat")?;
-                let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
-                if let Some(t) = action["title"].as_str() {
-                    m.title = t.trim().chars().take(120).collect();
-                }
-                if action.get("pin").is_some() {
-                    m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;
-                }
-                m.at = now();
-                self.ai_write(&chat::meta_path(id).ok_or("not a chat")?, &serde_json::to_vec(&m).map_err(|e| e.to_string())?)?;
-                Ok(json!({ "meta": m }))
-            }
-            // deleted with no history, so it is gone from the boxes too
-            Some("delete") => {
-                let id = action["chat"].as_str().ok_or("which chat")?;
-                let folder = chat::chat_folder(id).ok_or("not a chat")?;
-                self.with_client_lent(|c| {
-                    let paths: Vec<String> = c.list().into_iter().filter(|l| l.path.starts_with(&folder)).map(|l| l.path).collect();
-                    for p in &paths {
-                        let _ = c.purge(p, p);
-                    }
-                    c.save().map_err(|e| e.to_string())
-                })?;
-                Ok(json!({ "ok": true }))
-            }
-            Some("addApp") => {
-                let name: String = action["name"].as_str().map(str::trim).unwrap_or("").chars().take(60).collect();
-                if name.is_empty() {
-                    return Err("name the app".into());
-                }
-                let limit: Limit = serde_json::from_value(action["limit"].clone()).unwrap_or_default();
-                if limit.provider.as_ref().is_some_and(|p| !self.ai_keys().iter().any(|k| &k.id == p)) {
-                    return Err("no such provider key".into());
-                }
-                let secret = openai::new_key();
-                let k = AppKey { id: chat::new_id(), name, hash: openai::key_hash(&secret), limit, daily_cap: action["dailyCap"].as_u64(), made: now(), revoked: None, last_used: None, last_program: None };
-                let mut all = self.ai_load_apps().for_write(Vec::new())?;
-                all.push(k.clone());
-                self.ai_keep_apps(&all)?;
-                // shown once, never kept
-                Ok(json!({ "app": app_view(&k), "key": secret }))
-            }
-            Some("revokeApp") => {
-                let id = action["id"].as_str().ok_or("which app")?;
-                let mut all = self.ai_load_apps().for_write(Vec::new())?;
-                for k in all.iter_mut().filter(|k| k.id == id) {
-                    k.revoked = Some(now());
-                }
-                self.ai_keep_apps(&all)?;
-                Ok(json!({ "ok": true }))
-            }
-            Some("endpoint") => crate::ai_endpoint::set(app, action["on"].as_bool().unwrap_or(false)),
-            // hearing and speaking on the device come with Dictation's runtime
-            Some("voice") => Err("Voice comes with Dictation on this device".into()),
-            _ => Err("not an AI action".into()),
-        }
-    }
-
-    /// A message sent: kept at once, answered behind, streamed to the window
-    fn ai_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String> {
+    fn ai_agent(&self, app: &AppHandle, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String> {
         use commonty_agent::server::Reply;
         use commonty_ai::dispatch::{self, Host};
         use commonty_ai::sdk::Request as Sdk;
+        use commonty_ai::runtime::backend::{Message, Tool};
         struct Provider<'a>(&'a Device);
         impl Host for Provider<'_> {
             fn run(&mut self, r: &Sdk) -> Result<Value, String> {
@@ -403,43 +157,55 @@ impl AiDevice for Device {
                 match r {
                     // what this device can offer today: the member's provider keys, by name
                     Sdk::Models { .. } => Ok(json!({ "models": keys.iter().map(|k| json!({ "route": format!("{}:", k.id), "provider": k.provider, "name": k.name })).collect::<Vec<_>>(), "note": "Models on devices and boxes are not available yet" })),
-                    Sdk::Chat { messages, route, tools, .. } => {
-                        // a provider key and its model, named by the program as "<key id>:<model>": no routing without models
-                        let (key, model) = route.as_deref().and_then(|r| r.split_once(':')).filter(|(k, m)| !k.is_empty() && !m.is_empty() && keys.iter().any(|x| x.id == *k)).ok_or("name a model as route \"<key id>:<model>\"; models on devices and boxes are not available yet")?;
-                        let settings = self.0.ai_settings();
-                        let limit = Limit { provider: Some(key.to_string()), ..Default::default() };
-                        let cands = candidates(&keys, model);
-                        let runner = AppRunner { keys: &keys, http: &Https };
-                        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: messages.clone(), passages: vec![], tools: tools.clone(), limits: Limits::default() };
-                        let mut events = String::new();
-                        let a = engine::answer(ask, &runner, &mut |e| {
-                            match &e {
-                                Event::Text { text } => events.push_str(&format!("{}\n", json!({ "type": "text", "text": text }))),
-                                Event::ToolCall { call } => events.push_str(&format!("{}\n", json!({ "type": "tool_call", "call": call }))),
-                                _ => {}
-                            }
-                            Flow::Go
-                        })
-                        .map_err(|e| e.to_string())?;
-                        events.push_str(&format!("{}\n", json!({ "type": "provenance", "provenance": a.provenance })));
-                        events.push_str(&format!("{}\n", json!({ "type": "done" })));
-                        Ok(json!({ "events": events }))
-                    }
+                    // judged and found allowed: the chat itself runs on a thread of its own, streaming
+                    Sdk::Chat { messages, route, tools, .. } => Ok(json!({ "chat": { "messages": messages, "route": route, "tools": tools } })),
                     _ => Err("this call is not available yet".into()),
                 }
             }
         }
         let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
         let mut host = Provider(self);
-        match dispatch::handle(&mut host, &commonty_ai::rules::Rules::default(), None, &bytes) {
-            dispatch::Reply::Done(v) => match v.get("events").and_then(Value::as_str) {
-                // a chat: the events follow as one stream of lines
-                Some(lines) => Ok(Reply::Then(json!({ "ok": true, "stream": "events" }), vec![Box::new(std::io::Cursor::new(lines.as_bytes().to_vec()))])),
-                None => Ok(Reply::Json(v)),
-            },
-            dispatch::Reply::Ask { name } => Err(format!("{name} asks the member, in the app's own window; that is not available yet")),
-            dispatch::Reply::Refused(why) => Err(why),
-        }
+        let done = match dispatch::handle(&mut host, &commonty_ai::rules::Rules::default(), None, &bytes) {
+            dispatch::Reply::Done(v) => v,
+            dispatch::Reply::Ask { name } => return Err(format!("{name} asks the member, in the app's own window; that is not available yet")),
+            dispatch::Reply::Refused(why) => return Err(why),
+        };
+        let Some(chat) = done.get("chat") else { return Ok(Reply::Json(done)) };
+        let messages: Vec<Message> = serde_json::from_value(chat["messages"].clone()).map_err(|e| e.to_string())?;
+        let tools: Vec<Tool> = serde_json::from_value(chat["tools"].clone()).map_err(|e| e.to_string())?;
+        // a provider key and its model, named by the program as "<key id>:<model>": no routing without models
+        let keys = self.ai_keys();
+        let (key, model) = chat["route"].as_str().and_then(|r| r.split_once(':')).filter(|(k, m)| !k.is_empty() && !m.is_empty() && keys.iter().any(|x| x.id == *k)).map(|(k, m)| (k.to_string(), m.to_string())).ok_or("name a model as route \"<key id>:<model>\"; models on devices and boxes are not available yet")?;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let d = app.state::<Device>();
+            let keys = d.ai_keys();
+            let settings = d.ai_settings();
+            let limit = Limit { provider: Some(key), ..Default::default() };
+            let cands = candidates(&keys, &model);
+            let runner = AppRunner { keys: &keys, http: &Https };
+            let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages, passages: vec![], tools, limits: Limits::default() };
+            let line = |v: Value| -> Vec<u8> { format!("{v}\n").into_bytes() };
+            let result = engine::answer(ask, &runner, &mut |e| {
+                let piece = match &e {
+                    Event::Text { text } => Some(line(json!({ "type": "text", "text": text }))),
+                    Event::ToolCall { call } => Some(line(json!({ "type": "tool_call", "call": call }))),
+                    _ => None,
+                };
+                // the program went away: stop asking the model
+                match piece {
+                    Some(p) if tx.send(p).is_err() => Flow::Stop,
+                    _ => Flow::Go,
+                }
+            });
+            let _ = match result {
+                Ok(a) => tx.send(line(json!({ "type": "provenance", "provenance": a.provenance }))),
+                Err(e) => tx.send(line(json!({ "type": "error", "error": e.to_string() }))),
+            };
+            let _ = tx.send(line(json!({ "type": "done" })));
+        });
+        Ok(Reply::Then(json!({ "ok": true, "stream": "events" }), vec![Box::new(Lines { rx, held: vec![], at: 0 })]))
     }
 
     fn ai_send(&self, app: &AppHandle, action: &Value) -> Result<Value, String> {
@@ -519,6 +285,32 @@ impl AiDevice for Device {
             tell(&app2, &json!({ "chat": chat2, "id": aid, "done": r, "kept": kept.err() }));
         });
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
+    }
+}
+
+/// Lines the chat thread sends, read as bytes as they come: the stream the program reads
+struct Lines {
+    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    held: Vec<u8>,
+    at: usize,
+}
+
+impl std::io::Read for Lines {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.held.len() {
+            match self.rx.recv() {
+                Ok(b) => {
+                    self.held = b;
+                    self.at = 0;
+                }
+                // the thread is done: the stream ends
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.held.len() - self.at);
+        out[..n].copy_from_slice(&self.held[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
     }
 }
 

@@ -291,7 +291,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
-            Service::Ai => crate::ai::AiDevice::ai_agent(&*device, req),
+            Service::Ai => crate::ai::AiDevice::ai_agent(&*device, &self.app, req),
         }
     }
 

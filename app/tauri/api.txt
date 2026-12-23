@@ -57,9 +57,9 @@ crate::agenttest: pub fn run(app: tauri::AppHandle)
 crate::agenttest: pub fn seen_status()
 crate::agenttest: pub fn start()
 crate::ai: #[derive(Default)] pub struct Ai
-crate::ai: impl AiDevice for Device
 crate::ai: impl Http for Https
 crate::ai: impl Runner for AppRunner<'_>
+crate::ai: impl std::io::Read for Lines
 crate::ai: pub const APPS: &str
 crate::ai: pub const KEYS: &str
 crate::ai: pub const SETTINGS: &str
