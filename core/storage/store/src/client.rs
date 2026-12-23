@@ -7,6 +7,8 @@ pub use direct::{Cached, Direct};
 
 #[path = "missing.rs"]
 mod missing;
+#[path = "whole.rs"]
+mod whole;
 pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
@@ -1281,12 +1283,15 @@ impl Client {
                 c.stores.insert(b.place, Arc::new(s));
             }
         }
-        // bytes appended to an open bundle after the last save belong to nothing
-        for b in c.cat.bundles.values() {
-            if b.state != BundleState::Stored {
-                let p = c.cache_path(&b.id);
-                if fs::metadata(&p).map(|m| m.len() > b.len).unwrap_or(false) {
-                    OpenOptions::new().write(true).open(&p)?.set_len(b.len)?;
+        // a bundle whose file is longer than its record is closed at the
+        // length on record, and the file left as it is
+        for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
+            if fs::metadata(dir.join("cache").join(hex(&b.id))).is_ok_and(|m| m.len() > b.len) {
+                if b.len > 0 {
+                    b.state = BundleState::Sealed;
+                    c.unsaved = true;
+                } else {
+                    OpenOptions::new().write(true).open(dir.join("cache").join(hex(&b.id)))?.set_len(0)?;
                 }
             }
         }
@@ -2773,7 +2778,7 @@ impl Client {
         if self.tell(&key, &listed)? == 0 {
             return Ok(false);
         }
-        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed);
+        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
         if all_up && self.writes.sent(count) {
             match fs::remove_file(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -4149,6 +4154,12 @@ impl Client {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
+                let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
+                if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
+                    return here;
+                }
+                let mut sealed = self.sealed_from_boxes(loc)?;
+                self.still_open()?;
                 return crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
             }
         }
@@ -4878,7 +4889,7 @@ impl Client {
             .cat
             .bundles
             .values()
-            .filter(|b| b.state == BundleState::Sealed)
+            .filter(|b| b.state == BundleState::Sealed && !self.stays_here(b))
             .map(|b| b.id)
             .collect();
         // the app's uploader takes sealed bundles (upload.rs): this flush
@@ -4901,6 +4912,11 @@ impl Client {
                 // the next flush sends it, under its new name
                 Err(e) if name_taken(&e) => {
                     self.move_bundle(&id)?;
+                    report.more = true;
+                    continue;
+                }
+                Err(Error::Tampered(_) | Error::Corrupt(_)) if self.set_apart(&id)? => {
+                    report.warnings.push("a file's part on this device is damaged and stays here: see which files are not on the boxes".into());
                     report.more = true;
                     continue;
                 }
@@ -4939,8 +4955,7 @@ impl Client {
                 continue;
             };
             if rec.old.is_some() {
-                self.migrate(&id, cur)?;
-                report.migrated += 1;
+                report.migrated += self.migrate(&id, cur)? as usize;
                 continue;
             }
             let target = wanted.get(&id).copied().unwrap_or(cur);
@@ -4952,9 +4967,17 @@ impl Client {
             let on_path = (1..=target.0 + target.1)
                 .any(|d| effective_ratio(target.0, target.1, d) == Some(cur));
             let grows = eff.0 + eff.1 > cur.0 + cur.1;
-            if eff != cur && (!on_path || grows) {
-                self.migrate(&id, eff)?;
-                report.migrated += 1;
+            let in_vain = || self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+            if eff != cur && (!on_path || grows) && !in_vain() {
+                match self.migrate(&id, eff) {
+                    Err(Error::Tampered(why)) => {
+                        let why = format!("bundle {} stays as it is on the boxes: {why}", hex(&id[..6]));
+                        eprintln!("storage: {why}");
+                        report.warnings.push(why);
+                        self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                    }
+                    done => report.migrated += done? as usize,
+                }
             }
         }
         if !self.cat.strays.is_empty() {
@@ -5022,27 +5045,36 @@ impl Client {
         Ok(())
     }
 
+    // a bundle's bytes to cut into pieces: this device's copy, or the boxes'
+    // when it does not open, and never bytes that do not
     fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
-        if let Ok(b) = fs::read(self.cache_path(&rec.id)) {
-            if b.len() as u64 >= rec.len {
-                return Ok(b[..rec.len as usize].to_vec());
+        let opens = self.opens(rec);
+        let here = fs::read(self.cache_path(&rec.id)).ok().filter(|b| b.len() as u64 >= rec.len);
+        if let Some(mut b) = here {
+            b.truncate(rec.len as usize);
+            if opens.all(&b) {
+                return Ok(b);
             }
         }
-        match &rec.stripe {
-            Some(s) => self.fetch_bundle(&self.freshest_stripe(s)),
-            None => Err(Error::Corrupt("bundle missing from the cache")),
+        let Some(s) = &rec.stripe else {
+            return Err(Error::Corrupt("bundle missing from the cache"));
+        };
+        let b = self.fetch_bundle(&self.freshest_stripe(s))?;
+        if !opens.all(&b) {
+            return Err(Error::Tampered("a chunk in it does not open"));
         }
+        Ok(b)
     }
 
     // pieces made, signed, placed and written; the stripe record beside them
     fn write_stripe(
         &mut self,
         rec: &BundleRec,
+        bytes: Vec<u8>,
         k: u64,
         m: u64,
         rev: u64,
     ) -> Result<(Stripe, Vec<String>), Error> {
-        let bytes = self.bundle_bytes(rec)?;
         let (plen, files) = pipeline::pieces(&rec.id, &bytes, k as usize, m as usize)?;
         let mut st = Stripe {
             bundle: rec.id,
@@ -5397,7 +5429,7 @@ impl Client {
             .get(id)
             .cloned()
             .ok_or(Error::Corrupt("bundle"))?;
-        let (st, warnings) = self.write_stripe(&rec, k, m, 1)?;
+        let (st, warnings) = self.write_stripe(&rec, self.bundle_bytes(&rec)?, k, m, 1)?;
         if let Some(r) = self.cat.bundles.get_mut(id) {
             r.stripe = Some(st);
             r.state = BundleState::Stored;
@@ -5416,8 +5448,10 @@ impl Client {
     }
 
     // A ratio change, step by step as the core's migration says: the new set
-    // written in full and recorded before any old piece goes.
-    fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<(), Error> {
+    // written in full and recorded before any old piece goes, and the old ones
+    // go once each new one answers with its signed header and its length.
+    // Whether that is all done.
+    fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<bool, Error> {
         let rec = self
             .cat
             .bundles
@@ -5425,28 +5459,31 @@ impl Client {
             .cloned()
             .ok_or(Error::Corrupt("bundle"))?;
         let Some(cur) = rec.stripe.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let (old, new) = match rec.old.clone() {
             // a migration that stopped after the switch: only the dropping is left
             Some(old) => (old, cur),
             None => {
                 if (cur.k as u64, cur.m as u64) == (k, m) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 // the pieces known here may be gone, cut anew by another
                 // device: its record is taken over, nothing written
-                if self.bundle_bytes(&rec).is_err() {
-                    if let Some((other, _)) = self.cut_anew(&cur) {
+                let bytes = match self.bundle_bytes(&rec) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let (other, _) = self.cut_anew(&cur).ok_or(e)?;
                         if let Some(r) = self.cat.bundles.get_mut(id) {
                             r.stripe = Some(other);
                         }
-                        return self.save();
+                        self.save()?;
+                        return Ok(true);
                     }
-                }
+                };
                 let mut mig =
                     ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
-                let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
+                let (new, _) = self.write_stripe(&rec, bytes, k, m, cur.rev + 1)?;
                 while let Step::WriteNew(i) = ratio::next_step(&mig) {
                     mig = ratio::apply(&mig, Step::WriteNew(i));
                 }
@@ -5460,11 +5497,15 @@ impl Client {
             }
         };
         debug_assert!(new.k != old.k || new.m != old.m);
+        if !(Cached { bundle: *id, stripe: self.freshest_stripe(&new), stores: self.stores.clone() }).stored_safely() {
+            return Ok(false);
+        }
         self.drop_stripe(&self.freshest_stripe(&old));
         if let Some(r) = self.cat.bundles.get_mut(id) {
             r.old = None;
         }
-        self.save()
+        self.save()?;
+        Ok(true)
     }
 
     fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
