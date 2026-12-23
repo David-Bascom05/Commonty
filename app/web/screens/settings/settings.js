@@ -1245,6 +1245,7 @@ export const closedAccount = {
         el("h1", { text: "Your account was erased" }),
         el("p", { text: `It was closed on ${day(c.since)}, and everything in it is erased. Its username stays reserved.` })));
     }
+    const left = el("div", { className: "missing", role: "status", hidden: true });
     const restore = form(async () => {
       await invoke("manage", { action: { do: "restoreAccount", pin: status.needsPin ? take("again") : null } });
       await refresh();
@@ -1256,13 +1257,17 @@ export const closedAccount = {
         e.preventDefault();
         try {
           const r = await invoke("manage", { action: { do: "exportAll", pin: status.needsPin ? take("again") : null } });
-          if (r.pending) toast(r.pending);
+          // stays on the screen: what is missing goes when the account does
+          const missing = r.missing || [];
+          left.replaceChildren(...(missing.length ? [el("p", { text: r.pending }), el("ul", {}, ...missing.map((m) => el("li", { text: m })))] : []));
+          left.hidden = !missing.length;
+          if (r.pending && !missing.length) toast(r.pending);
         } catch (err) { fail(err); }
       } }),
       el("c-button", { label: "Restore account", type: "submit", full: true })));
     return el("div", { className: "flow" }, el("div", { className: "card-in" },
       el("h1", { text: "Your account is closed" }),
       el("p", { text: `Until ${day(c.until)} you can still restore it or download everything in it. Then everything in it is erased for good.` }),
-      restore));
+      restore, left));
   },
 };

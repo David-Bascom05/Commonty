@@ -163,6 +163,9 @@ pub trait PhotosAlbumsExt {
     fn photos_shared(&self, action: &Value) -> Result<Value, String>;
     fn shared_card(&self, v: &Value) -> Value;
     fn shared_refresh(&self) -> Result<Value, String>;
+    /// Every photo of the album, as it was taken, into the person's download;
+    /// `own`: a photo of theirs already written there, by its name
+    fn shared_download(&self, ns: &Namespace, own: &dyn Fn(&Key) -> Option<(String, std::path::PathBuf)>, out: &mut commonty_app_device::download::Out) -> Result<(), String>;
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
@@ -292,6 +295,30 @@ impl PhotosAlbumsExt for Device {
         Ok(list)
     }
 
+    fn shared_download(&self, ns: &Namespace, own: &dyn Fn(&Key) -> Option<(String, std::path::PathBuf)>, out: &mut commonty_app_device::download::Out) -> Result<(), String> {
+        let v = self.shared_sync(ns)?;
+        let album = named(ns);
+        let name = v["name"].as_str().unwrap_or("Album");
+        let folders = ["Photos", "Shared albums", name];
+        let shown = folders.join("/");
+        if let Some(n) = v["unread"].as_u64().filter(|n| *n > 0) { out.missing(&shown, &format!("{n} of its photos could not be read")); }
+        let s = self.this_sitting().ok_or("locked")?;
+        let (entries, boxes) = s.memory(|a: &mut Albums| a.0.get(&album).map(|r| (r.entries.values().cloned().collect::<Vec<_>>(), r.boxes.clone())))
+            .flatten().ok_or("locked")?;
+        for e in entries {
+            // this person's own: their library has its name, and it is written
+            if let Some((name, at)) = own(&e.id) {
+                out.also(&at, &folders, &name, Some(e.taken));
+                continue;
+            }
+            let reader = reader_of(&boxes, ns, &e.storage);
+            // the album has no file names of others' photos: by its first bytes
+            let ext = album::first_bytes(&e, &reader).map(|f| extension(&f)).unwrap_or("bin");
+            out.file(&folders, &format!("{}.{ext}", hex::encode(&e.id[..6])), Some(e.taken), &mut |w| album::original_to(&e, &reader, w));
+        }
+        Ok(())
+    }
+
     /// An album the live change feed says changed (feed.rs): read again,
     /// and its card in the kept list with it
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String> {
@@ -321,7 +348,7 @@ impl PhotosAlbumsExt for Device {
         let have = |k: &str| self.shared_tile_local(&s, &album, k).is_some();
         let thing_key = key_of(&ns.thing)?;
         let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
-        let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
+        let (name, entries, boxes, authors, unread) = self.with_shared_device(ns.clone(), false, |c, device| {
             let way = Speak(device.as_ref());
             let space = Space { c, users: &users, account, way: &way };
             let entries = album::entries(&space);
@@ -332,7 +359,8 @@ impl PhotosAlbumsExt for Device {
                 }
             }
             let authors = note_keys(&space, &name_of);
-            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
+            let unread = album::Space::names(&space).iter().filter(|n| n.starts_with("e/")).count().saturating_sub(entries.len());
+            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors, unread))
         })?;
         // what a locked phone names in this album's previews (notify.rs)
         #[cfg(target_os = "android")]
@@ -348,6 +376,8 @@ impl PhotosAlbumsExt for Device {
             "album": album, "name": name, "org": ns.record, "orgName": org_name,
             "canAdd": allows(&access, &account, &thing, Rung::Write),
             "canManage": allows(&access, &account, &thing, Rung::Manage),
+            // photos added whose entries do not read or check
+            "unread": unread,
             "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
@@ -580,8 +610,7 @@ impl PhotosAlbumsExt for Device {
 }
 
 // a saved original's extension, from its first bytes
-#[cfg(not(target_os = "android"))]
-fn extension(b: &[u8]) -> &'static str {
+pub(crate) fn extension(b: &[u8]) -> &'static str {
     use commonty_photos_core::kept::{sniff, Kind};
     match sniff(b) {
         Kind::Jpeg => "jpg",

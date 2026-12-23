@@ -321,6 +321,10 @@ pub struct Step {
     pub check: Option<Vec<u8>>,
     /// adding a device, on the device already in
     pub adding: Option<Adding>,
+    /// what "Download everything" could not save, and why: with any, it is
+    /// not everything and `done` is not said
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

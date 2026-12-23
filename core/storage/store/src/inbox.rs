@@ -171,6 +171,16 @@ pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error> {
     Ok(at.iter().min().map(|oldest| (at.len(), *oldest)))
 }
 
+/// An item waiting, by its name, opened: its path and bytes; None once it is
+/// taken in
+pub fn read_item(dir: &Path, name: &str, ring: &Ring) -> Result<Option<(String, Vec<u8>)>, Error> {
+    match fs::read(at(dir, name)) {
+        Ok(sealed) => open_item(ring, &sealed).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 // One item opened: its path and bytes
 pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error> {
     let mut r = Reader::new(sealed);

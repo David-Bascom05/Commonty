@@ -251,6 +251,21 @@ pub fn import_pool() -> &'static rayon::ThreadPool {
             .unwrap_or_else(|_| rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("one thread"))
     })
 }
+/// An original's first bytes, from its kept form read by range: what it is.
+pub fn first_bytes(read: kept::Range) -> Result<[u8; 16], String> {
+    let mut first = [0u8; 16];
+    let (codec, _) = kept::head(&read(0, kept::HEAD as u64)?)?;
+    if codec == commonty_photos_codecs::lepton::ID {
+        // only a JPEG is made smaller so, and all of it is
+        first[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        return Ok(first);
+    }
+    let b = read(kept::HEAD as u64 + mp4::playable_at(codec), 16)?;
+    let n = b.len().min(16);
+    first[..n].copy_from_slice(&b[..n]);
+    Ok(first)
+}
+
 pub(crate) const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
 
 /// An upload's work, done with no library held (`make`, `make_big`): its
@@ -1089,6 +1104,13 @@ impl Photos {
     pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
         let item = self.get(id, open).ok_or("no such photo")?;
         kept::restore(&b.get(&original(&item.content))?, &CODECS)
+    }
+
+    /// A stored original written to `out` as it was given, read in parts;
+    /// `content` as its entry names it.
+    pub fn original_to(b: &dyn Blobs, content: &str, out: &mut dyn std::io::Write) -> Result<(), String> {
+        let name = original(content);
+        kept::restore_to(&mut |at, len| b.get_range(&name, at, len), &CODECS, out)
     }
 
     // The one place Hidden is kept out (photos.md, Browsing): every view,

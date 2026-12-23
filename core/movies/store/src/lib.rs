@@ -63,6 +63,14 @@ impl commonty_movies_core::probe::At for StoredFile<'_> {
 fn details_name(id: &str) -> String { format!("movies/m/{id}") }
 pub fn art_name(name: &str) -> String { format!("movies/art/{name}") }
 fn original(content: &str) -> String { format!("movies/o/{content}") }
+/// Where originals and the copies made of them are kept.
+pub const ORIGINALS: &str = "movies/o/";
+/// An original (or a copy) written to `out` as it came, read in parts;
+/// `content` as its video names it.
+pub fn original_to(b: &dyn Blobs, content: &str, out: &mut dyn std::io::Write) -> Result<(), String> {
+    let name = original(content);
+    kept::restore_to(&mut |at, len| b.get_range(&name, at, len), &[], out)
+}
 fn head_name(id: &str, from: u64) -> String { format!("movies/h/{id}-{from}") }
 const STATE: &str = "movies/state";
 const TRASH: &str = "movies/trash";

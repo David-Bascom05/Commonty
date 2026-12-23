@@ -84,4 +84,12 @@ fn movies_add_a_silent_video_list_and_play_it() {
     }
     assert!(all == original, "the film played back is not the file added");
     assert!(laptop.movie_bytes(&format!("/{}/mv/{id}", "0".repeat(32)), 0, 16).is_err(), "another opening's token");
+
+    // "Download everything": the film as it came, under its own name
+    let to = w.tmp.path().join("to");
+    std::fs::create_dir(&to).unwrap();
+    let d = laptop.test_download(&to).unwrap();
+    assert!(!d.missing.iter().any(|m| m.contains("Movies")), "{:?}", d.missing);
+    assert!(std::fs::read(d.folder.join("Movies/Quiet Test (2024)/Quiet Test (2024).mp4")).unwrap() == original);
+    assert!(!d.folder.join("movies/o").exists());
 }

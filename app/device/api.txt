@@ -12,6 +12,7 @@ crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
+crate: pub mod download
 crate: pub mod feed
 crate: pub mod gitlocal
 crate: pub mod guest_words
@@ -190,7 +191,6 @@ crate::crash::native: pub fn module() -> Option<(usize, usize)>
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl Device
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
-crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
 crate::device: impl Device :: pub fn activity(&self)
 crate::device: impl Device :: pub fn after_unlock(&self)
@@ -297,6 +297,27 @@ crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
 crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
 crate::devkey: pub struct HeldKey(FileDeviceKey)
+crate::download: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Downloaded
+crate::download: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Downloaded :: pub files: usize
+crate::download: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Downloaded :: pub folder: PathBuf
+crate::download: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Downloaded :: pub missing: Vec<String>
+crate::download: impl Device
+crate::download: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn test_download(&self, dir: &Path) -> Result<Downloaded, String>
+crate::download: impl Device :: pub fn download_everything(&self, dir: &Path) -> Result<Downloaded, String>
+crate::download: impl Downloaded
+crate::download: impl Downloaded :: pub fn said(self) -> Step
+crate::download: impl Watched<'_>
+crate::download: impl Write for Watched<'_>
+crate::download: impl<'a> Out<'a>
+crate::download: impl<'a> Out<'a> :: pub fn also(&mut self, written: &Path, folders: &[&str], name: &str, at: Option<i64>)
+crate::download: impl<'a> Out<'a> :: pub fn done(&mut self, stored: &str)
+crate::download: impl<'a> Out<'a> :: pub fn file(&mut self, folders: &[&str], name: &str, at: Option<i64>, write: &mut dyn FnMut(&mut dyn Write) -> Result<(), String>) -> Option<PathBuf>
+crate::download: impl<'a> Out<'a> :: pub fn made(&mut self, prefix: &str)
+crate::download: impl<'a> Out<'a> :: pub fn missing(&mut self, what: &str, why: &str)
+crate::download: pub const MISSING: &str
+crate::download: pub const NOT_FINISHED: &str
+crate::download: pub fn safe(name: &str) -> String
+crate::download: pub struct Out<'a>
 crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>
 crate::feed: #[derive(Default)] pub struct Feed
 crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending
@@ -346,6 +367,7 @@ crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
 crate::hooks: pub fn client_synced(device: &Device)
+crate::hooks: pub fn download(device: &Device, out: &mut crate::download::Out)
 crate::hooks: pub fn ended_for(dir: &Path) -> Vec<String>
 crate::hooks: pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
@@ -368,6 +390,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: 
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])
 crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
+crate::hooks: pub trait Service: Sync + Send :: fn download(&self, _device: &Device, _out: &mut crate::download::Out)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
@@ -667,6 +690,7 @@ crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
+crate::testing: #[cfg(unix)] pub fn serve_box_for(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owners: &[Key], gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining

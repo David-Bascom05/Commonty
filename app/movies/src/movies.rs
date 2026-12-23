@@ -122,6 +122,60 @@ pub fn forget() {
     crate::movies_cast::locked();
 }
 
+/// "Download everything" (accounts.md, Closing an account): every film and
+/// episode as it came, in a folder of its title, its subtitles and the copy
+/// made for phones beside it. What the library says of them goes with the
+/// account's other files, as it is stored.
+pub fn download(device: &Device, out: &mut commonty_app_device::download::Out) {
+    use commonty_movies_store::{original_to, ORIGINALS};
+    let b = Store(device);
+    let stored = match b.list("movies/") {
+        Ok(l) if l.is_empty() => return,
+        Ok(l) => l,
+        Err(e) => return out.missing("Movies", &e),
+    };
+    let read = opened(device, ME).and_then(|o| {
+        let mut lib = o.lib.write().unwrap_or_else(|e| e.into_inner());
+        let fresh = lib.refresh(&b, &Mine(&b));
+        Ok((lib.library().clone(), lib.unread(), fresh))
+    });
+    let library = match read {
+        Ok((l, unread, fresh)) => {
+            if let Err(e) = fresh { out.missing("What changed in Movies lately", &e); }
+            if unread > 0 { out.missing("Movies", &format!("{unread} of its records could not be read: those films are in Movies/Without a name")); }
+            l
+        }
+        Err(e) => {
+            out.missing("The names of Movies", &e);
+            Default::default()
+        }
+    };
+    let mut used = std::collections::HashSet::new();
+    for v in library.videos.values() {
+        let title = library.titles.get(&v.title).map_or("Without a title".to_string(), |t| t.year.map_or(t.name.clone(), |y| format!("{} ({y})", t.name)));
+        let folders: &[&str] = if v.trashed.is_some() { &["Movies", "Trash", &title] } else { &["Movies", &title] };
+        let name = if v.name.trim().is_empty() { format!("{}.{}", v.id, v.container) } else { v.name.clone() };
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+        used.insert(format!("{ORIGINALS}{}", v.content));
+        out.file(folders, &name, Some(v.added), &mut |w| original_to(&b, &v.content, w));
+        if let Some(copy) = &v.copy {
+            used.insert(format!("{ORIGINALS}{copy}"));
+            out.file(folders, &format!("{stem} (copy for phones).mp4"), Some(v.added), &mut |w| original_to(&b, copy, w));
+        }
+        for (lang, stored) in &v.subtitles {
+            out.done(stored);
+            out.file(folders, &format!("{stem}.{lang}.vtt"), Some(v.added), &mut |w| w.write_all(&b.get(stored)?).map_err(|e| e.to_string()));
+        }
+    }
+    // originals no record names: one that did not read, say
+    for (n, _) in stored.iter().filter(|(n, _)| n.starts_with(ORIGINALS)) {
+        out.done(n);
+        if used.contains(n) { continue; }
+        let content = &n[ORIGINALS.len()..];
+        out.file(&["Movies", "Without a name"], content, None, &mut |w| original_to(&b, content, w));
+    }
+}
+
 struct Store<'a>(&'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)

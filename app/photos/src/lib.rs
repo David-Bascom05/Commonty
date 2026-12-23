@@ -6,11 +6,14 @@
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
+#[cfg(all(test, unix))]
+mod e2e_download;
 pub mod map;
 pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_download;
 pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;
@@ -59,6 +62,9 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn download(&self, device: &Device, out: &mut commonty_app_device::download::Out) {
+        photos_download::download(device, out);
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         // an album read again into Photos' cache

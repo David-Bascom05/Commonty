@@ -208,7 +208,7 @@ fn closed_restored_closed_again_then_erased_when_due_with_the_name_kept() {
     // downloading everything is the closed account's alone, and asks for
     // the device again
     let out = tempfile::tempdir().unwrap();
-    let e = phone.export_to(out.path()).unwrap_err();
+    let e = phone.download_everything(out.path()).unwrap_err();
     assert!(e.contains("closed account"), "{e}");
     assert!(phone.may_export_all(&z(PIN)).is_err());
 
@@ -238,8 +238,10 @@ fn closed_restored_closed_again_then_erased_when_due_with_the_name_kept() {
     assert!(phone.view("after-close.txt").is_err(), "nothing new reaches the boxes");
     assert!(phone.may_export_all(&z("000000")).is_err(), "the wrong PIN");
     phone.may_export_all(&z(PIN)).unwrap();
-    let (folder, files) = phone.export_to(out.path()).unwrap();
-    assert_eq!(files, 2);
+    let crate::download::Downloaded { folder, files, missing } = phone.download_everything(out.path()).unwrap();
+    assert_eq!((files, missing), (3, vec![]));
+    // what is only on this device is in it too
+    assert_eq!(std::fs::read(folder.join("after-close.txt")).unwrap(), b"local only");
     assert_eq!(std::fs::read(folder.join("notes.txt")).unwrap(), b"ann's notes");
     assert_eq!(std::fs::read(folder.join("photos/2026/beach.jpg")).unwrap(), b"a photo");
     // a new device still signs in to take it all out
