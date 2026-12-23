@@ -333,7 +333,7 @@ impl Client {
                     }
                 }
                 Err(e) if staging::damaged(&e) => {
-                    fs::rename(&at, self.dir.join(staging::STAGING).join(format!(".damaged-{name}")))?;
+                    fs::rename(&at, self.dir.join(staging::STAGING).join(format!("{}{name}", staging::DAMAGED)))?;
                 }
                 Err(e) => return Err(e),
             }
@@ -349,9 +349,11 @@ impl Client {
 
     /// The same for the staged saves named only (the drive's left from
     /// before a quit, not those its worker commits itself); names no longer
-    /// there are passed over
+    /// there are passed over. One that cannot be taken in holds back none
+    /// after it (as take_inbox_items); the first such error is the answer
     pub fn take_staged_named(&mut self, names: &[String]) -> Result<usize, Error> {
         let mut n = 0;
+        let mut held = None;
         let here = staging::items(&self.dir)?;
         for name in names.iter().filter(|n| here.contains(n)) {
             let at = self.dir.join(staging::STAGING).join(name);
@@ -371,11 +373,14 @@ impl Client {
                 }
                 // changed or cut on the disk: set aside, never taken in short
                 Err(e) if staging::damaged(&e) => {
-                    fs::rename(&at, self.dir.join(staging::STAGING).join(format!(".damaged-{name}")))?;
+                    fs::rename(&at, self.dir.join(staging::STAGING).join(format!("{}{name}", staging::DAMAGED)))?;
                 }
-                Err(e) => return Err(e),
+                Err(e @ Error::Io(_)) => return Err(e),
+                Err(e) => {
+                    held.get_or_insert(e);
+                }
             }
         }
-        Ok(n)
+        held.map_or(Ok(n), Err)
     }
 }

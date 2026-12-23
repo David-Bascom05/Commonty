@@ -313,6 +313,8 @@ impl Device {
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
+            unread_saves: commonty_storage::inbox::unread(&self.storage_dir())
+                .map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
         }
     }

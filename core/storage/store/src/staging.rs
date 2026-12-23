@@ -157,6 +157,9 @@ pub fn space_of(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix(SPACE)?.split_once('/')
 }
 
+// what a save set aside as damaged has before its name
+pub(crate) const DAMAGED: &str = ".damaged-";
+
 /// Every whole staged save, oldest first
 pub fn items(dir: &Path) -> Result<Vec<String>, Error> {
     let mut names: Vec<String> = match fs::read_dir(dir.join(STAGING)) {

@@ -443,8 +443,14 @@ function storageTab() {
       ? "Your boxes are all in one home. Add boxes in two other homes to protect your files."
       : "Your boxes are in two homes. Add a box in a third home to protect your files.",
   }) : null;
+  const lost = status.unreadSaves;
+  const unread = lost ? el("c-row", {
+    icon: "file", title: lost.count === 1 ? "1 save could not be read" : `${lost.count.toLocaleString()} saves could not be read`,
+    badge: "Kept here", badgeTone: "amber",
+    meta: lost.count === 1 ? `Saved ${when(lost.oldest)}` : `The oldest saved ${when(lost.oldest)}`,
+  }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(uploads, sharedRow, homes)));
+    section("On this device", rows(uploads, unread, sharedRow, homes)));
 }
 
 function device() {

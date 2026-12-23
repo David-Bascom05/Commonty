@@ -94,6 +94,9 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub joining: Option<Joining>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub pending: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub recovery: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves :: pub count: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves :: pub oldest: u64
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
@@ -280,6 +283,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub shared_protection: Option<SharedProtection>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub sign_in: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unlocked: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unread_saves: Option<UnreadSaves>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub update_ready: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub uploads: Uploads
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub username: Option<String>
