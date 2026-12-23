@@ -463,9 +463,11 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     # the box taken off later is the liar, honest again: the damaged copies it
     # keeps as evidence (pinned) still take its disk, so no piece of their
     # stripes may move onto it, while any other box can take its pieces. The
-    # box kept is a1, or a2 when a1 was the liar
-    gone = liar
-    keeper = "a2" if liar == "a1" else "a1"
+    # box kept is a1, or a2 when a1 was the liar. With home-loss protection
+    # off (src/protection.rs) nothing is kept as evidence: the liar holds no
+    # copy any more, and the other box of its home is the one taken off
+    other_a = "a2" if liar == "a1" else "a1"
+    gone, keeper = (liar, other_a) if pieces(liar) else (other_a, liar)
     laptop.succeed(f"commonty-storage mine add {keeper} attic")
     laptop.succeed(f"commonty-storage mine add {gone} garage")
     laptop.fail(f"commonty-storage mine add {gone} again")
