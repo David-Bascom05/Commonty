@@ -120,7 +120,7 @@ fn the_page_list_is_there_again_on_both_devices_after_a_lock() {
     let (da, db) = (tmp.path().join("laptop-pages"), tmp.path().join("phone-pages"));
     let mut pa = Pages::new(a.device_key().public());
     let mut pb = Pages::new(b.device_key().public());
-    let mut make = |p: &mut Pages, c: &mut Client, dir: &Path, title: &str| {
+    let make = |p: &mut Pages, c: &mut Client, dir: &Path, title: &str| {
         let page = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
         p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
         run(c, dir, |o| p.after_edit(o, 1_000)).unwrap();
@@ -139,7 +139,7 @@ fn the_page_list_is_there_again_on_both_devices_after_a_lock() {
         t.sort();
         t
     };
-    let mut again = |c: &mut Client, dir: &Path| {
+    let again = |c: &mut Client, dir: &Path| {
         let mut p = Pages::new(c.device_key().public());
         assert!(run(c, dir, |o| p.restore(o)).unwrap(), "what was kept is there");
         run(c, dir, |o| p.pull(o)).unwrap();
