@@ -57,7 +57,9 @@ impl<K: Ord> Marks<K> {
         K: Clone,
     {
         let gone: Vec<K> = self.0.range(from..).map(|(k, _)| k).take_while(|k| theirs(k)).cloned().collect();
-        gone.iter().for_each(|k| drop(self.0.remove(k)));
+        for k in &gone {
+            self.0.remove(k);
+        }
         !gone.is_empty()
     }
 
