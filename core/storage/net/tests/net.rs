@@ -3719,6 +3719,55 @@ fn boxes_started_together_find_each_other_within_a_minute() {
     }
 }
 
+// What a box remembers of another being away runs on the clock its silence
+// runs on. On two clocks a box back for a while was still taken for away, and
+// when the silence was long enough its pieces were rebuilt though it had them
+// (storage-expiry, 2026-12-23: a second counts for a minute there)
+#[test]
+fn a_box_that_is_back_is_not_remembered_as_away_past_its_silence() {
+    let (mut w, listed) = World::listed(2);
+    let b = &w.boxes[0];
+    let repairer = |scale: u64| {
+        let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+            "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
+            "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "time_scale": scale,
+        })).unwrap();
+        Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone())
+    };
+    let (fast, real) = (repairer(60), repairer(1));
+    let up = |r: &Repairer| r.fleet().places.iter().filter(|p| p.up).count();
+    w.stop(1);
+    assert_eq!((up(&fast), up(&real)), (1, 1));
+    w.start(1);
+    // half a minute of the fast clock, and more
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(up(&fast), 2, "back, and still taken for away");
+    assert_eq!(up(&real), 1, "asked again within half a minute: each disk of a box would");
+}
+
+// An owner whose turn comes when the round is over: its stripes are not begun,
+// and its first is the first of the next round
+#[test]
+fn an_owner_whose_turn_comes_too_late_begins_the_next_round() {
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..3 {
+        c.put(&format!("movie{i}.mkv"), &data(17_000_000, 40 + i)).unwrap();
+    }
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let mut r = w.repairer(0, &listed);
+    let all = r.round().stripes;
+    assert!(all >= 3, "{all}");
+    r.round_most = std::time::Duration::ZERO;
+    for _ in 0..2 {
+        let rep = r.round();
+        assert_eq!((rep.stripes, rep.rebuilt, rep.scrub_pending), (0, 0, true), "{rep:?}");
+    }
+    r.round_most = commonty_storage::round::Round::MOST;
+    assert_eq!(r.round().stripes, all, "one was passed over");
+}
+
 // A box OS rollout, 2026-12-20: the first box on the new release (the
 // reach book's, 0.46) asked the old boxes (0.45) for the book, which they
 // do not know, and read none of the addresses the old storage Worker still
