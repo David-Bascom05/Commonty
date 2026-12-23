@@ -314,6 +314,36 @@ fn keep(c: &Config, id: &str, k: &Kept) -> Result<(), String> {
     host::replace_file(&settings_path(c, id), &sealed, host::own_uid(), 0o600)
 }
 
+fn number_path(c: &Config, id: &str) -> PathBuf {
+    host::dirs(c, id).disks.join("game-number")
+}
+
+// the number of the form these settings came by; beside them, not in them, so
+// that a box gone back a release still reads its servers' settings
+fn kept_number(c: &Config, id: &str) -> Result<Option<u64>, String> {
+    match fs::read_to_string(number_path(c, id)) {
+        Ok(n) => n.trim().parse().map(Some).map_err(|_| "a damaged settings number".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The number to keep with a form given as `given`, or why it is not taken:
+/// an older one than the server has. The same one again is (a repeat)
+fn newer(kept: Option<u64>, given: Option<u64>) -> Result<u64, String> {
+    let kept = kept.unwrap_or(0);
+    match given {
+        None => Ok(kept.saturating_add(1)),
+        Some(n) if n >= kept => Ok(n),
+        Some(_) => Err("newer settings are there already".into()),
+    }
+}
+
+fn numbered(mut shown: Value, n: u64) -> Result<Value, String> {
+    shown["number"] = json!(n);
+    Ok(shown)
+}
+
 /// The answer carrying `id` among the lines `next` reads: answers left from
 /// a line closed early are passed over, a bounded number of them
 pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String> {
@@ -603,7 +633,13 @@ pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Verb {
-    Configure { settings: Settings },
+    Configure {
+        settings: Settings,
+        /// higher for each form its owner's devices give this server; None
+        /// from an app of before the numbers
+        #[serde(default)]
+        number: Option<u64>,
+    },
     Settings,
     Backups,
     BackupGet { save: u64, offset: u64 },
@@ -648,13 +684,21 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
         let _places = games.places(&id, QUEUE_WAIT)?;
         let up = !busy && host::running(&c, &id);
         match (a.verb, a.req) {
-            (Some(Verb::Configure { settings }), _) => {
+            (Some(Verb::Configure { settings, number }), _) => {
+                // one form at a time: its number is compared and kept with it
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                let n = newer(kept_number(&c, &id)?, number)?;
                 let old = kept(&c, &id)?;
                 let k = spec::configure(&games.catalogue, old.as_ref(), settings, &mut random)?;
+                // the number first: cut short here, the same form is given again
+                host::replace_file(&number_path(&c, &id), n.to_string().as_bytes(), host::own_uid(), 0o600)?;
                 keep(&c, &id, &k)?;
-                spec::shown(&games.catalogue, &k)
+                numbered(spec::shown(&games.catalogue, &k)?, n)
             }
-            (Some(Verb::Settings), _) => spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?),
+            (Some(Verb::Settings), _) => {
+                numbered(spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?)?, kept_number(&c, &id)?.unwrap_or(0))
+            }
             (Some(Verb::Backups), _) if up => ask(&c, &r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX),
             (Some(Verb::Backups), _) => Ok(json!({"backups": asleep_meta(&c, &id).into_iter().collect::<Vec<_>>()})),
             (Some(Verb::BackupGet { save, offset }), _) if up => {
@@ -696,6 +740,19 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
 mod tests {
     use super::*;
     use crate::computer::{Computer, Nic, Where, GIB};
+
+    // a form kept by a device and given again late never goes over a newer one
+    #[test]
+    fn an_older_form_is_refused_and_a_repeat_is_not() {
+        assert_eq!(newer(None, Some(7)), Ok(7));
+        assert_eq!(newer(Some(7), Some(7)), Ok(7), "the same one again");
+        assert_eq!(newer(Some(7), Some(9)), Ok(9));
+        assert_eq!(newer(Some(9), Some(7)), Err("newer settings are there already".into()));
+        // an app of before the numbers: taken, and what waits from before it is not
+        assert_eq!(newer(Some(9), None), Ok(10));
+        assert!(newer(Some(10), Some(9)).is_err());
+        assert!(parse(r#"{"node":"craft.dana","box":{"do":"configure","number":3,"settings":{"game":{"catalogue":"minecraft"}}}}"#).is_ok());
+    }
 
     fn record(id: &str, os: Os, node: &str) -> Record {
         let settings = Computer {
