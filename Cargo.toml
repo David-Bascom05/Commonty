@@ -112,6 +112,10 @@ opt-level = 3
 [profile.dev.package.commonty-photos-render]
 opt-level = 3
 
+# its model test runs thousands of sequences
+[profile.dev.package.commonty-drive-journal]
+opt-level = 3
+
 # the app as it ships to other people, a public release (app-v* tags):
 # cargo build --profile app. Whole-program optimisation, one codegen unit:
 # the slowest build there is, never cached

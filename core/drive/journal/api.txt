@@ -1,57 +1,111 @@
 # commonty-drive-journal: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Of
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Of :: pub part: u8
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Of :: pub seq: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Answered { seqs: Vec<u64>, put_back: bool }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Cleared { of: Of, whole: bool }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Deleted { at: Place, met: Ident, guarded: bool }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: End
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Held { seqs: Vec<u64> }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Lost
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Made { at: Place }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Mark
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Moved { from: Place, to: Place, met_from: Ident, met_to: Ident }
-crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Retired { seqs: Vec<u64> }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Retired { of: Of, landed: Option<(Place, Ident)>, left: bool }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Sending { of: Of, id: Option<(u64, u64)>, what: Ident }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Settled { at: Vec<(Of, Place)>, dropped: Vec<Of> }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Start { oldest: u64, upto: u64 }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Unsent { of: Of, unsure: bool }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Wrote { at: Place, scratch: u64, base: Ident, map: [u8; 32] }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub action: Action
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub program: String
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub seq: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident
-crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident :: Folder(u64)
+crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident :: Folder
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident :: Nothing
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident :: Scratch(u64)
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub enum Ident :: Stored(u64, u64)
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Place
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Place :: pub path: String
 crate: #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Place :: pub space: Option<String>
-crate: #[derive(Debug, Default)] pub struct ReadBack
-crate: #[derive(Debug, Default)] pub struct ReadBack :: pub entries: Vec<Entry>
-crate: #[derive(Debug, Default)] pub struct ReadBack :: pub missing: bool
-crate: #[derive(Debug, Default, PartialEq)] pub struct Replayed
-crate: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub held: BTreeSet<u64>
-crate: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub skipped: Vec<u64>
 crate: impl Place
+crate: impl Place :: pub fn below(&self, dir: &Place) -> Option<&str>
+crate: impl Place :: pub fn join(&self, rest: &str) -> Place
+crate: impl Place :: pub fn name(&self) -> &str
 crate: impl Place :: pub fn own(path: &str) -> Place
+crate: impl Place :: pub fn parent(&self) -> Option<Place>
 crate: impl Place :: pub fn space(space: &str, path: &str) -> Place
-crate: impl Segment
-crate: impl Segment :: pub fn append(&mut self, seal: &dyn Seal, e: &Entry) -> Vec<u8>
-crate: impl Segment :: pub fn key(&self) -> [u8; 32]
-crate: impl Segment :: pub fn new(index: u64, key: [u8; 32], header: &[u8]) -> Segment
-crate: impl<'a> Rd<'a>
-crate: pub fn decode(b: &[u8]) -> Option<Entry>
-crate: pub fn encode(e: &Entry) -> Vec<u8>
-crate: pub fn read_segment(seal: &dyn Seal, index: u64, key: &[u8; 32], bytes: &[u8]) -> ReadBack
-crate: pub fn replay(entries: &[Entry], tree: &mut dyn Tree) -> Replayed
-crate: pub struct Segment
-crate: pub struct Segment :: pub bytes: Vec<u8>
-crate: pub struct Segment :: pub index: u64
-crate: pub trait Seal
-crate: pub trait Seal :: fn open(&self, key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>>
-crate: pub trait Seal :: fn seal(&self, key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
-crate: pub trait Tree
-crate: pub trait Tree :: fn at(&self, s: &Place) -> Ident
-crate: pub trait Tree :: fn conflict_name(&self, s: &Place) -> Place
-crate: pub trait Tree :: fn delete(&mut self, s: &Place)
-crate: pub trait Tree :: fn find(&self, i: &Ident) -> Option<Place>
-crate: pub trait Tree :: fn has(&self, i: &Ident) -> bool
-crate: pub trait Tree :: fn make(&mut self, s: &Place, ident: Ident)
-crate: pub trait Tree :: fn moved(&mut self, from: &Place, to: &Place)
-crate: pub trait Tree :: fn sent(&self, seq: u64) -> bool
-crate: pub trait Tree :: fn writable(&self, space: Option<&str>) -> bool
-crate: pub trait Tree :: fn write(&mut self, s: &Place, scratch: u64, base: &Ident, seq: u64)
+crate: pub use record::*
+crate: pub use replay::*
+crate::record: #[derive(Clone)] pub struct Writer
+crate::record: #[derive(Debug, Default)] pub struct ReadBack
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub end: u64
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub entries: Vec<Entry>
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub kept: u64
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub last: u64
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub missing: bool
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub oldest: Option<u64>
+crate::record: #[derive(Debug, Default)] pub struct ReadBack :: pub torn: bool
+crate::record: impl Out
+crate::record: impl Segment
+crate::record: impl Writer
+crate::record: impl Writer :: pub fn flush(&mut self, seal: &dyn Seal, disk: &mut dyn Disk) -> bool
+crate::record: impl Writer :: pub fn kept(&self) -> bool
+crate::record: impl Writer :: pub fn oldest(&self) -> Option<u64>
+crate::record: impl Writer :: pub fn open(seal: &dyn Seal, disk: &mut dyn Disk, tip_key: [u8; 32], back: &ReadBack, settled: Vec<Action>) -> Writer
+crate::record: impl Writer :: pub fn say(&mut self, seal: &dyn Seal, disk: &mut dyn Disk, program: &str, action: Action) -> u64
+crate::record: impl Writer :: pub fn seq(&self) -> u64
+crate::record: impl Writer :: pub fn turn(&mut self, seal: &dyn Seal, disk: &mut dyn Disk, sent: bool) -> bool
+crate::record: impl<'a> In<'a>
+crate::record: pub fn decode(b: &[u8]) -> Option<Entry>
+crate::record: pub fn encode(e: &Entry) -> Vec<u8>
+crate::record: pub fn read(seal: &dyn Seal, files: &[File], tip: Option<(u64, u64)>) -> ReadBack
+crate::record: pub fn read_tip(seal: &dyn Seal, key: &[u8; 32], places: &[&[u8]]) -> Option<(u64, u64)>
+crate::record: pub struct File<'a>
+crate::record: pub struct File<'a> :: pub bytes: &'a[u8]
+crate::record: pub struct File<'a> :: pub index: u64
+crate::record: pub struct File<'a> :: pub key: Option<[u8; 32]>
+crate::record: pub trait Disk
+crate::record: pub trait Disk :: fn append(&mut self, index: u64, bytes: &[u8]) -> bool
+crate::record: pub trait Disk :: fn flush(&mut self, index: u64) -> bool
+crate::record: pub trait Disk :: fn key(&mut self, index: u64) -> ([u8; 32], Vec<u8>)
+crate::record: pub trait Disk :: fn tip(&mut self, sealed: &[u8])
+crate::record: pub trait Seal
+crate::record: pub trait Seal :: fn open(&self, key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>>
+crate::record: pub trait Seal :: fn seal(&self, key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Went
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Went :: As(Place, Ident)
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Went :: No
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Went :: Unknown
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub after: Vec<Of>
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub clear: Vec<Place>
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub from: Option<Place>
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub held: bool
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub of: Of
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub sent: bool
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub to: Option<Place>
+crate::replay: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub what: Ident
+crate::replay: #[derive(Debug, Default, PartialEq)] pub struct Replayed
+crate::replay: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub changes: Vec<Change>
+crate::replay: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub dropped: Vec<Of>
+crate::replay: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub held: BTreeSet<u64>
+crate::replay: #[derive(Debug, Default, PartialEq)] pub struct Replayed :: pub settled: Vec<Action>
+crate::replay: impl Fold
+crate::replay: impl Put<'_>
+crate::replay: impl Thing
+crate::replay: pub fn replay(entries: &[Entry], missing: bool, tree: &mut dyn Tree, only: &dyn Fn(Of) -> bool) -> Replayed
+crate::replay: pub trait Tree
+crate::replay: pub trait Tree :: fn at(&self, s: &Place) -> Ident
+crate::replay: pub trait Tree :: fn conflict_name(&self, s: &Place) -> Place
+crate::replay: pub trait Tree :: fn delete(&mut self, at: &Place, held: bool)
+crate::replay: pub trait Tree :: fn empty(&self, folder: &Place) -> bool
+crate::replay: pub trait Tree :: fn lift(&mut self, from: &Place, n: usize, held: bool)
+crate::replay: pub trait Tree :: fn make(&mut self, at: &Place, held: bool)
+crate::replay: pub trait Tree :: fn put(&mut self, n: usize, to: &Place, held: bool) -> Vec<(Ident, Place, Place)>
+crate::replay: pub trait Tree :: fn sent(&self, id: Option<(u64, u64)>, at: &Place, ours: &Ident) -> Went
+crate::replay: pub trait Tree :: fn still(&self, at: &Place, met: &Ident) -> bool
+crate::replay: pub trait Tree :: fn writable(&self, space: Option<&str>) -> bool
+crate::replay: pub trait Tree :: fn write(&mut self, at: &Place, scratch: u64, held: bool)
