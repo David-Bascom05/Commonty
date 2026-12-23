@@ -112,6 +112,12 @@ pub struct Parts {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub locking: std::sync::atomic::AtomicUsize,
+    // calls waiting for the state: a file being taken in lets them in before
+    // its next step (`take_file`)
+    wanting: std::sync::atomic::AtomicUsize,
+    // run inside each step of `take_file`, with the client held
+    #[cfg(test)]
+    pub(crate) in_step: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// the window in front (desktop: focused); behind others, nothing reads
     /// storage on a timer
     pub in_front: std::sync::atomic::AtomicBool,
@@ -308,6 +314,9 @@ impl Device {
             set_up_seen: std::sync::atomic::AtomicBool::new(false),
             online: Default::default(),
             locking: Default::default(),
+            wanting: Default::default(),
+            #[cfg(test)]
+            in_step: Mutex::new(None),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
@@ -341,7 +350,18 @@ impl Device {
 
     pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         // a panic elsewhere leaves the state as it was; keep going
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        match self.inner.try_lock() {
+            Ok(inner) => inner,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            // counted while it waits (`take_file` lets it in first)
+            Err(std::sync::TryLockError::WouldBlock) => {
+                use std::sync::atomic::Ordering;
+                self.wanting.fetch_add(1, Ordering::SeqCst);
+                let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                self.wanting.fetch_sub(1, Ordering::SeqCst);
+                inner
+            }
+        }
     }
 
     pub fn storage_dir(&self) -> PathBuf {
@@ -1043,6 +1063,45 @@ impl Device {
             }
         }
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_for_state(&self) -> usize {
+        self.wanting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delete_for_test(&self, name: &str) {
+        self.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    }
+
+    /// A file saved from a reader, however large: the client is held only for
+    /// short steps (storage's take.rs), so saves, a sync and a lock wait for
+    /// one step at most. A lock ends it with no file; the same file given
+    /// again is not stored or sent a second time
+    pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        use commonty_storage::client::{take_reader, TakeStep};
+        use std::sync::atomic::Ordering;
+        let sitting = self.sitting();
+        take_reader(name, reader, &mut |step: &mut TakeStep<'_>| {
+            // whoever waits for the state goes first
+            while self.wanting.load(Ordering::SeqCst) > 0 {
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+            if self.sitting() != sitting {
+                return Err(commonty_storage::Error::Refused("locked".into()));
+            }
+            self.with_client_mut_bg(|c| {
+                #[cfg(test)]
+                if let Some(f) = self.in_step.lock().unwrap().as_mut() {
+                    f();
+                }
+                step(c).map_err(|e| e.to_string())
+            })
+            .map_err(commonty_storage::Error::Refused)
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
 
     /// The next look of the sync loop syncs
