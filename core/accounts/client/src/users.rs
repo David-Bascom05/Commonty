@@ -594,6 +594,13 @@ impl Users {
     fn note_head(&self, signed: Option<SignedHead>) -> Result<(), String> {
         let Some(h) = signed else { return Ok(()) };
         let mut k = self.lock();
+        // the head held is let go for a newer one only when the log goes
+        // through it: after damage the log was read again, and may be another
+        if let Some(s) = k.signed.as_ref().filter(|s| s.parts(&k.records)) {
+            let at = s.count;
+            drop(k);
+            return Err(self.fork(format!("record {at} is another than this device holds proof of")));
+        }
         if h.parts(&k.records) || k.signed.as_ref().is_some_and(|s| heads_part(s, &h)) {
             drop(k);
             return Err(self.fork(format!("the users service signed two heads at record {}", h.count)));

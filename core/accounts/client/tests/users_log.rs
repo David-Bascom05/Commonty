@@ -214,6 +214,30 @@ fn device(t: &(impl Transport + Clone + 'static), file: &std::path::Path) -> Res
     Ok(u)
 }
 
+// The last record damaged, so that nothing but the signed head tells of it,
+// and then another history that has grown longer: the head held is proof
+// against it, and is not let go for the newer one
+#[test]
+fn a_longer_other_history_after_damage_is_told_by_the_head_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let (w, rolled, file, seen) = seen_more_than(dir.path());
+    let u = device(&rolled, &dir.path().join("other.jsonl")).unwrap();
+    for (n, name) in [(20, "mia"), (30, "zoe"), (40, "noa")] {
+        sign_up(&u, n, name);
+    }
+    u.state().unwrap();
+    assert!(u.count() > seen);
+    let mut log = std::fs::read(&file).unwrap();
+    let at = log.len() - 10;
+    log[at] ^= 1;
+    std::fs::write(&file, log).unwrap();
+    let d = device(&rolled, &file).unwrap();
+    assert!(d.count() < seen);
+    assert!(d.state().is_err() && d.forked().is_some(), "{:?}", d.forked());
+    // kept, whoever answers next
+    assert!(device(&w, &file).unwrap().state().is_err());
+}
+
 // Damage to the kept log, or to the head beside it, at any place: the users
 // service can never show less than was seen, however often the app was closed
 // in between and whether or not the service answered; and the true log puts
