@@ -23,6 +23,12 @@ pub mod prelude {
 struct Git;
 
 impl Service for Git {
+    // the way to the users Worker, with this device's key, then the cards of
+    // the repositories opened, and which there are
+    fn forget(&self, _: &Device, ended: u64) {
+        commonty_git::order::forget(ended);
+        commonty_git::app::forget_all(ended);
+    }
     fn held(&self, device: &Device) -> u64 {
         git::held(device)
     }
@@ -33,5 +39,7 @@ impl Service for Git {
 
 /// Git, told what the device does (commonty_app_device::hooks)
 pub fn register() {
+    // without the users service's word nothing is written in the clear
+    commonty_git::order::expect();
     hooks::register("git", &Git);
 }

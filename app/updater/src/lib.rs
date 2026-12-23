@@ -8,6 +8,8 @@ struct Updater;
 
 #[cfg(desktop)]
 impl commonty_app_device::hooks::Service for Updater {
+    // it holds the newest version's number, which is public
+    fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn update_ready(&self) -> Option<String> {
         updater::ready()
     }

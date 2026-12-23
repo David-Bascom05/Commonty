@@ -361,13 +361,7 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
             let b = honest.iter().find(|b| b.exists(&name).unwrap()).unwrap();
             let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
             let a = st.holders[0];
-            let lease = Lease {
-                owner: c.owner(),
-                bundle: st.bundle,
-                k: st.k,
-                m: st.m,
-                piece: a.piece,
-            };
+            let lease = Lease::of(c.owner(), &st, a.piece).unwrap();
             // its own place is refused, whatever generation it claims to have seen
             assert!(!c
                 .arbiter
@@ -425,14 +419,16 @@ impl Forger {
     fn receipt(&self, lease: &Lease, place: u64, gen: u64) -> Receipt {
         use ed25519_dalek::Signer;
         Receipt {
-            lease: *lease,
+            owner: lease.owner,
+            id: lease.id,
             place,
             gen,
             by: self.key.verifying_key().to_bytes(),
             sig: self
                 .key
-                .sign(&Receipt::message(lease, place, gen))
+                .sign(&Receipt::message(&lease.owner, &lease.id, place, gen))
                 .to_bytes(),
+            stripe: None,
         }
     }
 }
@@ -562,13 +558,8 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     let free: Vec<u64> = (1..=5u64)
         .filter(|p| !st.holders.iter().any(|h| h.place == *p))
         .collect();
-    let lease = |piece: u64| Lease {
-        owner: c.owner(),
-        bundle: st.bundle,
-        k: st.k,
-        m: st.m,
-        piece,
-    };
+    let leases_of: Vec<Lease> = (0..st.n() as u64).map(|i| Lease::of(c.owner(), &st, i).unwrap()).collect();
+    let lease = |piece: u64| leases_of[piece as usize];
     for i in 0..2u64 {
         let (a, second) = (first[i as usize], free[i as usize]);
         let pname = piece_name(&st.bundle, st.k, st.m, i as u32);
@@ -630,7 +621,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                 me,
                 &owner,
                 &|_| 0,
-                &Helpers {
+                &Helpers { spots: 0,
                     arbiter: forger.as_ref(),
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
@@ -789,7 +780,7 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&full, a),
             &owner,
             &lost,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -803,7 +794,7 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&view_b, b),
             &owner,
             &lost,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -1035,13 +1026,7 @@ fn receipts_and_lists_do_not_steer_the_owners_record() {
     honest[h as usize - 1]
         .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
         .unwrap();
-    let lease = Lease {
-        owner: c.owner(),
-        bundle: st.bundle,
-        k: st.k,
-        m: st.m,
-        piece: a.piece,
-    };
+    let lease = Lease::of(c.owner(), &st, a.piece).unwrap();
     assert!(c.arbiter.claim(&lease, 77, h, 0, 1_000_000));
     let receipt = c.arbiter.commit(&lease, 77, 1_000_000).unwrap();
     for b in &honest {
@@ -1168,7 +1153,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
             me,
             &owner,
             &|_| 0,
-            &Helpers {
+            &Helpers { spots: 0,
                 arbiter: c.arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
@@ -1234,7 +1219,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
         b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
     }
     // two rebuilds of the piece onto A, committed: the receipt beside the copy says 2
-    let lease = Lease { owner: c.owner(), bundle: st.bundle, k: st.k, m: st.m, piece: a.piece };
+    let lease = Lease::of(c.owner(), &st, a.piece).unwrap();
     let mut receipt = None;
     for gen in 0..2 {
         assert!(c.arbiter.claim(&lease, h, a.place, gen, 1_000_000));
@@ -1267,7 +1252,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
     let fleet = c.fleet();
     let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
     let round = || {
-        run_box(&fleet, me, &owner, &|_| 0, &Helpers {
+        run_box(&fleet, me, &owner, &|_| 0, &Helpers { spots: 0,
             arbiter: c.arbiter.as_ref(),
             throttle: &Throttle::new(0),
             now: 2_000_000,
@@ -1322,13 +1307,7 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         0u64,
         st.holders.iter().find(|h| h.piece == 1).unwrap().place,
     );
-    let lease = Lease {
-        owner: c.owner(),
-        bundle: st.bundle,
-        k: st.k,
-        m: st.m,
-        piece,
-    };
+    let lease = Lease::of(c.owner(), &st, piece).unwrap();
     let rname = receipt_name(&st.bundle, st.k, st.m, piece);
     // a sync works receipts into keep records at its hourly full pass (a
     // late one only keeps a copy longer)
@@ -1446,7 +1425,7 @@ fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
             if p.id == x.place {
                 continue;
             }
-            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers {
+            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers { spots: 0,
                 arbiter: c.arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now,

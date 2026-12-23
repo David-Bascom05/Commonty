@@ -150,7 +150,7 @@ fn a_page_reads_from_the_copy_and_never_waits_on_the_boxes() {
     };
     for locked in [false, true] {
         if locked {
-            commonty_git::app::forget_all();
+            commonty_git::app::forget_all(u64::MAX);
         }
         let (calls, ms) = timed(&mut far, Action::Repos);
         eprintln!("repos, locked {locked}: {calls} calls, {ms} ms");

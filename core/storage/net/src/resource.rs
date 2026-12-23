@@ -101,7 +101,25 @@ pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
     values.into_iter().map(|v| v.into_inner().unwrap_or_else(|e| e.into_inner()).expect("poll worker returned")).collect()
 }
 
-pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
+/// A peer's free space and its disks as it said them, or nothing from one
+/// that did not answer; not asked is neither (boxes::NotAsked)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said<T> {
+    Is(T),
+    Silent,
+    NotAsked,
+}
+impl<T> Said<T> {
+    pub fn of(r: std::io::Result<T>) -> Said<T> {
+        match r {
+            Ok(v) => Said::Is(v),
+            Err(e) if commonty_storage::boxes::not_asked(&e) => Said::NotAsked,
+            Err(_) => Said::Silent,
+        }
+    }
+}
+pub type DiskSaid = (u64, u64, u64, bool);
+pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>);
 /// Short-lived advisory poll cache shared across disks. Allocation admission
 /// still checks actual durable capacity; these observations never grant space.
 /// Short-lived advisory observations of peers, shared by every disk repairer
@@ -111,7 +129,13 @@ pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
 pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>);
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
-    pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
+    /// What a box said, or that it did not answer, stands this long for the
+    /// other disks' rounds
+    pub const HOLD: Duration = Duration::from_secs(30);
+
+    /// `hold` runs on the clock silence is counted on (BoxConfig::time_scale):
+    /// a box is not away here longer than its silence says
+    pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
         let entry = {
             let mut peers = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if peers.len() >= 1024 && !peers.contains_key(&key) {
@@ -121,7 +145,7 @@ impl PeerCache {
         };
         let mut cached = entry.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, value)) = &*cached {
-            if at.elapsed() < Duration::from_secs(30) { return value.clone(); }
+            if at.elapsed() < hold { return value.clone(); }
         }
         let value = fetch();
         *cached = Some((std::time::Instant::now(), value.clone()));
@@ -171,11 +195,11 @@ mod tests {
         // Eight disk repairers of one daemon asking the same peer at once.
         let cache = PeerCache::default();
         std::thread::scope(|s| for _ in 0..8 {
-            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
+            s.spawn(|| cache.observe(key, PeerCache::HOLD, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Said::Is(5), Said::Silent) }));
         });
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
-        assert_eq!(cache.observe(key, || unreachable!()).0, Some(5));
-        assert_eq!(PeerCache::default().observe(key, || (None, None)).0, None, "another daemon's cache is its own");
+        assert_eq!(cache.observe(key, PeerCache::HOLD, || unreachable!()).0, Said::Is(5));
+        assert_eq!(PeerCache::default().observe(key, PeerCache::HOLD, || (Said::Silent, Said::Silent)).0, Said::Silent, "another daemon's cache is its own");
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {

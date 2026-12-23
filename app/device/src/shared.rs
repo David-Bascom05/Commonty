@@ -175,6 +175,12 @@ impl Device {
     }
 }
 
+/// CI settings no borrow of a shared repository reaches, whatever its rung
+fn owners_alone(action: &commonty_git::app::Action) -> bool {
+    use commonty_git::app::Action;
+    matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. })
+}
+
 impl Device {
     pub fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_accounts_core::access::{allows, Rung, Service, Where};
@@ -193,6 +199,9 @@ impl Device {
             | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
+        if owners_alone(&action) {
+            return Err("a shared repository's CI settings are its owner's".into());
+        }
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
             return Err("a shared repository's actions are pinned by its pushes".into());
         }
@@ -205,7 +214,10 @@ impl Device {
         let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
         self.with_shared(namespace, need != Rung::Read, |content| {
-            let local = commonty_git::app::Local::new(&dir, &username);
+            let local = commonty_git::app::Local::new(&dir, &username).within({
+                let sitting = self.this_sitting();
+                move || sitting.as_ref()?.stands()
+            });
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
             local.run(&mut storage, action)
         })
@@ -341,7 +353,7 @@ impl Device {
         };
         if let Action::Public { path, query } = &action {
             self.with_client(|_| Ok(()))?;
-            return crate::gitlocal::local(&self.dir.join("git"), "").public(path, query);
+            return crate::gitlocal::local(self, &self.dir.join("git"), "").public(path, query);
         }
         let mut found = Vec::new();
         let mut roots = Vec::new();
@@ -465,7 +477,7 @@ impl Device {
         let namespace = matches.remove(0);
         let (_, _, thing) = namespace.parsed().map_err(|e| e.message())?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
-        let local = crate::gitlocal::local(&dir, owner_name);
+        let local = crate::gitlocal::local(self, &dir, owner_name);
         let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
             let chain = users.access_read(&record, &account, &way)?;
             if chain.create.whose != owner || !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), need) {
@@ -833,3 +845,23 @@ impl Device {
 /// their devices (the key ring, `commonty-accounts-keys`), and boxes do not
 /// learn who (shared-content.md, Who reads and writes).
 pub const ORGANISATIONS: bool = true;
+
+#[cfg(test)]
+mod owners_alone_tests {
+    use super::owners_alone;
+
+    #[test]
+    fn a_shared_repositorys_secrets_and_ci_settings_are_refused() {
+        let action = |json: serde_json::Value| serde_json::from_value::<commonty_git::app::Action>(json).unwrap();
+        for refused in [
+            serde_json::json!({ "do": "secrets", "repo": "a" }),
+            serde_json::json!({ "do": "secretSet", "repo": "a", "name": "A", "value": "v" }),
+            serde_json::json!({ "do": "secretDelete", "repo": "a", "name": "A" }),
+            serde_json::json!({ "do": "onFailure", "repo": "a", "choice": "stop" }),
+        ] {
+            assert!(owners_alone(&action(refused)));
+        }
+        assert!(!owners_alone(&action(serde_json::json!({ "do": "runs", "repo": "a" }))));
+        assert!(!owners_alone(&action(serde_json::json!({ "do": "runSummary", "repo": "a", "run": "1f" }))));
+    }
+}

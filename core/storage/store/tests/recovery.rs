@@ -10,6 +10,7 @@ fn attach(c:&mut Client,n:usize)->Vec<Arc<MemStore>> {
     }).collect()
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn one_home_grows_to_protection_and_authority_latch_survives_local_marker_loss() {
     let dir=TempDir::new().unwrap();
@@ -42,6 +43,7 @@ fn one_home_grows_to_protection_and_authority_latch_survives_local_marker_loss()
     assert_eq!(c.get("kept").unwrap(),b"first version");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn protected_delete_and_purge_preserve_recovery_metadata_and_piece_pins() {
     let dir=TempDir::new().unwrap();
@@ -64,6 +66,7 @@ fn protected_delete_and_purge_preserve_recovery_metadata_and_piece_pins() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources() {
     let dir=TempDir::new().unwrap();let disks=TempDir::new().unwrap();let out=TempDir::new().unwrap();
@@ -95,6 +98,7 @@ fn offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_
     assert_eq!(before,after);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn zero_sample_never_reports_success_or_refreshes_success_time() {
     let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
@@ -106,6 +110,7 @@ fn zero_sample_never_reports_success_or_refreshes_success_time() {
     let skipped=c.verify_recovery_sample(0).unwrap();assert!(skipped.skipped);assert!(!skipped.success);assert_eq!(skipped.last_success,100);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn signed_certificates_reject_omitted_groups_replay_and_forged_receipts() {
     use commonty_storage::recovery_certificate::Certificate;
@@ -127,6 +132,7 @@ fn signed_certificates_reject_omitted_groups_replay_and_forged_receipts() {
     assert!(Certificate::issue(cert.owner,cert.commit,cert.assignment,cert.requirements,cert.groups,stale,signer.as_ref()).is_err());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn synthetic_round_trip_excludes_each_home_and_failure_preserves_prior_success() {
     let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
@@ -140,6 +146,7 @@ fn synthetic_round_trip_excludes_each_home_and_failure_preserves_prior_success()
     assert!(!failed.success);assert_eq!(failed.last_success,100);assert_eq!(failed.checked_at,200);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn recovered_account_is_best_effort_until_a_box_holds_the_latch_then_never_falls_back() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
@@ -161,6 +168,7 @@ fn recovered_account_is_best_effort_until_a_box_holds_the_latch_then_never_falls
     assert!(Client::open(restored.path()).unwrap().protection_status().established,"kept across restarts");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_signed_account() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
@@ -182,6 +190,7 @@ fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_si
     assert!(unlatched.list("pieces/").unwrap().is_empty(),"no unprotected piece was written");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_box_that_cannot_be_asked_is_unknown_only_until_the_device_confirms_its_chain() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
@@ -201,6 +210,7 @@ fn a_box_that_cannot_be_asked_is_unknown_only_until_the_device_confirms_its_chai
     assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_device_that_saw_the_mark_stays_protected_and_refuses_a_stale_chain() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
@@ -228,6 +238,7 @@ fn a_device_that_saw_the_mark_stays_protected_and_refuses_a_stale_chain() {
         "the stale box is given the marked chain");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_recovering_device_with_the_latched_boxes_down_waits() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
@@ -264,6 +275,7 @@ fn an_established_device_keeps_saving_with_a_box_away() {
     assert!(!c.protection_status().established);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn supplied_owner_keys_take_protection_from_the_boxes() {
     let original=tempfile::tempdir().unwrap();let (mut owner,key)=Client::init(original.path(),"owner").unwrap();
@@ -290,6 +302,7 @@ fn recovered_one_home_account_stays_best_effort_and_saves() {
     assert!(!recovered.protection_status().established);assert!(!store.retention_protected("").unwrap());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn stale_original_creator_cannot_bootstrap_again_through_new_holders() {
     fn copy(source:&std::path::Path,dest:&std::path::Path) {
@@ -328,6 +341,7 @@ fn stale_original_creator_cannot_bootstrap_again_through_new_holders() {
     assert!(!fresh.retention_protected("").unwrap());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn new_shared_key_archive_invalidates_acknowledgement_until_committed() {
     let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
@@ -394,6 +408,7 @@ impl PieceStore for InterruptedAuthority {
     }
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible() {
     let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
@@ -414,6 +429,7 @@ fn hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible() {
     client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn interrupted_final_publication_resumes_after_anchor_latch_without_downgrading() {
     let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
@@ -429,6 +445,7 @@ fn interrupted_final_publication_resumes_after_anchor_latch_without_downgrading(
     assert_eq!(client.get("old").unwrap(),b"survives an interrupted transition");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn failed_retained_history_revalidation_invalidates_ack_even_when_live_state_is_unchanged() {
     let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();

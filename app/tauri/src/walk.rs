@@ -450,7 +450,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        "git" => git(args["action"].clone(), args["space"].as_str()),
+        "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+            *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
+        }),
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -929,8 +931,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if name == "walk-step" {
+        // a step's: its name and whether it held; a layout's: a string
+        if let Some(held) = value["held"].as_bool() {
+            STEP_HELD.store(held, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
-        *seen = value.as_str().map(String::from);
+        *seen = value.as_str().or(value["step"].as_str()).map(String::from);
         STEP.1.notify_all();
         return Ok(json!({}));
     }
@@ -944,6 +950,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
+        }
+        if value["photosArrive"].as_bool() == Some(true) {
+            walk_arrive();
         }
         crate::walk_movies::set(&value);
         crate::walk_pages::set(&value);
@@ -981,7 +990,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         // the app started again: nothing of Git's kept in memory
         if value["gitCold"].as_bool() == Some(true) {
-            commonty_git::app::forget_all();
+            commonty_git::app::forget_all(u64::MAX);
         }
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
@@ -1038,6 +1047,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 const STEP_MOST: Duration = Duration::from_secs(30);
 // the step the page last reported, and a wakeup when it does
 static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
+// whether the step last reported held
+static STEP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+// the last error Git gave the walk's page, for a step that did not hold
+static GIT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+// steps in a row that did not hold, and the first of them: at FAILED_MOST
+// the walk stops, a broken section costing minutes, not the whole timeout
+const FAILED_MOST: usize = 5;
 
 fn step_seen(name: &str, most: Duration) -> bool {
     let start = std::time::Instant::now();
@@ -1074,6 +1090,7 @@ const HELPERS: &str = "window.__w = {\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
+  import(path) { return import(new URL(path, location.href).href); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
@@ -1400,7 +1417,7 @@ fn desktop() -> Vec<Step> {
         // the boxes as they are drawn, the visible screen first
         s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
         s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
-        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
+        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
         s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
@@ -1486,7 +1503,7 @@ fn desktop() -> Vec<Step> {
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
-        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden'"),
+        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden' && document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
         s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
         s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
@@ -1715,6 +1732,8 @@ fn desktop() -> Vec<Step> {
         s("PagesNotSaved", "__w.world({ pagesFail: true }).then(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); t.textContent = 'kept one'; t.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => { t.textContent = 'kept one two'; t.dispatchEvent(new Event('input', { bubbles: true })); }, 400); })", "=document.querySelector('.punsaved')?.textContent.includes('not saved') && document.querySelector('.punsaved')?.getAttribute('role') === 'alert'"),
         s("PagesSavedAgain", "setTimeout(() => __w.world({ pagesFail: false }).then(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent3 = r; })), 1200)", "=!document.querySelector('.punsaved')"),
         s("PagesKeptInOrder", "window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent3 = r; })", "=(() => { const t = (window.__sent3 ?? []).flatMap((b) => b.texts); const a = t.lastIndexOf('kept one'); const b = t.lastIndexOf('kept one two'); return a >= 0 && b > a; })() && document.querySelector('.pages-screen .blk .txt:not(.h2)') !== null"),
+        // the page's actions are reachable at every size: beside the title, or in the menu a phone has
+        s("PagesActions", "(() => { const m = document.querySelector('.pages-screen .crumb-more'); if (m && m.getBoundingClientRect().width) m.click(); })()", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
         // a database: a table, a cell edit, and its other views
         s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 2 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Status'"),
         s("PagesCellEdit", "(() => { const i = document.querySelector('.dbtable tbody tr input[aria-label=Cost]'); i.value = '350'; i.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent2 = r; }), 400); })()", "=window.__sent2?.some((b) => b.kinds.includes('set_cell'))"),
@@ -1934,14 +1953,15 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
-// the window at `w`×`h`, then, once the page has that width and has had a
-// moment to lay itself out again, its layout check (walk_layout.js)
+// the window at `w`×`h`, then, once the page has that width and has laid
+// itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
+    let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
     let ask = |look: bool| {
         *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look}, {check})"));
         let start = std::time::Instant::now();
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
         while seen.is_none() && start.elapsed() < STEP_MOST {
@@ -1963,7 +1983,6 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         std::thread::sleep(Duration::from_millis(50));
     }
     if look {
-        std::thread::sleep(Duration::from_millis(150));
         ask(true);
         shot(&format!("{step}@{size}"));
     }
@@ -1973,6 +1992,17 @@ fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
     }
+}
+
+// the phone's WebView runs an evaluated script without the page's address
+// (a relative import there resolves against about:blank): a step's imports
+// go through __w.import, which makes the address whole from the page's
+fn on_page(act: &str) -> std::borrow::Cow<'_, str> {
+    rewritten(act, cfg!(target_os = "android"))
+}
+
+fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
+    if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
 /// After the window is set up: the steps, then the page's report
@@ -2033,13 +2063,15 @@ pub fn run(app: tauri::AppHandle) {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
+            let mut failed: Vec<&str> = Vec::new();
             for st in steps {
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
-                    let _ = w.eval(st.act);
+                    let _ = w.eval(on_page(st.act));
                 }
                 // a selector that must match, or after "=" an expression that must hold
                 let check = match st.expect.strip_prefix('=') {
@@ -2050,14 +2082,27 @@ pub fn run(app: tauri::AppHandle) {
                 // STEP_MOST has gone by, by the page's own clock; the page says
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
-                    "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : ''); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
                 ));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
+                    STEP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                if STEP_HELD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    failed.clear();
+                } else {
+                    if let Some(e) = GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        eprintln!("walk:   Git said: {e}");
+                    }
+                    failed.push(st.name);
+                    if failed.len() >= FAILED_MOST {
+                        eprintln!("walk: stopped: {} steps in a row did not hold, from {} on", failed.len(), failed[0]);
+                        crate::testexit::end(1);
+                    }
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
@@ -2229,6 +2274,19 @@ impl commonty_photos_store::Blobs for MemBlobs {
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
+fn walk_arrive() {
+    // what the page sees arrive: seven photos a second for three seconds,
+    // however fast this machine makes the real ones (walk_import), then the
+    // page settles while the import's work goes on. Asked for by the step
+    // that watches them come, so it never starts before that step looks
+    std::thread::spawn(|| {
+        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            IMPORTED.fetch_add(7, Ordering::SeqCst);
+        }
+    });
+}
+
 fn walk_import(on: bool) {
     if !on {
         IMPORTING.store(false, Ordering::SeqCst);
@@ -2236,15 +2294,6 @@ fn walk_import(on: bool) {
     }
     if IMPORTING.swap(true, Ordering::SeqCst) { return; }
     IMPORTED.store(0, Ordering::SeqCst);
-    // what the page sees arrive: seven photos a second for three seconds,
-    // however fast this machine makes the real ones below, then the page
-    // settles while the import's work goes on
-    std::thread::spawn(|| {
-        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            IMPORTED.fetch_add(7, Ordering::SeqCst);
-        }
-    });
     std::thread::spawn(|| {
         let photos: Vec<Vec<u8>> = (0..4u8).map(|k| commonty_photos_render::sample(4000, 3000, 40 + k * 50)).collect();
         let mut n = 0u32;
@@ -2541,5 +2590,24 @@ mod sections {
         assert!(std::env::var("WALK_SECTIONS").is_err());
         assert_eq!(desktop_all().len(), desktop.len());
         assert_eq!(phone_all().len(), phone.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_the_phone_every_import_of_a_step_goes_through_the_page() {
+        let act = "(async () => { const m = await import('./screens/home.js'); await import('/kit/x.js'); })()";
+        assert_eq!(
+            rewritten(act, true),
+            "(async () => { const m = await __w.import('./screens/home.js'); await __w.import('/kit/x.js'); })()"
+        );
+        // elsewhere the step is left as it is, and a step with no import too
+        assert_eq!(rewritten(act, false), act);
+        assert_eq!(rewritten("window.__w.click('x')", true), "window.__w.click('x')");
+        // the helper the rewrite calls is on the page
+        assert!(HELPERS.contains("import(path) { return import(new URL(path, location.href).href); }"), "window.__w has no import");
     }
 }

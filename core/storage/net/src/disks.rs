@@ -4,7 +4,7 @@
 // Disks question is the box's, answered here. A disk that failed or is gone
 // answers for itself only: the others keep serving.
 use crate::server::PieceServer;
-use crate::wire::{Answer, Op, Request, Status, MOST_FRAME};
+use crate::wire::{Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::boxes::PieceStore;
 use ed25519_dalek::SigningKey;
 use std::io;
@@ -13,11 +13,20 @@ use std::sync::Arc;
 
 pub trait Handle: Send + Sync {
     fn handle(&self, frame: &[u8]) -> Vec<u8>;
+    // the answer, and the box of the list that signed the request when it
+    // passed the destination, freshness and role checks (PieceServer::handle_seen)
+    fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
+        (self.handle(frame), None)
+    }
 }
 
 impl Handle for PieceServer {
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
         PieceServer::handle(self, frame)
+    }
+
+    fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
+        PieceServer::handle_seen(self, frame)
     }
 }
 
@@ -243,25 +252,35 @@ pub fn parse_disks(body: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>> {
 
 impl Handle for DiskServers {
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
+        self.handle_seen(frame).0
+    }
+
+    // the request for another box refused before any disk answers it, so a
+    // box is seen only by a request a disk of this box took
+    fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
         if frame.len() > MOST_FRAME {
-            return Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]);
+            return (Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]), None);
         }
         let (req, id) = match Request::open(frame) {
             Ok(r) => r,
-            Err(e) => return Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]),
+            Err(e) => return (Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]), None),
         };
+        // a request for another box is answered as such, whatever its disk
+        if req.to != self.key.verifying_key().to_bytes() {
+            return (Answer::status(Status::Refused, "meant for another box").seal(&self.key, &id), None);
+        }
         // the box's question goes to a disk that is up, which checks it as
         // any request; with none up, the box can serve nothing
         if req.op == Op::Disks && req.disk == 0 {
             return match self.disks.iter().filter(|(d, _)| self.up(*d)).find_map(|(_, s)| s.as_ref()) {
-                Some(s) => s.answer_opened(&Request { disk: s.disk(), ..req }, &id),
-                None => Answer::status(Status::Failed, "no disk is up").seal(&self.key, &id),
+                Some(s) => s.answer_opened_seen(&Request { disk: s.disk(), ..req }, &id),
+                None => (Answer::status(Status::Failed, "no disk is up").seal(&self.key, &id), None),
             };
         }
         match self.disks.iter().find(|(d, _)| *d == req.disk) {
-            Some((d, Some(s))) if self.up(*d) => s.answer_opened(&req, &id),
-            Some(_) => Answer::status(Status::Failed, "that disk is down").seal(&self.key, &id),
-            None => Answer::status(Status::NotFound, "no such disk").seal(&self.key, &id),
+            Some((d, Some(s))) if self.up(*d) => s.answer_opened_seen(&req, &id),
+            Some(_) => (Answer::status(Status::Failed, "that disk is down").seal(&self.key, &id), None),
+            None => (Answer::status(Status::NotFound, "no such disk").seal(&self.key, &id), None),
         }
     }
 }
@@ -322,6 +341,28 @@ mod tests {
         let (_, id) = Request::open(&frame).unwrap();
         let a = Answer::open(&d.handle(&frame), &me, &id).unwrap();
         assert_eq!(a.status, Status::Failed);
+    }
+
+    // a sibling box counts as seen only by a fresh request for this box
+    // that a disk took: never one meant for another box, a replay, a
+    // stranger's, nor the Disks question of one
+    #[test]
+    fn a_box_is_seen_only_by_a_request_a_disk_took() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = two_disks(dir.path());
+        let (me, sib) = (key(1).verifying_key().to_bytes(), key(9).verifying_key().to_bytes());
+        let t = now() + 1;
+        let frame = |by: u8, to: [u8; 32], disk: u64| {
+            let mut r = Request::new(Op::Free, "", 0, 0, to, vec![]);
+            r.disk = disk;
+            r.seal(&key(by), t).unwrap()
+        };
+        let f = frame(9, me, 0);
+        assert_eq!(d.handle_seen(&f).1, Some(sib));
+        assert_eq!(d.handle_seen(&f).1, None, "a replay");
+        assert_eq!(d.handle_seen(&frame(9, key(7).verifying_key().to_bytes(), 0)).1, None, "for another box");
+        assert_eq!(d.handle_seen(&frame(5, me, 0)).1, None, "a stranger");
+        assert_eq!(d.handle_seen(&frame(9, me, 1)).1, None, "a disk that is gone");
     }
 
     #[test]
