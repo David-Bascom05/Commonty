@@ -1,6 +1,7 @@
 // Every Q4_K and Q6_K matrix product on the Vulkan device, against ggml's CPU
 // backend and against the arithmetic done again here (docs/design/translator.md,
-// Batch kernels). Run it once for each GGML_VK_COMMONTY; 2 is our kernels.
+// Batch kernels). Run it once for each GGML_VK_COMMONTY; 2 is our kernels, 3
+// our kernels with the weights in our own layout.
 //
 //   test-kernels [--strict]
 //   test-kernels --time
@@ -12,6 +13,7 @@
 // more than 4 must give the reference's to the last few bits. It holds for our
 // kernels on a driver that rounds to fp16 to nearest (lavapipe does); ggml's
 // own shaders round the weights' scales, so they can't pass it.
+#include "ggml-alloc.h"
 #include "ggml.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -75,6 +77,15 @@ struct Shape {
     bool per_batch_a;  // or one A for all of them
 };
 
+static bool wide = false; // GGML_VK_COMMONTY=3
+
+static ggml_backend_buffer_type_t wide_type(ggml_backend_t backend) {
+    ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+    auto get = (ggml_backend_dev_get_extra_bufts_t) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "ggml_backend_dev_get_extra_bufts");
+    ggml_backend_buffer_type_t * all = get && ggml_backend_is_vk(backend) ? get(dev) : nullptr;
+    return all ? all[0] : nullptr;
+}
+
 // one mul_mat on a backend, computed `times` times; the median's milliseconds
 static std::vector<float> run(ggml_backend_t backend, const Shape & s, const std::vector<uint8_t> & a, const std::vector<float> & b,
                               int times = 1, double * ms = nullptr) {
@@ -85,6 +96,14 @@ static std::vector<float> run(ggml_backend_t backend, const Shape & s, const std
     ggml_tensor * td = ggml_mul_mat(ctx, ta, tb);
     ggml_cgraph * graph = ggml_new_graph(ctx);
     ggml_build_forward_expand(graph, td);
+    // our layout is a type of buffer of its own; it takes one A for all batches
+    ggml_backend_buffer_t weights = nullptr;
+    ggml_backend_buffer_type_t buft = wide && !s.per_batch_a ? wide_type(backend) : nullptr;
+    if (buft) {
+        weights = ggml_backend_buft_alloc_buffer(buft, ggml_backend_buft_get_alloc_size(buft, ta));
+        ggml_backend_tensor_alloc(weights, ta, ggml_backend_buffer_get_base(weights));
+        kernels_reported = true;
+    }
     ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
     if (!buffer) {
         fprintf(stderr, "no buffer for k=%lld m=%lld\n", (long long) s.k, (long long) s.m);
@@ -105,6 +124,7 @@ static std::vector<float> run(ggml_backend_t backend, const Shape & s, const std
     }
     ggml_backend_tensor_get(td, d.data(), 0, ggml_nbytes(td));
     ggml_backend_buffer_free(buffer);
+    if (weights) ggml_backend_buffer_free(weights);
     ggml_free(ctx);
     if (ms) {
         std::sort(took.begin(), took.end());
@@ -294,7 +314,8 @@ int main(int argc, char ** argv) {
     printf("device: %s\n", device);
 
     const char * set = getenv("GGML_VK_COMMONTY");
-    const bool ours = set && !strcmp(set, "2");
+    wide = set && !strcmp(set, "3");
+    const bool ours = wide || (set && !strcmp(set, "2"));
 
     if (timing) {
         time_model(gpu);
@@ -332,7 +353,7 @@ int main(int argc, char ** argv) {
     ggml_backend_free(cpu);
 
     if (ours && !kernels_reported) {
-        printf("FAIL GGML_VK_COMMONTY=2 but the device did not load the kernels\n");
+        printf("FAIL GGML_VK_COMMONTY=2 or 3 but the device did not load the kernels\n");
         failures++;
     }
     printf("%d cases, %d failed%s\n", cases, failures, strict ? " (strict)" : "");

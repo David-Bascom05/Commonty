@@ -23,6 +23,7 @@ let
       ./0001-vulkan-mali-batch-kernels.patch
       ./0002-cpu-q6k-batch-kernel.patch
       ./0003-cpu-q4k-batch-kernel.patch
+      ./0004-vulkan-mali-weight-layout.patch
     ];
   };
   common = {
@@ -33,6 +34,7 @@ let
       "${here}/0001-vulkan-mali-batch-kernels.patch"
       "${here}/0002-cpu-q6k-batch-kernel.patch"
       "${here}/0003-cpu-q4k-batch-kernel.patch"
+      "${here}/0004-vulkan-mali-weight-layout.patch"
     ];
     dontUseCmakeConfigure = true;
     installPhase = "touch $out";
@@ -102,6 +104,7 @@ else
         export GGML_VK_VISIBLE_DEVICES=0
         t=$NIX_BUILD_TOP/out/test-kernels
         GGML_VK_COMMONTY=1 $t
+        GGML_VK_COMMONTY=3 $t
         for tile in 2x4 1x8 4x4; do
           GGML_VK_COMMONTY=2 GGML_VK_COMMONTY_TILE=$tile $t --strict
         done
