@@ -11,9 +11,8 @@ use commonty_photos_store::pmtiles::{PmTiles, Source};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::public::{self, Disk, Pack, Reader, Signed};
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use commonty_app_device::sitting::OfSitting;
+use std::sync::{Arc, OnceLock};
 
 /// The public file the map is drawn from.
 pub const FILE: &str = "planet.pmtiles";
@@ -48,11 +47,12 @@ impl Source for Src {
 struct Opened {
     tiles: Option<Arc<PmTiles<Src>>>,
     glyphs: Option<Arc<(Arc<Reader>, Pack)>>,
+    // whether the fleet's planet opened, and when that was last asked: a
+    // fleet without one is asked again after a while, not at every look
+    planet: Option<(bool, std::time::Instant)>,
 }
-
-fn maps() -> &'static Mutex<HashMap<PathBuf, Opened>> {
-    static M: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
-    M.get_or_init(Default::default)
+impl OfSitting for Opened {
+    const APP: &'static str = "map";
 }
 
 /// The admin keys fleet.json lists: the only signers of public records.
@@ -100,34 +100,30 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
 }
 
 fn tiles(device: &Device) -> Result<Arc<PmTiles<Src>>, String> {
-    if let Some(t) = maps().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).and_then(|o| o.tiles.clone()) {
+    let s = device.this_sitting().ok_or("locked")?;
+    if let Some(t) = s.memory(|o: &mut Opened| o.tiles.clone()).ok_or("locked")? {
         return Ok(t);
     }
     let t = Arc::new(PmTiles::open(Src(reader(device, FILE)?))?);
-    maps().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_default().tiles = Some(t.clone());
+    s.memory(|o: &mut Opened| o.tiles = Some(t.clone())).ok_or("locked")?;
     Ok(t)
 }
 
 fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
-    if let Some(g) = maps().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).and_then(|o| o.glyphs.clone()) {
+    let s = device.this_sitting().ok_or("locked")?;
+    if let Some(g) = s.memory(|o: &mut Opened| o.glyphs.clone()).ok_or("locked")? {
         return Ok(g);
     }
     let r = reader(device, GLYPHS)?;
     let g = Arc::new((r.clone(), Pack::open(&r)?));
-    maps().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_default().glyphs = Some(g.clone());
+    s.memory(|o: &mut Opened| o.glyphs = Some(g.clone())).ok_or("locked")?;
     Ok(g)
-}
-
-/// Forgets the open map, as at a lock.
-pub fn forget(device: &Device) {
-    maps().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    planet_seen().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
 /// The person changed how much is kept: the cache trimmed to it now, and
 /// the map opened again with it.
 pub fn recap(device: &Device) {
-    forget(device);
+    if let Some(s) = device.this_sitting() { s.memory(|o: &mut Opened| *o = Opened::default()); }
     public::trim(&device.dir.join("map").join(CACHE_DIR), cap(device));
 }
 
@@ -170,22 +166,17 @@ pub fn world_tile(path: &str) -> Result<Vec<u8>, String> {
     Ok(world()?.tile(z, x, y)?.unwrap_or_default())
 }
 
-// whether the fleet's planet opened, and when that was last asked: a
-// fleet without one is asked again after a while, not at every look
-fn planet_seen() -> &'static Mutex<HashMap<PathBuf, (bool, std::time::Instant)>> {
-    static M: OnceLock<Mutex<HashMap<PathBuf, (bool, std::time::Instant)>>> = OnceLock::new();
-    M.get_or_init(Default::default)
-}
 const PLANET_ASKED_AGAIN: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whether the fleet's signed planet is there to draw from; if not, the
 /// page draws the built-in world.
 pub fn planet(device: &Device) -> bool {
-    if let Some((had, at)) = planet_seen().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) {
-        if *had || at.elapsed() < PLANET_ASKED_AGAIN { return *had; }
+    let Some(s) = device.this_sitting() else { return false };
+    if let Some((had, at)) = s.memory(|o: &mut Opened| o.planet).flatten() {
+        if had || at.elapsed() < PLANET_ASKED_AGAIN { return had; }
     }
     let has = tiles(device).is_ok();
-    planet_seen().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), (has, std::time::Instant::now()));
+    s.memory(|o: &mut Opened| o.planet = Some((has, std::time::Instant::now())));
     has
 }
 

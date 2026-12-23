@@ -25,7 +25,8 @@ use commonty_movies_store::{Adding, Blobs, Mine, Movies};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// The person's own library's space.
 const ME: &str = "me";
@@ -37,28 +38,32 @@ struct Opened {
     token: String,
     space: String,
 }
-type Spaced = (PathBuf, String);
-fn open() -> &'static Mutex<HashMap<Spaced, Opened>> {
-    static OPEN: OnceLock<Mutex<HashMap<Spaced, Opened>>> = OnceLock::new();
-    OPEN.get_or_init(Default::default)
+// what Movies holds while unlocked
+#[derive(Default)]
+struct Mem {
+    // the libraries open, by space
+    open: HashMap<String, Opened>,
+    // the space the window shows now: converting and the scheme follow it
+    shown: Option<String>,
+    // a shared library's files read by range (a film playing), by space and
+    // name: opening the namespace for every read would stall
+    files: HashMap<(String, String), Arc<SharedFile>>,
+    // what the person may do in each shared library, as last read
+    rights: HashMap<String, Value>,
+    // files dropped on the window (a phone's has none), and when
+    #[cfg(not(target_os = "android"))]
+    dropped: Option<(Vec<PathBuf>, std::time::Instant)>,
+    importing: Importing,
+    // videos downloading now, and the parts each has
+    downloading: HashMap<String, u64>,
+    keys: Option<(Secret, Secret)>,
 }
-// the space the window shows now, per device: converting and the scheme follow it
-fn shown() -> &'static Mutex<HashMap<PathBuf, String>> {
-    static S: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
-    S.get_or_init(Default::default)
+type Secret = zeroize::Zeroizing<[u8; 32]>;
+impl OfSitting for Mem {
+    const APP: &'static str = "movies";
 }
-// a shared library's files read by range (a film playing), per device and
-// space, while unlocked: opening the namespace for every read would stall
-type Files = HashMap<(PathBuf, String, String), Arc<SharedFile>>;
-fn files() -> &'static Mutex<Files> {
-    static F: OnceLock<Mutex<Files>> = OnceLock::new();
-    F.get_or_init(Default::default)
-}
-// what the person may do in each shared library, as last read
-fn rights() -> &'static Mutex<HashMap<Spaced, Value>> {
-    static R: OnceLock<Mutex<HashMap<Spaced, Value>>> = OnceLock::new();
-    R.get_or_init(Default::default)
-}
+// `f` with what Movies holds now
+fn mem<R>(device: &Device, f: impl FnOnce(&mut Mem) -> R) -> Option<R> { device.this_sitting()?.memory(f) }
 
 /// The space an action names: the person's own, or an organisation's record.
 fn space_of(action: &Value) -> Result<String, String> {
@@ -77,22 +82,19 @@ pub fn family(record: &str) -> Result<Namespace, String> {
 }
 
 // a file being added, its reads counted as they go (movies_import_state)
-struct Counted<R> { r: R, dir: PathBuf }
+struct Counted<R> { r: R, sitting: Sitting }
 impl<R: std::io::Read> std::io::Read for Counted<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.r.read(buf)?;
-        if let Some(st) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&self.dir) { st.reading.2 += n as u64; }
+        self.sitting.memory(|m: &mut Mem| m.importing.reading.2 += n as u64);
         Ok(n)
     }
 }
 
-// files dropped on the window, and when (lib.rs, window_event; a phone's
-// window has none)
+/// Files dropped on the window (a phone's has none)
 #[cfg(not(target_os = "android"))]
-static DROPPED: Mutex<Option<(Vec<PathBuf>, std::time::Instant)>> = Mutex::new(None);
-#[cfg(not(target_os = "android"))]
-pub fn dropped(paths: Vec<PathBuf>) {
-    *DROPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some((paths, std::time::Instant::now()));
+pub fn dropped(device: &Device, paths: Vec<PathBuf>) {
+    mem(device, |m| m.dropped = Some((paths, std::time::Instant::now())));
 }
 
 /// What the Import screen picked and how far adding has got, per device.
@@ -113,21 +115,11 @@ pub struct Importing {
     // the file going up now: its title, its length, what of it was read
     reading: (String, u64, u64),
 }
-fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
-    static I: OnceLock<Mutex<HashMap<PathBuf, Importing>>> = OnceLock::new();
-    I.get_or_init(Default::default)
-}
 
-/// Forget the open library and what Import held (the device locked).
-pub fn forget(device: &Device, ended: u64) {
-    forget_keys(&device.dir, ended);
+/// The device locked: what is not in its memory yet (sitting.rs).
+pub fn forget() {
     crate::movies_convert::forget();
     crate::movies_cast::locked();
-    open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
-    files().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
-    rights().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
-    shown().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    importing().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
 struct Store<'a>(&'a Device);
@@ -248,18 +240,30 @@ impl Blobs for Lazy<'_> {
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-        let k = (self.d.dir.clone(), self.space.clone(), name.to_string());
-        let held = files().lock().unwrap_or_else(|e| e.into_inner()).get(&k).cloned();
+        let s = self.d.this_sitting().ok_or("locked")?;
+        let k = (self.space.clone(), name.to_string());
+        let held = s.memory(|m: &mut Mem| m.files.get(&k).cloned()).ok_or("locked")?;
         let f = match held {
             Some(f) => f,
             None => {
                 let f = Arc::new(self.d.with_shared(family(&self.space)?, false, |c| c.range_file(name))?);
-                files().lock().unwrap_or_else(|e| e.into_inner()).insert(k, f.clone());
+                s.memory(|m: &mut Mem| m.files.insert(k, f.clone()));
                 f
             }
         };
         f.read_range(offset, len)
     }
+}
+
+// the Import screen's words for how far it has got
+fn import_state(st: &Importing) -> Value {
+    let adding: Vec<Value> = st.adding.iter().map(|(name, of, done)| {
+        let now = if st.reading.0 == *name { st.reading.2.min(st.reading.1) } else { 0 };
+        json!({ "name": name, "of": of, "done": done + now })
+    }).collect();
+    let plan: Vec<Value> = st.plan.iter().enumerate().map(|(i, t)| json!({ "at": i, "kind": t.kind, "name": t.name, "year": t.year,
+        "files": t.files.iter().zip(&t.parsed).map(|(f, p)| json!({ "name": st.files[*f].1.name, "season": p.season, "episode": p.episode, "size": std::fs::metadata(&st.files[*f].0).map_or(0, |m| m.len()) })).collect::<Vec<_>>() })).collect();
+    json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
 }
 
 /// What movies.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -286,7 +290,6 @@ pub trait MoviesExt {
     fn movies_import_dropped(&self) -> Result<Value, String>;
     fn movies_import_state(&self) -> Value;
     fn movies_import_run(&self, action: &Value) -> Result<(), String>;
-    fn movies_import_note(&self, f: impl FnOnce(&mut Importing));
     fn movies_lookup(&self, action: &Value);
     fn tmdb_token(&self) -> Option<String>;
     fn forget_tmdb_token(&self);
@@ -323,6 +326,7 @@ impl MoviesExt for Device {
     /// set up (its keys made, `Op::Open`), and whether they may add to it.
     fn movies_rights(&self, space: &str) -> Result<Value, String> {
         use commonty_accounts_core::access::{allows, same_where, Rung, Service, Where};
+        let s = self.this_sitting().ok_or("locked")?;
         let users = self.users()?;
         let account = self.account_key()?;
         let device = self.with_client(|c| Ok(c.device_key()))?;
@@ -335,19 +339,19 @@ impl MoviesExt for Device {
         let write = allows(a, &account, &at, Rung::Write);
         let v = json!({ "shared": true, "ready": ready, "read": allows(a, &account, &at, Rung::Read), "write": ready && write,
             "canSetUp": !ready && allows(a, &account, &Where::Service(Service::Movies), Rung::Write) });
-        rights().lock().unwrap_or_else(|e| e.into_inner()).insert((self.dir.clone(), space.to_string()), v.clone());
+        s.memory(|m: &mut Mem| m.rights.insert(space.to_string(), v.clone()));
         Ok(v)
     }
 
     fn movies_rights_held(&self, space: &str) -> Value {
         if space == ME { return json!({ "shared": false, "ready": true, "read": true, "write": true }); }
-        rights().lock().unwrap_or_else(|e| e.into_inner()).get(&(self.dir.clone(), space.to_string())).cloned()
+        mem(self, |m| m.rights.get(space).cloned()).flatten()
             .unwrap_or_else(|| json!({ "shared": true, "ready": true, "read": true, "write": false }))
     }
 
     /// The space the window shows now.
     fn movies_space(&self) -> String {
-        shown().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_else(|| ME.into())
+        mem(self, |m| m.shown.clone()).flatten().unwrap_or_else(|| ME.into())
     }
     fn movies_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
 
@@ -356,7 +360,7 @@ impl MoviesExt for Device {
         // screen is this device's copy, and what needs the client waits there
         self.unlocked_here()?;
         let space = space_of(action)?;
-        shown().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), space.clone());
+        mem(self, |m| m.shown = Some(space.clone()));
         let o = opened(self, &space)?;
         // the person's own storage: progress, ratings, their list and choices
         let own = Store(self);
@@ -418,7 +422,7 @@ impl MoviesExt for Device {
             }
             "downloads" => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                let going = downloading().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let going = mem(self, |m| m.downloading.clone()).unwrap_or_default();
                 Ok(json!({ "bytes": m.downloaded_bytes(), "videos": m.downloads().iter().map(|(v, d)| json!({ "video": v, "done": d.done, "size": d.size,
                     "got": going.get(v).copied() })).collect::<Vec<_>>() }))
             }
@@ -600,11 +604,11 @@ impl MoviesExt for Device {
         }
         let incoming: Vec<Incoming> = files.iter().map(|(_, i)| i.clone()).collect();
         let plan = library::plan(&incoming, show);
-        let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
-        let st = all.entry(self.dir.clone()).or_default();
-        if st.running { return Err("an import is still adding files".into()); }
-        *st = Importing { files, plan, ..Default::default() };
-        drop(all);
+        mem(self, |m| {
+            if m.importing.running { return Err("an import is still adding files".to_string()); }
+            m.importing = Importing { files, plan, ..Default::default() };
+            Ok(())
+        }).ok_or("locked")??;
         Ok(self.movies_import_state())
     }
 
@@ -613,7 +617,7 @@ impl MoviesExt for Device {
     #[cfg(not(target_os = "android"))]
     fn movies_import_dropped(&self) -> Result<Value, String> {
         self.movies_unlocked()?;
-        let paths = DROPPED.lock().unwrap_or_else(|e| e.into_inner()).take()
+        let paths = mem(self, |m| m.dropped.take()).flatten()
             .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(60)).map(|(p, _)| p).ok_or("nothing was dropped")?;
         // a folder dropped is a show's, as Add a show picks one
         let show = paths.len() == 1 && paths[0].is_dir();
@@ -621,25 +625,18 @@ impl MoviesExt for Device {
     }
 
     fn movies_import_state(&self) -> Value {
-        let all = importing().lock().unwrap_or_else(|e| e.into_inner());
-        let Some(st) = all.get(&self.dir) else { return json!({ "plan": [], "running": false, "adding": [] }) };
-        let adding: Vec<Value> = st.adding.iter().map(|(name, of, done)| {
-            let now = if st.reading.0 == *name { st.reading.2.min(st.reading.1) } else { 0 };
-            json!({ "name": name, "of": of, "done": done + now })
-        }).collect();
-        let plan: Vec<Value> = st.plan.iter().enumerate().map(|(i, t)| json!({ "at": i, "kind": t.kind, "name": t.name, "year": t.year,
-            "files": t.files.iter().zip(&t.parsed).map(|(f, p)| json!({ "name": st.files[*f].1.name, "season": p.season, "episode": p.episode, "size": std::fs::metadata(&st.files[*f].0).map_or(0, |m| m.len()) })).collect::<Vec<_>>() })).collect();
-        json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
+        mem(self, |m| import_state(&m.importing)).unwrap_or_else(|| json!({ "plan": [], "running": false, "adding": [] }))
     }
 
     /// Add what the screen settled on: `titles` [{ at, name, year, kind, skip }].
     /// Runs on its own thread; the screen reads `importState`.
     fn movies_import_run(&self, action: &Value) -> Result<(), String> {
         self.movies_unlocked()?;
-        let jobs = {
-            let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
-            let st = all.get_mut(&self.dir).ok_or("pick files first")?;
-            if st.running { return Err("already adding".into()); }
+        let s = self.this_sitting().ok_or("locked")?;
+        let note = |f: &dyn Fn(&mut Importing)| { s.memory(|m: &mut Mem| f(&mut m.importing)); };
+        let jobs = s.memory(|m: &mut Mem| {
+            let st = &mut m.importing;
+            if st.running { return Err("already adding".to_string()); }
             let mut jobs = Vec::new();
             for e in action["titles"].as_array().into_iter().flatten() {
                 let Some(t) = e["at"].as_u64().and_then(|i| st.plan.get(i as usize)) else { continue };
@@ -659,8 +656,8 @@ impl MoviesExt for Device {
                 let len = std::fs::metadata(&j.3).map_or(0, |m| m.len());
                 match st.adding.iter_mut().find(|a| a.0 == j.1) { Some(a) => a.1 += len, None => st.adding.push((j.1.clone(), len, 0)) }
             }
-            jobs
-        };
+            Ok(jobs)
+        }).ok_or("locked")??;
         // into the library the window showed when Import ran
         let space = space_of(action)?;
         let o = opened(self, &space)?;
@@ -668,18 +665,18 @@ impl MoviesExt for Device {
         for (kind, name, year, path, parsed) in jobs {
             let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-            self.movies_import_note(|st| st.current = file.clone());
+            note(&|st| st.current = file.clone());
             // each file its own session of a shared library, committed when it is in
             let res = self.with_movies(&space, true, |b, _| {
                 let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                 let title = m.title_for(b, kind, &name, year, now)?;
                 let p = path.clone();
                 // each read counted on its title's cover as it goes up
-                let (dir, at) = (self.dir.clone(), name.clone());
+                let (sitting, at) = (s.clone(), name.clone());
                 let opener = move || -> std::io::Result<Box<dyn std::io::Read>> {
                     let f = std::fs::File::open(&p)?;
-                    if let Some(st) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { st.reading = (at.clone(), size, 0); }
-                    Ok(Box::new(Counted { r: std::io::BufReader::new(f), dir: dir.clone() }))
+                    sitting.memory(|m: &mut Mem| m.importing.reading = (at.clone(), size, 0));
+                    Ok(Box::new(Counted { r: std::io::BufReader::new(f), sitting: sitting.clone() }))
                 };
                 let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
                 // its length and tracks, from its index alone (probe.rs)
@@ -714,7 +711,7 @@ impl MoviesExt for Device {
                 }
                 Ok::<_, String>(())
             });
-            self.movies_import_note(|st| {
+            note(&|st| {
                 st.done += 1;
                 st.bytes += size;
                 st.reading = Default::default();
@@ -722,13 +719,9 @@ impl MoviesExt for Device {
                 if let Err(e) = &res { st.errors.push(format!("{file}: {e}")); }
             });
         }
-        self.movies_import_note(|st| { st.running = false; st.current.clear(); });
+        note(&|st| { st.running = false; st.current.clear(); });
         self.movies_lookup(&json!({ "space": space }));
         Ok(())
-    }
-
-    fn movies_import_note(&self, f: impl FnOnce(&mut Importing)) {
-        if let Some(st) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&self.dir) { f(st); }
     }
 
     /// Ask TMDB about every title due (movies.md, Metadata): the title and
@@ -827,7 +820,8 @@ impl MoviesExt for Device {
     /// on from its last part.
     fn movies_download(&self, action: &Value) {
         let Some(video) = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).map(str::to_string) else { return };
-        if downloading().lock().unwrap_or_else(|e| e.into_inner()).insert(video.clone(), 0).is_some() { return; }
+        let Some(s) = self.this_sitting() else { return };
+        if s.memory(|m: &mut Mem| m.downloading.insert(video.clone(), 0)) != Some(None) { return; }
         let res = (|| -> Result<(), String> {
             let space = space_of(action)?;
             let o = opened(self, &space)?;
@@ -850,13 +844,13 @@ impl MoviesExt for Device {
                 if !o.lib.read().unwrap_or_else(|e| e.into_inner()).downloads().contains_key(&video) { return Ok(()); }
                 let last = o.lib.read().unwrap_or_else(|e| e.into_inner()).download_part(b, &video, i)?;
                 i += 1;
-                downloading().lock().unwrap_or_else(|e| e.into_inner()).insert(video.clone(), i);
+                s.memory(|m: &mut Mem| m.downloading.insert(video.clone(), i)).ok_or("locked")?;
                 if last { break; }
             }
             let done = o.lib.write().unwrap_or_else(|e| e.into_inner()).download_done(&video);
             done
         })();
-        downloading().lock().unwrap_or_else(|e| e.into_inner()).remove(&video);
+        s.memory(|m: &mut Mem| m.downloading.remove(&video));
         if let Err(e) = res { eprintln!("movies: a download stopped: {e}"); }
     }
 }
@@ -868,29 +862,16 @@ fn recent_cap(device: &Device) -> u64 {
 
 /// What Movies' recent caches hold now, every library open here.
 pub fn recent_held(device: &Device) -> u64 {
-    let libs: Vec<_> = open().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == device.dir).map(|(_, o)| o.lib.clone()).collect();
+    let libs: Vec<_> = mem(device, |m| m.open.values().map(|o| o.lib.clone()).collect()).unwrap_or_default();
     libs.iter().map(|l| l.read().unwrap_or_else(|e| e.into_inner()).recent_bytes()).sum()
 }
 
 /// "Keep recently viewed" changed: every open library's cache follows.
 pub fn recap(device: &Device) {
-    let libs: Vec<_> = open().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == device.dir).map(|(_, o)| o.lib.clone()).collect();
+    let libs: Vec<_> = mem(device, |m| m.open.values().map(|o| o.lib.clone()).collect()).unwrap_or_default();
     for l in libs { l.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
 }
 
-// What opening a library needs, made ready at an unlock so the first
-// screen never waits for the client (a sync holds it for minutes): this
-// device's Movies cache key and the account's fingerprint key, for that
-// sitting alone (its lock epoch). Wiped at every lock
-struct Kept {
-    epoch: u64,
-    key: zeroize::Zeroizing<[u8; 32]>,
-    fp: zeroize::Zeroizing<[u8; 32]>,
-}
-fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
-    static K: OnceLock<Mutex<(HashMap<PathBuf, Kept>, u64)>> = OnceLock::new();
-    K.get_or_init(Default::default)
-}
 // one key made, one library opened, at a time
 static OPENING: Mutex<()> = Mutex::new(());
 
@@ -905,58 +886,47 @@ fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zero
     Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty movies fingerprint v1", &gen0.data)))
 }
 
-/// At an unlock, for the sitting `epoch`: Movies' keys made ready on a
-/// thread of their own, for a person who has used Movies here.
-pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
-    let movies = dir.join("movies");
+/// At an unlock: what opening a library needs, made ready behind it for a
+/// person who has used Movies here, so the first screen never waits for the
+/// client (a sync holds it for minutes): this device's Movies cache key and
+/// the account's fingerprint key, for that sitting alone, wiped at every lock.
+pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client) {
+    let movies = sitting.device().dir.join("movies");
     if !movies.join("key.sealed").exists() { return; }
     let Ok(fp) = fingerprint_key(c) else { return };
     let device_key = c.device_key();
-    let at = kept().lock().unwrap_or_else(|e| e.into_inner()).1;
-    let dir = dir.to_path_buf();
-    std::thread::spawn(move || {
+    sitting.device().behind("movies", move |s| {
         let key = {
             let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
             cache_key(&movies, device_key.as_ref())
         };
         drop(device_key);
-        let Ok(key) = key else { return };
-        let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-        if k.1 == at { k.0.insert(dir, Kept { epoch, key, fp }); }
+        if let Ok(key) = key { s.memory(|m: &mut Mem| m.keys = Some((key, fp))); }
     });
-}
-
-/// The device locked, by any way: the kept keys of the sitting `ended` go.
-pub fn forget_keys(dir: &std::path::Path, ended: u64) {
-    let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
-    k.0.remove(dir);
-    k.1 += 1;
 }
 
 // for the end-to-end tests (e2e.rs, Photos')
 #[cfg(all(any(test, feature = "testing"), unix))]
-pub fn keys_kept(dir: &std::path::Path) -> bool {
-    kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
+pub fn keys_kept(device: &Device) -> bool {
+    mem(device, |m| m.keys.is_some()).unwrap_or(false)
 }
 
 /// The libraries closed as at a restart, the keys kept as an unlock keeps them.
 #[cfg(all(any(test, feature = "testing"), unix))]
 pub fn close_libraries(device: &Device) {
-    open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
+    mem(device, |m| m.open.clear());
 }
 
 fn opened(device: &Device, space: &str) -> Result<Opened, String> {
-    let k = (device.dir.clone(), space.to_string());
-    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&k) { return Ok(o.clone()); }
+    let s = device.this_sitting().ok_or("locked")?;
+    let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
+    if let Some(o) = open()? { return Ok(o); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&k) { return Ok(o.clone()); }
+    if let Some(o) = open()? { return Ok(o); }
     let dir = device.dir.join("movies");
     // the keys kept from this sitting's unlock: a sync holding the client
     // never holds the library up. Else the client's (the first time here)
-    let epoch = device.sitting().ok_or("locked")?;
-    let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
-        .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
+    let ready = s.memory(|m: &mut Mem| m.keys.clone()).ok_or("locked")?;
     let (key, fp_key) = match ready {
         Some(k) => k,
         None => {
@@ -971,21 +941,13 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     lib.read().unwrap_or_else(|e| e.into_inner()).set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
-    // asked with the map held, which `forget` takes: a lock begun by now finds
-    // this one, and after a lock none is put in
-    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
-    if device.sitting() != Some(epoch) {
-        return Err("locked".into());
-    }
-    all.insert(k, o.clone());
-    drop(all);
+    s.memory(|m: &mut Mem| m.open.insert(space.to_string(), o.clone())).ok_or("locked")?;
     Ok(o)
 }
 
 // the opening a `photo:` path's token names, of this device
 fn by_token(device: &Device, token: &str) -> Result<Opened, String> {
-    open().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, o)| k.0 == device.dir && o.token == token)
-        .map(|(_, o)| o.clone()).ok_or_else(|| "no such picture".into())
+    mem(device, |m| m.open.values().find(|o| o.token == token).cloned()).flatten().ok_or_else(|| "no such picture".into())
 }
 
 /// What of a file with `tracks` is copied as it is ("all": its picture and
@@ -1151,11 +1113,6 @@ const REFUSED: &str = "TMDB refused the token";
 
 
 
-// videos downloading now, and the parts each has
-fn downloading() -> &'static Mutex<HashMap<String, u64>> {
-    static D: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-    D.get_or_init(Default::default)
-}
 
 
 

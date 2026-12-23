@@ -63,6 +63,12 @@ of the chain:
 
 Pending, failed, cancelled or missing all refuse.
 
+**No test reaches a live service.** The step after the checkout in every test
+job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
+pins to nowhere on that runner, and stops the job if one still leads
+somewhere. Only what deploys (`release.yml`) and the queue itself do without
+it. `.github/tests/test_no_live.py` holds every new job to it.
+
 ## The train
 
 `.github/workflows/release.yml`, on GitHub's runners:
@@ -419,6 +425,55 @@ What the test build must not do to a security test, and what holds it:
   between binaries (the `vm-builds` check);
 - the packages a test-build machine takes drifting from the flake's: the
   `vm-builds` check compares them.
+
+#### What is built once and taken by hash
+
+On 2026-12-23 `ci-vm-ubuntu-full` took 50 to 60 minutes and `public-ci-vm`
+38 to 44, while their tests themselves ran in under a minute. The full
+image's test spent 48 minutes building GitHub's stages; `public-ci-vm` spent
+all but a minute or two compiling (2,003 derivations, 1,253 of them crates),
+every one again in every run. GitHub's Actions cache is full and nothing paid
+is used, so both are made once, published as release assets of this
+repository (free, at most 2 GiB a file, no limit on their number's total
+size or downloads) and named by their hashes in the tree:
+
+- the full image before our stage
+  (`core/ci/images/ubuntu-full/stored.json`; ci.md, Runner images);
+- the VM tests' crates and wrkflw, as a Nix binary cache in parts
+  (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
+  Nix takes a path from it only for that very derivation, so it needs no
+  renewing to stay correct: what changed since it was made is built as
+  before. `vm-test` passes it to the builds as one more substituter.
+
+What it saves, measured on 4 cores as GitHub's runners have (the six
+packages `public-ci-vm` builds, 1,255 crates and engines, 1.0 GiB stored):
+
+| stored | building takes |
+| --- | --- |
+| nothing (as before) | 44.7 minutes (the runner: 38 to 43) |
+| all of it, our crates unchanged | 20 seconds |
+| third-party crates only (every crate of ours changed) | 20.3 minutes |
+
+So `public-ci-vm` should take about 5 minutes when a change leaves our crates
+alone and about 25 when it changes the lowest of them: the crates are built
+as they ship, once for each binary's features, and ours are then most of the
+work. The full image's test should take 8 to 12 minutes with its disk stored
+(an estimate: the disk, 20 to 25 GiB, has not been made, and no run has
+downloaded one).
+
+Neither changes what a test builds or runs. Both are made on a machine with
+KVM (`stored.sh make`, `prebuilt.sh make`) and published by hand; until then
+the tests build everything.
+
+Threats, each with its test:
+
+- an asset changed or swapped: its hash is in the reviewed commit, and a
+  mismatch stops the job (`.github/tests/test_prebuilt.py`, `vm-builds`);
+- a crate from the cache that is not what this tree builds: Nix asks for a
+  derivation's own output path, never for a name;
+- an asset gone: the test builds, as before (`test_prebuilt.py`);
+- the cache reaching a release, a box or a member: only the VM test jobs
+  read it; releases are built elsewhere and boxes never name it.
 
 GitHub hands a job an Intel or an AMD machine, about half each (two runs of
 2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V

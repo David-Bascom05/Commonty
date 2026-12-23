@@ -83,6 +83,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - id: changes
         env:
           BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
@@ -131,6 +135,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
         with:
           check: ${{ matrix.check }}
@@ -156,6 +164,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
         with:
           check: ${{ matrix.check }}

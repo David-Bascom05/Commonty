@@ -175,6 +175,11 @@ independent expiry evidence.
 
 - Offline first. Each device keeps the file index and the files it has used,
   saves locally, and syncs when it can. A phone does not hold every file.
+- The folder stays readable for the version before this one, its unsent saves
+  and locked saves with it: a save logs its bundle's whole record (a bundle
+  takes at most 1024 chunks, and 192 once that many wait to be sent, which
+  keeps that short), and a locked save that could not be
+  taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - One program at a time works on a device's folder: whoever opens it to write
@@ -203,6 +208,16 @@ independent expiry evidence.
   stays under its generation, and what is written next uses the new one
   (Key hierarchy, Revoking). Until every box has the link, status says so and each
   sync pushes it again (accounts.md, Losing things).
+- What a removed device had told the boxes stays: the device that removes it
+  takes its last catalog in, and again from each box that has the removal,
+  before it goes there. A box that was away keeps it. An hour after a device
+  first sees it there, with the removal in force on that box, the files in it
+  that are not known here go into one plain folder, "From phone, removed Dec
+  23", under the names they had, and the catalog is deleted. It may have been
+  written after the removal, and neither it nor the box tells; so nothing is
+  replaced or deleted, no app is given anything (an app's files are plain
+  files there), and only what the account has room for is taken, 10,000 files
+  a time. A person moves out of the folder what is theirs.
 - If a stolen device got onto a box that missed its revoke, or revoked the
   owner's other devices first, the recovery key takes the account back on
   every box; the devices that did it are revoked.
@@ -564,6 +579,15 @@ No re-encryption at all:
   reached from the newest key through the chain.
 
 ## History
+
+**Not in a release yet** (proposed 2026-12-23, for David to decide). Releases
+are built without home-loss protection: no recovery commits, no mark on an
+account, and a box deletes when told, as release 0.46 does. A deleted file
+stays in its owner's history (every version for 30 days, one a day for a year,
+then one a month), and nothing yet stops an unlocked device from purging that.
+Pieces are spread over homes as before, with no guarantee. The switch is
+`protection::ON` in `core/storage/store/src/protection.rs`, compiled in; the
+rules below are what holds once it is turned on, and its tests build with it.
 
 Deletion-recovery requirement agreed 2026-12-12. The implementation and
 validation evidence are tracked in [storage implementation](../internal/storage-implementation.md):
@@ -1101,10 +1125,21 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   there twice. The older copy's box stays the kept one while its copy is
   whole; a rebuilt copy on a box with a lower number goes after the owner's
   next sync, one with a higher number stays as a double.
+  A round in which this box may not ask, its relay budget spent, adds nothing
+  to a box's silence. A box off the list, or a disk its box names no more, is
+  silent from its last answer like any other.
 - A box that holds only doubles of a stripe counts as one that holds nothing:
   when no other has room, it takes the next lost piece, and its doubles stay.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
+- A round ends whatever the other boxes do. One that stops answering while it
+  runs, or costs it a minute in vain, is not asked again in it: each piece of
+  it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,
+  never a whole piece that did not get through a slow line. After 10
+  minutes, time lost in vain aside, nobody is asked, and the next round goes
+  on at the stripe where this one stopped; those left say `waiting`. For four
+  boxes the worst is 43 minutes, all others hanging in the middle of it: the
+  first asks 6, the round 10, 7 for each of the three, a last late answer 6.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

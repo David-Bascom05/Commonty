@@ -67,7 +67,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
         let rid = match m.rid {
             Some(r) => r,
             None if create => {
-                let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
+                let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo)?);
                 talk::ensure_rid(c, repo, &fresh)?
             }
             None => return Ok(None),
@@ -596,7 +596,7 @@ pub(crate) fn land(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, num
     let git = Git::at(&local.bare(repo));
     let base_ref = format!("refs/heads/{}", text(&t.base));
     let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
-    let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
+    let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo)?);
     let updates = [repo::Update { src: Some(merged.to_string()), dst: base_ref, force: false }];
     let (answers, _): (repo::Answers, Loaded) = repo::push_with(c, &git, repo, &local.username, &updates, &listed, &fresh, &kept, &|_, _| false, Some((number, method, &h.served, local.names_key.as_ref())));
     for (_, a) in answers {

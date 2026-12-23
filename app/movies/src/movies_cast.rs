@@ -444,9 +444,11 @@ fn casting() -> &'static Mutex<Option<Casting>> {
     static C: OnceLock<Mutex<Option<Casting>>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
-fn found() -> &'static Mutex<Vec<Receiver>> {
-    static F: OnceLock<Mutex<Vec<Receiver>>> = OnceLock::new();
-    F.get_or_init(Default::default)
+// the TVs last found on this network
+#[derive(Default)]
+struct Found(Vec<Receiver>);
+impl commonty_app_device::sitting::OfSitting for Found {
+    const APP: &'static str = "movies";
 }
 
 /// Pairing an AirPlay TV, one step at a time and never on its own: the TV is
@@ -651,15 +653,16 @@ impl MoviesCastExt for Device {
     fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.movies_unlocked()?;
         let sitting = self.this_sitting().ok_or("locked")?;
+        let known = |id: &str| sitting.memory(|f: &mut Found| f.0.iter().find(|r| r.id() == id).cloned()).flatten();
         match action["do"].as_str().unwrap_or_default() {
             "castFind" => {
                 let list = discover(Duration::from_millis(1500));
-                *found().lock().unwrap_or_else(|e| e.into_inner()) = list.clone();
+                sitting.memory(|f: &mut Found| f.0 = list.clone()).ok_or("locked")?;
                 Ok(json!({ "receivers": list.iter().map(|r| json!({ "id": r.id(), "name": r.name, "kind": if r.kind == Kind::Cast { "cast" } else { "airplay" } })).collect::<Vec<_>>() }))
             }
             "castStart" => {
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
-                let receiver = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id).cloned().ok_or("that TV is not here now")?;
+                let receiver = known(id).ok_or("that TV is not here now")?;
                 let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
                 let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
                 let (total, container, mime, secs) = self.movie_cast_info(&video)?;
@@ -722,15 +725,15 @@ impl MoviesCastExt for Device {
             "castAbort" => {
                 // no PIN appeared on the TV, or the person turned its key down
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
-                if let Some(r) = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id) {
-                    Pairings::abort(pairings(), r);
+                if let Some(r) = known(id) {
+                    Pairings::abort(pairings(), &r);
                 }
                 Ok(json!({ "ok": true }))
             }
             "castForget" => {
                 // the person's choice, after a TV's key changed: pair it again from scratch
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
-                let receiver = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id).cloned().ok_or("that TV is not here now")?;
+                let receiver = known(id).ok_or("that TV is not here now")?;
                 let mut tvs = self.paired_tvs()?;
                 if tvs.remove(&receiver.tv).is_some() { self.keep_tvs(&tvs)?; }
                 Ok(json!({ "ok": true }))

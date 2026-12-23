@@ -89,6 +89,7 @@ struct T {
     app: tauri::AppHandle,
     work: PathBuf,
     path: std::ffi::OsString,
+    ordered: std::sync::Arc<commonty_app_git::gitworld::MemoryOrder>,
 }
 
 impl T {
@@ -243,6 +244,9 @@ impl T {
         self.typed(".locked c-pin#pin input", PIN);
         self.click(".locked c-button button", "");
         self.wait("unlocked with the PIN in the window", 60, || self.device().session().is_some());
+        // each lock takes it away
+        let owner = self.device().with_client(|c| Ok(c.owner())).unwrap_or_else(|e| fail(e));
+        commonty_git::order::set(&owner, Some(self.ordered.clone()));
     }
 
     // straight to the agent, as any program could: a hello, then one raw
@@ -290,7 +294,7 @@ pub fn run(app: tauri::AppHandle) {
         let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let path = std::env::join_paths(paths).unwrap_or_else(|e| fail(e.to_string()));
-        let t = T { app, work, path };
+        let t = T { app, work, path, ordered: Default::default() };
         t.wait("the page loaded", 60, || LOADED.load(Ordering::SeqCst));
         std::thread::sleep(Duration::from_secs(1));
         steps(&t);

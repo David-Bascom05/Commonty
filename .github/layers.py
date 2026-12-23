@@ -135,6 +135,17 @@ def shipped(text):
     return "\n".join(out)
 
 
+# memory that outlives its caller: a static that can change after it was made.
+# Atomics hold a number or a flag, never a person's things
+STATICS = re.compile(r"(?<!')\bstatic\s+(?:mut\s+)?(\w+)\s*:(?!:)\s*([^=;]+?)\s*=")
+CHANGES = re.compile(r"\b(?:Mutex|RwLock|RefCell|Cell|UnsafeCell|OnceLock|OnceCell|LazyLock|LazyCell|Held)\b")
+
+
+def statics(text):
+    """The statics in `text` that can hold something, sorted"""
+    return sorted(n for n, t in STATICS.findall(shipped(text)) if CHANGES.search(t))
+
+
 def in_window(ships, layer_of=layer):
     """The apps' crates that run in the app's process, and the window's"""
     seen, todo = set(), [WINDOW]
@@ -146,8 +157,9 @@ def in_window(ships, layer_of=layer):
     return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP)
 
 
-def starts(root=units.ROOT, dirs=None):
-    """{file: how many threads or tasks it starts by itself}, for `dirs`"""
+def sources(see, root=units.ROOT, dirs=None):
+    """{file: what `see` finds in it}, for `dirs` (what runs in the window's
+    process), where it finds something"""
     if dirs is None:
         dirs = in_window(units.graph(("dependencies", "build-dependencies"))[1])
     out = {}
@@ -157,10 +169,20 @@ def starts(root=units.ROOT, dirs=None):
                 if f.endswith(".rs"):
                     path = os.path.join(top, f)
                     with open(path, encoding="utf-8") as r:
-                        n = len(STARTS.findall(shipped(r.read())))
-                    if n:
-                        out[os.path.relpath(path, root)] = n
+                        found = see(r.read())
+                    if found:
+                        out[os.path.relpath(path, root)] = found
     return out
+
+
+def starts(root=units.ROOT, dirs=None):
+    """{file: how many threads or tasks it starts by itself}"""
+    return sources(lambda text: len(STARTS.findall(shipped(text))), root, dirs)
+
+
+def keeps(root=units.ROOT, dirs=None):
+    """{file: its statics that can hold something}"""
+    return sources(statics, root, dirs)
 
 
 if __name__ == "__main__":

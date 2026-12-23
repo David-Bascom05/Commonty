@@ -108,6 +108,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       # no icon but the ones app/logo makes, and Tauri's default nowhere
       - name: The icons
         run: python3 -B app/logo/scan.py
@@ -390,10 +394,15 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
       # only the crates it touches. The walk reads this job's cache too
@@ -402,10 +411,10 @@ jobs:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: env.CARGO_CACHE_FRESH != 'true'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+          save: "true"
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -455,16 +464,15 @@ jobs:
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          p=(); keystore=; device=
+          p=(); keystore=
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
-              *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
+              *) p+=(-p "$u") ;;
             esac
           done
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
           if [ -n "$keystore" ]; then cargo test --no-run -p commonty-app-keystore; fi
-          if [ -n "$device" ]; then cargo test --no-run -p commonty-app-device; fi
       # everything is built: saved now, so a test that fails, or a run that is
       # cancelled while the tests run, still leaves main its cache
       - uses: ./.github/actions/cargo-cache
@@ -497,10 +505,14 @@ jobs:
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          # several test binaries at a time, not one after another
+          if [ ${#p[@]} -gt 0 ]; then python3 -B .github/test-run.py $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
-          # getting back in with the device keys in software TPMs of its own
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-device e2e_recovery; fi
+          # getting back in with the device keys in software TPMs of its own:
+          # the same packages as above, so the same features and nothing built
+          # again (-p commonty-app-device alone rebuilt 186 third-party crates);
+          # the filter matches no other library's tests
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN "${p[@]}" --lib e2e_recovery; fi
 
   # The window, loaded and driven (the walk), beside Linux's tests, its
   # sections over up to three machines at once (.github/walk-shards.py). It reads
@@ -524,20 +536,26 @@ jobs:
     steps:
       - if: env.MODE == 'test'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        if: env.MODE == 'test'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - if: env.MODE == 'test'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+      - if: env.MODE == 'test'
+        uses: ./.github/actions/cargo-unify
       - if: env.MODE == 'test'
         uses: ./.github/actions/cargo-cache
         with:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the window
         if: env.MODE == 'test'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       # the commands Developer settings puts beside the app
       # (check-native-ui.sh finds them next to it); the walk's git world
       # pushes with stock git, which finds git-remote-commonty on PATH,
@@ -645,10 +663,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
         with:
@@ -728,10 +751,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -772,11 +800,16 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           targets: aarch64-linux-android
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
@@ -835,6 +868,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -852,9 +889,8 @@ jobs:
       - name: Linux libraries
         if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux')
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       # the oldest macOS the Apple-silicon build runs on, said rather than
       # left to the SDK: arm64's own floor, as the released 0.12 has
       # (.github/macos/minimum.py checks the bundle)
@@ -935,13 +971,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: app-linux-x86_64
           path: bundle
       - name: Samples, made outside the containers
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh" && sudo apt-get install -y ffmpeg
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" ffmpeg
           bash tests/photos/samples.sh ffmpeg samples
           ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov

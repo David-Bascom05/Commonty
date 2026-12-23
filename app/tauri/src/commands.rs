@@ -573,6 +573,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // the map's "© OpenStreetMap": its one link, fixed here, never one the window names
         Some("mapCopyright") => {
             use tauri_plugin_opener::OpenerExt;
+            device.photos_unlocked()?;
             app.opener().open_url(commonty_app_photos::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "ok": true }))
         }

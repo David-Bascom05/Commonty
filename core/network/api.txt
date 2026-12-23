@@ -139,6 +139,7 @@ crate::kept: pub const MOST_EARLY_COPIES: usize
 crate::kept: pub const MOST_EARLY_PER_SENDER: usize
 crate::kept: pub const MOST_INVITED: usize
 crate::kept: pub const MOST_LISTS_PER_OWNER: usize
+crate::kept: pub const MOST_NAMES_PER_OWNER: usize
 crate::kept: pub const PAGE: usize
 crate::kept: pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>>
 crate::kept: pub fn chain_record(a: &Account) -> Vec<u8>
@@ -153,6 +154,7 @@ crate::kept: pub type Sender = Key
 crate::marks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Marks<K: Ord>(BTreeMap<K, u64>)
 crate::marks: impl<K: Ord> Default for Marks<K>
 crate::marks: impl<K: Ord> Marks<K>
+crate::marks: impl<K: Ord> Marks<K> :: pub fn forget(&mut self, from: &K, theirs: impl Fn(&K) -> bool) -> bool where K: Clone,
 crate::marks: impl<K: Ord> Marks<K> :: pub fn is_empty(&self) -> bool
 crate::marks: impl<K: Ord> Marks<K> :: pub fn iter(&self) -> impl Iterator<Item = (&K, &u64)>
 crate::marks: impl<K: Ord> Marks<K> :: pub fn join(&mut self, others: impl IntoIterator<Item = (K, u64)>)
@@ -160,7 +162,7 @@ crate::marks: impl<K: Ord> Marks<K> :: pub fn len(&self) -> usize
 crate::marks: impl<K: Ord> Marks<K> :: pub fn outdates(&self, key: &K, number: u64) -> bool
 crate::marks: impl<K: Ord> Marks<K> :: pub fn passes(&self, key: &K, number: u64, held: Option<(u64, bool)>) -> bool
 crate::marks: impl<K: Ord> Marks<K> :: pub fn raise(&mut self, key: K, number: u64)
-crate::marks: impl<K: Ord> Marks<K> :: pub fn room(&self, key: &K, most: usize) -> bool
+crate::marks: impl<K: Ord> Marks<K> :: pub fn room(&self, key: &K, from: &K, theirs: impl Fn(&K) -> bool, most: usize) -> bool
 crate::packet: pub const MTU: usize
 crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
 crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16

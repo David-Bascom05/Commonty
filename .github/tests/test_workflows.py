@@ -75,7 +75,9 @@ class Workflows(unittest.TestCase):
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("vm", "vm-windows"):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
-            self.assertNotIn("run:", js[name].split("steps:")[1], name)
+            # but the one that shuts the live hosts out (test_no_live.py)
+            steps = js[name].split("steps:")[1].replace("run: python3 .github/no_live.py", "")
+            self.assertNotIn("run:", steps, name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -315,6 +317,19 @@ class App(unittest.TestCase):
 
     def setUp(self):
         self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
+
+    def test_the_tested_builds_unify_features_and_the_shipped_ones_do_not(self):
+        for job in ("linux", "walk", "platforms", "platforms-lint", "android"):
+            body = self.jobs[job]
+            self.assertIn("uses: ./.github/actions/cargo-unify", body, job)
+            # before the cache, whose key names the cargo that built it
+            self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
+        self.assertNotIn("cargo-unify", self.jobs["bundle"])
+        action = (GITHUB / "actions" / "cargo-unify" / "action.yml").read_text()
+        self.assertRegex(action, r"NIGHTLY: nightly-\d{4}-\d\d-\d\d\n")
+        # these would change what rustc and build scripts see
+        for switch in ("RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN", "rustup default", "rustup override"):
+            self.assertNotIn(switch, action)
 
     def test_every_tested_system_starts_at_once(self):
         for job in ("linux", "walk", "android", "platforms-lint"):

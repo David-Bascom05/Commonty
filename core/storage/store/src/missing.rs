@@ -203,7 +203,13 @@ impl Client {
     /// day apart found too short on the boxes to be read, and this device
     /// cannot send again.
     pub fn files_not_on_boxes(&self) -> Vec<String> {
-        let Ok(f) = self.found() else { return Vec::new() };
+        self.files_not_on_boxes_read().unwrap_or_default()
+    }
+
+    /// The same, and an error when the list of short bundles cannot be read:
+    /// never "none" for "not known"
+    pub fn files_not_on_boxes_read(&self) -> Result<Vec<String>, Error> {
+        let f = self.found()?;
         let lost: HashSet<Hash> = f
             .lost
             .iter()
@@ -211,14 +217,14 @@ impl Client {
             .filter_map(|(id, _)| crate::stripe::unhex(id))
             .collect();
         if lost.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let gone = |v: &VersionId| {
             self.cat.index.versions.iter().find(|x| x.id == *v).and_then(|x| self.cat.manifests.get(&x.content)).is_some_and(|refs| {
                 refs.iter().any(|r| self.cat.chunks.get(&r.id).is_some_and(|l| lost.contains(&l.bundle)))
             })
         };
-        self.list().into_iter().filter(|l| gone(&l.version)).map(|l| l.name).collect()
+        Ok(self.list().into_iter().filter(|l| gone(&l.version)).map(|l| l.name).collect())
     }
 }
 

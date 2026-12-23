@@ -53,7 +53,11 @@ pub const MOST: usize = 48 << 10;
 /// records kept of each kind, at most: far above a fleet's
 const MOST_CHAINS: usize = 100_000;
 const MOST_RECORDS: usize = 10_000;
-const MOST_PLACEMENTS: usize = 100_000;
+/// computers and game servers one owner, a person or an organisation, ever
+/// had on the networks: each keeps the highest number seen after it is gone.
+/// One new name a day for five years; a full share is under 1 MB in memory.
+/// It is the owner's own: nobody's servers wait for another's
+pub const MOST_NAMES_PER_OWNER: usize = 2_000;
 
 /// One signed record as it travels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,6 +636,17 @@ impl Keeper {
                     }
                 }
             }
+            // a removed member's numbers go: the log names them removed for
+            // good, and from then on no list they signed is taken and no
+            // placement of theirs gives anything, whatever its number
+            if log_moved {
+                let Held { log, marks, invite_marks, .. } = &mut *h;
+                for k in &log.st.names.removed {
+                    let (owner, first) = (hex::encode(k), commonty_accounts_guests::game_thing(k, ""));
+                    marks.forget(&(owner.clone(), String::new()), |(o, _)| *o == owner);
+                    invite_marks.forget(&first, |t| t.starts_with(&first));
+                }
+            }
             // a list whose server is no longer placed (a tombstone, run out) goes
             let before = h.invites.len();
             let gone: Vec<String> = h.invites.keys().filter(|t| !placed_server(&h, t, now)).cloned().collect();
@@ -694,7 +709,8 @@ impl Keeper {
         if !h.invite_marks.passes(&list.thing, list.version, h.invites.get(&list.thing).map(|(l, _)| (l.version, false))) {
             return Err(Refused::Stale);
         }
-        if !h.invite_marks.room(&list.thing, MOST_PLACEMENTS) {
+        let first = commonty_accounts_guests::game_thing(&owner, "");
+        if !h.invite_marks.room(&list.thing, &first, |t| t.starts_with(&first), MOST_NAMES_PER_OWNER) {
             return Err(Refused::Stale);
         }
         match h.invites.get(&list.thing) {
@@ -910,7 +926,7 @@ impl Keeper {
                 if !h.marks.passes(&k, p.seq, h.placements.get(&k).map(|(held, _)| (held.seq, held.until < p.until))) {
                     return Err(Refused::Stale);
                 }
-                if !h.marks.room(&k, MOST_PLACEMENTS) {
+                if !h.marks.room(&k, &(p.owner.clone(), String::new()), |(o, _)| *o == p.owner, MOST_NAMES_PER_OWNER) {
                     return Err(Refused::Stale);
                 }
                 h.marks.raise(k.clone(), p.seq);
