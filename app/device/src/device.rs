@@ -43,7 +43,6 @@ pub struct Inner {
     pub synced: u64,
     network: Option<String>,
     // files attached to the message being written, as the person picked them
-    pub draft: Vec<commonty_app_core::message::Attached>,
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
@@ -210,7 +209,6 @@ impl Inner {
             // and no program is served from the sitting before
             self.seen.store(0, std::sync::atomic::Ordering::SeqCst);
             self.client = None;
-            self.draft.clear();
         }
     }
 }
@@ -288,7 +286,6 @@ impl Device {
                 settings,
                 synced: 0,
                 network: None,
-                draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
                 lent: false,

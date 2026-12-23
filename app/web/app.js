@@ -351,6 +351,8 @@ function renderBanner() {
 }
 
 export async function lock() {
+  // what a screen has not saved yet, saved first
+  await current?.screen.flush?.();
   await invoke("lock");
   await refresh();
 }

@@ -194,7 +194,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "label", "id": id, "label": "x", "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "attach" }),
-        json!({ "do": "unattach", "index": 0 }),
+        json!({ "do": "drafts" }),
+        json!({ "do": "draftOpen", "id": id }),
+        json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
+        json!({ "do": "draftRemove", "draft": { "id": id, "stamp": "1" } }),
+        json!({ "do": "draftKeepOpen", "open": null }),
+        json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
         json!({ "do": "aliases" }),
@@ -408,6 +413,11 @@ const OPEN: &[(&str, &str)] = &[
     // only ever end something
     ("photos", "closeHidden"),
     ("movies", "convertStop"),
+    // the last words typed, saved as the lock draws the screen away: sealed
+    // on this device (core's saves), nothing read back
+    ("mail", "draftSave"),
+    // which draft was open and where in it: written, never answered locked
+    ("mail", "draftKeepOpen"),
     // draws the words it is given; nothing of the library is read
     ("photos", "textLayer"),
 ];
