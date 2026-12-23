@@ -1,11 +1,14 @@
-//! Every service hears everything the device says. `Service`'s calls all do
-//! nothing by default, so a call that is added and not passed on, never
+//! Every service hears everything the device says. `Service`'s calls but one
+//! do nothing by default, so a call that is added and not passed on, never
 //! made, or made to a service nobody registered is silent: this fails
 //! instead. Its own file: the registry is the process's
 
 use commonty_accounts_worker::content::Namespace;
+use commonty_app_core::lock::Why;
+use commonty_app_device::signin::Config;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, BoxSeen, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_app_keystore::FileStore;
 use commonty_storage::client::Client;
 use std::collections::BTreeSet;
@@ -19,41 +22,47 @@ fn heard(name: &str) {
 }
 
 /// A service that takes every call. A new method of `Service` belongs here
-/// and in `call_all`: the test below names the one that is missing
+/// and in the test below, which names the one that is missing
 struct Ear;
 
 impl Service for Ear {
-    fn keep_keys(&self, _: &Path, _: &Client, _: u64) {
+    fn keep_keys(&self, _: &Sitting, _: &Client) {
         heard("keep_keys");
     }
-    fn forget_keys(&self, _: &Path) {
-        heard("forget_keys");
-    }
-    fn forget(&self, _: &Device) {
+    fn forget(&self, _: &Device, _: u64) {
         heard("forget");
     }
     fn held(&self, _: &Device) -> u64 {
         heard("held");
         7
     }
+    fn client_synced(&self, _: &Device, _: &Client) {
+        heard("client_synced");
+    }
+    fn take_staged(&self, _: &Device) {
+        heard("take_staged");
+    }
+    fn revoked(&self) {
+        heard("revoked");
+    }
     fn users_ready(&self, _: &Device) {
         heard("users_ready");
     }
-    fn after_sync(&self, _: &Path, _: &mut Client) {
+    fn after_sync(&self, _: &Device) {
         heard("after_sync");
     }
     fn after_unlock(&self, _: &Device) {
         heard("after_unlock");
+    }
+    fn shared_changed(&self, _: &Device, _: &Namespace) -> Option<Result<(), String>> {
+        heard("shared_changed");
+        Some(Err("not this time".into()))
     }
     fn synced(&self, _: &Device, _: &BTreeSet<&'static str>) {
         heard("synced");
     }
     fn records_changed(&self, _: &Device) {
         heard("records_changed");
-    }
-    fn shared_changed(&self, _: &Device, _: &Namespace) -> Option<Result<(), String>> {
-        heard("shared_changed");
-        Some(Err("not this time".into()))
     }
     fn boxes_changed(&self) {
         heard("boxes_changed");
@@ -65,6 +74,26 @@ impl Service for Ear {
         heard("update_ready");
         None
     }
+}
+
+const PIN: &str = "654321";
+
+/// A device set up on its own, reaching nothing, as testing.rs's `alone`
+/// makes one (the feature that holds it is off in this crate's own tests)
+fn alone(dir: &Path) -> Device {
+    let storage = dir.join(commonty_app_device::device::STORAGE);
+    let keys = commonty_storage::keys::Keys::generate().unwrap();
+    let mut c = Client::create(&storage, "phone", keys.clone()).unwrap();
+    c.save().unwrap();
+    drop(c);
+    for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+        let _ = std::fs::remove_file(storage.join(f));
+    }
+    std::fs::write(storage.join("key"), keys.master()).unwrap();
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
 fn read(path: PathBuf) -> String {
@@ -114,28 +143,30 @@ fn fan_out(method: &str) -> &str {
 fn every_call_reaches_a_registered_service() {
     hooks::register("ear", &Ear);
     let dir = tempfile::tempdir().unwrap();
-    let device = Device::with_store(dir.path(), Box::new(FileStore::new(dir.path().join("keys"))));
+    let device = alone(dir.path());
     let ns = Namespace { record: String::new(), service: String::new(), thing: String::new() };
-    HEARD.lock().unwrap().clear();
+    // most calls belong to a sitting: nothing is passed on while locked
+    device.unlock_now(Some(PIN), &|_| Ok(())).unwrap();
 
-    // forget_keys, forget and the rest, as the device calls them. keep_keys
-    // and after_sync need an unlocked client: their senders are held by the
-    // test below, and the device's end-to-end tests unlock
-    hooks::forget_keys(dir.path());
-    hooks::forget(&device);
-    assert_eq!(hooks::held_except(&device, &[]), 7);
-    assert_eq!(hooks::held_except(&device, &["ear"]), 0);
+    // as the device calls them; forget by locking
+    hooks::keep_keys(&device);
+    hooks::client_synced(&device);
+    hooks::take_staged(&device);
     hooks::users_ready(&device);
+    hooks::after_sync(&device);
     hooks::after_unlock(&device);
+    assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::synced(&device, &BTreeSet::new());
     hooks::records_changed(&device);
-    assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::boxes_changed();
     hooks::boxes_known(&device, &[]);
+    assert_eq!(hooks::held_except(&device, &[]), 7);
+    assert_eq!(hooks::held_except(&device, &["ear"]), 0);
     assert_eq!(hooks::update_ready(), None);
+    hooks::revoked(&device);
+    device.lock(Why::Asked);
 
-    let mut got: BTreeSet<String> = HEARD.lock().unwrap().iter().cloned().collect();
-    got.extend(["keep_keys".into(), "after_sync".into()]);
+    let got: BTreeSet<String> = HEARD.lock().unwrap().iter().cloned().collect();
     assert_eq!(got, declared(), "a method of Service that this test's service does not take, or that nothing passed on");
 }
 
