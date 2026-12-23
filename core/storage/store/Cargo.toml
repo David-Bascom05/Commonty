@@ -43,6 +43,12 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 proptest = "1"
 tempfile = "3"
 
+# the protection's own ledger, a million pins: a build without the protection
+# writes none, and leaves one it finds as it is
+[[test]]
+name = "scale_pins"
+required-features = ["home-loss-protection"]
+
 [[bench]]
 name = "speed"
 harness = false
