@@ -12,7 +12,9 @@ crate: impl<S: Read + Write> Client<S> :: pub fn context_search(&mut self, query
 crate: impl<S: Read + Write> Client<S> :: pub fn embed(&mut self, texts: &[&str]) -> Result<Value, Error>
 crate: impl<S: Read + Write> Client<S> :: pub fn models(&mut self, task: Option<&str>) -> Result<Value, Error>
 crate: impl<S: Read + Write> Client<S> :: pub fn over(stream: S, interactive: bool) -> Result<Self, Error>
-crate: impl<S: Read + Write> Client<S> :: pub fn session_events(&mut self, session: &str, each: impl FnMut(&Value)) -> Result<(), Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn session_events(&mut self, session: &str) -> Result<Vec<Value>, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn session_send(&mut self, session: &str, message: &str) -> Result<Value, Error>
+crate: impl<S: Read + Write> Client<S> :: pub fn session_start(&mut self, folder: &str, mode: &str, route: Option<&str>) -> Result<String, Error>
 crate: impl<S: Read + Write> Client<S> :: pub fn session_stop(&mut self, session: &str) -> Result<Value, Error>
 crate: pub const VERSION: u64
 crate: pub struct Client<S: Read + Write>

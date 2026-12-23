@@ -70,6 +70,15 @@ class Tests(unittest.TestCase):
         srv.close()
         self.assertEqual(types, ["text", "done"])
 
+    def test_a_session_is_started_in_a_folder_and_written_to(self):
+        t, seen = serve(self.path, [[{"ok": True}], [{"session": "s1-1"}], [{"ok": True}]])
+        with sdk.Client(self.path) as ai:
+            sid = ai.session_start("/home/x/p", route="k1:m")
+            ai.session_send(sid, "go")
+        t.join()
+        self.assertEqual(seen[1], {"do": "ai.session.start", "where": "local", "folder": "/home/x/p", "mode": "ask", "route": "k1:m"})
+        self.assertEqual(seen[2], {"do": "ai.session.send", "session": "s1-1", "message": "go"})
+
     def test_an_error_answer_is_raised(self):
         t, _ = serve(self.path, [[{"ok": True}], [{"error": "not approved"}]])
         with sdk.Client(self.path) as ai:

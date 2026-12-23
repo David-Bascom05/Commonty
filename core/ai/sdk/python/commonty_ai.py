@@ -127,8 +127,22 @@ class Client:
     def context_search(self, query, services=None, limit=8):
         return self._call({"do": "ai.context.search", "query": query, "services": services or [], "limit": limit})
 
+    def session_start(self, folder, mode="ask", route=None, where="local"):
+        """Start an agent session in a folder; its id comes back. `route` is a
+        provider key and model, "<key id>:<model>"."""
+        r = {"do": "ai.session.start", "where": where, "folder": folder, "mode": mode}
+        if route is not None:
+            r["route"] = route
+        return self._call(r)["session"]
+
+    def session_send(self, session, message):
+        return self._call({"do": "ai.session.send", "session": session, "message": message})
+
     def session_events(self, session):
-        return self._events({"do": "ai.session.events", "session": session})
+        """The session's events since the last call (waits up to a second for
+        one): dicts with a `type` (text, tool_call, tool_result, ask, waiting,
+        done, error). An `ask` is answered in the app, never here."""
+        return self._call({"do": "ai.session.events", "session": session})["events"]
 
     def session_stop(self, session):
         return self._call({"do": "ai.session.stop", "session": session})

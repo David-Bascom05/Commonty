@@ -148,8 +148,26 @@ impl<S: Read + Write> Client<S> {
         self.call(&json!({ "do": "ai.context.search", "query": query, "services": services, "limit": limit }))
     }
 
-    pub fn session_events(&mut self, session: &str, each: impl FnMut(&Value)) -> Result<(), Error> {
-        self.events(&json!({ "do": "ai.session.events", "session": session }), each)
+    /// Start an agent session in a folder; its id. `route` is a provider key
+    /// and model, "<key id>:<model>"
+    pub fn session_start(&mut self, folder: &str, mode: &str, route: Option<&str>) -> Result<String, Error> {
+        let mut r = json!({ "do": "ai.session.start", "where": "local", "folder": folder, "mode": mode });
+        if let Some(x) = route {
+            r["route"] = json!(x);
+        }
+        let v = self.call(&r)?;
+        v["session"].as_str().map(String::from).ok_or(Error::Protocol("no session id"))
+    }
+
+    pub fn session_send(&mut self, session: &str, message: &str) -> Result<Value, Error> {
+        self.call(&json!({ "do": "ai.session.send", "session": session, "message": message }))
+    }
+
+    /// The session's events since the last call (waits up to a second for one): each has a
+    /// `type` (text, tool_call, tool_result, ask, waiting, done, error). An `ask` is answered in the app, never here.
+    pub fn session_events(&mut self, session: &str) -> Result<Vec<Value>, Error> {
+        let v = self.call(&json!({ "do": "ai.session.events", "session": session }))?;
+        Ok(v["events"].as_array().cloned().unwrap_or_default())
     }
 
     pub fn session_stop(&mut self, session: &str) -> Result<Value, Error> {
@@ -224,6 +242,17 @@ mod tests {
         assert!(matches!(take(&mut a), Err(Error::Protocol(_))));
         b.write_all(&[b'J', 0xff, 0xff, 0xff, 0xff]).unwrap();
         assert!(matches!(take(&mut a), Err(Error::Protocol(_))));
+    }
+
+    #[test]
+    fn a_session_is_started_in_a_folder_and_written_to() {
+        let (s, t) = app(vec![vec![json!({ "ok": true })], vec![json!({ "session": "s1-1" })], vec![json!({ "ok": true })]]);
+        let mut c = Client::over(s, false).unwrap();
+        let id = c.session_start("/home/x/p", "ask", Some("k1:m")).unwrap();
+        c.session_send(&id, "go").unwrap();
+        let seen = t.join().unwrap();
+        assert_eq!(seen[1], json!({ "do": "ai.session.start", "where": "local", "folder": "/home/x/p", "mode": "ask", "route": "k1:m" }));
+        assert_eq!(seen[2], json!({ "do": "ai.session.send", "session": "s1-1", "message": "go" }));
     }
 
     #[test]

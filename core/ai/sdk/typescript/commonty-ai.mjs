@@ -168,8 +168,21 @@ export class Client {
     return this.#call({ do: "ai.context.search", query, services, limit });
   }
 
-  sessionEvents(session) {
-    return this.#events({ do: "ai.session.events", session });
+  /** Start an agent session in a folder; its id. `route` is a provider key and model, "<key id>:<model>" */
+  async sessionStart(folder, { mode = "ask", route, where = "local" } = {}) {
+    const r = { do: "ai.session.start", where, folder, mode };
+    if (route !== undefined) r.route = route;
+    return (await this.#call(r)).session;
+  }
+
+  sessionSend(session, message) {
+    return this.#call({ do: "ai.session.send", session, message });
+  }
+
+  /** The session's events since the last call (waits up to a second for one): objects with a
+   *  `type` (text, tool_call, tool_result, ask, waiting, done, error). An `ask` is answered in the app, never here. */
+  async sessionEvents(session) {
+    return (await this.#call({ do: "ai.session.events", session })).events;
   }
 
   sessionStop(session) {

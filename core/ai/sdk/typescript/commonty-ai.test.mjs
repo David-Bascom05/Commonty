@@ -67,6 +67,17 @@ test("a streamed chat is lines in data frames, split anywhere", async () => {
   server.close();
 });
 
+test("a session is started in a folder and written to", async () => {
+  const app = await fakeApp([[{ ok: true }], [{ session: "s1-1" }], [{ ok: true }]]);
+  const ai = await Client.connect(app.sock);
+  const sid = await ai.sessionStart("/home/x/p", { route: "k1:m" });
+  await ai.sessionSend(sid, "go");
+  assert.deepEqual(app.seen[1], { do: "ai.session.start", where: "local", folder: "/home/x/p", mode: "ask", route: "k1:m" });
+  assert.deepEqual(app.seen[2], { do: "ai.session.send", session: "s1-1", message: "go" });
+  ai.close();
+  app.server.close();
+});
+
 test("an error answer is thrown", async () => {
   const app = await fakeApp([[{ ok: true }], [{ error: "not approved" }]]);
   const ai = await Client.connect(app.sock);
