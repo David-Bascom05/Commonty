@@ -41,7 +41,7 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
         Ok(c) => vec![("main.json".to_string(), c)],
         Err(e) => return vec![e],
     };
-    let fleet = match parse("fleet.json", include_str!("../../../fleet/fleet.json")) {
+    let fleet = match parse("fleet.json", commonty_app_device::signin::BUILT_IN) {
         Ok(f) => f,
         Err(e) => return vec![e],
     };

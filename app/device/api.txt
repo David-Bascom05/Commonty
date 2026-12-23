@@ -110,6 +110,7 @@ crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
+crate::android: pub fn test_run() -> bool
 crate::android: pub fn testing() -> bool
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
@@ -609,6 +610,7 @@ crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Nam
 crate::shared: impl Drop for PendingFile
 crate::shared: impl Speaker for Way
 crate::shared: pub const ORGANISATIONS: bool
+crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub account: String
@@ -624,13 +626,15 @@ crate::signin: impl PieceStore for FallbackMailbox
 crate::signin: impl PieceStore for Mailbox
 crate::signin: impl Speaker for Speak<'_>
 crate::signin: pub const BOUND: &str
+crate::signin: pub const BUILT_IN: &str
 crate::signin: pub const DEFAULT_URL: &str
-crate::signin: pub const FLEET: &str
 crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
+crate::signin: pub fn fleet() -> serde_json::Value
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
 crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>
+crate::signin: pub fn refuse_pinned()
 crate::signin: pub fn write_bound(dir: &Path, b: &Bound) -> Result<(), String>
 crate::signin: pub struct Config
 crate::signin: pub struct Config :: pub admins: Vec<String>

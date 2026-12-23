@@ -22,6 +22,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [dev-dependencies]
+# tests are built given no pinned address (signin.rs)
+commonty-app-device = { path = "../device", features = ["testing"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
 # test release keys, made in each test: the real key stays offline
 minisign = "0.7"

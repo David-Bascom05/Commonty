@@ -57,7 +57,7 @@ fn maps() -> &'static Mutex<HashMap<PathBuf, Opened>> {
 
 /// The admin keys fleet.json lists: the only signers of public records.
 pub fn admins() -> Vec<String> {
-    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet/fleet.json")).unwrap_or_default();
+    let fleet = commonty_app_device::signin::fleet();
     fleet["adminKeys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from)).collect()
 }
 

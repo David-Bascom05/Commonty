@@ -40,7 +40,7 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_update
 
 /// owner/repo: the first GitHub release address in fleet.json
 pub fn repo() -> Option<String> {
-    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet/fleet.json")).ok()?;
+    let fleet = commonty_app_device::signin::fleet();
     fleet["releaseSources"]
         .as_array()?
         .iter()
@@ -428,6 +428,8 @@ mod tests {
 
     #[test]
     fn the_repo_is_the_fleets() {
+        // the built file's own release source is what is checked: only read
+        commonty_app_device::signin::use_pinned();
         assert_eq!(repo().as_deref(), Some("David-Bascom05/Commonty"));
     }
 

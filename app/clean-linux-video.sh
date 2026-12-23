@@ -10,7 +10,7 @@ kind=$1 pkg=$2 samples=$3
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 # what any desktop has, and nothing for video: the walk's screen and bus
-apt-get install -y -qq xvfb xauth dbus git ca-certificates > /dev/null
+apt-get install -y -qq xvfb xauth dbus git ca-certificates iproute2 > /dev/null
 if dpkg -l | grep -E '^ii +(gstreamer1.0-libav|gstreamer1.0-plugins-good|libavcodec)' ; then
   echo "the system had video decoders before the app came" >&2; exit 1
 fi
@@ -39,7 +39,8 @@ useradd -m walker
 # Photos video's and HEVC's, would each wait out their time and the walk
 # could end before HEVC
 export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov WALK_UNTIL=VideoCannot WALK_SKIP=Movies,Player
-su walker -c "cd ~ && WALK_VIDEO=$WALK_VIDEO WALK_VIDEO_HEVC=$WALK_VIDEO_HEVC WALK_UNTIL=$WALK_UNTIL WALK_SKIP=$WALK_SKIP APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} \
+# the walk with no way out: a network namespace with loopback only
+unshare --net -- sh -c 'ip link set lo up && exec "$@"' - su walker -c "cd ~ && WALK_VIDEO=$WALK_VIDEO WALK_VIDEO_HEVC=$WALK_VIDEO_HEVC WALK_UNTIL=$WALK_UNTIL WALK_SKIP=$WALK_SKIP APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} \
   timeout 900 xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- $app --walk" > walk.log 2>&1 || true
 grep -E '^walk:   (did not hold: )?(video|HEVC|seek)' walk.log || { tail -40 walk.log; exit 1; }
 ok() { grep -Eq "$1" walk.log || { echo "$2" >&2; tail -40 walk.log; exit 1; }; }

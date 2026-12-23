@@ -13,4 +13,6 @@ commonty-storage = { path = "../../core/storage/store" }
 serde_json = "1"
 
 [dev-dependencies]
+# tests are built given no pinned address (signin.rs)
+commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"

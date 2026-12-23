@@ -5599,6 +5599,11 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -6802,6 +6807,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
@@ -6851,6 +6861,11 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
           {
             name = "tempfile";
             packageId = "tempfile";
@@ -7054,6 +7069,11 @@ rec {
           {
             name = "base64";
             packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
           }
           {
             name = "minisign";

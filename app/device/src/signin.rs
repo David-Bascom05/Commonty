@@ -14,20 +14,58 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub use commonty_accounts::Users;
 
-/// fleet.json as the app was built with it: the users service's address
-/// (`usersUrl`), the fleet's key once known (`usersOwner`), and the admin
-/// keys whose SSH signatures (the first invite) the log may carry
-pub const FLEET: &str = include_str!("../../../fleet/fleet.json");
+/// fleet.json as the app was built with it. Read through `fleet`; this text
+/// itself is only for the audit of the built configuration (--audit)
+pub const BUILT_IN: &str = include_str!("../../../fleet/fleet.json");
+
+/// Every address in it of a live service or box, and what only serves to
+/// reach one: users, storage, control, mail, push, alerts, the Git site and
+/// where updates are looked for. Its keys and names are not addresses
+const PINNED: [&str; 13] = [
+    "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl",
+    "transportRelays", "fcm", "mailPushVapid", "releaseSources", "releaseCaches",
+];
+
+/// A test is given none of them: tests are built refusing, and the app's
+/// test modes refuse as they start
+static REFUSED: AtomicBool = AtomicBool::new(cfg!(any(test, feature = "testing")));
+
+/// From now on this process is given no pinned address
+pub fn refuse_pinned() {
+    REFUSED.store(true, Ordering::SeqCst);
+}
+
+/// A test that means the built file's addresses says so here, for its whole
+/// process
+#[cfg(any(test, feature = "testing"))]
+pub fn use_pinned() {
+    REFUSED.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn refused() -> bool {
+    REFUSED.load(Ordering::SeqCst)
+}
+
+/// fleet.json as this process may use it: the one place it is read
+pub fn fleet() -> serde_json::Value {
+    let mut fleet: serde_json::Value = serde_json::from_str(BUILT_IN).unwrap_or_default();
+    if let (true, Some(map)) = (refused(), fleet.as_object_mut()) {
+        PINNED.iter().for_each(|k| {
+            map.remove(*k);
+        });
+    }
+    fleet
+}
 
 /// One text setting of fleet.json
 #[cfg(target_os = "android")]
 pub fn fleet_str(name: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(FLEET).ok()?;
-    v[name].as_str().map(str::to_string)
+    fleet()[name].as_str().map(str::to_string)
 }
 
 pub const DEFAULT_URL: &str = "https://users.commonty.org";
@@ -66,8 +104,10 @@ impl Config {
     }
 
     pub fn from_fleet() -> Config {
-        let fleet: serde_json::Value = serde_json::from_str(FLEET).unwrap_or_default();
-        let url = fleet["usersUrl"].as_str().unwrap_or(DEFAULT_URL);
+        let fleet = fleet();
+        // none when refused: an empty address is turned down before anything
+        // is opened (transport.rs safe_url)
+        let url = fleet["usersUrl"].as_str().unwrap_or(if refused() { "" } else { DEFAULT_URL });
         let owner = fleet["usersOwner"]
             .as_str()
             .and_then(|h| commonty_accounts::users::hex32(h).ok());
@@ -91,7 +131,7 @@ impl Config {
             mail_url: fleet["mailUrl"].as_str().map(String::from),
             mail_keys,
             names_key: fleet["usersNamesKey"].as_str().and_then(|h| commonty_accounts::users::hex32(h).ok()),
-            users_url: Some(url.to_string()),
+            users_url: (!url.is_empty()).then(|| url.to_string()),
             storage_url: fleet["storageUrl"].as_str().map(String::from),
             storage_key: fleet["storageWorkerKey"]
                 .as_str()
@@ -348,6 +388,34 @@ pub fn device_name() -> String {
 
 #[cfg(test)]
 mod tests {
+    // a made-up device in a test, with no address set for it: every address
+    // fleet.json pins is refused before anything is opened
+    #[test]
+    fn a_test_reaches_no_pinned_service() {
+        let built: serde_json::Value = serde_json::from_str(super::BUILT_IN).unwrap();
+        let may = super::fleet();
+        // whatever in the file looks like an address is one of PINNED
+        for (name, v) in built.as_object().unwrap() {
+            if name.ends_with("Url") || v.to_string().contains("://") {
+                // releaseProvenance names who must have built a release
+                assert!(super::PINNED.contains(&name.as_str()) || name == "releaseProvenance", "{name}");
+            }
+        }
+        for name in super::PINNED {
+            assert!(may[name].is_null(), "{name}");
+        }
+        let c = super::Config::from_fleet();
+        assert!(c.users_url.is_none() && c.storage_url.is_none() && c.mail_url.is_none());
+        assert!(c.transport_relays.is_empty());
+        // users: turned down before a socket
+        let said = c.transport.call("GET", "/v1/log", b"").err().unwrap();
+        assert_eq!(said, "the users service is reached over https");
+        // control: there is nothing to ask with
+        assert_eq!(crate::control::Control::from_fleet().err().unwrap(), "fleet.json names no controlUrl");
+        // the fleet's keys and names are still those built in
+        assert!(c.owner.is_some() && c.names_key.is_some() && c.storage_key.is_some());
+    }
+
     use super::*;
 
     #[test]

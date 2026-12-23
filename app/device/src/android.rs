@@ -259,6 +259,12 @@ pub fn debuggable() -> bool {
     .unwrap_or(false)
 }
 
+/// The emulator test's run: a debuggable build with its file `test-run`
+/// (tests/android/walk.sh), there for every start of the app under test
+pub fn test_run() -> bool {
+    files_dir().is_some_and(|d| d.join("test-run").exists()) && debuggable()
+}
+
 /// The app's private files folder
 pub fn files_dir() -> Option<std::path::PathBuf> {
     with_phone(|env, _, context| {

@@ -478,7 +478,7 @@ mod tests {
 /// an unchanged pair costs nothing
 #[cfg(target_os = "android")]
 pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
-    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let fleet = crate::signin::fleet();
     let config = fleet.get("fcm")?.to_string();
     let token = crate::android::fcm_token(&config)?;
     let notify = notify.unwrap_or_default();

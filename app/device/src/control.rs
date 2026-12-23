@@ -5,7 +5,7 @@
 //! by the key this device made for one box; every answer is checked against
 //! the controller's key from fleet.json.
 use crate::device::{now, Device};
-use crate::signin::{Speak, FLEET};
+use crate::signin::{Speak, fleet};
 use commonty_accounts::ownership;
 use commonty_ci_workflow::images::{Capacity, Load, Size};
 use commonty_control_worker::{
@@ -29,9 +29,10 @@ pub struct Control {
 
 impl Control {
     pub fn from_fleet() -> Result<Control, String> {
-        let f: serde_json::Value = serde_json::from_str(FLEET).map_err(|e| e.to_string())?;
+        let f = fleet();
         let text = |k: &str| f[k].as_str().map(str::to_string).ok_or(format!("fleet.json names no {k}"));
         Ok(Control {
+            // refused in a test (signin.rs): no request is made without one
             endpoint: text("controlUrl")?,
             fleet: text("usersOwner")?,
             key: text("controlKey")?,

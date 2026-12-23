@@ -30,7 +30,7 @@ pub fn set_commit(commit: &'static str) {
 
 /// Where reports go: fleet.json's `crashUrl`, as the app was built
 fn url() -> Option<String> {
-    let fleet: Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let fleet: Value = crate::signin::fleet();
     fleet["crashUrl"].as_str().filter(|u| u.starts_with("https://")).map(|u| u.trim_end_matches('/').to_string())
 }
 

@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 # The same real-window fixtures as package.nix, against the native debug build.
 set -euo pipefail
+# No way out: every run of the window below is in a network namespace of its
+# own with loopback only, so none can reach a live service, whatever it asks
+if [[ -z ${UI_NO_NET:-} ]]; then
+  # (sudo drops PATH and the loader's path even with -E: handed on)
+  exec sudo -E unshare --net -- bash -c 'ip link set lo up && exec setpriv --reuid="$1" --regid="$2" --init-groups -- env UI_NO_NET=1 HOME="$3" PATH="$4" LD_LIBRARY_PATH="$5" bash "${@:6}"' \
+    - "$(id -u)" "$(id -g)" "$HOME" "$PATH" "${LD_LIBRARY_PATH:-}" "$0" "$@"
+fi
+if ip -o link show | grep -qv '^[0-9]*: lo:'; then
+  echo "the window's runs have a way out of this machine:" >&2; ip -o link show >&2; exit 1
+fi
 app_binary=$(realpath "${1:-../target/debug/commonty-app}")
 ui_logs=${2:-"${RUNNER_TEMP:-/tmp}/commonty-native-ui"}
 mkdir -p "$ui_logs"

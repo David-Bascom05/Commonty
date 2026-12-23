@@ -120,7 +120,7 @@ pub struct Privnet {
 
 /// The controller's key as fleet.json names it
 pub fn control_key() -> Option<String> {
-    let f: Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let f: Value = crate::signin::fleet();
     f["controlKey"].as_str().map(str::to_string)
 }
 
