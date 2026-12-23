@@ -1250,9 +1250,10 @@ marked story that passes, or fails some other way, fails the run, so marks go
 away. The marks are the list of what a person cannot do yet.
 
 **Waits.** Every wait is `until` with a bound. Two more: 3 s after the boxes
-start (the storage Worker reads its boxes again 2 s after a miss), and 65 s
-after the first opening, the relay's minute: a freshly opened app spends the
-20 requests a minute it is allowed, a fault with a story of its own.
+start (the storage Worker reads its boxes again 2 s after a miss), and, where
+a story is not about a new account, 65 s between the first opening and the
+next: the first spends the relay's 20 requests a minute before it has heard
+where the boxes answer.
 
 **Network.** The run has a network namespace of its own with no way out (the
 app is built with the live `fleet.json`), and a default route that leads

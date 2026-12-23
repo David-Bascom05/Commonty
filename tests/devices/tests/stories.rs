@@ -16,12 +16,8 @@ use std::time::Duration;
 /// "Within seconds", as a person waits for it
 const SOON: Duration = Duration::from_secs(30);
 
-/// The minute the relay counts a sender's requests over (RELAY_FROM), and
-/// the boxes' waits to run out
+/// The minute the relay counts a sender's requests over
 const RELAY_MINUTE: Duration = Duration::from_secs(65);
-
-/// The mark of a fault no open pull request fixes
-const NO_PR: &str = "no pull request yet";
 
 /// A world, its boxes not started yet
 fn world(number: u8, name: &'static str) -> World {
@@ -46,28 +42,25 @@ fn second_member(world: &World, david: &mut Person, name: &str) -> Person {
     phone
 }
 
-/// The boxes started after these people signed up, and each app closed and
-/// opened again, as the next day: what the stories that are not about a new
-/// account start from
+/// The boxes started after these people signed up, and their apps used since:
+/// what the stories that are not about a new account start from
 fn settled(world: &mut World, people: &mut [&mut Person]) {
     for p in people.iter_mut() {
         p.quit();
     }
     world.start_boxes();
+    // this first opening is when the storage service first hears of these
+    // accounts (none ran at sign-up). It spends the relay's minute
+    // (RELAY_FROM) before it has heard where the boxes answer
     for p in people.iter_mut() {
         p.start();
         p.does(json!({ "do": "unlock" }));
     }
-    // this first opening is when the storage service first hears of these
-    // accounts (none ran at sign-up), and it reads them again for a key it
-    // misses only 2 s later: opened once more after that, as the next day
-    std::thread::sleep(Duration::from_secs(3));
+    std::thread::sleep(RELAY_MINUTE);
+    // opened again, as the next day: now it hears, and reaches them directly
     for p in people.iter_mut() {
         p.reopen();
     }
-    // a freshly opened app spends the relay's 20 requests a minute and holds
-    // every box away until the minute is over (a story of its own, below)
-    std::thread::sleep(RELAY_MINUTE);
 }
 
 /// David with two devices, the second approved by the first
@@ -76,9 +69,6 @@ fn two_devices(world: &mut World) -> (Person, Person) {
     settled(world, &mut [&mut laptop]);
     let mut desktop = world.device("desktop");
     desktop.join("david", &mut laptop);
-    // closed and opened again, or the desktop never signs in: that fault has
-    // a story of its own below, and must not hide what the others are about
-    laptop.reopen();
     desktop.signed_in();
     (laptop, desktop)
 }
@@ -228,28 +218,13 @@ fn saved_files_are_safe_against_losing_a_home() {
 }
 
 #[test]
-fn a_new_device_signs_in_without_the_app_that_approved_it_restarting() {
-    known(NO_PR, "the desktop signed in", || {
-        let mut w = world(10, "approved");
+fn a_person_who_just_signed_up_adds_their_second_device() {
+    known("#465", "the desktop signed in", || {
+        let mut w = world(10, "just-signed-up");
+        w.start_boxes();
         let mut laptop = david(&w);
-        settled(&mut w, &mut [&mut laptop]);
         let mut desktop = w.device("desktop");
         desktop.join("david", &mut laptop);
         desktop.signed_in();
-    });
-}
-
-#[test]
-fn a_new_device_can_be_approved_right_after_the_app_is_opened() {
-    known(NO_PR, "no box took the new device", || {
-        let mut w = world(11, "approve-at-once");
-        let mut laptop = david(&w);
-        w.start_boxes();
-        std::thread::sleep(Duration::from_secs(3));
-        laptop.reopen();
-        std::thread::sleep(Duration::from_secs(3));
-        laptop.reopen();
-        let mut desktop = w.device("desktop");
-        desktop.join("david", &mut laptop);
     });
 }
