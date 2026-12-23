@@ -416,13 +416,9 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
-// Some(whether the box holds the piece whole at its header: its bytes against
-// the signed fingerprint, or its own word that it holds none), or None for
-// anything else (no answer, a forged or unreadable one, the relay's budget):
-// such a holder is silent, not lost, until its silence is long enough
-fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32, spots: u32) -> Option<bool> {
+fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32, spots: u32) -> Word {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
-        return Some(false);
+        return Word::Lost;
     };
     let size = piece::header_size_for(st.piece_len) as u64;
     let name = piece_name(&st.bundle, st.k, st.m, piece);
@@ -430,23 +426,48 @@ fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32, spots: u32) -> 
         Ok(bytes) => match piece::parse_header(&bytes, fp) {
             Ok(h) if h.len == st.piece_len && h.index == piece && h.bundle == st.bundle => match spot_leaf(&h, spots) {
                 Some(leaf) => block_state(store, &name, size, &h, leaf),
-                None => Some(true),
+                None => Word::Holds,
             },
-            _ => Some(false),
+            _ => Word::Lost,
         },
         Err(e) => no_answer(&e),
     }
 }
 
+// What is known of a holder's piece after asking for it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Word {
+    // whole at its header, against the signed fingerprint
+    Holds,
+    // other bytes, or the box's own word that it holds none
+    Lost,
+    // no answer to this, or a forged or unreadable one, or the relay's budget:
+    // lost only once the silence is long enough
+    Silent,
+    // not asked, the box did not answer before in this round (round.rs):
+    // silent
+    Away,
+    // not asked, the round is over: no word
+    Over,
+}
+
 // only the store's own word that it holds no such piece; a forged or
 // unreadable answer, a transport error or any other kind may come from
 // the path, so it is silence and follows the silence deadline
-fn no_answer(e: &std::io::Error) -> Option<bool> {
-    crate::boxes::says_absent(e).then_some(false)
+fn no_answer(e: &std::io::Error) -> Word {
+    if crate::boxes::says_absent(e) {
+        Word::Lost
+    } else if crate::round::is_away(e) {
+        Word::Away
+    } else if crate::round::is_over(e) {
+        Word::Over
+    } else {
+        Word::Silent
+    }
 }
 
 fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
-    header_state(store, st, piece, 0) == Some(true)
+    header_state(store, st, piece, 0) == Word::Holds
 }
 
 pub const SPOT_EVERY: u32 = 8;
@@ -468,11 +489,12 @@ fn spot_leaf(h: &piece::Header, every: u32) -> Option<u64> {
 // fingerprint vouches for: the sibling's spot check of a copy, the boxes'
 // own (the Worker never sees which pieces are siblings). The answer is
 // header_state's: a block that does not come is silence, never a loss
-fn block_state(store: &dyn PieceStore, name: &str, header: u64, h: &piece::Header, leaf: u64) -> Option<bool> {
+fn block_state(store: &dyn PieceStore, name: &str, header: u64, h: &piece::Header, leaf: u64) -> Word {
     let at = leaf * piece::BLOCK as u64;
     let len = h.len.saturating_sub(at).min(piece::BLOCK as u64);
     match store.get_range(name, header + at, len) {
-        Ok(b) => Some(b.len() as u64 == len && h.blocks.get(leaf as usize).is_some_and(|x| blake3::hash(&b).as_bytes() == x)),
+        Ok(b) if b.len() as u64 == len && h.blocks.get(leaf as usize).is_some_and(|x| blake3::hash(&b).as_bytes() == x) => Word::Holds,
+        Ok(_) => Word::Lost,
         Err(e) => no_answer(&e),
     }
 }
@@ -901,20 +923,26 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let complete = done && selected.len() == page.len();
-    let next = selected.last().cloned().unwrap_or_else(|| after.to_owned());
-    Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
+    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    // the round was over before the rest: they wait for the next, which goes
+    // on there
+    report.waiting += selected.len() - looked;
+    let complete = done && looked == page.len();
+    let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
+    Ok((report, next, complete, estimated, looked))
 }
 
 fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
-) -> Report {
+) -> (Report, usize) {
     let (arbiter, now, quiet) = (h.arbiter, h.now, h.quiet);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
-        return report;
+        return (report, names.len());
     };
+    // the places, without the boxes that do not answer in this round
+    let mut places = fleet.places.clone();
     let my_place = fleet.places[me].id;
     // the owner's account goes with every record sent, so a sibling that has
     // not seen it yet can check the record's signer
@@ -927,7 +955,7 @@ fn run_box_names(
             }
         }
     };
-    for listed in names {
+    for (at, listed) in names.iter().enumerate() {
         let Some(named) = parse_stripe_name(listed) else {
             continue;
         };
@@ -1019,6 +1047,7 @@ fn run_box_names(
             continue;
         }
         let mut seen: Vec<Seen> = Vec::new();
+        let mut over = false;
         let spots = h.spots;
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
@@ -1028,7 +1057,7 @@ fn run_box_names(
                     // silent, as a box away is: rebuilding then made a copy
                     // the upload in flight was still writing
                     let present = if h.place == my_place {
-                        Some(own_good.contains(&(h.piece as u32)))
+                        if own_good.contains(&(h.piece as u32)) { Word::Holds } else { Word::Lost }
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32, spots)
                     };
@@ -1037,13 +1066,19 @@ fn run_box_names(
                     // being up does not stop
                     let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
                     let silent_for = match present {
-                        Some(true) => { quiet.answered(&key); 0 }
-                        Some(false) => { quiet.answered(&key); LOST }
-                        None => silence(h.place).max(quiet.unanswered(key, now)),
+                        Word::Holds => { quiet.answered(&key); 0 }
+                        Word::Lost => { quiet.answered(&key); LOST }
+                        Word::Silent => silence(h.place).max(quiet.unanswered(key, now)),
+                        Word::Away => {
+                            // nor is it a place for a piece
+                            places.iter_mut().filter(|p| p.id == h.place).for_each(|p| p.up = false);
+                            silence(h.place).max(quiet.unanswered(key, now))
+                        }
+                        Word::Over => { over = true; 0 }
                     };
                     Seen {
                         holder: *h,
-                        alive: present == Some(true),
+                        alive: present == Word::Holds,
                         silent_for,
                     }
                 }
@@ -1055,6 +1090,17 @@ fn run_box_names(
             };
             seen.push(report_for);
         }
+        // nothing is known of this stripe: the next round begins with it. A
+        // first one used the round up alone (none begins in a round that is
+        // over, Repairer::round), and is passed: no box may stop repair there
+        if over {
+            report.stripes -= 1;
+            if at == 0 {
+                report.waiting += 1;
+                report.scrub_pending = true;
+            }
+            return (report, at.max(1));
+        }
         let alive = (0..st.n() as u64)
             .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
             .count();
@@ -1062,7 +1108,7 @@ fn run_box_names(
         report.missing_pieces += lack;
         report.short_stripes += (lack > 0) as usize;
         let size = (piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len);
-        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
+        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &places, size, &[]) else {
             continue;
         };
         // A box that came back still holds what was rebuilt elsewhere while it
@@ -1077,7 +1123,7 @@ fn run_box_names(
         let crowded = p.no_room > 0 && !p.remove.is_empty();
         let p = if crowded {
             let single: Vec<Seen> = seen.iter().copied().filter(|r| !p.remove.contains(&r.holder)).collect();
-            plan(st.k as u64, st.m as u64, &single, &fleet.places, size, &[]).unwrap_or(p)
+            plan(st.k as u64, st.m as u64, &single, &places, size, &[]).unwrap_or(p)
         } else {
             p
         };
@@ -1249,7 +1295,7 @@ fn run_box_names(
             }
         }
     }
-    report
+    (report, names.len())
 }
 
 // every piece of a stripe, rebuilt from any k good ones the siblings hold
@@ -1277,7 +1323,7 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{block_state, distinct_places, header_state, Lease, Throttle};
+    use super::{block_state, distinct_places, header_state, Lease, Throttle, Word};
 
     // only a store's own word that a piece is absent, or bytes that fail their
     // fingerprint, count as lost; anything else, a forged answer among them,
@@ -1314,8 +1360,8 @@ mod tests {
             fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
         };
         // the box's word, and a local disk's
-        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0, 1), Some(false));
-        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0, 1), Some(false));
+        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0, 1), Word::Lost);
+        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0, 1), Word::Lost);
         // a NotFound the path made up (an address, a forged reply), a forged
         // or unreadable answer, refusals, failures, timeouts: silence
         let silent: [fn() -> Error; 8] = [
@@ -1329,7 +1375,7 @@ mod tests {
             || Error::from(ErrorKind::ConnectionRefused),
         ];
         for e in silent {
-            assert_eq!(header_state(&Answers(e), &st, 0, 1), None, "{}", e());
+            assert_eq!(header_state(&Answers(e), &st, 0, 1), Word::Silent, "{}", e());
         }
         // bytes the box really holds that fail their fingerprint: lost
         struct Corrupt;
@@ -1355,7 +1401,7 @@ mod tests {
             }
             crate::no_retention!();
         }
-        assert_eq!(header_state(&Corrupt, &st, 0, 1), Some(false));
+        assert_eq!(header_state(&Corrupt, &st, 0, 1), Word::Lost);
     }
 
     // the spot check of a sibling's block: whole bytes pass, changed or
@@ -1375,14 +1421,14 @@ mod tests {
         };
         let good = with(&file);
         for leaf in 0..3 {
-            assert_eq!(block_state(&good, "p", size, &h, leaf), Some(true));
+            assert_eq!(block_state(&good, "p", size, &h, leaf), Word::Holds);
         }
         let mut changed = file.clone();
         changed[h.size() + BLOCK + 3] ^= 1;
         let bad = with(&changed);
-        assert_eq!([0, 1, 2].map(|l| block_state(&bad, "p", size, &h, l)), [Some(true), Some(false), Some(true)]);
+        assert_eq!([0, 1, 2].map(|l| block_state(&bad, "p", size, &h, l)), [Word::Holds, Word::Lost, Word::Holds]);
         // only the header kept
-        assert_eq!(block_state(&with(&file[..h.size()]), "p", size, &h, 0), Some(false));
+        assert_eq!(block_state(&with(&file[..h.size()]), "p", size, &h, 0), Word::Lost);
         struct Answers(fn() -> std::io::Error);
         impl PieceStore for Answers {
             fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
@@ -1398,8 +1444,8 @@ mod tests {
             fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { Ok(vec![]) }
             fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
         }
-        assert_eq!(block_state(&Answers(|| absent("p")), "p", size, &h, 0), Some(false));
-        assert_eq!(block_state(&Answers(|| std::io::ErrorKind::WouldBlock.into()), "p", size, &h, 0), None, "the relay's budget");
+        assert_eq!(block_state(&Answers(|| absent("p")), "p", size, &h, 0), Word::Lost);
+        assert_eq!(block_state(&Answers(|| std::io::ErrorKind::WouldBlock.into()), "p", size, &h, 0), Word::Silent, "the relay's budget");
     }
 
     // a holder that stays silent is rebuilt once its silence passes the

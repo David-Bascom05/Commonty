@@ -808,7 +808,8 @@ crate::resource: impl Budget :: pub fn frame_until(&self, deadline: std::time::I
 crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) -> Self
 crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
 crate::resource: impl PeerCache
-crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl PeerCache :: pub const HOLD: Duration
+crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
 crate::resource: pub const BUSY_WAIT: Duration
 crate::resource: pub const CONNECTIONS: usize
 crate::resource: pub const FRAME_TIME: Duration
@@ -963,6 +964,7 @@ crate::service: pub struct Repairer :: pub peers: Arc<crate::resource::PeerCache
 crate::service: pub struct Repairer :: pub places: Vec<commonty_storage_core::place::Place>
 crate::service: pub struct Repairer :: pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>
 crate::service: pub struct Repairer :: pub removed: Arc<Removed>
+crate::service: pub struct Repairer :: pub round_most: Duration
 crate::service: pub struct Repairer :: pub stores: Vec<Arc<dyn PieceStore>>
 crate::service: pub struct Repairer :: pub throttle: Arc<Throttle>
 crate::service: pub struct Repairer :: pub users: Option<Arc<UsersLog>>
