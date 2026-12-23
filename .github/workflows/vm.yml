@@ -209,7 +209,7 @@ jobs:
   # container, or a run that leaves none out): at once
   early:
     name: vm (${{ matrix.check }})
-    needs: [changes, list]
+    needs: [changes, baseline, list]
     # main does not test again what the merge queue proved on this very tree
     if: needs.changes.outputs.proven != 'true' && needs.list.outputs.early != '[]'
     runs-on: ubuntu-24.04
@@ -237,7 +237,7 @@ jobs:
   # and more than three tests a process runs out of memory. The change's own
   # code: read only, no token
   eval:
-    needs: [changes, list]
+    needs: [changes, baseline, list]
     if: needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -328,7 +328,7 @@ jobs:
           drv: ${{ matrix.drv }}
 
   vm-windows:
-    needs: list
+    needs: [baseline, list]
     # not on the merge queue's runs: the queue waits for a whole run, and a
     # hung Windows guest would hold it for hours. Nor on the nightly run,
     # which must end before the release window: every push to main runs them,
