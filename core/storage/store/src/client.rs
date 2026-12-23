@@ -6867,7 +6867,8 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
     Some(out)
 }
 
-// a box's refusal to put other content under a piece's name
+// a box's refusal to put other content under a piece's name, known by its
+// text: the wire has no status of its own for it (server.rs says why)
 fn name_taken(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.to_string().contains(crate::stripe::OTHER_PIECE))
 }

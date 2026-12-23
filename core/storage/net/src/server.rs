@@ -157,6 +157,9 @@ pub struct PieceServer {
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<ReplayCache>,
+    // held from looking at a piece to putting it, so two puts under one name
+    // cannot both find it free; by the name, so other pieces do not wait
+    piece_puts: [Mutex<()>; 32],
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
@@ -308,6 +311,7 @@ impl PieceServer {
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
+            piece_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
@@ -1024,11 +1028,19 @@ impl PieceServer {
                 return self.put_keep(owner, &req.name, inner, &req.body)
             }
             // one name, one content: a device whose folder is older than
-            // the box may not put other bytes over a sound piece
-            Op::Put if role == Role::Owner && other_piece(s.get(&req.name), inner, &req.body) => {
-                return Answer::status(Status::Refused, OTHER_PIECE)
+            // the box may not put other bytes over a sound piece. Said as
+            // Refused with a text of its own: a status this version adds
+            // would not open for a client that does not know it
+            Op::Put if role == Role::Owner => {
+                let _one = parse_piece_name(inner).map(|_| {
+                    let at = blake3::hash(req.name.as_bytes()).as_bytes()[0] as usize % self.piece_puts.len();
+                    self.piece_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+                });
+                if other_piece(s.get(&req.name), inner, &req.body) {
+                    return Answer::status(Status::Refused, OTHER_PIECE);
+                }
+                s.put(&req.name, &req.body).map(|_| vec![])
             }
-            Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
