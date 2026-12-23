@@ -1554,7 +1554,14 @@ impl DurableObject for Controller {
                 // a refusal is the asker's to read (4xx, or 503 to try
                 // again), with its reason code; anything else is a fault
                 Err(e) => match crate::admin::refusal(&e) {
-                    Some((status, reason)) => return Response::error(reason, status),
+                    Some((status, reason)) => {
+                        // nothing is saved, but the challenge it used stays
+                        // used: refusals never fill a network's share
+                        if let Some(kept) = self.kept.borrow_mut().as_mut() {
+                            kept.challenges = engine.challenges;
+                        }
+                        return Response::error(reason, status);
+                    }
                     None => return Err(fault(e)),
                 },
             };
