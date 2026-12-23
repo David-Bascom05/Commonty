@@ -264,7 +264,7 @@ fn verdict(bind: Option<&Bind>, k: &Key, view: &dyn View, settled: bool, before:
 }
 
 // whether the id at a name may stay with the file a commit put there
-type OwnsId = dyn Fn(&Docs, &str) -> bool;
+type OwnsId<'a> = dyn Fn(&Docs, &str) -> bool + 'a;
 
 impl Docs {
     /// Read in from what was kept: ready. An id kept with no binding (by an
@@ -367,7 +367,7 @@ impl Docs {
     pub fn committed(&mut self, op: &commonty_drive::stage::Op, made: VersionId) {
         use commonty_drive::stage::Op;
         self.made(made);
-        let (at, ok): (&Spot, &OwnsId) = match op {
+        let (at, ok): (&Spot, &OwnsId<'_>) = match op {
             Op::Put { at, base, .. } => (at, &move |d: &Docs, id: &str| match (d.binds.get(id), base) {
                 // a file made here: the save of it, whatever it went on (a
                 // file deleted and made again here saves on the old version)
