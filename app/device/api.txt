@@ -186,6 +186,8 @@ crate::crash: pub fn start(app_dir: &Path, settings: &Settings)
 crate::crash: pub fn template() -> Report
 crate::crash: pub fn waiting(settings: &Settings) -> usize
 crate::crash: unsafe impl<T> Sync for Shared<T>
+crate::crash::native: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn module() -> Option<(usize, usize)>
+crate::crash::native: #[cfg(not(any(target_os = "linux", target_os = "android")))] pub fn module() -> Option<(usize, usize)>
 crate::crash::native: #[cfg(not(target_arch = "arm"))] pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: #[cfg(target_arch = "arm")] pub fn capture(_: &mut[usize]) -> usize
 crate::crash::native: pub fn capture(_: &mut[usize]) -> usize
