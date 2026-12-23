@@ -288,7 +288,8 @@ pub fn test_fleet() -> Option<String> {
     if !debuggable() {
         return None;
     }
-    let text = std::fs::read_to_string(files_dir()?.join("test-fleet.json")).ok()?;
+    let text = commonty_storage::kept::read(&files_dir()?.join("test-fleet.json")).ok()??;
+    let text = String::from_utf8(text).ok()?;
     eprintln!("test fleet: the services this file names are used");
     Some(text)
 }
