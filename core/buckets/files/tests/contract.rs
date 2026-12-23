@@ -476,3 +476,57 @@ fn a_box_gets_no_piece_without_the_current_reader_key() {
     };
     assert_ne!(gate.answer(&request, gated.store.as_ref(), time).status, Status::Ok);
 }
+
+#[test]
+fn a_box_serves_its_sites_from_the_lists_it_was_given() {
+    use commonty_buckets::public::{Body, Request as Asking};
+    use commonty_buckets_files::publish::{list, publish, withdraw};
+    use commonty_buckets_files::serving::{put_list, Serving, Site};
+
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    assert_eq!(store.put(&DOCS, "a", object(b"one", "e1", "k"), &Expect::Absent), Ok(true));
+    let (member, id) = (key(9), [3; 32]);
+    let made = world.content(|c| list(c, &DOCS, 0, false, false, None)).unwrap();
+    let signed = publish(&world.users, &world.owner, &world.way, &id, &member, made).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("commonty-serving-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let site = Site { host: "docs--ann.example".into(), member: member.verifying_key().to_bytes(), account: world.owner, id, cap: 0 };
+    let odd = Site { host: "../out".into(), ..site.clone() };
+    let serving = || Serving::new(Arc::new(world.users_again()), vec![], vec![site.clone(), odd.clone()], dir.clone());
+    let status = |serving: &Serving| {
+        let headers: Vec<(String, String)> = Vec::new();
+        let request = Asking { method: "GET", host: &site.host, path: "/a", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let answer = serving.public.serve(&request, now);
+        if let Body::Chunks(parts) = &answer.body {
+            assert_eq!(commonty_buckets::public::checked(&Fleet::of(&world).chunks(), &parts[0].0, 0, 3).unwrap(), b"one");
+        }
+        answer.status
+    };
+
+    let first = serving();
+    assert_eq!((first.load(), status(&first)), (0, 404), "nothing was put there yet");
+    put_list(&dir, &site.host, &signed).unwrap();
+    assert!(put_list(&dir, "../out", &signed).is_err());
+    assert_eq!((first.load(), status(&first)), (1, 200));
+    // a restart reads the same directory
+    let again = serving();
+    assert_eq!((again.load(), status(&again)), (1, 200));
+    // a list someone else signed is not taken
+    put_list(&dir, &site.host, &made_by(&signed, &key(8))).unwrap();
+    assert_eq!(serving().load(), 0);
+    put_list(&dir, &site.host, &signed).unwrap();
+    // private again: the file is still there and serves nothing
+    withdraw(&world.users, &world.owner, &world.way, &id).unwrap();
+    let after = serving();
+    assert_eq!((after.load(), status(&after)), (1, 404));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The same list under another's signature.
+fn made_by(signed: &commonty_buckets::public::Signed, other: &SigningKey) -> commonty_buckets::public::Signed {
+    let list: commonty_buckets::public::List = serde_json::from_slice(&signed.bytes).unwrap();
+    list.sign(other)
+}

@@ -4,6 +4,7 @@ crate: impl<S: Spaces> Files<S>
 crate: impl<S: Spaces> Store for Files<S>
 crate: pub const OWN: &str
 crate: pub mod publish
+crate: pub mod serving
 crate: pub struct Files<S>(pub S)
 crate: pub trait Spaces: Send + Sync
 crate: pub trait Spaces: Send + Sync :: fn buckets(&self) -> Vec<Bucket>
@@ -18,3 +19,15 @@ crate::publish: pub fn withdraw(users: &Users, account: &[u8; 32], by: &dyn Spea
 crate::publish: pub struct Asked
 crate::publish: pub struct FromBoxes(pub Box<AsReader>)
 crate::publish: pub type AsReader = dyn Fn(&[u8; 32]) -> Vec<BoxStore> + Send + Sync
+crate::serving: #[derive(Clone, Debug)] pub struct Site
+crate::serving: #[derive(Clone, Debug)] pub struct Site :: pub account: [u8; 32]
+crate::serving: #[derive(Clone, Debug)] pub struct Site :: pub cap: u64
+crate::serving: #[derive(Clone, Debug)] pub struct Site :: pub host: String
+crate::serving: #[derive(Clone, Debug)] pub struct Site :: pub id: [u8; 32]
+crate::serving: #[derive(Clone, Debug)] pub struct Site :: pub member: [u8; 32]
+crate::serving: impl Serving
+crate::serving: impl Serving :: pub fn load(&self) -> usize
+crate::serving: impl Serving :: pub fn new(users: Arc<Users>, admins: Vec<[u8; 32]>, sites: Vec<Site>, lists: PathBuf) -> Serving
+crate::serving: pub fn put_list(dir: &Path, host: &str, signed: &Signed) -> io::Result<()>
+crate::serving: pub struct Serving
+crate::serving: pub struct Serving :: pub public: Arc<Public>

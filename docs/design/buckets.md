@@ -203,8 +203,11 @@ Built:
   (`core/storage/net/src/shared.rs`): it reads what is sealed and writes
   nothing. It changes with the key set, so a removal means publishing again.
 - Publishing and withdrawing (`publish`, `withdraw`) through the Worker's
-  order, and a box's asking (`Asked`). No box program runs them yet, and the
-  app does not call them.
+  order, and a box's asking (`Asked`).
+- What a box keeps to serve them (`serving.rs`): its sites, each one's signed
+  list from a directory, taken up again after a restart. No program on the box
+  runs it yet, nothing brings the lists to the box, and the app does not
+  publish.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any
