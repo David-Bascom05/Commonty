@@ -1,0 +1,223 @@
+# commonty-movies-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod access
+crate: pub mod library
+crate: pub mod meta
+crate: pub mod name
+crate: pub mod placement
+crate: pub mod probe
+crate: pub mod progress
+crate: pub mod subtitles
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Read
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Write
+crate::access: #[derive(Clone, Debug, Default)] pub struct Members
+crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub guests: BTreeSet<String>
+crate::access: #[derive(Clone, Debug, Default)] pub struct Members :: pub rungs: BTreeMap<String, Rung>
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Library
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Library :: Personal(String)
+crate::access: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Library :: Shared(String)
+crate::access: impl Members
+crate::access: pub fn can_delete(lib: &Library, who: &str, m: &Members) -> bool
+crate::access: pub fn can_see(lib: &Library, who: &str, m: &Members) -> bool
+crate::access: pub fn can_write(lib: &Library, who: &str, m: &Members) -> bool
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Film
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Show
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Library
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Library :: pub titles: BTreeMap<String, Title>
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Library :: pub videos: BTreeMap<String, Video>
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub codec: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub height: u32
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub kind: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub language: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Track :: pub width: u32
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Incoming
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Incoming :: pub folders: Vec<String>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Incoming :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown<'a>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown<'a> :: pub title: &'a Title
+crate::library: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Shown<'a> :: pub video: Option<&'a Video>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned :: pub files: Vec<usize>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned :: pub kind: Kind
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned :: pub parsed: Vec<Parsed>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Planned :: pub year: Option<u32>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub added: i64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub id: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub kind: Kind
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub main: Option<String>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub still: Option<String>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub tmdb: Option<u64>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub trashed: Option<i64>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub unmatched: bool
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Title :: pub year: Option<u32>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub added: i64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub container: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub content: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub copy: Option<String>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub duration_ms: u64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub episode: Option<u32>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub id: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub name: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub parsed: Parsed
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub season: Option<u32>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub size: u64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub subtitles: Vec<(String, String)>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub title: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub tracks: Vec<Track>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub trashed: Option<i64>
+crate::library: impl Library
+crate::library: impl Library :: pub fn after<'a>(&'a self, video: &Video) -> Option<&'a Video>
+crate::library: impl Library :: pub fn continuing<'a>(&'a self, records: &Records) -> Vec<Shown<'a>>
+crate::library: impl Library :: pub fn episodes(&self, show: &str) -> Vec<&Video>
+crate::library: impl Library :: pub fn expired(&self, now: i64, days: u32) -> Vec<&Video>
+crate::library: impl Library :: pub fn film_file(&self, film: &str) -> Option<&Video>
+crate::library: impl Library :: pub fn films(&self) -> Vec<&Title>
+crate::library: impl Library :: pub fn find_title(&self, kind: Kind, parsed: &Parsed) -> Option<&Title>
+crate::library: impl Library :: pub fn next_episode<'a>(&'a self, show: &str, places: &BTreeMap<String, Place>) -> Option<&'a Video>
+crate::library: impl Library :: pub fn recent(&self, most: usize) -> Vec<&Title>
+crate::library: impl Library :: pub fn refers(&self, content: &str) -> bool
+crate::library: impl Library :: pub fn restore_title(&mut self, id: &str) -> Result<(), String>
+crate::library: impl Library :: pub fn seasons(&self, show: &str) -> Vec<u32>
+crate::library: impl Library :: pub fn shows(&self) -> Vec<&Title>
+crate::library: impl Library :: pub fn titles(&self) -> impl Iterator<Item = &Title>
+crate::library: impl Library :: pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn videos_of<'a>(&'a self, title: &str) -> impl Iterator<Item = &'a Video> + 'a
+crate::library: pub fn is_subtitle(name: &str) -> bool
+crate::library: pub fn is_video(name: &str) -> bool
+crate::library: pub fn plan(files: &[Incoming], forced_show: bool) -> Vec<Planned>
+crate::library: pub fn sidecar(name: &str) -> Option<(String, String)>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Details
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Details :: pub found: Option<Found>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Details :: pub looked: i64
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Episode
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Episode :: pub name: String
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Episode :: pub overview: String
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Episode :: pub runtime: Option<u32>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Episode :: pub still: Option<String>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub backdrop: Option<String>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub overview: String
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub poster: Option<String>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub seasons: BTreeMap<u32, BTreeMap<u32, Episode>>
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub title: String
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub tmdb: u64
+crate::meta: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub year: Option<u32>
+crate::meta: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Hit
+crate::meta: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Hit :: pub backdrop_path: Option<String>
+crate::meta: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Hit :: pub found: Found
+crate::meta: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Hit :: pub poster_path: Option<String>
+crate::meta: pub const API: &str
+crate::meta: pub const CREDIT: &str
+crate::meta: pub const DAY: i64
+crate::meta: pub const EXPIRE: i64
+crate::meta: pub const IMAGES: &str
+crate::meta: pub const REFRESH: i64
+crate::meta: pub const SKEW: i64
+crate::meta: pub fn credit<'a>(all: impl IntoIterator<Item = &'a Details>, now: i64) -> bool
+crate::meta: pub fn due(d: Option<&Details>, now: i64) -> bool
+crate::meta: pub fn episodes(body: &Value) -> BTreeMap<u32, (Episode, Option<String>)>
+crate::meta: pub fn first_hit(kind: Kind, body: &Value, asked_year: Option<u32>) -> Option<Hit>
+crate::meta: pub fn image(path: &str, size: &str) -> Option<String>
+crate::meta: pub fn search(kind: Kind, title: &str, year: Option<u32>) -> String
+crate::meta: pub fn season(tmdb: u64, season: u32) -> String
+crate::meta: pub fn shown(d: Option<&Details>, now: i64) -> Option<&Found>
+crate::meta: pub fn with_key(url: &str, key: &str) -> (String, Option<String>)
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub episode: Option<u32>
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub episode_title: String
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub season: Option<u32>
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub title: String
+crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub year: Option<u32>
+crate::name: impl Parsed
+crate::name: impl Parsed :: pub fn is_episode(&self) -> bool
+crate::name: pub fn key(t: &str) -> String
+crate::name: pub fn parse(name: &str) -> Parsed
+crate::name: pub fn parse_in(folders: &[&str], name: &str) -> Parsed
+crate::name: pub fn same(a: &str, b: &str) -> bool
+crate::name: pub fn season_folder(name: &str) -> Option<u32>
+crate::placement: #[derive(Clone, Debug, Default)] pub struct Viewer
+crate::placement: #[derive(Clone, Debug, Default)] pub struct Viewer :: pub account: String
+crate::placement: #[derive(Clone, Debug, Default)] pub struct Viewer :: pub device_converts: bool
+crate::placement: #[derive(Clone, Debug, Default)] pub struct Viewer :: pub metered_room: bool
+crate::placement: #[derive(Clone, Debug, Default)] pub struct Viewer :: pub others_running: u32
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub hw_encode: bool
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub id: String
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub opted_out: bool
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub owner: String
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub spare: u32
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub up: bool
+crate::placement: #[derive(Clone, Debug, PartialEq)] pub struct BoxFacts :: pub upload: u32
+crate::placement: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Placement
+crate::placement: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Placement :: Box(String)
+crate::placement: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Placement :: Cannot
+crate::placement: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Placement :: Device
+crate::placement: pub fn choose(lib: &Library, m: &Members, v: &Viewer, boxes: &[BoxFacts]) -> Placement
+crate::placement: pub fn permitted(lib: &Library, m: &Members, v: &Viewer, b: &BoxFacts) -> bool
+crate::probe: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Probe
+crate::probe: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Probe :: pub duration_ms: u64
+crate::probe: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Probe :: pub tracks: Vec<Track>
+crate::probe: impl<T: AsRef<[u8]>> At for T
+crate::probe: pub const MOST_INDEX: u64
+crate::probe: pub fn mime(tracks: &[Track], webm: bool) -> Option<String>
+crate::probe: pub fn probe(container: &str, f: &dyn At) -> Option<Probe>
+crate::probe: pub trait At
+crate::probe: pub trait At :: fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>>
+crate::probe: pub trait At :: fn size(&self) -> u64
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub listed: bool
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub marked: i64
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub places: BTreeMap<String, Place>
+crate::progress: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub rating: Option<u8>
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Personal(String)
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub at: u32
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub device: String
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub done: bool
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub of: Option<u32>
+crate::progress: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Place :: pub when: i64
+crate::progress: impl Personal
+crate::progress: impl Personal :: pub fn as_str(&self) -> &str
+crate::progress: impl Personal :: pub fn prefix(space: &str) -> Option<String>
+crate::progress: impl Place
+crate::progress: impl Place :: pub fn left(&self) -> Option<u32>
+crate::progress: impl Place :: pub fn new(at: u32, of: Option<u32>, when: i64, device: &str) -> Place
+crate::progress: impl Place :: pub fn resume_from(&self, resume: bool) -> u32
+crate::progress: impl Place :: pub fn started(&self) -> bool
+crate::progress: impl Record
+crate::progress: impl Record :: pub fn merge(&self, other: &Record) -> Record
+crate::progress: impl Record :: pub fn newest(&self) -> Option<(&str, &Place)>
+crate::progress: impl Record :: pub fn rate(&mut self, stars: Option<u8>, when: i64) -> Result<(), String>
+crate::progress: impl Record :: pub fn set_place(&mut self, video: &str, p: Place)
+crate::progress: pub const DONE_LEFT: u32
+crate::progress: pub const DONE_PERMILLE: u64
+crate::progress: pub const SAVE_EVERY: i64
+crate::progress: pub const STARTED: u32
+crate::progress: pub fn later<'a>(a: &'a Place, b: &'a Place) -> &'a Place
+crate::progress: pub fn listed(r: &Records) -> Vec<&str>
+crate::progress: pub fn ok_id(s: &str) -> bool
+crate::progress: pub fn personal(space: &str, title: &str) -> Option<Personal>
+crate::progress: pub fn watched(r: &Records) -> BTreeSet<&str>
+crate::progress: pub type Records = BTreeMap<String, Record>
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cue
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cue :: pub end_ms: u64
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cue :: pub start_ms: u64
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cue :: pub text: String
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub codec: String
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub cues: Vec<Cue>
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub language: String
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub number: u64
+crate::subtitles: pub const MOST_FILE: usize
+crate::subtitles: pub fn is_image(codec: &str) -> bool
+crate::subtitles: pub fn is_text(codec: &str) -> bool
+crate::subtitles: pub fn mkv_text(f: &dyn At) -> Vec<TextTrack>
+crate::subtitles: pub fn parse_text(bytes: &[u8]) -> Vec<Cue>
+crate::subtitles: pub fn vtt(cues: &[Cue]) -> String

@@ -1,0 +1,31 @@
+# commonty-app-org: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod org
+crate: pub mod prelude
+crate::org: impl OrgExt for Device
+crate::org: impl Records for Live<'_>
+crate::org: pub fn change(action: &Org, r: &dyn Records, me: &Key, names: &Names, again: &AskAgain) -> Result<Key, String>
+crate::org: pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String>
+crate::org: pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value
+crate::org: pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value
+crate::org: pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value
+crate::org: pub struct Names<'a>
+crate::org: pub struct Names<'a> :: pub name_of: &'a dyn Fn(&Key) -> Option<String>
+crate::org: pub struct Names<'a> :: pub person: &'a dyn Fn(&str) -> Option<Key>
+crate::org: pub struct Read
+crate::org: pub struct Read :: pub access: Access
+crate::org: pub struct Read :: pub next: u64
+crate::org: pub struct Read :: pub whose: Key
+crate::org: pub trait OrgExt
+crate::org: pub trait OrgExt :: fn load_access_seen(&self, users: &Users)
+crate::org: pub trait OrgExt :: fn org(&self, action: &Org) -> Result<Value, String>
+crate::org: pub trait OrgExt :: fn org_pins(&self) -> Pins
+crate::org: pub trait OrgExt :: fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String>
+crate::org: pub trait OrgExt :: fn save_access_seen(&self, users: &Users)
+crate::org: pub trait OrgExt :: fn save_org_pins(&self, pins: &Pins)
+crate::org: pub trait Records
+crate::org: pub trait Records :: fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>
+crate::org: pub trait Records :: fn read(&self, id: &Key) -> Result<Read, String>
+crate::org: pub type AskAgain<'a> = dyn Fn(&Option<Zeroizing<String>>) -> Result<(), String> + 'a
+crate::org: pub type Pins = std::collections::BTreeMap<Key, Key>
+crate::org: pub use commonty_app_device::shared::ORGANISATIONS
+crate::prelude: pub use crate::org::OrgExt

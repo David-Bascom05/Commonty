@@ -734,8 +734,8 @@ runner for nothing.
   pull request that changes the packaging does. Tags and dispatches run
   everything too.
 - Proven trees are per job: each passing job of a run on main or on a queue
-  branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
-  `platforms`, `android`; `.github/proven.py` checks the run behind it).
+  branch runs a step `proven <job>` in `app-required` (`linux`, `walk`,
+  `platforms`, `android`; `.github/proven.py` reads it from GitHub).
   Main's run of a tree proven for a job builds that job's tests without
   running them (cache mode), except the Macs, which main skips on a tree
   proven for `platforms` (Macs are the scarce machines, below); other runs
@@ -1042,24 +1042,19 @@ How it works:
   caught.
 - Main moved by anything but the queue: every combination is built again on
   it.
-- A tree already proven is not tested again (`.github/proven.py`): a
-  `proven-app-<tree>-<job>` artifact counts only from a successful run of
-  `app.yml` on main, or on a queue branch dispatched by the queue (GitHub
-  Actions' own token), whose commit is that very tree. An artifact of that
-  name from any other workflow, branch, dispatcher, failed run or tree
-  proves nothing. A pull request's own runs prove nothing either: they test
-  a merge GitHub made, not a commit, and can change `app.yml`.
-- The VM tests the same way (`proven-vm-<tree>-vm`, from `vm.yml`'s own
-  successful run on main or the queue's dispatch of that very tree, written
-  by `vm-required` when every VM test passed). Main's push run of a tree the
-  queue proved runs the list and the Windows tests but not the VM matrix,
-  and its `vm-required` passes on the proof, which is what the release gate
-  reads. Only main passes on a proof (`.github/tests/test_vm_proof.py`); a
-  merge the queue did not test has none, and main runs every VM test. A
-  queue run whose change no VM test reads (`changes.py`, `vm`) proves its
-  tree only when the main it was built on was proven: its VM tests are
-  those of that main. Storage is not proven this way yet: its one job takes
-  about 20 minutes and keeps main's Rust cache current.
+- A tree already proven is not tested again (`.github/proven.py`), on
+  GitHub's own record alone, never an artifact (any job can upload one of
+  any name): the tree is one main had (first-parent history), a successful
+  run of that workflow of that tree was main's own (head on the same history)
+  or the queue's dispatch, and its gate job ran the step `proven <job>`. A
+  pull request's own runs prove nothing: they test a merge GitHub made.
+- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
+  push run of a tree the queue proved runs the list and the Windows tests but
+  no VM test, and its `vm-required` passes on the proof, which is what the
+  release gate reads. A queue run whose change no VM test reads proves its
+  tree only when the main it was built on was proven. Storage is not proven
+  this way yet: its one job takes about 20 minutes and keeps main's Rust
+  cache current.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests
@@ -1155,9 +1150,13 @@ What the queue checks, so that nothing but its own runs passes a tree:
   repository) before it counts, and the gate check bound to that run's
   suite. Forged `queue-runs` records, runs dispatched by hand or by another
   workflow with another base, and runs found on the branch are ignored.
-- Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
-  or on a queue branch dispatched by GitHub Actions' own token, whose commit
-  is that tree. An artifact of the name from any other run proves nothing.
+- A failed gate run of a combination decides, named in `queue-runs` or not,
+  and so does a failed job of an earlier attempt. Otherwise another pull
+  request's workflow (same repository, write permissions) could start the
+  gates again on the combination in front, rewrite the record and have a
+  later pass hide the failure.
+- Proofs (`.github/proven.py`): as above; a run of a commit main never was,
+  by a tag named `main` or in a merged branch, proves nothing.
 - The merge: main with the head, and then main itself, must be the tested
   tree; otherwise nothing merges, or the queue stops at `queue/stop`.
 
@@ -1193,6 +1192,86 @@ runners, one job a test, and pass or fail like any check
 ([repository-ci.md](repository-ci.md), VM tests, which also has what makes
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
+
+A queue run leaves a test out only when main's nightly run (22:23 UTC, every
+test, list signed) passed that very derivation in the last 36 hours, box
+containers too: the runner's kernel, KVM and ZFS are GitHub's, printed, and
+the next nightly's to test (`.github/vm-plan.py`). Any doubt or error runs.
+Who could have a test left out, and what stops each: another branch, event or
+workflow (GitHub's run data, the signature's signer, ref and trigger); a
+merged branch's commit (first parents); a forged list (signed where no code of
+ours runs); a re-run until green (attempt 1); a change to `.github` (all run);
+a change faking its `drvPath` (as editing its test: review).
+## Units and their promises
+
+Decided by David 2026-12-20: "Things get split properly and only evaluated
+when promises change and we test them to make sure they are upheld. We then
+cache the build of each OS and thing that is currently on main, and update
+when PRs merge to main so that they always build against most recent."
+
+- A unit is a crate of the workspace. The app is split the same way: the
+  window's crate (`app/tauri`, `commonty-app`) only wires together the
+  device (`app/device`, `commonty-app-device`: the key store, signing in,
+  the storage client, the lock, settings, boxes, the feed) and one crate a
+  service (`app/photos`, `app/movies`, `app/mail`, `app/git`,
+  `app/computers`, `app/games`, `app/org`, `app/updater`). A service adds
+  to the device through an extension trait (`PhotosExt`, ...); the device
+  names no service and calls them through `commonty_app_device::hooks`,
+  which the window registers before it starts (`services.rs`).
+- A unit's promises are its public API and its contract tests:
+  - `api.txt` beside its `Cargo.toml`: every public item, one a line,
+    sorted, written from the source by `.github/api.py` (no build, no
+    library). Bodies, private items and comments are not part of it. The
+    changes job runs `api.py --check`: a change to a unit's public API that
+    does not update its `api.txt` fails, so the file is always the code's.
+  - `tests/contract.rs`: the unit's promises as tests through its public
+    API, one promise a test, named as the promise.
+  - its `Cargo.toml` and `build.rs`, which decide what dependents get.
+- What a pull request runs (`.github/units.py`, tests in
+  `.github/tests/test_units.py`):
+  - the tests of every unit it touches (a file inside the crate's folder,
+    or a file the crate reads from outside it: `fleet/fleet.json`,
+    `workers/mail`, `app/tauri/tauri.conf.json`);
+  - when it changes a unit's promises, the tests of every unit that depends
+    on it, all the way up the cargo graph (dev-dependencies included);
+    otherwise those dependents are skipped;
+  - the walk's sections of what it touches (below);
+  - everything, when it changes the workspace's `Cargo.toml` or
+    `Cargo.lock`, or CI's own rules.
+- Main runs everything on every push, and the release gate keeps requiring
+  every system green on the released commit. A pull request that ran less
+  than everything proves nothing for the merge: only a full run's
+  `proven <job>` step runs (`.github/proven.py`).
+- An internal change that breaks a dependent anyway is a promise that was
+  never written down: main catches it, and the fix is a contract test.
+
+```
+change                                      runs
+a unit's src, not its api.txt               that unit's tests (+ its walk sections)
+a unit's api.txt, tests/contract*.rs,       that unit and every unit above it
+  Cargo.toml or build.rs
+app/web/screens/<service>/                  the walk's <service> section
+other app/web, app/isolation, walk.rs,      the whole walk
+  app/tauri outside the walk's fixtures
+app/tauri/src/walk_<service>.rs             the walk's <service> section
+Cargo.toml, Cargo.lock, .github/            everything
+docs, *.md                                  nothing
+```
+
+### The walk in sections
+
+The walk (`app/tauri/src/walk.rs`, `--walk`) is split into sections: a
+short shell (signing up, Home, the offline banner, locking and unlocking,
+the empty states) and one section a service: `mail`, `photos`, `movies`,
+`files`, `git`, `settings`, `games`, `computers`, `org`. A step belongs to
+the section of the last boundary at or before it (`DESKTOP_SECTIONS`,
+`PHONE_SECTIONS`); `WALK_SECTIONS=photos,git` walks the shell and those
+sections in the walk's order (with any section they need, `NEEDS`), unset
+the whole walk. Each section starts from Home or from a screen it opens
+itself, so it holds alone; `NEEDS` names the one that relies on another's
+steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
+`units.py`: the device is `settings` and `files`, app-core every section)
+and its pages (`SCREENS`).
 
 ## Required proofs
 

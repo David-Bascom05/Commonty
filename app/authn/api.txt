@@ -1,0 +1,40 @@
+# commonty-app-authn: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Authenticator for Fake
+crate: impl Fake
+crate: impl Fake :: pub fn age_to_legacy(&self)
+crate: impl Fake :: pub fn dropping_uv_flag(self) -> Fake
+crate: impl Fake :: pub fn new(way: &'static str, secret: [u8; 32]) -> Fake
+crate: impl Fake :: pub fn plug(&self)
+crate: impl Fake :: pub fn rps(&self) -> Vec<String>
+crate: impl Fake :: pub fn unplug(&self)
+crate: impl Fake :: pub fn with_builtin_uv(self) -> Fake
+crate: impl Fake :: pub fn with_legacy(self, user: &[u8]) -> Fake
+crate: impl Fake :: pub fn with_pin(self, pin: &str) -> Fake
+crate: impl std::fmt::Debug for Unlocked
+crate: pub const LEGACY_RP_ID: &str
+crate: pub const RP_ID: &str
+crate: pub const RP_NAME: &str
+crate: pub fn native_passkey() -> Option<Box<dyn Authenticator>>
+crate: pub fn prf_salt(salt: &[u8; 32]) -> [u8; 32]
+crate: pub fn security_key() -> Option<Box<dyn Authenticator>>
+crate: pub fn verified(auth_data: &[u8]) -> bool
+crate: pub struct Fake
+crate: pub struct Unlocked
+crate: pub struct Unlocked :: pub credential: Vec<u8>
+crate: pub struct Unlocked :: pub secret: Zeroizing<[u8; 32]>
+crate: pub trait Authenticator: Send + Sync
+crate: pub trait Authenticator: Send + Sync :: fn available(&self) -> bool
+crate: pub trait Authenticator: Send + Sync :: fn enroll(&self, user: &[u8], name: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String>
+crate: pub trait Authenticator: Send + Sync :: fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String>
+crate: pub trait Authenticator: Send + Sync :: fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String>
+crate: pub trait Authenticator: Send + Sync :: fn way(&self) -> &'static str
+crate::android: impl Authenticator for CredentialManager
+crate::android: pub struct CredentialManager
+crate::hid: impl Authenticator for Hid
+crate::hid: impl Hid
+crate::hid: pub struct Hid
+crate::windows: impl Authenticator for WebAuthn
+crate::windows: impl WebAuthn
+crate::windows: impl WebAuthn :: pub fn passkey() -> WebAuthn
+crate::windows: impl WebAuthn :: pub fn security_key() -> WebAuthn
+crate::windows: pub struct WebAuthn
