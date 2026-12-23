@@ -11,6 +11,9 @@
 use crate::{boxes::{DirStore},retention_rpc::{Usage,namespace,record_namespace}};
 use std::{collections::{BTreeMap,BTreeSet},fs,io,path::{Path,PathBuf},sync::{Mutex,OnceLock},os::unix::{ffi::{OsStrExt,OsStringExt},fs::MetadataExt}};
 const MAX_CACHES:usize=32;
+static MOST_CACHES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(MAX_CACHES);
+// tests keep many boxes in one process (MemStore::retaining); a box has its disks
+pub(crate) fn many_roots_for_tests(){MOST_CACHES.store(4096,std::sync::atomic::Ordering::Relaxed);}
 const MAX_CACHE_BYTES:usize=128*1024*1024;
 /// Walk entries per slice once the first pass is complete: slow on purpose.
 const WALK_STEPS:usize=32;
@@ -305,7 +308,7 @@ fn with_index<R>(root:&Path,custody:bool,report:Report<'_>,query:impl FnOnce(&In
         // Reclaim only abandoned roots, never evict active disks into repeated
         // cold scans. Capacity is explicit when the shared budget is full.
         caches.retain(|path,index|fs::metadata(path).is_ok_and(|m|(m.dev(),m.ino())==index.identity));
-        if caches.len()>=MAX_CACHES{return Err(bad("accounting active-root capacity exhausted (32); admission held"));}
+        if caches.len()>=MOST_CACHES.load(std::sync::atomic::Ordering::Relaxed){return Err(bad("accounting active-root capacity exhausted (32); admission held"));}
         let available_bytes=byte_budget.saturating_sub(caches.values().map(|i|i.queued_bytes).sum::<usize>());
         let index=Index::build(root,custody,available_bytes)?;caches.insert(root.into(),index);
     }
