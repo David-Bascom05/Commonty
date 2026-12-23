@@ -34,7 +34,7 @@ pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
             None
         } else {
             match (x, y) {
-                (Some(x), Some(y)) => Some(if x.to_string() >= y.to_string() { x } else { y }),
+                (Some(x), Some(y)) => Some(if greater(x, y) { x } else { y }),
                 (x, y) => x.or(y),
             }
         };
@@ -43,6 +43,14 @@ pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         }
     }
     serde_json::to_vec(&out).ok()
+}
+
+// numbers as numbers (10 is over 9), anything else by its text
+fn greater(x: &Value, y: &Value) -> bool {
+    match (x.as_i64(), y.as_i64()) {
+        (Some(x), Some(y)) => x >= y,
+        _ => x.to_string().cmp(&y.to_string()).is_ge(),
+    }
 }
 
 /// A person's record of a title: its own merge (progress.rs)
@@ -76,5 +84,16 @@ impl Fresh for commonty_movies_core::library::Video {}
 impl Fresh for std::collections::BTreeMap<String, i64> {
     fn fresh() -> Option<Self> {
         Some(Self::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_later_of_two_times_wins_however_long_each_is() {
+        for (a, b) in [(9, 10), (10, 9)] {
+            let (a, b) = (format!("{{\"added\":{a}}}"), format!("{{\"added\":{b}}}"));
+            assert_eq!(super::join(None, a.as_bytes(), b.as_bytes()).unwrap(), br#"{"added":10}"#);
+        }
     }
 }

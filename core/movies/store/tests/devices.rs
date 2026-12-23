@@ -120,8 +120,8 @@ fn a_rename_and_a_trash_made_apart_are_both_kept() {
         w.sync();
         w.look(0);
         w.sync();
-        for d in 0..2 {
-            assert!(w.devices[d].0.client().list().iter().all(|f| !f.conflict || !f.path.starts_with("movies/")), "folded in");
+        for (d, _) in &w.devices {
+            assert!(d.client().list().iter().all(|f| !f.conflict || !f.path.starts_with("movies/")), "folded in");
         }
     }
 }
