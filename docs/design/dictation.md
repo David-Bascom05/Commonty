@@ -883,7 +883,7 @@ For David, most important first:
 
 ## Built and not yet
 
-Built (first pull request, in progress):
+Built (first pull request, in progress; the speech and clean-up models are the built-in set until a signed list names them):
 
 - `core/ai/runtime`: the signed model list (from Commonty AI's work), the
   store with `checked` and resumable `fetch`, the scheduler and resident
@@ -897,6 +897,26 @@ Built (first pull request, in progress):
   transcripts and subtitle cues; automatic-transcription rules and
   claims; settings.
 
-Not yet: the ggml engine, the platform layers (hotkeys, typing,
-microphone, the pill), Settings and the Dictation screen; Android;
-offloading; Files and Movies.
+- `core/ai/engine`: whisper.cpp v1.9.6 and llama.cpp b9999 vendored with one
+  ggml (CPU, Vulkan and Metal sources), our own C layers, the runtime's
+  `Backend` over them (speech to text, chat), and Silero voice activity.
+  Tested on the CPU with small pinned models; the GPU builds are not run.
+- `core/voice/mic` (cpal), `core/voice/run` (the recorder: the microphone
+  closed before recognition, the audio zeroed after), `core/voice/net` (a
+  helper computer and the device that asks it, on `commonty/ai/1`, over the
+  transport; the app does not serve or ask yet), `core/voice/typex` (typing
+  by XTest and the hotkey by `XGrabKey` on X11, tested in a private Xvfb).
+- `core/voice`: `api` (every call the window may make), `dictate`,
+  `recording` (what to transcribe, transcripts, subtitle files),
+  `helper`, `models` (the built-in set, pinned by commit and hash),
+  `typing` (what may be typed, once for every platform).
+- The app (`app/dictation`, `app/web/screens/dictation`, Settings,
+  Dictation): Record, Meetings, Notes, the model download, the hotkey on
+  X11 sessions, Transcribe in the Files viewer, automatic transcription
+  after an unlock, and Make subtitles in the Movies player.
+
+Not yet: the hotkey and typing on Windows, macOS and Wayland (the portals),
+the clipboard fallback, the little floating window (a second window: the
+app's audit allows one; David to decide), Android, the app serving and
+asking helpers (the app's transport trusts boxes only), a plugged-in check
+for automatic transcription, GPU runs.
