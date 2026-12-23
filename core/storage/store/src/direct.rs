@@ -87,7 +87,7 @@ impl Client {
             let large = self.own_home.is_some() && self.cat.bundles.get(b).is_some_and(|rec| self.holds_large_file(rec));
             for (id, loc, sealed) in taken {
                 if to.bytes.len() as u64 >= BUNDLE_TARGET || to.chunks.len() >= BUNDLE_CHUNKS {
-                    self.send_moved(std::mem::take(&mut to))?;
+                    self.send_moved(std::mem::take(&mut to), true)?;
                 }
                 to.target = to.target.into_iter().chain(wanted).reduce(stronger);
                 to.large |= large;
@@ -95,7 +95,7 @@ impl Client {
             }
             done.push(*b);
         }
-        self.send_moved(to)?;
+        self.send_moved(to, false)?;
         Ok(done)
     }
 
@@ -124,23 +124,25 @@ impl Client {
     pub fn own_keys(&self, name: &str) -> Result<Option<Upload>, Error> {
         let v = self.resolve(name)?;
         let mut to = Moved { target: Some(ratio_for(&self.cat.rules(), &v.path)), large: self.own_home.is_some() && v.size >= LOCAL_FILE, ..Moved::default() };
-        let mut seen = HashSet::new();
+        let (mut seen, mut more) = (HashSet::new(), false);
         for r in self.manifest(v)? {
+            if self.cat.chunks.get(&r.id).is_none_or(|l| l.key.is_some()) || !seen.insert(r.id) {
+                continue;
+            }
             if to.bytes.len() as u64 >= BUNDLE_TARGET || to.chunks.len() >= BUNDLE_CHUNKS {
+                more = true;
                 break;
             }
-            if self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()) && seen.insert(r.id) {
-                to.push(self.to_move(&r.id, true)?);
-            }
+            to.push(self.to_move(&r.id, true)?);
         }
-        if to.chunks.is_empty() { Ok(None) } else { self.moved_upload(to).map(Some) }
+        if to.chunks.is_empty() { Ok(None) } else { self.moved_upload(to, more).map(Some) }
     }
 
-    fn send_moved(&mut self, m: Moved) -> Result<(), Error> {
+    fn send_moved(&mut self, m: Moved, more: bool) -> Result<(), Error> {
         if m.chunks.is_empty() {
             return Ok(());
         }
-        self.send_whole(self.moved_upload(m)?)
+        self.send_whole(self.moved_upload(m, more)?)
     }
 
     // the steps of an upload, one after the other
@@ -151,12 +153,12 @@ impl Client {
         self.finish_upload(up).map(|_| ())
     }
 
-    fn moved_upload(&self, m: Moved) -> Result<Upload, Error> {
+    fn moved_upload(&self, m: Moved, more: bool) -> Result<Upload, Error> {
         let bundle: Hash = random_bytes()?;
         let chunks = m.chunks.into_iter().map(|(id, l)| (id, ChunkLoc { bundle, ..l })).collect();
         let target = m.target.unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         let up = self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large);
-        Ok(Upload { keep: Some(self.dir.clone()), ..up })
+        Ok(Upload { keep: Some(self.dir.clone()), more, ..up })
     }
 
     /// Whether files can go straight to the boxes: this device is in the
@@ -279,6 +281,7 @@ impl Client {
             view: self.place_view(),
             direct: Some(chunks),
             keep: None,
+            more: false,
         }
     }
 

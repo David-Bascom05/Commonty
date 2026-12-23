@@ -195,6 +195,9 @@ pub struct Upload {
     pub(super) direct: Option<Vec<(Hash, ChunkLoc)>>,
     // the device's folder, when its cache keeps the bundle too
     pub(super) keep: Option<PathBuf>,
+    // another upload of the same move follows: recovery is committed with the
+    // last one
+    pub(super) more: bool,
 }
 
 // The bundles whose pieces are on their way, in this process: from
@@ -244,6 +247,7 @@ pub struct Prepared {
     direct: Option<Vec<(Hash, ChunkLoc)>>,
     keep: Option<(PathBuf, Arc<Vec<u8>>)>,
     kept: std::sync::OnceLock<Kept>,
+    more: bool,
 }
 
 // The cache's copy of a bundle on its way: gone with the upload, unless the
@@ -328,6 +332,7 @@ impl Client {
             source: Source::Cache(self.cache_path(&rec.id)),
             direct: None,
             keep: None,
+            more: false,
             target,
             rec,
             device: self.device.clone(),
@@ -394,7 +399,7 @@ impl Client {
         // A partially uploaded catalog cannot be acknowledged. Batch its
         // immutable admission at the last queued bundle instead of repeatedly
         // traversing retained history for an inevitably pending save.
-        if self.waiting_uploads()>0 {return Ok(warnings);}
+        if p.more || self.waiting_uploads()>0 {return Ok(warnings);}
         match self.commit_recovery() {
             Ok(p) if p.current_protected => {},
             Ok(_) => warnings.push("BEST EFFORT: complete home-loss protection is not established".into()),
@@ -476,7 +481,7 @@ impl Upload {
             return Err(Error::Refused("protected upload is pending capacity in independent homes".into()));
         }
         warnings.extend(spread_warnings(&places, &chosen, m));
-        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct, keep, kept: Default::default() })
+        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct, keep, kept: Default::default(), more: self.more })
     }
 }
 
