@@ -109,6 +109,48 @@ pub fn args(c: &Config, fit: &LoadSpec, model: &Path, projector: Option<&Path>) 
     a
 }
 
+/// The streamed lines of an answer, as events, until it ends or `out` says stop
+fn pump(reader: &mut dyn BufRead, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
+    let mut stream = oai::Stream::default();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => return Err(Error::Engine(format!("the model: {e}"))),
+        }
+        for e in stream.line(line.trim_end()).map_err(Error::Engine)? {
+            if out(e) == Flow::Stop {
+                // closing the connection stops the slot's generation
+                return Ok(Done { usage: stream.usage, finish: Finish::Stopped });
+            }
+        }
+        if stream.done {
+            break;
+        }
+    }
+    Ok(Done { usage: stream.usage, finish: stream.finish.unwrap_or(Finish::Stop) })
+}
+
+/// One streamed chat on a llama-server's socket, its body already in the fixed
+/// shape (a box's front makes it so): the box's engine
+#[cfg(unix)]
+pub fn chat(socket: &Path, body: &Value, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
+    let mut body = body.clone();
+    body["stream"] = json!(true);
+    body["stream_options"] = json!({ "include_usage": true });
+    let bytes = serde_json::to_vec(&body).map_err(|e| Error::Engine(e.to_string()))?;
+    let answer = http::exchange(socket, "POST", "/v1/chat/completions", Some(&bytes), Duration::from_secs(600)).map_err(|e| Error::Engine(format!("the model: {e}")))?;
+    match answer.status {
+        200 => {}
+        400 => return Err(Error::TooLong),
+        n => return Err(Error::Engine(format!("the model answered {n}"))),
+    }
+    let mut reader = answer.reader;
+    pump(&mut reader, out)
+}
+
 /// A small HTTP/1.1 exchange over the unix socket
 #[cfg(unix)]
 mod http {
@@ -358,26 +400,7 @@ impl Backend for LlamaServer {
             let prompt = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0) as u32;
             return Ok(Done { usage: Usage { prompt, output: 0 }, finish: Finish::Stop });
         }
-        let mut stream = oai::Stream::default();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) => return Err(Error::Engine(format!("the model: {e}"))),
-            }
-            for e in stream.line(line.trim_end()).map_err(Error::Engine)? {
-                if out(e) == Flow::Stop {
-                    // closing the connection stops the slot's generation
-                    return Ok(Done { usage: stream.usage, finish: Finish::Stopped });
-                }
-            }
-            if stream.done {
-                break;
-            }
-        }
-        Ok(Done { usage: stream.usage, finish: stream.finish.unwrap_or(Finish::Stop) })
+        pump(&mut reader, out)
     }
 
     #[cfg(not(unix))]

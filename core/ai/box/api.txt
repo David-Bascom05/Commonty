@@ -1,10 +1,14 @@
 # commonty-ai-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod engine
 crate: pub mod front
 crate: pub mod owner
 crate: pub mod probe
 crate: pub mod queue
 crate: pub mod serve
 crate: pub mod shape
+crate::engine: impl Engine for LlamaEngine
+crate::engine: pub struct LlamaEngine
+crate::engine: pub struct LlamaEngine :: pub socket: PathBuf
 crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
 crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: BadWire
 crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Queue(QueueRefused)

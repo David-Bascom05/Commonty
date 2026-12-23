@@ -258,6 +258,7 @@ crate::keep: impl<T> Loaded<T> :: pub fn for_view(self, default: T) -> T
 crate::keep: impl<T> Loaded<T> :: pub fn for_write(self, default: T) -> Result<T, String>
 crate::keep: pub fn load<T>(copies: &[Vec<u8>], parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T>
 crate::keep: pub fn merge_provider_keys(a: Vec<Key>, b: Vec<Key>) -> Vec<Key>
+crate::llama: #[cfg(unix)] pub fn chat(socket: &Path, body: &Value, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
 crate::llama: #[derive(Debug, Clone)] pub struct Config
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub binary: PathBuf
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub embedding: bool
