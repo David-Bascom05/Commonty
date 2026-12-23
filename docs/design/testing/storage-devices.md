@@ -20,20 +20,17 @@ The first thing to build, built here: `app/device/src/two_devices.rs`.
 
 ## What the tests hold today
 
-Each `known_fault_*` test asserts what the code does today and says what to
-assert once it is changed.
+| Test | What it asserts |
+|------|-----------------|
+| `a_save_is_sent_with_no_sync_of_its_own` | The uploader alone gets a save to the other device. |
+| `a_file_listed_elsewhere_can_be_opened` | On the app's own `upload_loop`, another device never lists a file it cannot open. |
+| `saves_in_one_second_are_taken_in_in_their_order` | What waits in the inbox is applied in the order saved. |
+| `a_sync_during_an_upload_loses_nothing`, `..._a_direct_upload_...` | A signal's sync beside a send, or beside an import's, leaves both devices with the file. |
+| the stories and the walk (The harness) | Quit, lock, offline, recovery and signals: both devices end alike. |
 
-| Test | What the code does |
-|------|--------------------|
-| `known_fault_sync_during_upload` | The uploader sends with the client free, and a sync may run meanwhile. |
-| `known_fault_sync_during_direct_upload` | The same while an import sends straight to the boxes (`put_source`, `app/photos`). |
-| `known_fault_saves_in_one_second_are_taken_in_in_any_order` | The inbox is read in the order of its files' names: the second, then random bytes. |
-| `known_fault_a_save_stays_on_its_device_until_its_next_sync` | Only a sync seals what the uploader sends (PR #465 changes this). |
-| `known_fault_a_file_is_listed_elsewhere_before_it_can_be_opened` | A name is told one sync before where its bytes are (PR #465 too). |
-
-A signal that came while a sync had the client was not tried again. That is
-changed in a pull request of its own, on `batch-fixes-4`, with its test beside
-the code (`a_signal_during_a_sync_is_taken_once_it_is_over`).
+Two pairs have their tests beside the code: a signal during a sync
+(`a_signal_during_a_sync_is_taken_once_it_is_over`), and an unlock while a
+sync from before the lock still runs (in pull request #593).
 
 ## 1. Promises
 
@@ -119,12 +116,12 @@ No published test account of iCloud sync was found.
 
 | # | What | Would have caught | Cost | Runs |
 |---|------|-------------------|------|------|
-| 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | what `known_fault_*` holds, and #465 | done | every queue run, about 15 s |
-| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Left: pauses inside a sync, the same as steps of the walk | the two sync-during-upload tests, without knowing to look | under a day left | every queue run, a few seconds |
+| 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | late sends, names before bytes, inbox order, a sync during an upload | done | every queue run, about 15 s |
+| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Left: pauses inside a sync, the same as steps of the walk | a sync beside an upload, without knowing to look | under a day left | every queue run, a few seconds |
 | 3 | More stories. Built: quit and reopen, an upload cut off by a quit, a new device from the recovery key. Left: shared spaces (the setup is in `app/org`'s `e2e_org.rs`), the Files drive once merged, get back once the app can | unknown | a day each | every queue run |
 | 4 | The previous release's client beside today's on one box | this week's old-beside-new faults | several days (building the old release) | on demand |
 | 5 | Mutation testing of the sync and upload paths, to find asserts that are missing | missing asserts | a tool, see 5 below | on demand, hours |
-| 6 | A Lean model of an upload beside a sync, with the storage owner's change | the sync-during-upload tests | days | proofs |
+| 6 | A Lean model of an upload beside a sync | a sync beside an upload | days | proofs |
 | 7 | `core/sim` under the walk, once on main and once the client's clock can be given to it | rare orderings, replayed from a seed | a week; needs storage product code | every queue run |
 
 Not worth it now:
@@ -161,5 +158,4 @@ fixed seeds, then settles and checks: both devices show the same files, every
 listed file opens, and no content is gone that nobody replaced or deleted
 after seeing it. A failure prints its story and seed. `TWO_SEED=<n>` replays a
 seed's choices and `TWO_SEEDS=<k>` runs more; timing inside the box and the
-device is real, so a replay is not exact. The walk avoids the known faults: it
-never syncs during an upload and saves a name once per lock.
+device is real, so a replay is not exact.

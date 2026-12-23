@@ -14,9 +14,6 @@
 //! once in a process, sleeps five seconds between looks and backs off up to
 //! five minutes from a box that is away. `App::upload` is one pass of its
 //! body; one story below runs the loop itself.
-//!
-//! A story of a known fault asserts what happens today and fails when it is
-//! fixed, so the mark goes with the fix.
 use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
@@ -235,10 +232,6 @@ struct App {
     quit: Arc<AtomicBool>,
     /// the story runs `upload_loop` itself, not `upload`
     real_loop: bool,
-    /// Held by a signal's sync and by the uploader while it sends, so the two
-    /// do not overlap on a device by chance. The app has no such wait: remove
-    /// this once `known_fault_sync_during_upload` is changed
-    turn: Arc<Mutex<()>>,
 }
 
 impl Drop for App {
@@ -253,16 +246,14 @@ impl App {
     fn open(d: Arc<Device>, real_loop: bool) -> App {
         let quit: Arc<AtomicBool> = Default::default();
         // lib.rs: a signal syncs what changed at once
-        let turn: Arc<Mutex<()>> = Default::default();
-        let (dev, q, held) = (d.clone(), quit.clone(), turn.clone());
+        let (dev, q) = (d.clone(), quit.clone());
         std::thread::spawn(move || {
             while !q.load(Ordering::SeqCst) {
                 let p = dev.feed.wait(Duration::from_millis(100));
-                let _turn = held.lock().unwrap_or_else(|e| e.into_inner());
                 dev.sync_on_signal(&p, &|| {});
             }
         });
-        let app = App { d, quit, real_loop, turn };
+        let app = App { d, quit, real_loop };
         // locked, the loops find nothing to do until `unlock`
         if app.d.status().unlocked {
             app.uploader_on();
@@ -312,14 +303,20 @@ impl App {
     }
 
     /// The same, with `sending` run while a bundle's pieces are on their way
-    /// and the client is free: what the other loops may do meanwhile
+    /// and the client is free: what the other loops may do meanwhile. The
+    /// steps of send.rs's `send_round`, in its order: seal, upload, tell
     fn upload_while(&self, sending: impl Fn()) {
         assert!(!self.real_loop);
-        loop {
-            let Ok(Some(job)) = self.d.with_client_mut_bg(|c| Ok(c.take_upload_after(None))) else { return };
+        let Ok(count) = self.d.with_client_mut_bg(|c| {
+            c.seal_open().map_err(|e| e.to_string())?;
+            Ok(c.writes().now().count)
+        }) else {
+            return;
+        };
+        let mut uploaded = false;
+        while let Ok(Some(job)) = self.d.with_client_mut_bg(|c| Ok(c.take_upload_after(None))) {
             let step = || -> Result<(), String> {
                 let p = job.prepare().map_err(|e| e.to_string())?;
-                let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
                 if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }
@@ -330,7 +327,15 @@ impl App {
             if step().is_err() {
                 return;
             }
+            uploaded = true;
         }
+        self.d.with_client_away(|c| {
+            // nothing to upload (a delete): a flush commits it
+            if !uploaded {
+                let _ = c.flush();
+            }
+            let _ = c.send_catalog(count);
+        });
     }
 
     fn waiting(&self) -> usize {
@@ -344,14 +349,11 @@ impl App {
         self.d.sync_if_due(crate::net::network_now());
     }
 
-    /// Everything saved here up on the box and the others told where: today
-    /// that takes two of the clock's syncs around the uploader (the known
-    /// faults below)
+    /// Everything saved here up on the box and the others told where, by the
+    /// uploader alone
     fn send(&self) {
-        self.an_hour_passes();
         self.upload();
         assert_eq!(self.waiting(), 0, "not uploaded");
-        self.an_hour_passes();
     }
 
     /// The window in front for another hour: the clock's sync, run. A turn
@@ -436,83 +438,70 @@ fn both_show(a: &App, b: &App, want: &[(&str, &[u8])]) {
     assert_eq!(b.files(), want, "the phone");
 }
 
-// Known: only a sync seals a bundle and the uploader takes only sealed ones, so
-// a save stays on the device that made it until its next clock sync: up to an
-// hour while it follows a box (pull request #465 changes this)
+// The uploader sends a save by itself: no sync on the device that made it
 #[test]
-fn known_fault_a_save_stays_on_its_device_until_its_next_sync() {
+fn a_save_is_sent_with_no_sync_of_its_own() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     laptop.put("notes.txt", b"from the laptop");
-    laptop.upload();
-    assert_eq!(laptop.waiting(), 1, "fixed: assert that it goes, and drop the first sync in App::send");
+    laptop.send();
     phone.an_hour_passes();
-    assert!(phone.d.get_file("notes.txt").is_err());
+    both_show(&laptop, &phone, &[("notes.txt", b"from the laptop")]);
 }
 
-// Known: the saver's sync tells the others a file's name before its bytes are
-// up, and where they are only at the sync after (#465 too). The one story on
-// the app's own upload_loop
+// A name is told elsewhere only with where its bytes are. The one story on the
+// app's own upload_loop
 #[test]
-fn known_fault_a_file_is_listed_elsewhere_before_it_can_be_opened() {
+fn a_file_listed_elsewhere_can_be_opened() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices_with(true);
     laptop.put("notes.txt", b"from the laptop");
-    laptop.an_hour_passes();
-    until("the laptop's uploader has sent it", || laptop.waiting() == 0);
-    phone.an_hour_passes();
-    assert!(phone.d.things().unwrap().iter().any(|t| t.name == "notes.txt"), "listed");
-    let opened = phone.d.get_file("notes.txt");
-    assert!(opened.is_err(), "fixed: assert that it opens, and drop the last sync in App::send");
-    laptop.an_hour_passes();
-    phone.an_hour_passes();
-    assert!(phone.shows("notes.txt", b"from the laptop"));
+    until("the laptop's save on the phone", || {
+        phone.an_hour_passes();
+        let listed = phone.d.things().unwrap().iter().any(|t| t.name == "notes.txt");
+        assert_eq!(listed, phone.shows("notes.txt", b"from the laptop"), "listed and not openable");
+        listed
+    });
 }
 
-// Known: what waits in the inbox is applied in the order of its files' names,
-// the save's time in whole seconds and then random bytes. The inbox takes
-// captures while locked, and screens' saves while a sync has the client
-// (Device::save_file)
+// What waits in the inbox is applied in the order it was saved, however many
+// saves one second holds
 #[test]
-fn known_fault_saves_in_one_second_are_taken_in_in_any_order() {
+fn saves_in_one_second_are_taken_in_in_their_order() {
     let w = World::new(Reached::Door);
-    let (laptop, _phone) = w.two_devices();
+    let (laptop, phone) = w.two_devices();
     laptop.lock();
     let dir = laptop.d.storage_dir();
-    // one second for all, so no clock decides what this test sees; 24 of
-    // them, in order by chance once in 24! runs
-    let saved: Vec<String> = (0..24)
-        .map(|i| commonty_storage::inbox::save_locked(&dir, "order.txt", format!("save {i}").as_bytes(), 1).unwrap())
-        .collect();
-    assert_ne!(commonty_storage::inbox::items(&dir).unwrap(), saved, "fixed: assert that the last save is the file after an unlock, and let the walk capture a name twice");
+    // one second for all, so no clock decides what this test sees
+    for i in 0..24 {
+        commonty_storage::inbox::save_locked(&dir, "order.txt", format!("save {i}").as_bytes(), 1).unwrap();
+    }
+    laptop.unlock();
+    laptop.send();
+    phone.an_hour_passes();
+    both_show(&laptop, &phone, &[("order.txt", b"save 23")]);
 }
 
 // The uploader sends without holding the client, and a signal's sync runs
-// meanwhile. Asserts what the other device reads afterwards
+// meanwhile
 #[test]
-fn known_fault_sync_during_upload() {
+fn a_sync_during_an_upload_loses_nothing() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     laptop.put("notes.txt", b"from the laptop");
-    // the clock's sync seals it, and the uploader takes it
-    laptop.an_hour_passes();
     let told = crate::feed::Pending { gap: true, ..Default::default() };
-    laptop.upload_while(|| assert!(laptop.d.sync_on_signal(&told, &|| {})));
+    let synced = std::cell::Cell::new(false);
+    laptop.upload_while(|| synced.set(laptop.d.sync_on_signal(&told, &|| {})));
+    assert!(synced.get(), "nothing was sent with a sync beside it");
     assert_eq!(laptop.waiting(), 0, "nothing is left waiting");
-    // every later sync of both changes nothing
-    for _ in 0..2 {
-        laptop.send();
-        phone.an_hour_passes();
-    }
-    assert!(phone.files().is_empty(), "fixed: assert that the phone reads it");
-    let e = phone.d.get_file("notes.txt").expect_err("fixed: assert that the phone reads it");
-    assert!(e.contains("only 0 pieces could be read"), "{e}");
+    phone.an_hour_passes();
+    both_show(&laptop, &phone, &[("notes.txt", b"from the laptop")]);
 }
 
 // The same on the path an import takes (app/photos, `put_source`), whose bytes
-// go from their source to the boxes. Asserts what both devices read afterwards
+// go from their source to the boxes
 #[test]
-fn known_fault_sync_during_direct_upload() {
+fn a_sync_during_a_direct_upload_loses_nothing() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     let d = &laptop.d;
@@ -529,10 +518,7 @@ fn known_fault_sync_during_direct_upload() {
     d.with_client_mut_bg(|c| c.direct_commit(save).map(|_| ()).map_err(|e| e.to_string())).expect("direct_commit succeeds");
     laptop.send();
     phone.an_hour_passes();
-    for (who, app) in [("the importing device", &laptop), ("the other", &phone)] {
-        let e = app.d.get_file("film.bin").expect_err("fixed: assert that both read the film");
-        assert!(e.contains("only 0 pieces could be read"), "{who}: {e}");
-    }
+    both_show(&laptop, &phone, &[("film.bin", b"the film")]);
 }
 
 // Something a person does while pieces are on their way: both devices end alike
@@ -550,7 +536,6 @@ fn what_is_done_while_an_upload_is_sending_reaches_both_devices() {
         let w = World::new(Reached::Door);
         let (laptop, phone) = w.two_devices();
         laptop.put("a.txt", b"one");
-        laptop.an_hour_passes();
         let done = std::cell::Cell::new(false);
         laptop.upload_while(|| {
             if !done.replace(true) {
@@ -561,7 +546,6 @@ fn what_is_done_while_an_upload_is_sending_reaches_both_devices() {
         if what == "a lock" {
             laptop.unlock();
         }
-        laptop.send();
         laptop.send();
         phone.an_hour_passes();
         for app in [&laptop, &phone] {
@@ -591,8 +575,8 @@ fn an_upload_a_quit_cut_off_is_sent_again() {
     let w = World::new(Reached::Door);
     let (mut laptop, phone) = w.two_devices();
     laptop.put("notes.txt", b"from the laptop");
-    laptop.an_hour_passes();
     // the uploader's steps up to the last: the pieces are on the box, unrecorded
+    laptop.d.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string())).unwrap();
     let job = laptop.d.with_client_mut_bg(|c| Ok(c.take_upload_after(None))).unwrap().expect("sealed");
     let p = job.prepare().unwrap();
     assert!(laptop.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string())).unwrap());
@@ -621,6 +605,9 @@ fn a_new_device_from_the_recovery_key_gets_what_was_sent_and_what_comes_after() 
     let new = App::open(d, false);
     both_show(&new, &new, &[("sent.txt", b"sent")]);
     phone.send();
+    // the phone hears of the first save by its clock, the new laptop of the
+    // phone's
+    phone.an_hour_passes();
     new.an_hour_passes();
     both_show(&new, &phone, &[("sent.txt", b"sent"), ("waiting.txt", b"not yet sent")]);
 }
@@ -750,9 +737,9 @@ fn shown(app: &App, name: &str) -> Shown {
 struct Walker {
     app: App,
     called: &'static str,
-    // while locked: what it showed at the lock, which a capture replaces, and
-    // the names captured since
-    locked: Option<(Vec<Shown>, [bool; NAMES.len()])>,
+    // while locked: what it showed at the lock or was captured since, which a
+    // capture replaces
+    locked: Option<Vec<Shown>>,
 }
 
 /// None when the walk held; else what did not, after the story
@@ -820,20 +807,19 @@ fn walk(seed: u64) -> Option<String> {
                 "uploads".into()
             }
             (8, None) => {
-                who.locked = Some((NAMES.iter().map(|n| shown(&who.app, n)).collect(), Default::default()));
+                who.locked = Some(NAMES.iter().map(|n| shown(&who.app, n)).collect());
                 who.app.lock();
                 "locks".into()
             }
-            // one capture a name in a lock: two in one second are taken in in
-            // either order (the inbox-order story)
-            (0..=5, Some((was, captured))) => {
-                if captured[n] || matches!(was[n], Shown::Unopened) {
+            // a capture replaces what showed at the lock, or the capture before
+            (0..=5, Some(was)) => {
+                if matches!(was[n], Shown::Unopened) {
                     continue;
                 }
-                captured[n] = true;
                 if let Shown::Is(old) = &was[n] {
                     live.remove(old);
                 }
+                was[n] = Shown::Is(new.clone());
                 who.app.capture(name, &new);
                 live.insert(new);
                 format!("locked, captures {name}")
@@ -859,9 +845,9 @@ fn walk(seed: u64) -> Option<String> {
     for _ in 0..2 {
         for d in &devices {
             d.app.send();
+            d.app.an_hour_passes();
         }
     }
-    devices[0].app.an_hour_passes();
 
     let fail = |what: String| Some(format!("{}\n{what}", story.join("\n")));
     let text = |m: &BTreeMap<String, Vec<u8>>| m.iter().map(|(n, b)| format!("{n}: {}", String::from_utf8_lossy(b))).collect::<Vec<_>>().join("; ");
