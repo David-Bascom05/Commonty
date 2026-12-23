@@ -98,15 +98,24 @@ impl FilePlan {
     /// [offset, offset+len) of the file, clipped to its end.
     pub fn range(&self, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let end = offset.saturating_add(len).min(self.len());
-        let mut out = Vec::with_capacity(end.saturating_sub(offset).min(64 << 20) as usize);
+        let mut out = vec![0u8; end.saturating_sub(offset) as usize];
+        let mut rest: &mut [u8] = &mut out;
         let mut at = 0u64;
         for c in &self.chunks {
             let next = at + c.len;
             if next > offset && at < end {
-                let bytes = self.chunk(c)?;
                 let from = (offset.max(at) - at) as usize;
                 let to = (end.min(next) - at) as usize;
-                out.extend_from_slice(bytes.get(from..to).ok_or(Error::Corrupt("a chunk shorter than named"))?);
+                let (part, tail) = std::mem::take(&mut rest).split_at_mut(to - from);
+                rest = tail;
+                // a chunk wanted whole is opened where it goes, no copy made
+                if part.len() as u64 == c.len {
+                    self.chunk(c, part)?;
+                } else {
+                    let mut whole = vec![0u8; c.len as usize];
+                    self.chunk(c, &mut whole)?;
+                    part.copy_from_slice(&whole[from..to]);
+                }
             }
             if next >= end {
                 break;
@@ -116,7 +125,8 @@ impl FilePlan {
         Ok(out)
     }
 
-    fn chunk(&self, c: &PlanChunk) -> Result<Vec<u8>, Error> {
+    // `out`: exactly the chunk's length
+    fn chunk(&self, c: &PlanChunk, out: &mut [u8]) -> Result<(), Error> {
         let mut sealed = match self.cached(c) {
             Some(b) => b,
             None => {
@@ -129,9 +139,7 @@ impl FilePlan {
                 }
             }
         };
-        let mut out = vec![0u8; c.len as usize];
-        crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, &mut out)?;
-        Ok(out)
+        crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, out)
     }
 
     fn cached(&self, c: &PlanChunk) -> Option<Vec<u8>> {

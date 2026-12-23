@@ -90,20 +90,40 @@ pub struct BoxSeen {
     pub removed: bool,
 }
 
-static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
+struct Registered {
+    name: &'static str,
+    service: &'static dyn Service,
+    // whose it is, to tell a second registration from another app's
+    of: std::any::TypeId,
+}
+static SERVICES: RwLock<Vec<Registered>> = RwLock::new(Vec::new());
 
-/// The service named `name`, once: a second registration of a name is
-/// ignored. The device calls services in the order they were registered
-pub fn register(name: &'static str, service: &'static dyn Service) {
+/// The service named `name`, once: registering it again changes nothing,
+/// and another app under its name is a mistake, which fails every test and
+/// is left out in a release. The device calls services in the order they
+/// were registered
+pub fn register<S: Service>(name: &'static str, service: &'static S) {
+    let of = std::any::TypeId::of::<S>();
     let mut all = SERVICES.write().unwrap_or_else(|e| e.into_inner());
-    if !all.iter().any(|(n, _)| *n == name) {
-        all.push((name, service));
+    match all.iter().find(|r| r.name == name) {
+        None => all.push(Registered { name, service, of }),
+        Some(r) if r.of == of => {}
+        Some(_) => {
+            drop(all);
+            eprintln!("two apps are named {name}: the second is left out");
+            #[cfg(debug_assertions)]
+            panic!("two apps are named {name}");
+        }
     }
+}
+
+pub(crate) fn registered(name: &str) -> bool {
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r.name == name)
 }
 
 /// Every registered service, in order (none held while they are called)
 pub fn services() -> Vec<(&'static str, &'static dyn Service)> {
-    SERVICES.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().map(|r| (r.name, r.service)).collect()
 }
 
 /// The most the device waits for its services while a person waits for the
