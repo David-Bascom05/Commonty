@@ -22,6 +22,7 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
+import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
@@ -32,8 +33,11 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
-import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
+import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
+import * as monty from "./monty/monty.js";
+import { cornerState } from "./kit/monty.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -59,6 +63,7 @@ const screens = {
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,
@@ -71,6 +76,17 @@ const screens = {
 };
 
 let current = null;
+
+// the corner button: in every app once unlocked, never on the lock or sign-in screens
+let corner = null;
+function syncMonty() {
+  if (status?.unlocked && !corner) {
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
+  } else if (!status?.unlocked && corner) {
+    corner.unmount();
+    corner = null;
+  }
+}
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
@@ -106,6 +122,9 @@ export function here() { return current?.name; }
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
+
+// Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
+installMontyW9(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)
@@ -189,6 +208,7 @@ export async function refresh() {
   status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
   if (status.unlocked) loadSpaces();
+  syncMonty();
   settle();
   renderBanner();
   offline = Boolean(status.offline);

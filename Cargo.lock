@@ -1425,6 +1425,8 @@ dependencies = [
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-monty",
+ "commonty-monty-all",
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
@@ -1516,6 +1518,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
+ "commonty-mail",
  "commonty-mail-core",
  "commonty-pages-core",
  "commonty-pages-engine",
@@ -1999,6 +2002,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-decision-bench"
+version = "0.1.0"
+dependencies = [
+ "commonty-decision-eval",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-decision-eval"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [
@@ -2121,6 +2141,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-git-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-git-testing"
 version = "0.1.0"
 dependencies = [
@@ -2167,6 +2194,8 @@ dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
  "commonty-mail-core",
+ "commonty-monty",
+ "commonty-monty-api",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -2199,6 +2228,78 @@ name = "commonty-mail-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-all"
+version = "0.1.0"
+dependencies = [
+ "commonty-git-monty",
+ "commonty-mail",
+ "commonty-monty",
+ "commonty-monty-api",
+ "commonty-monty-docs",
+ "commonty-monty-w5",
+ "commonty-monty-w8",
+ "commonty-monty-w9",
+ "commonty-pages-monty",
+ "commonty-projects-monty",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-docs"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty",
+ "commonty-monty-api",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "commonty-monty-w5"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-movies-core",
+ "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-w8"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
+name = "commonty-monty-w9"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
 ]
 
 [[package]]
@@ -2314,6 +2415,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pages-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-passwords"
 version = "0.1.0"
 dependencies = [
@@ -2409,6 +2517,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-projects-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
 ]
 
 [[package]]

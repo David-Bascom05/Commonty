@@ -1,6 +1,7 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
 mod agent;
+mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -70,6 +71,7 @@ fn handler() -> Handler {
         commands::sign_in,
         commands::manage,
         commands::mail,
+        commands::monty,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -352,6 +354,7 @@ pub fn run() {
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
+            app.manage(monty::Monty::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish

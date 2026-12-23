@@ -168,6 +168,15 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
     crate::crash::command(&device, &action)
 }
 
+/// Monty, the assistant in the corner: words and button ids in, typed
+/// records out (docs/design/monty.md). Nothing while locked.
+#[tauri::command(async)]
+pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.account_key()?;
+    device.activity();
+    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
+}
+
 /// The inbox: listing (after taking in what the boxes hold), opening,
 /// marking, labels, member mail, aliases
 /// Attaching, saving and opening a link go through the system's own

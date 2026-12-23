@@ -11,6 +11,7 @@ const allowed = new Set([
   "sign_in",
   "manage",
   "mail",
+  "monty",
   "set_setting",
   "my_boxes",
   "rename_box",
