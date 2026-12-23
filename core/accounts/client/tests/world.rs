@@ -882,3 +882,145 @@ fn a_cold_start_forgets_no_limit() {
     sleep(&w);
     assert!(w.users.mailbox_get(&id).unwrap().is_none(), "a join request outlived its 15 minutes");
 }
+
+// ---- anyone can send the Worker anything ----
+
+// every route the Worker has, as it is asked; now and then another way
+const POSTS: &[&str] = &[
+    "batch", "hold", "is-this-you", "password/register", "password/login", "password/finish", "email", "invites",
+    "tmdb", "mail-key", "git/number", "git/visibility", "git/visibility/read", "git/visibility/migrated", "guests",
+    "guests/read", "access", "access/mine", "access/read", "content/get", "content/put", "mls/behind", "claim",
+    "add-way", "remove-way", "rotate-root", "remove-member",
+];
+const GETS: &[&str] = &[
+    "info", "log", "removed", "roots", "policies", "is-this-you", "git/number/ff", "mail-key/ff",
+    "mailbox/00000000000000000000000000000000",
+];
+const MAILBOX: &str = "mailbox/00000000000000000000000000000000";
+
+fn route() -> impl Strategy<Value = (&'static str, &'static str)> {
+    prop_oneof![
+        16 => prop::sample::select(POSTS).prop_map(|r| ("POST", r)),
+        3 => prop::sample::select(GETS).prop_map(|r| ("GET", r)),
+        1 => prop::sample::select(&["PUT", "GET", "DELETE"][..]).prop_map(|m| (m, MAILBOX)),
+        1 => (prop::sample::select(&["POST", "PUT", "GET", "DELETE"][..]), prop::sample::select(&["nothing", "batch", "git/number/x"][..])),
+    ]
+}
+
+// a value of the kinds the routes' fields hold, and some they do not
+fn value() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        Just(Value::Null),
+        any::<u64>().prop_map(|n| json!(n)),
+        Just(json!(u64::MAX)),
+        any::<i64>().prop_map(|n| json!(n)),
+        ".{0,70}".prop_map(|s| json!(s)),
+        "[0-9a-f]{0,3}".prop_map(|s| json!(s)),
+        any::<u8>().prop_map(|b| json!(hex::encode([b; 32]))),
+        any::<u8>().prop_map(|b| json!(hex::encode([b; 64]))),
+        (0..8u32).prop_map(|n| json!(hex::encode(public(n)))),
+        Just(json!("person-1")),
+        Just(json!([])),
+        Just(json!({})),
+    ]
+}
+
+#[derive(Clone, Debug)]
+enum Sent {
+    Bytes(Vec<u8>),
+    Fields(Vec<(&'static str, Value)>),
+    // a batch from the log's making, a field of its first entry replaced (or,
+    // `one`, that entry alone at its own route)
+    Altered { which: u16, field: &'static str, value: Value, one: bool },
+}
+
+const FIELDS: &[&str] = &[
+    "account", "by", "name", "invite", "request", "response", "id", "finalization", "signature", "at", "seq",
+    "email", "entries", "key", "action", "signer", "gen", "record", "from", "proof", "root", "root_proof", "ssh",
+    "policy_time", "password", "password_cid", "code", "repo", "meta", "public", "op", "hash",
+];
+
+fn field() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(FIELDS)
+}
+
+fn altered_entry(one: bool) -> impl Strategy<Value = Sent> {
+    (any::<u16>(), field(), value()).prop_map(move |(which, field, value)| Sent::Altered { which, field, value, one })
+}
+
+// a request: method, route and body
+fn request() -> impl Strategy<Value = (&'static str, &'static str, Sent)> {
+    let sent = prop_oneof![
+        1 => prop::collection::vec(any::<u8>(), 0..200).prop_map(Sent::Bytes),
+        3 => prop::collection::vec((field(), value()), 0..10).prop_map(Sent::Fields),
+        1 => altered_entry(false),
+    ];
+    prop_oneof![
+        3 => altered_entry(false).prop_map(|s| ("POST", "batch", s)),
+        1 => altered_entry(true).prop_map(|s| ("POST", "", s)),
+        5 => (route(), sent).prop_map(|((method, route), s)| (method, route, s)),
+    ]
+}
+
+#[test]
+fn whatever_is_sent_nothing_breaks_and_a_refusal_changes_nothing() {
+    let mut w = World::new();
+    for op in script().into_iter().take(10) {
+        assert!(w.run(&op), "{op:?}");
+    }
+    let (stored, batches, now) = {
+        let o = w.object.lock().unwrap();
+        (o.stored.clone(), o.sent.clone(), o.now)
+    };
+    let config = Config { cases: 3000, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let service = std::cell::RefCell::new(cold_start(&stored));
+    // requests well formed enough to be refused by a rule
+    let ruled = AtomicUsize::new(0);
+    let result = TestRunner::new_with_rng(config, rng).run(&request(), |(method, route, sent)| {
+        let mut path = format!("/v1/{route}");
+        let body = match sent {
+            Sent::Bytes(b) => b,
+            Sent::Fields(f) => serde_json::to_vec(&f.into_iter().collect::<BTreeMap<_, _>>()).unwrap(),
+            Sent::Altered { which, field, value, one } => {
+                let mut v: Value = serde_json::from_slice(&batches[which as usize % batches.len()]).unwrap();
+                v["entries"][0][field] = value;
+                if one {
+                    let entry = v["entries"][0].take();
+                    path = format!("/v1/{}", entry["action"].as_str().unwrap_or("batch"));
+                    v = entry;
+                }
+                v.to_string().into_bytes()
+            }
+        };
+        let mut rows = stored.clone();
+        let a = handle(&mut service.borrow_mut(), &mut rows, method, &path, &body, now);
+        let why = String::from_utf8_lossy(&a.body);
+        if why.contains("refused: ") {
+            ruled.fetch_add(1, Ordering::Relaxed);
+        }
+        prop_assert!(a.status < 500 || a.status == 503, "{method} {path}: {} {why}", a.status);
+        if a.status >= 400 {
+            // the password service's own setup is stored whatever the outcome
+            rows.remove("s:opaque");
+            let changed: Vec<&String> = rows
+                .iter()
+                .filter(|(k, v)| stored.get(*k) != Some(v))
+                .map(|(k, _)| k)
+                .chain(stored.keys().filter(|k| !rows.contains_key(*k)))
+                .collect();
+            prop_assert!(changed.is_empty(), "{method} {path}: refused ({why}), and stored {changed:?}");
+        } else {
+            // taken (a read, a mailbox): the next request starts over
+            *service.borrow_mut() = cold_start(&stored);
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+    let ruled = ruled.into_inner();
+    assert!(ruled >= 500, "only {ruled} requests reached a rule: the rest stop at their shape");
+    // nothing sent above got into the log, and the Worker it reached is whole
+    assert_eq!(service.borrow().len(), cold_start(&stored).len());
+}
