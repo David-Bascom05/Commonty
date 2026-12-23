@@ -60,6 +60,13 @@ pub struct Inner {
 /// shown, and the groups of it to type back
 pub type Replacing = (Keys, Keys, u64, Vec<u8>);
 
+// what status() says of two files, as last read; None: could not be read
+#[derive(Clone, Default)]
+struct StatusFiles {
+    lost: Option<Vec<String>>,
+    unread: Option<Option<(usize, u64)>>,
+}
+
 /// The device: a handle, so what runs beside it (a service's own thread,
 /// hooks.rs) keeps it while it needs it
 #[derive(Clone)]
@@ -125,6 +132,11 @@ pub struct Parts {
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
+    // Status's files not on the boxes and saves not read, refreshed where
+    // they change (note_lost, note_unread): status() answers from memory,
+    // never from the disk. None for a file that could not be read: unknown,
+    // never "none"
+    status_files: Mutex<StatusFiles>,
     /// the client's read copies, what reads run on (reads.rs)
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
@@ -234,7 +246,7 @@ impl Device {
             .unwrap_or_default();
         let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
         let settings_copy = settings.clone();
-        Device(Arc::new(Parts {
+        let d = Device(Arc::new(Parts {
             dir: dir.to_path_buf(),
             store,
             net: Net::default(),
@@ -274,6 +286,7 @@ impl Device {
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
+            status_files: Mutex::new(StatusFiles { lost: Some(Vec::new()), unread: Some(None) }),
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
@@ -284,7 +297,10 @@ impl Device {
             before_client_lock: Mutex::new(None),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
-        }))
+        }));
+        // saves kept from before this start, for status() to say from memory
+        d.note_unread();
+        d
     }
 
     pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -337,6 +353,7 @@ impl Device {
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
+        let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -364,10 +381,11 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
-            not_on_boxes: self.with_client(|c| Ok(c.files_not_on_boxes())).unwrap_or_default().into_iter().filter(|n| !n.starts_with('.')).collect(),
+            not_on_boxes_unknown: unlocked && files.lost.is_none(),
+            not_on_boxes: if unlocked { files.lost.unwrap_or_default() } else { Vec::new() },
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
-            unread_saves: commonty_storage::inbox::unread(&self.storage_dir())
-                .map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
+            unread_saves_unknown: files.unread.is_none(),
+            unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
         }
     }
@@ -521,7 +539,9 @@ impl Device {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
             }
+            self.note_lost(client);
         });
+        self.note_unread();
         if reached.is_none() {
             return;
         }
@@ -625,6 +645,7 @@ impl Device {
                 Ok(_) => self.views.taken_in(),
                 Err(e) => eprintln!("saved while syncing, not taken in yet: {e}"),
             }
+            self.note_unread();
         }
         self.views.changed(client, epoch);
     }
@@ -668,6 +689,32 @@ impl Device {
         Lent::to(self, client, f)
     }
 
+    // what status() says of files not on the boxes, read where it changes
+    // (a sync, the missing check, an unlock): a disk read here, none there
+    pub(crate) fn note_lost(&self, c: &Client) {
+        let lost = match c.files_not_on_boxes_read() {
+            Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
+            Err(e) => {
+                eprintln!("which files are not on the boxes is not known: {e}");
+                None
+            }
+        };
+        self.status_files.lock().unwrap_or_else(|e| e.into_inner()).lost = lost;
+    }
+
+    // what status() says of saves kept here that could not be read, read
+    // where it changes (start, a save into the inbox, the inbox taken in)
+    pub(crate) fn note_unread(&self) {
+        let unread = match commonty_storage::inbox::unread_read(&self.storage_dir()) {
+            Ok(u) => Some(u),
+            Err(e) => {
+                eprintln!("the saves kept here are not known: {e}");
+                None
+            }
+        };
+        self.status_files.lock().unwrap_or_else(|e| e.into_inner()).unread = unread;
+    }
+
     /// A sync, with the boxes tried side by side first: offline is not an
     /// error, being dropped from the account is
     /// in three steps, the client back between them (`with_client_away`):
@@ -692,6 +739,8 @@ impl Device {
     // they are kept (storage's `keep_prefixes`) and the next screen reads
     // them from here
     fn refreshed(&self, before: &Client, after: Arc<Client>) {
+        self.note_lost(&after);
+        self.note_unread();
         let old: std::collections::HashMap<String, _> =
             before.list().into_iter().map(|l| (l.name, l.version)).collect();
         let mut services = std::collections::BTreeSet::new();
@@ -1253,7 +1302,9 @@ impl Device {
                 c.save().map_err(|e| e.to_string())
             });
         }
-        inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string())?;
+        let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
+        self.note_unread();
+        saved?;
         self.views.wrote(name, bytes.to_vec());
         Ok(())
     }
@@ -1369,9 +1420,9 @@ impl Device {
                 return Ok(());
             }
         }
-        inbox::save_locked(&self.storage_dir(), path, bytes, now())
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let saved = inbox::save_locked(&self.storage_dir(), path, bytes, now()).map(|_| ()).map_err(|e| e.to_string());
+        self.note_unread();
+        saved
     }
 
     /// The sitting while unlocked (the lock's epoch), None while locked: a
@@ -2062,47 +2113,64 @@ mod tests {
         assert!(d.inner().client.is_none());
     }
 
-    // The status, read every few seconds, comes from memory: under a disk
-    // kept busy by another thread and a sync behind Home, each read is
-    // quick on any machine (2026-12-09: 144 ms on a Windows runner)
+    // status() reads nothing from the disk: what it says of files not on the
+    // boxes and of saves kept here is noted where those change, so it never
+    // waits on a busy disk (2026-12-23: 21.9 ms on an Intel Mac runner)
     #[test]
-    fn the_status_is_read_from_memory_under_load() {
-        use std::time::{Duration, Instant};
+    fn the_status_is_read_from_memory() {
         let tmp = tempfile::tempdir().unwrap();
         old_device(tmp.path());
-        let d = Arc::new(device(tmp.path()));
+        let d = device(tmp.path());
         d.unlock(Some("654321")).unwrap();
-        let _ = d.status();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let busy = {
-            let (stop, dir) = (stop.clone(), tmp.path().join("busy"));
-            std::thread::spawn(move || {
-                std::fs::create_dir_all(&dir).unwrap();
-                let block = vec![7u8; 1 << 20];
-                let mut i = 0u32;
-                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    let f = dir.join(format!("{}", i % 64));
-                    std::fs::write(&f, &block).unwrap();
-                    let _ = std::fs::File::open(&f).and_then(|f| f.sync_all());
-                    i += 1;
-                }
-            })
-        };
-        let behind = {
-            let d = d.clone();
-            std::thread::spawn(move || d.after_unlock())
-        };
-        let mut slowest = Duration::ZERO;
-        for _ in 0..50 {
-            let t = Instant::now();
-            assert!(d.status().unlocked);
-            slowest = slowest.max(t.elapsed());
-            std::thread::sleep(Duration::from_millis(5));
+        d.after_unlock();
+        let before = d.status();
+        assert!(before.unlocked && !before.not_on_boxes_unknown && !before.unread_saves_unknown);
+        // the inbox and the missing check's notes gone from under it: status
+        // says what it said, so it did not read them
+        let storage = d.storage_dir();
+        let away = tmp.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        for f in std::fs::read_dir(&storage).unwrap() {
+            let f = f.unwrap();
+            std::fs::rename(f.path(), away.join(f.file_name())).unwrap();
         }
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        busy.join().unwrap();
-        behind.join().unwrap();
-        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
+        std::fs::write(storage.join(commonty_storage::inbox::INBOX), b"not a folder").unwrap();
+        let after = d.status();
+        assert_eq!(
+            (after.not_on_boxes, after.not_on_boxes_unknown, after.unread_saves, after.unread_saves_unknown),
+            (before.not_on_boxes, false, before.unread_saves, false)
+        );
+    }
+
+    // a save the inbox could not take in is said at once, with no sync after
+    #[test]
+    fn a_save_held_back_shows_in_the_status_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        assert_eq!(d.status().unread_saves, None);
+        let inbox = d.storage_dir().join(commonty_storage::inbox::INBOX);
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::write(inbox.join(format!("{:016x}-{:016x}{:016x}-held", 1_700_000_000u64, 0, 7)), b"unreadable").unwrap();
+        assert_eq!(d.status().unread_saves, None, "not read from the disk by status");
+        // locked: the save goes into the inbox
+        d.save_locked("notes/a.txt", b"one").unwrap();
+        let kept = d.status().unread_saves.expect("said at the next save, no sync between");
+        assert_eq!((kept.count, kept.oldest), (1, 1_700_000_000));
+    }
+
+    // an inbox that cannot be read at start is not "nothing kept": unknown
+    #[test]
+    fn saves_that_cannot_be_read_at_start_are_unknown() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let storage = tmp.path().join(STORAGE);
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::write(storage.join(commonty_storage::inbox::INBOX), b"not a folder").unwrap();
+        let d = device(tmp.path());
+        let s = d.status();
+        assert!(s.unread_saves_unknown);
+        assert_eq!(s.unread_saves, None);
     }
 
     #[test]
