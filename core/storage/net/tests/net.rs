@@ -328,7 +328,7 @@ impl World {
                     throttle: &throttle,
                     now: now(),
                     full: commonty_storage::repair::FullCheck::ALWAYS,
-                    quiet: &commonty_storage::repair::Quiet::default(),
+                    quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
                 };
                 let signers = commonty_storage_net::service::signers_in(
                     self.boxes[i].store.as_ref(),
@@ -1343,7 +1343,7 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
                 throttle: &throttle,
                 now: t,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
-                quiet: &commonty_storage::repair::Quiet::default(),
+                quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
             };
             let r = run_box(
                 &w.fleet(i),
@@ -3128,7 +3128,7 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
     c.sync().unwrap();
     let round = |i: usize, full: FullCheck, t: u64| {
         let throttle = Throttle::new(0);
-        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY, arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default() };
+        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY, arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered };
         let signers = commonty_storage_net::service::signers_in(w.boxes[i].store.as_ref(), &w.keys.owner());
         run_box(&w.fleet(i), i, &signers, &|_| 0, &helpers)
     };
@@ -3747,20 +3747,21 @@ fn boxes_started_together_find_each_other_within_a_minute() {
 fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     use commonty_storage_core::disks::disk_place;
     use commonty_storage_core::repair::URGENT_AFTER;
-    use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+    use commonty_storage_net::relay_budget::{Caps, RelayBudget};
     let (w, listed) = World::listed(3);
     let (cf, _) = counting_relay_for(&w);
     let b = &w.boxes[0];
-    // a second counts for longer than a piece with no spare waits
+    // a second counts for more than a day: every box is due to be asked for
+    // its room and its disks in every round
     let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
         "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
-        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 1000,
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 100_000,
     })).unwrap();
     let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
         b.addrs.clear();
         b
     }).collect()));
-    let budget = Arc::new(RelayBudget::new(BOX));
+    let budget = Arc::new(RelayBudget::new(Caps { minute: 100, day: 100 }));
     let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(blind.clone()).with_relay_budget(budget.clone());
     let second = || std::thread::sleep(std::time::Duration::from_millis(1100));
     let key = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
@@ -3779,16 +3780,16 @@ fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     r.peers = Arc::default();
     assert!(r.fleet().places.iter().all(|p| p.up));
     second();
-    r.fleet();
     let t = now();
+    r.fleet();
     assert_eq!(r.silence(there, t), 0);
     assert!(r.silence(pulled, t) >= URGENT_AFTER, "a disk its box no longer names is never missed");
     // one leaves the list, though it still answers
     blind.replace(blind.boxes().into_iter().filter(|b| b.key != key(2)).collect());
     r.fleet();
     second();
-    r.fleet();
     let t = now();
+    r.fleet();
     assert_eq!(r.silence(there, t), 0);
     assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
 }
@@ -3918,12 +3919,10 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let rep = r.round();
     let sent = frames.load(Ordering::SeqCst);
     assert!(sent > 0 && sent <= caps.minute as usize, "{sent} relay frames in one round, the cap {}", caps.minute);
-    // the next round in the same minute sends nothing: refused here, no
-    // request, no tight loop
+    // the next round in the same minute sends nothing: nobody is due to be
+    // asked again, and what it may not ask it counts below as not asked
     let again = r.round();
     assert_eq!(frames.load(Ordering::SeqCst), sent, "a second round went through the relay again");
-    let (_, refused) = budget.counts();
-    assert!(refused > 0);
     // what the budget held back is a box not asked, never a piece lost:
     // nothing rebuilt, nothing removed, every piece where it was
     for x in [&rep, &again] {
@@ -4035,4 +4034,42 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     assert!(through > 0 && through <= caps.minute as usize, "{through} frames from the old box to the new one");
     assert!(old_budget.counts().0 <= u64::from(caps.minute));
     assert_eq!(all_pieces_somewhere(&w), stripes);
+}
+
+// A disk that does not answer for a moment says nothing of who signs: the box
+// refused the member until it started again
+#[test]
+fn a_disk_that_failed_once_leaves_no_member_refused() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let keys = Keys::generate().unwrap();
+    let power = Arc::new(commonty_storage::boxes::Faults::default());
+    let disk = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap().with_faults(power.clone()));
+    let server = PieceServer::new(disk, SigningKey::from_bytes(&[1; 32]), &[keys.owner()], &[], &[], 1 << 30);
+    power.crash_after(0);
+    assert!(power.step().is_err());
+    assert!(!server.signers(&keys.owner()).accepts(&keys.owner()), "with no disk nobody signs");
+    power.disarm();
+    assert!(server.signers(&keys.owner()).accepts(&keys.owner()));
+}
+
+#[test]
+fn a_boxs_notes_to_itself_are_written_by_no_other() {
+    let w = World::new(1);
+    let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
+    for name in ["unsent", "unsent/x", "unsent/1/x"] {
+        assert!(owner.put(name, b"1").is_err(), "{name}");
+        assert!(!w.boxes[0].store.exists(name).unwrap(), "{name}");
+    }
+    // nor in the way of the folder
+    w.boxes[0].store.put("unsent/1/x", b"1").unwrap();
+}
+
+// The store's own no reaches the asker as one, not as a disk that failed: a
+// recovery commitment is not deleted
+#[test]
+fn what_a_boxs_store_refuses_is_refused() {
+    let w = World::new(1);
+    let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
+    let why = owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::PermissionDenied, "{why}");
 }
