@@ -33,6 +33,13 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// Every few minutes (run.rs), for what the service does unasked
+    /// (Photos: its watched folders, imports cut short)
+    fn periodic(&self, _device: &Device) {}
+    /// Mail signalled: what waits for this device taken in (Mail's part)
+    fn take_in_mail(&self, _device: &Device) -> Result<(), String> {
+        Ok(())
+    }
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
     /// A newer version of the app ready to install, by its number
@@ -84,6 +91,14 @@ pub fn after_unlock(device: &Device) {
 
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
+}
+
+pub fn periodic(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.periodic(device));
+}
+
+pub fn take_in_mail(device: &Device) -> Result<(), String> {
+    services().into_iter().try_for_each(|(_, s)| s.take_in_mail(device))
 }
 
 pub fn boxes_changed() {

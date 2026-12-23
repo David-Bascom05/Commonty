@@ -59,6 +59,7 @@ jobs:
       app: ${{ steps.changes.outputs.app }}
       platforms: ${{ steps.changes.outputs.platforms }}
       android: ${{ steps.changes.outputs.android }}
+      two_devices: ${{ steps.changes.outputs.two_devices }}
       packaging: ${{ steps.changes.outputs.packaging }}
       bundles: ${{ steps.bundles.outputs.bundles }}
       platform_os: ${{ steps.bundles.outputs.platform_os }}
@@ -197,7 +198,7 @@ jobs:
   # skipped fails the run, on main as in the queue
   app-required:
     if: always()
-    needs: [changes, linux, walk, platforms, android, bundle, linux-clean]
+    needs: [changes, linux, walk, platforms, android, bundle, linux-clean, two-devices]
     runs-on: ubuntu-24.04
     steps:
       - env:
@@ -208,6 +209,8 @@ jobs:
           ANDROID: ${{ needs.android.result }}
           BUNDLE: ${{ needs.bundle.result }}
           LINUX_CLEAN: ${{ needs.linux-clean.result }}
+          TWO_DEVICES: ${{ needs.two-devices.result }}
+          RUN_TWO_DEVICES: ${{ needs.changes.outputs.two_devices }}
           RUN_LINUX: ${{ needs.changes.outputs.run_linux }}
           RUN_WALK: ${{ needs.changes.outputs.run_walk }}
           RUN_PLATFORMS: ${{ needs.changes.outputs.run_platforms }}
@@ -236,6 +239,7 @@ jobs:
           check android "$ANDROID" "$RUN_ANDROID"
           check bundle "$BUNDLE" "$RUN_BUNDLE"
           check linux-clean "$LINUX_CLEAN" "$RUN_BUNDLE"
+          check two-devices "$TWO_DEVICES" "$RUN_TWO_DEVICES"
           if [ "$MAIN" = true ]; then
             for need in "app:$NEED_APP" "platforms:$NEED_PLATFORMS" "android:$NEED_ANDROID" "packaging:$NEED_PACKAGING"; do
               if [ "${need#*:}" != true ]; then echo "::error::a push to main must run everything, and ${need%%:*} was left out"; fail=1; fi
@@ -389,6 +393,8 @@ jobs:
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
+              # needs root and a network of its own: the two-devices job
+              commonty-two-devices) ;;
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
@@ -406,6 +412,66 @@ jobs:
         with:
           job: linux-test
           save: true
+
+  # Commonty as two people with two devices use it (tests/devices,
+  # docs/design/ci.md, Two devices): the real services, three boxes each in a
+  # network namespace, devices made of the app's crates, no window. Root for
+  # the namespaces; the test's network has no way out
+  two-devices:
+    needs: changes
+    if: needs.changes.outputs.two_devices == 'true'
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Dependencies without debug info
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+          [profile.dev.package."*"]
+          debug = false
+          [profile.dev.build-override]
+          debug = false
+          EOF
+      # read only: the linux job writes it, and builds most of this
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: linux-test
+      - name: Linux libraries
+        run: |
+          bash .github/apt-update.sh
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $LINUX_DEPS
+      - name: The programs and the stories
+        timeout-minutes: 30
+        run: |
+          cargo build -p commonty -p commonty-storage-net -p commonty-mail-box
+          cargo test -p commonty-two-devices --no-run
+      # every story at once: each is mostly waiting, as a person does
+      - name: Two people, two devices
+        timeout-minutes: 10
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" TWO_DEVICES_LOGS="$RUNNER_TEMP/two-devices" \
+            unshare --net sh -c 'ip link set lo up && exec "$0" "$@"' \
+            cargo test --offline -p commonty-two-devices -- --test-threads=16 --nocapture
+      - name: The logs of every part
+        if: failure() || cancelled()
+        run: sudo chmod -R a+rX "$RUNNER_TEMP/two-devices" || true
+      - name: Keep them
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: two-devices-logs
+          path: ${{ runner.temp }}/two-devices
+          if-no-files-found: ignore
 
   # The window, loaded and driven (the walk), beside Linux's tests. It reads
   # Linux's cache and never writes one: main's linux job writes it, from a

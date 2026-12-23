@@ -76,6 +76,10 @@ APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
 # the crates storage.yml tests
 STORAGE = closure(["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"])
+# the two-devices stories (tests/devices): the apps' crates they drive, the
+# programs they start, and the Workers they run under node
+DEVICES = closure(["commonty-two-devices", "commonty", "commonty-storage-net", "commonty-mail-box"])
+DEVICES_READ = ["workers/storage", "workers/mail", "workers/unlock", "fleet/fleet.json"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
              "core/updates/core", "core/ci/core"]
@@ -88,6 +92,7 @@ JOBS = {
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
                            ".github/workflows/app.yml"],
+    "two_devices": SHARED + RUST + DEVICES + DEVICES_READ + [".github/workflows/app.yml", ".github/proven.py"],
     "storage": SHARED + RUST + STORAGE + [".github/storage", ".github/workflows/storage.yml"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
@@ -109,7 +114,7 @@ DOCS = ["*.md"]
 # reads are theirs too
 VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
 VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
-APP_JOBS = ("app", "android", "packaging")
+APP_JOBS = ("app", "android", "packaging", "two_devices")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
 # and everything else of the window is Linux's. So a change that is the same

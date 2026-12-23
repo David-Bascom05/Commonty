@@ -177,6 +177,47 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 }
 
 // one expansion per build, for run and for the audit's test (smoke.rs)
+// the window, as the device's loops see it
+pub(crate) struct AppShell(pub(crate) tauri::AppHandle);
+
+impl commonty_app_device::run::Shell for AppShell {
+    fn device(&self) -> &Device {
+        self.0.state::<Device>().inner()
+    }
+    fn feed(&self, p: &commonty_app_device::feed::Pending) {
+        tell::feed(&self.0, p);
+    }
+    fn new_mail(&self) {
+        new_mail(&self.0, self.device());
+    }
+    fn changed(&self, services: &[&'static str]) {
+        tell::changed(&self.0, services);
+    }
+    fn periodic(&self) -> bool {
+        !walk::on() && !agenttest::on() && !livecheck::on()
+    }
+    fn ticked(&self) {
+        let device = self.device();
+        if device.with_client(|_| Ok(())).is_err() {
+            return;
+        }
+        map::weekly(device, device::now());
+        if !walk::on() {
+            let g = games::live();
+            let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(self.0.clone()));
+            if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
+                std::thread::spawn(move || g.worlds_pass(&src, None));
+            }
+        }
+    }
+    fn online(&self, offline: bool) {
+        tell::online(&self.0, offline);
+    }
+    fn stopping(&self) -> bool {
+        testexit::stopping()
+    }
+}
+
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
@@ -336,16 +377,6 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() && !livecheck::on() {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(photos_backup::EVERY);
-                    let device = handle.state::<Device>();
-                    device.photos_backup_pass(device::now() as i64);
-                    device.photos_resume();
-                });
-            }
-
             #[cfg(desktop)]
             {
                 background::tray(app)?;
@@ -416,88 +447,8 @@ pub fn run() {
             testexit::set(app.handle());
             // the live change feed: a signal syncs what changed at once and
             // tells the window (feed.rs); nothing runs while nothing changes
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                let device = handle.state::<Device>();
-                let p = device.feed.wait(Duration::from_secs(3600));
-                if testexit::stopping() {
-                    return;
-                }
-                // files and the rest drawn as soon as they are taken in, before
-                // the disk; mail and shared spaces once they are read in too
-                let early = !p.has(commonty_feed::Topic::Mail) && p.shared.is_empty();
-                let told = std::cell::Cell::new(false);
-                let taken = || if early && !told.replace(true) { tell::feed(&handle, &p) };
-                if device.sync_on_signal(&p, &taken) {
-                    if p.has(commonty_feed::Topic::Mail) {
-                        new_mail(&handle, &device);
-                        #[cfg(not(target_os = "android"))]
-                        if let Err(e) = device.take_in_mail() {
-                            eprintln!("mail not taken in: {e}");
-                        }
-                    }
-                    if !told.get() {
-                        tell::feed(&handle, &p);
-                    }
-                }
-            });
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
-                // an ending app takes no new work here (testexit.rs)
-                if testexit::stopping() {
-                    return;
-                }
-                let device = handle.state::<Device>();
-                device.tick();
-                // the uploader, after a sign-in too (one runs at a time)
-                if device.with_client(|_| Ok(())).is_ok() && !Device::uploading() {
-                    let h = handle.clone();
-                    std::thread::spawn(move || h.state::<Device>().upload_loop());
-                }
-                // a sync every ten minutes or so while in front, and at
-                // once on a new network (core::sync)
-                let synced = device.sync_if_due(net::network_now());
-                // the map's weekly check, on computers, while unlocked
-                if device.with_client(|_| Ok(())).is_ok() {
-                    map::weekly(&device, device::now());
-                }
-                // game servers' new backups into the owner's storage (games_worlds.rs)
-                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
-                    let g = games::live();
-                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
-                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
-                        std::thread::spawn(move || g.worlds_pass(&src, None));
-                    }
-                }
-                if synced {
-                    new_mail(&handle, &device);
-                }
-                // what a sync (this one, or the one after an unlock) changed:
-                // each screen showing it reads it again, from the device
-                let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
-                if !changed.is_empty() {
-                    tell::changed(&handle, &changed);
-                }
-                // public CI: pull requests looked at with that sync; jobs
-                // already queued or sent moved on, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {
-                    let h = handle.clone();
-                    std::thread::spawn(move || {
-                        if let Err(e) = h.state::<Device>().ci_tick(synced) {
-                            eprintln!("public CI: {e}");
-                        }
-                        control::ci_done();
-                    });
-                }
-                // the page told when a service stops or starts answering,
-                // asked only while the window is in front
-                if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
-                    if let Some(offline) = device.check_online() {
-                        tell::online(&handle, offline);
-                    }
-                }
-            });
+            // the loops that keep the device in step (commonty_app_device::run)
+            commonty_app_device::run::start(Arc::new(AppShell(app.handle().clone())));
             Ok(())
         })
         .on_window_event(window_event)

@@ -70,7 +70,7 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
                 std::thread::spawn(move || app.state::<Device>().lock(Why::Asked));
             }
             "quit" => {
-                app.state::<Device>().locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                commonty_app_device::run::quit(app.state::<Device>().inner());
                 app.exit(0)
             }
             _ => {}

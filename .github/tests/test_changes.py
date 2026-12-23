@@ -156,6 +156,18 @@ class Plan(unittest.TestCase):
             out, _ = decide(files)
             self.assertTrue(out["vm"], files)
 
+    def test_the_two_devices_stories_run_for_anything_they_use(self):
+        for f in ("app/device/src/run.rs", "app/mail/src/lib.rs", "core/storage/net/src/lib.rs",
+                  "core/mail/box/src/main.rs", "core/accounts/worker/src/lib.rs", "workers/storage/worker.js",
+                  "workers/mail/worker.js", "workers/unlock/worker.js", "tests/devices/src/world.rs",
+                  "fleet/fleet.json", "Cargo.lock"):
+            out, _ = decide([f])
+            self.assertTrue(out["two_devices"], f)
+        for f in ("app/web/app.css", "docs/design/ci.md", "core/storage/net/NOTES.md", "workers/site/index.js",
+                  "os/base/default.nix"):
+            out, _ = decide([f])
+            self.assertFalse(out["two_devices"], f)
+
     def test_android_and_packaging(self):
         out, _ = decide(["app/keystore/src/lib.rs"])
         self.assertTrue(out["android"])

@@ -1,4 +1,6 @@
 # commonty-app-mail: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl commonty_app_device::hooks::Service for Mail
+crate: pub fn register()
 crate: pub mod mail
 crate: pub mod prelude
 crate::mail: impl KeySigner for Signer

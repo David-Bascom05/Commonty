@@ -2481,6 +2481,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-two-devices"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-mail",
+ "commonty-app-org",
+ "commonty-app-photos",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "image",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-updates-core"
 version = "0.1.0"
 

@@ -53,6 +53,10 @@ impl Service for Photos {
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
     }
+    fn periodic(&self, device: &Device) {
+        device.photos_backup_pass(commonty_app_device::device::now() as i64);
+        device.photos_resume();
+    }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         // an album read again into Photos' cache
         (ns.service == "photos").then(|| device.shared_album_changed(ns))

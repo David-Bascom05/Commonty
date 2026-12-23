@@ -1,4 +1,5 @@
 # commonty-app: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl commonty_app_device::run::Shell for AppShell
 crate: pub fn run()
 crate::agent: #[derive(Default)] pub struct Agent
 crate::agent: impl Agent
@@ -92,7 +93,7 @@ crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Resul
 crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
-crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::commands: pub fn unlock(app: tauri::AppHandle, pin: Option<Zeroizing<String>>) -> Result<(), String>
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)

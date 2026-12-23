@@ -1230,6 +1230,40 @@ steps: `org` walks with `settings`, whose screens and Home order its steps start
 `units.py`: the device is `settings` and `files`, app-core every section)
 and its pages (`SCREENS`).
 
+## Two devices
+
+`tests/devices` uses Commonty as two people with two devices would (app.yml,
+`two-devices`), on the real services: the users service (its native build),
+the storage and mail Workers under node, three boxes with their retention
+service and mail box, each in a network namespace of its own (they all take
+the same ports), and devices made of `app/device` and the apps' crates with no
+window, running the app's own loops (`app/device/src/run.rs`).
+
+**The rule.** A story does only what a person does: sign up with an invite,
+unlock, lock, save, open, quit and start again, wait. It never syncs, never
+hands over a key, never marks anything. Where a real timer is minutes or more,
+the story asserts the thing happens without it.
+
+**Marks.** A story that fails on a known fault names the pull request that
+turns it green and what failing looks like (`known`, tests/stories.rs). A
+marked story that passes, or fails some other way, fails the run, so marks go
+away. The marks are the list of what a person cannot do yet.
+
+**Waits.** Every wait is `until` with a bound. Two more: 3 s after the boxes
+start (the storage Worker reads its boxes again 2 s after a miss), and 65 s
+after the first opening, the relay's minute: a freshly opened app spends the
+20 requests a minute it is allowed, a fault with a story of its own.
+
+**Network.** The run has a network namespace of its own with no way out (the
+app is built with the live `fleet.json`), and a default route that leads
+nowhere. It needs root:
+
+    cargo build -p commonty -p commonty-storage-net -p commonty-mail-box
+    sudo unshare --net sh -c 'ip link set lo up && exec "$0" "$@"' \
+        cargo test -p commonty-two-devices -- --test-threads=16
+
+On failure every part's log is kept (`TWO_DEVICES_LOGS`).
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented

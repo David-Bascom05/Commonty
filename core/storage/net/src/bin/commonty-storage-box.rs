@@ -527,7 +527,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
-                c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
+                c.bind = vec![([0, 0, 0, 0], port).into()];
+                // a kernel with no IPv6 has nothing to bind there
+                if std::net::UdpSocket::bind((std::net::Ipv6Addr::UNSPECIFIED, 0)).is_ok() {
+                    c.bind.push((std::net::Ipv6Addr::UNSPECIFIED, port).into());
+                }
                 let t = rt
                     .block_on(commonty_transport::iroh::IrohTransport::bind(c))
                     .map_err(|e| Error::Refused(format!("transport: {e}")))?;

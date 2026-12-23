@@ -9,3 +9,16 @@ pub mod mail;
 pub mod prelude {
     pub use crate::mail::MailExt;
 }
+
+struct Mail;
+
+impl commonty_app_device::hooks::Service for Mail {
+    fn take_in_mail(&self, device: &commonty_app_device::device::Device) -> Result<(), String> {
+        mail::MailExt::take_in_mail(device).map(|_| ())
+    }
+}
+
+/// Mail, told what the device does (commonty_app_device::hooks)
+pub fn register() {
+    commonty_app_device::hooks::register("mail", &Mail);
+}

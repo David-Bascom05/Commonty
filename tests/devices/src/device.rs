@@ -1,0 +1,118 @@
+//! A device as the story sees it: a process, spoken to as a person at its window
+
+use serde_json::{json, Value};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+/// The longest one thing at the window may take before the story fails
+const ANSWER: Duration = Duration::from_secs(60);
+
+struct Running {
+    child: Child,
+    stdin: ChildStdin,
+    answers: Receiver<Value>,
+}
+
+pub struct Person {
+    pub name: String,
+    config: Value,
+    log: PathBuf,
+    running: Option<Running>,
+}
+
+impl Person {
+    pub(crate) fn new(name: &str, config: Value, log: PathBuf) -> Person {
+        let mut p = Person { name: name.to_string(), config, log, running: None };
+        p.start();
+        p
+    }
+
+    /// The app opened
+    pub fn start(&mut self) {
+        let err = File::options().create(true).append(true).open(&self.log).expect("the device's log");
+        let mut child = Command::new(crate::world::built("two-devices-device"))
+            .arg(self.config.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(err)
+            .spawn()
+            .expect("a device starts");
+        let stdin = child.stdin.take().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                if let Some(v) = line.strip_prefix('@').and_then(|l| serde_json::from_str(l).ok()) {
+                    let _ = tx.send(v);
+                }
+            }
+        });
+        self.running = Some(Running { child, stdin, answers });
+    }
+
+    pub fn ask(&mut self, request: Value) -> Result<Value, String> {
+        let r = self.running.as_mut().expect("the app is open");
+        writeln!(r.stdin, "{request}").map_err(|e| format!("{}'s app is gone: {e}", self.name))?;
+        match r.answers.recv_timeout(ANSWER) {
+            Ok(v) => match v.get("err") {
+                Some(e) => Err(e.as_str().unwrap_or_default().to_string()),
+                None => Ok(v["ok"].clone()),
+            },
+            Err(RecvTimeoutError::Timeout) => panic!("{}: no answer to {} within {} s", self.name, request["do"], ANSWER.as_secs()),
+            Err(RecvTimeoutError::Disconnected) => panic!("{}'s app ended (see its log)", self.name),
+        }
+    }
+
+    pub fn does(&mut self, request: Value) -> Value {
+        let what = request.clone();
+        self.ask(request).unwrap_or_else(|e| panic!("{}: {what}: {e}", self.name))
+    }
+
+    pub fn sign_up(&mut self, invite: &str, name: &str) {
+        let done = self.does(json!({ "do": "signUp", "invite": invite, "name": name }));
+        assert_eq!(done["done"], true, "{name} is not signed up: {done}");
+    }
+
+    /// This device asks to join `name`'s account: it shows a code, `approver`
+    /// types it
+    pub fn join(&mut self, name: &str, approver: &mut Person) {
+        let shown = self.does(json!({ "do": "join", "name": name }));
+        let code = shown["code"].as_str().unwrap_or_else(|| panic!("no code shown: {shown}")).to_string();
+        approver.does(json!({ "do": "approve", "code": code }));
+    }
+
+    /// The new device's screen moves on by itself
+    pub fn signed_in(&mut self) {
+        let name = self.name.clone();
+        crate::until(&format!("the {name} signed in"), Duration::from_secs(30), || {
+            (self.ask(json!({ "do": "poll" })).ok()?["done"] == true).then_some(())
+        });
+    }
+
+    /// The app closed and opened again, and unlocked
+    pub fn reopen(&mut self) {
+        self.quit();
+        self.start();
+        self.does(json!({ "do": "unlock" }));
+    }
+
+    pub fn quit(&mut self) {
+        self.does(json!({ "do": "quit" }));
+        if let Some(mut r) = self.running.take() {
+            let _ = r.child.wait();
+        }
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        if let Some(mut r) = self.running.take() {
+            let _ = r.child.kill();
+            let _ = r.child.wait();
+        }
+    }
+}
