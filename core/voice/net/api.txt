@@ -1,0 +1,25 @@
+# commonty-voice-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug)] pub enum Error
+crate: #[derive(Debug)] pub enum Error :: Net(String)
+crate: #[derive(Debug)] pub enum Error :: Protocol(&'static str)
+crate: #[derive(Debug)] pub enum Error :: Refused(String)
+crate: impl From<NetError> for Error
+crate: impl Helper
+crate: impl Helper :: pub async fn serve(self: Arc<Self>, t: Arc<dyn Transport>)
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error>
+crate: pub const STEP: Duration
+crate: pub struct Helper
+crate: pub struct Helper :: pub backend: Arc<dyn Backend>
+crate: pub struct Helper :: pub devices: Arc<dyn Fn() -> Vec<String> + Send + Sync>
+crate: pub struct Helper :: pub power: Arc<dyn Fn() -> Power + Send + Sync>
+crate: pub struct Power
+crate: pub struct Power :: pub battery: Option<u8>
+crate: pub struct Power :: pub charging: bool
+crate: pub struct Power :: pub own_dictation: bool
+crate: pub struct Request<'a>
+crate: pub struct Request<'a> :: pub languages: Vec<String>
+crate: pub struct Request<'a> :: pub model: String
+crate: pub struct Request<'a> :: pub pcm: &'a[f32]
+crate: pub struct Request<'a> :: pub vocabulary: Vec<String>

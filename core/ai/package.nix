@@ -21,11 +21,12 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
+        commonty-voice-net = crate ../voice/net [ ../voice/net/tests ];
         commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
         commonty-ai-engine = crate ./engine [
           ./engine/build.rs
@@ -66,6 +67,7 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
   { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
+  { name = "voice-net"; path = (rust.tested members.commonty-voice-net).test; }
   { name = "voice-run"; path = tested (withCmake members.commonty-voice-run); }
   { name = "engine"; path = tested (withCmake members.commonty-ai-engine); }
 ]

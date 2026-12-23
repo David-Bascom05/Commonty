@@ -1,0 +1,19 @@
+[package]
+name = "commonty-voice-net"
+description = "Dictation between the member's own devices on commonty/ai/1: a helper computer recognises for a phone (docs/design/dictation.md, Offloading)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+commonty-ai-runtime = { path = "../../ai/runtime" }
+commonty-transport = { path = "../../transport" }
+commonty-voice = { path = ".." }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "sync"] }

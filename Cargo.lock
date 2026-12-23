@@ -2567,6 +2567,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-voice-net"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-runtime",
+ "commonty-transport",
+ "commonty-voice",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-voice-run"
 version = "0.1.0"
 dependencies = [
