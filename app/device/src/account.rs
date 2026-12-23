@@ -707,17 +707,23 @@ impl Device {
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
     pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String> {
+        self.judge_standing(key).map(|_| ())
+    }
+
+    /// `check_standing`, and whether this device was judged at all: false
+    /// when there was no log to judge it by
+    fn judge_standing(&self, key: &dyn KeySigner) -> Result<bool, String> {
         let Some(b) = self.bound().filter(|b| !b.joining) else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(account) = b.key() else {
-            return Ok(());
+            return Ok(true);
         };
         let st = match self.fresh_state() {
             Ok(st) => st,
             Err(e) => {
                 eprintln!("the users service: {e}");
-                return Ok(());
+                return Ok(false);
             }
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
@@ -740,7 +746,7 @@ impl Device {
                 eprintln!("signed in today, not recorded: {e}");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// How many reads the users service has answered: taken before an
@@ -749,9 +755,11 @@ impl Device {
         self.users().map(|u| u.answered()).unwrap_or(0)
     }
 
-    /// Behind an unlock: the users service asked again, after a wait that
-    /// doubles, until it has answered since `before` or this sitting ends. A
-    /// device it then says was removed locks. True once it answered, when the
+    /// Behind an unlock: this device asked about again, after a wait that
+    /// doubles, until the users service has answered since `before` or this
+    /// sitting ends. Another read's answer is not one about this device: it
+    /// is judged here before the asking ends. A device then found removed
+    /// locks. True once it answered, when the
     /// window is to read the account again
     pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
         if self.bound().is_none_or(|b| b.joining) {
@@ -766,17 +774,16 @@ impl Device {
             if self.session() != Some(sitting) {
                 return false;
             }
-            // the unlock's own question, or a sync's, answered meanwhile
-            if self.users_answered() > before {
-                return true;
-            }
             if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
-                if let Err(e) = self.check_standing(key.as_ref()) {
-                    eprintln!("{e}");
-                    self.lock(Why::Asked);
-                    return false;
-                }
-                if self.users_answered() > before {
+                let judged = match self.judge_standing(key.as_ref()) {
+                    Ok(judged) => judged,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        self.lock(Why::Asked);
+                        return false;
+                    }
+                };
+                if judged && self.users_answered() > before {
                     self.content_allowed_again();
                     return true;
                 }
