@@ -133,6 +133,11 @@ CUTS = {
         "n=0; FIND /data/storage -print0 | while IFS= read -r -d '' f; do n=$((n+1)); "
         'if [ $((n % 2)) = 1 ]; then CHOWN -h commonty-retention:commonty-retention "$f"; fi; done',
     ),
+    # chown -R changes a folder after what is in it
+    "a folder's pieces handed over, not the folder": (
+        r"chown -R commonty-retention:commonty-retention /data/storage$",
+        "FIND /data/storage/o -type f -path '*/pieces/*' -exec CHOWN commonty-retention:commonty-retention {} +",
+    ),
     "handed over, not yet marked": (r"touch /data/storage/\.retention-isolated-v1$", None),
     "marked": (r"chown -R commonty-storage:commonty-storage /data/storage-state$", None),
 }
@@ -167,6 +172,7 @@ for name, (before, first) in CUTS.items():
         owners(f"0.46 after a cut: {name}")
         unreadable(f"0.46 after a cut: {name}")
         reads(f"0.46 after a cut: {name}")
+        time.sleep(60)  # several repair rounds
         gone = held - pieces()
         note(f"0.46 after a cut: {name}: {len(gone)} of {len(held)} pieces gone from the disk")
         put(1, "cut")
