@@ -35,6 +35,7 @@ ELSEWHERE = {
 ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
     "android-vm": "the phone walk under an emulator (KVM): not yet tried on a hosted runner",
+    "android-vm-drive": "android-vm's Files drive section alone, for a branch while the walk before it is broken",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",
     "ci-image-android": "a 40 GB runner image, built by the box that offers it",

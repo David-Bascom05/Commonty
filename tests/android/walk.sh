@@ -2,12 +2,14 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs>
-#   (tests/default.nix, android-vm)
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> [drive]
+#   (tests/default.nix, android-vm; with `drive`, android-vm-drive: the
+#   sign-in screen and the drive's section alone)
 set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
 distributor=$3 workers=$4 pushmjs=$5 notemjs=$6
+only=${7:-}
 mailworker=$workers/mail
 export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
 export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
@@ -110,6 +112,7 @@ $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
 $adb shell run-as $pkg mkdir -p files
+if [ "$only" != drive ]; then
 $adb shell run-as $pkg touch files/walk
 $adb shell run-as $pkg ls files/walk
 $adb logcat -c
@@ -125,6 +128,7 @@ if ! seen "screens, no errors"; then
 fi
 log | grep -F "screens, no errors"
 seen "walk: on the phone"
+fi
 
 # The Files drive (docs/design/files-drive.md, Android): the provider over a
 # drive on the real storage client with boxes in memory
@@ -179,6 +183,9 @@ $adb exec-out uiautomator dump /dev/tty | grep -oE 'text="[^"]+"' | sort -u | he
 $adb shell am force-stop "$docsui"
 say "the drive: provider walked, the root in the Files app, the shell refused, nothing listed after the process ended"
 mem "after the drive section"
+if [ "$only" = drive ]; then
+  exit 0
+fi
 
 # Off the screen while unlocked (app/tauri/src/android.rs, background_test):
 # the unlocked service runs and the window is kept out of recents; away from

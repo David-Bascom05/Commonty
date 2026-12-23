@@ -857,6 +857,17 @@ in
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} > $out
       '';
+  # the same emulator, the sign-in screen and the Files drive's section alone
+  android-vm-drive =
+    pkgs.runCommand "commonty-android-drive"
+      {
+        requiredSystemFeatures = [ "kvm" ];
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
+          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} drive > $out
+      '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
