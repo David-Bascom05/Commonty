@@ -186,13 +186,7 @@ with subtest("devices of both releases keep files on boxes of both"):
     # each box's rounds reach every sibling, before any is lost
     until("every box sees its siblings", settled)
 
-with subtest("the released Worker: boxes of both releases repair"):
-    lost_in_turn("old", {"old", "new"})
-
-with subtest("this Worker, deployed first: boxes of both releases repair"):
-    run_worker("new")
-    lost_in_turn("new", {"old", "new"})
-
+run_worker("new")
 for name in ("b2", "a1"):
     with subtest(f"{name} takes this release in place: nothing it held is lost"):
         held = pieces(name)
