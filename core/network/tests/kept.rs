@@ -501,7 +501,8 @@ fn a_full_share_of_names_is_ones_own() {
     };
     for owner in [w.bob.id(), w.acme] {
         let many: Vec<Vec<u8>> = (0..kept::MOST_NAMES_PER_OWNER).map(|i| game_place(&w, &owner, &format!("s{i}"), BOX1)).collect();
-        assert!(k.take(&many, now()).1.is_empty());
+        let refused = k.take(&many, now()).1;
+        assert!(refused.is_empty(), "{} of {} refused, first {:?}", refused.len(), many.len(), refused.first());
         assert_eq!(k.take(&[game_place(&w, &owner, "one-more", BOX1)], now()).1, vec![Refused::Stale]);
         // what is known goes on
         let mut later = Placement { owner: hex::encode(owner), name: "s7".into(), kind: "game-server".into(), carrier: hex::encode(public(&key(BOX2))), thing: commonty_accounts_guests::game_thing(&owner, "s7"), until: now() + 3600, seq: now() + 1, gone: false };
