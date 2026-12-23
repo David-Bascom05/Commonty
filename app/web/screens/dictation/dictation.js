@@ -10,7 +10,8 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, when } from "../../app.js";
+import { invoke, go, fail, toast, when, status } from "../../app.js";
+import { mineOn } from "../../apps.js";
 
 const ask = (action) => invoke("dictation", { action });
 
@@ -44,7 +45,29 @@ function sidebar(here) {
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 // Record: the big button, the mode, and the last things said
+// what is being recorded now, here or by the hotkey, and who wants to know
 let recording = null;
+const watchers = new Set();
+const changed = () => { for (const f of watchers) f(); };
+
+export async function startRecording(modeKey) {
+  const m = modes.find((x) => x.key === modeKey) ?? modes[0];
+  if (m.start) await m.start(); else await ask({ do: "start", mode: m.key });
+  recording = { at: Date.now(), mode: m.key };
+  changed();
+}
+
+export async function stopRecording() {
+  const m = modes.find((x) => x.key === recording?.mode) ?? modes[0];
+  try {
+    const r = m.stop ? await m.stop() : await ask({ do: "stop" });
+    if (r?.text) toast("Saved");
+    return r;
+  } finally {
+    recording = null;
+    changed();
+  }
+}
 
 function recordBar(redraw) {
   let mode = modes[0].key;
@@ -52,7 +75,6 @@ function recordBar(redraw) {
   const button = el("button", { type: "button", className: "dic-rec", ariaLabel: "Record" }, icon("mic", 34));
   const time = el("span", { className: "dic-time", text: "" });
   const hint = el("p", { className: "dic-hint", text: modes[0].hint });
-  let tick = null;
   const paint = () => {
     pick.replaceChildren(...modes.map((m) => el("button", { type: "button", role: "tab", ariaSelected: String(m.key === mode),
       className: `dic-mode${m.key === mode ? " on" : ""}`, disabled: !!recording, text: m.label,
@@ -60,33 +82,67 @@ function recordBar(redraw) {
     button.classList.toggle("live", !!recording);
     button.ariaLabel = recording ? "Stop" : "Record";
     time.textContent = recording ? clock((Date.now() - recording.at) / 1000) : "";
+    note.hidden = !(recording && recording.mode === "meeting");
   };
   button.onclick = async () => {
     try {
-      if (!recording) {
-        const m = modes.find((x) => x.key === mode);
-        if (m.start) await m.start(); else await ask({ do: "start", mode });
-        recording = { at: Date.now(), mode };
-        tick = setInterval(paint, 500);
-      } else {
-        const m = modes.find((x) => x.key === recording.mode);
-        const r = m.stop ? await m.stop() : await ask({ do: "stop" });
-        clearInterval(tick); recording = null;
-        if (r?.text) toast("Saved");
-        redraw();
-      }
-    } catch (e) { clearInterval(tick); recording = null; fail(e); }
+      if (!recording) await startRecording(mode);
+      else { await stopRecording(); redraw(); }
+    } catch (e) { fail(e); }
     paint();
   };
-  paint();
   const note = el("input", { className: "dic-search", placeholder: "Your own note, at this moment", ariaLabel: "A note", maxLength: 2000,
     onkeydown: async (e) => { if (e.key === "Enter" && note.value.trim() && recording) { try { await ask({ do: "note", text: note.value }); note.value = ""; } catch (x) { fail(x); } } } });
   const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, note);
-  const sync = () => { note.hidden = !(recording && recording.mode === "meeting"); };
-  const poll = setInterval(() => { if (!bar.isConnected) clearInterval(poll); else sync(); }, 500);
-  sync();
+  watchers.add(paint);
+  const poll = setInterval(() => { if (!bar.isConnected) { clearInterval(poll); watchers.delete(paint); } else paint(); }, 500);
+  paint();
   return bar;
 }
+
+// The recorder bar inside the app's one window, on every screen: shown while recording
+// (by the button or by the shortcut) and, when the person keeps it, always. The
+// person's choice of showing it is this device's, kept in the page only.
+const KEEP = "commonty-dictation-bar";
+const keeps = () => { try { return localStorage.getItem(KEEP) === "on"; } catch { return false; } };
+export function keepBar(on) { try { localStorage.setItem(KEEP, on ? "on" : "off"); } catch { /* the page's own convenience */ } changed(); }
+
+function floatingBar() {
+  const dot = el("span", { className: "dic-fdot" });
+  const clockEl = el("span", { className: "dic-ftime", text: "0:00" });
+  const meter = el("span", { className: "dic-fmeter" }, el("span", { className: "dic-flevel" }));
+  const modeSel = el("select", { className: "dic-fmode", ariaLabel: "Mode" }, ...modes.map((m) => el("option", { value: m.key, text: m.label })));
+  const go1 = el("button", { type: "button", className: "dic-fgo", text: "Record" });
+  const open = el("button", { type: "button", className: "dic-fopen", ariaLabel: "Open Dictation", onclick: () => go("dictation") }, icon("mic", 16));
+  const hide = el("button", { type: "button", className: "dic-fhide", ariaLabel: "Hide the recorder", onclick: () => keepBar(false) }, icon("x", 12));
+  const bar = el("div", { className: "dic-float", role: "group", ariaLabel: "Recorder", hidden: true }, dot, clockEl, meter, modeSel, go1, open, hide);
+  go1.onclick = async () => { try { if (!recording) await startRecording(modeSel.value); else await stopRecording(); } catch (e) { fail(e); } paint(); };
+  const paint = () => {
+    const on = !!status?.unlocked && !!status?.apps?.includes("dictation") && mineOn("dictation");
+    bar.hidden = !on || !(recording || keeps());
+    bar.classList.toggle("live", !!recording);
+    go1.textContent = recording ? "Stop" : "Record";
+    modeSel.disabled = !!recording;
+    clockEl.textContent = recording ? clock((Date.now() - recording.at) / 1000) : "0:00";
+  };
+  watchers.add(paint);
+  // the shortcut can start a recording the window did not: the device is asked, each second, while it is shown
+  const sync = async () => {
+    if (!status?.unlocked || !status?.apps?.includes("dictation") || !mineOn("dictation")) return;
+    try {
+      const r = await ask({ do: "level" });
+      if (r.recording === null || r.recording === undefined) { if (recording) { recording = null; changed(); } }
+      else if (!recording) { recording = { at: Date.now() - r.recording * 1000, mode: "dictate" }; changed(); }
+      bar.querySelector(".dic-flevel").style.width = `${Math.round(Math.min(1, (r.level ?? 0) * 3) * 100)}%`;
+    } catch { /* locked or not yet there */ }
+  };
+  setInterval(() => { paint(); if (!bar.hidden) sync(); }, 1000);
+  setInterval(paint, 250);
+  document.body.append(bar);
+  paint();
+}
+// after every module is evaluated (app.js, which owns `status`, imports this one)
+if (typeof document !== "undefined") setTimeout(floatingBar, 0);
 
 // the models this device needs, downloaded once (each file hash-checked as it arrives)
 function modelsCard(redraw) {
@@ -108,6 +164,11 @@ function modelsCard(redraw) {
   paint();
   card.leave = () => clearInterval(timer);
   return card;
+}
+
+function keepToggle() {
+  const box = el("input", { type: "checkbox", id: "dic-keep-bar", checked: keeps(), onchange: () => keepBar(box.checked) });
+  return el("label", { className: "dic-hint dic-keep", htmlFor: "dic-keep-bar" }, box, " Show the recorder bar on every screen");
 }
 
 function historyRow(r) {
@@ -145,7 +206,7 @@ export const dictation = {
     query.addEventListener("input", load);
     const draw = () => {
       page.replaceChildren(sidebar("dictation"), el("main", { className: "dic-main" },
-        el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Record" }), modelsCard(), recordBar(draw), query, list)));
+        el("div", { className: "dic-column" }, el("h1", { className: "dic-title", text: "Record" }), modelsCard(), recordBar(draw), keepToggle(), query, list)));
       load();
     };
     draw();
@@ -196,17 +257,33 @@ function library(here, title, kinds, empty) {
         const e = open;
         const name = el("input", { className: "dic-name-edit", value: e.title, placeholder: "Title", ariaLabel: "Title", maxLength: 200 });
         const text = el("textarea", { className: "dic-edit", value: e.text, ariaLabel: "Text", spellcheck: true });
-        const save = async () => {
-          try { const r = await ask({ do: "put", entry: { ...e, title: name.value, text: text.value } }); open = r.entry; toast("Saved"); } catch (x) { fail(x); }
+        // what is typed is saved as it is typed (the device keeps it on this disk at once, even locked)
+        let timer = null;
+        let saving = Promise.resolve();
+        const status = el("span", { className: "dic-meta", text: "" });
+        const save = () => {
+          clearTimeout(timer);
+          saving = saving.then(async () => {
+            try {
+              const r = await ask({ do: "put", entry: { ...e, title: name.value, text: text.value } });
+              open = r.entry;
+              Object.assign(e, r.entry);
+              status.textContent = "Saved";
+            } catch (x) { status.textContent = ""; fail(x); }
+          });
+          return saving;
         };
+        const later = () => { status.textContent = "Typing…"; clearTimeout(timer); timer = setTimeout(save, 800); };
+        name.addEventListener("input", later);
+        text.addEventListener("input", later);
         return el("div", { className: "dic-doc" },
           el("div", { className: "dic-tools" },
-            el("button", { type: "button", className: "dic-crumb", onclick: () => { open = null; load(); } }, icon("back", 16), title),
+            el("button", { type: "button", className: "dic-crumb", onclick: async () => { await save(); open = null; load(); } }, icon("back", 16), title),
             el("span", { className: "grow" }),
             el("button", { type: "button", className: "dic-icon", ariaLabel: "Copy", onclick: () => navigator.clipboard?.writeText(text.value).then(() => toast("Copied")).catch(fail) }, icon("copy", 16)),
             el("button", { type: "button", className: "dic-icon", ariaLabel: "Delete", onclick: () => confirmPopup({ title: "Delete this?", text: "It is gone from every device.", yes: "Delete",
-              onyes: async () => { try { await ask({ do: "remove", id: e.id }); open = null; load(); } catch (x) { fail(x); throw x; } } }) }, icon("trash", 16)),
-            el("button", { type: "button", className: "dic-new", text: "Save", onclick: save })),
+              onyes: async () => { try { clearTimeout(timer); await saving; await ask({ do: "remove", id: e.id }); open = null; load(); } catch (x) { fail(x); throw x; } } }) }, icon("trash", 16)),
+            status),
           name, text);
       }
       query.addEventListener("input", () => { open = null; load(); });

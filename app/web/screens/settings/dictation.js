@@ -50,9 +50,9 @@ export function dictationTab() {
           action: "Remove", onclick: () => { c.deleted = true; c.edited = now(); saveVocab(); drawWords(); } })));
     };
     drawWords();
-    const word = el("input", { className: "ai-field", placeholder: "A name or word to get right", ariaLabel: "A word", maxLength: 80 });
-    const heard = el("input", { className: "ai-field", placeholder: "Heard as", ariaLabel: "Heard as", maxLength: 80 });
-    const written = el("input", { className: "ai-field", placeholder: "Written as", ariaLabel: "Written as", maxLength: 80 });
+    const word = el("input", { className: "dic-field", placeholder: "A name or word to get right", ariaLabel: "A word", maxLength: 80 });
+    const heard = el("input", { className: "dic-field", placeholder: "Heard as", ariaLabel: "Heard as", maxLength: 80 });
+    const written = el("input", { className: "dic-field", placeholder: "Written as", ariaLabel: "Written as", maxLength: 80 });
     const addWord = () => {
       if (word.value.trim()) { v.words.push({ text: word.value.trim(), edited: now(), deleted: false }); word.value = ""; saveVocab(); drawWords(); }
     };
@@ -77,9 +77,9 @@ export function dictationTab() {
           end: toggle("Subtitles for Movies", a.subtitles_for_movies, (on) => saveAccount({ subtitles_for_movies: on })) }))),
       section("This device", el("div", { className: "card rows" },
         el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
-          end: el("input", { className: "ai-field", value: d.hotkey, ariaLabel: "Shortcut", maxLength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
+          end: el("input", { className: "dic-field", value: d.hotkey, ariaLabel: "Shortcut", maxLength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
         el("c-row", { icon: "key", title: "Command shortcut", meta: "Say what to do with the selected text",
-          end: el("input", { className: "ai-field", value: d.command_hotkey, ariaLabel: "Command shortcut", maxLength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) }),
+          end: el("input", { className: "dic-field", value: d.command_hotkey, ariaLabel: "Command shortcut", maxLength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) }),
         el("c-row", { icon: "globe", title: "Language",
           end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }),
         el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Lets a phone use this computer's models",
