@@ -79,6 +79,10 @@ people's homes, so private things open only in code installed on the device.
   each with a setting to turn it off. While locked it can still save and
   upload: new files are encrypted to the account's public key, which needs no
   secret, and nothing is read until it is unlocked.
+- On a computer one copy of the app runs: a second start brings the first
+  one's window up and ends (`app/device`'s `instance.rs`). When the first
+  does not answer within 2 s, the second says so in a window and offers to
+  end it, only for a process of this same program.
 
 ## Spaces
 
@@ -204,6 +208,11 @@ analytics, ever. Crash reports only, and off until the person turns them on.
   "…". A source location keeps only the path inside our repository, or
   inside a library's own folder. A Java exception keeps its class, never
   its message.
+- A service that has not forgotten what it held ten seconds after a lock
+  makes the app close itself, so that locked is true (`app/device/src/hooks.rs`).
+  It counts time awake only, writes what was typed to the disk first, and the
+  lock screen says which service it was. With the setting on it is a report
+  too, of the kind panic, with the service's name.
 - The next start shows the report exactly as it would go, with Send and
   Don't send. Once the person has seen one it also offers Always send:
   later reports go without asking, until Settings turns it back.

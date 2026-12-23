@@ -842,7 +842,10 @@ function pageView(page, data, spaces) {
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   return el("article", { className: "pbody" },
     el("div", { className: "crumbs" }, el("span", { text: where }),
-      el("span", { className: "crumb-acts" },
+      // on a phone the actions are this button's menu
+      el("button", { type: "button", className: "plain-btn crumb-more", ariaLabel: "Page actions", ariaHasPopup: "menu", ariaExpanded: "false",
+        onclick: (e) => { const c = e.currentTarget.closest(".crumbs"); const on = c.classList.toggle("open"); e.currentTarget.ariaExpanded = String(on); } }, icon("more", 16)),
+      el("span", { className: "crumb-acts", onclick: (e) => { if (e.target.closest("button")) { const c = e.currentTarget.closest(".crumbs"); c.classList.remove("open"); c.querySelector(".crumb-more").ariaExpanded = "false"; } } },
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "pdf") }, "PDF"),
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "html") }, "HTML"),

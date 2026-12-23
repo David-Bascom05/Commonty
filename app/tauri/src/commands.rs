@@ -179,6 +179,8 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.account_key()?;
     device.activity();
+    // unlocked only
+    device.unlocked_here()?;
     crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
 }
 
@@ -328,7 +330,7 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
+pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
@@ -342,7 +344,7 @@ pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
     // a page waits on every call it shows: the slow ones are said, to be fixed
     let took = began.elapsed().as_millis();
     // the copies within the recently viewed budget, behind the answer
-    std::thread::spawn(move || { use tauri::Manager; commonty_app_git::git::trim(&app.state::<Device>()) });
+    device.behind("git", |s| commonty_app_git::git::trim(s.device()));
     if took >= 150 {
         eprintln!("git: {what} took {took} ms");
     }
@@ -396,7 +398,7 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
-    // the servers are kept in memory past a lock (games.rs)
+    // unlocked only
     device.unlocked_here()?;
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
@@ -408,9 +410,11 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         };
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
-        return crate::games::live().download(&crate::games::Live(app.clone()), id, &action, &path);
+        return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
     }
-    crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
+    #[cfg(target_os = "android")]
+    let _ = app;
+    crate::games::live().handle(std::sync::Arc::new(crate::games::Live::new(&device)), &action)
 }
 
 /// Guests at game servers (docs/design/games.md, Guests): a link made,
@@ -418,7 +422,7 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 #[tauri::command(async)]
 pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
-    // guests' names come from records held past a lock (guests.rs)
+    // unlocked only
     device.unlocked_here()?;
     device.guests(&action)
 }
@@ -547,15 +551,17 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("open" | "month") => {
             let r = device.photos(&action);
             if r.is_ok() {
-                let app = app.clone();
-                std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_prefetch(&action));
+                device.behind("photos", move |s| {
+                    s.device().photos_prefetch(&action);
+                });
             }
             r
         }
         Some("ahead") => {
             let r = device.photos(&action);
-            let app = app.clone();
-            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_warm_videos(&action));
+            device.behind("photos", move |s| {
+                s.device().photos_warm_videos(&action);
+            });
             r
         }
         // the editor's words drawn by this device's renderer, as an export
@@ -567,6 +573,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // the map's "© OpenStreetMap": its one link, fixed here, never one the window names
         Some("mapCopyright") => {
             use tauri_plugin_opener::OpenerExt;
+            device.photos_unlocked()?;
             app.opener().open_url(commonty_app_photos::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "ok": true }))
         }
@@ -620,8 +627,9 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         Some("backupNow") => {
             device.photos_unlocked()?;
-            let app = app.clone();
-            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_backup_pass(commonty_app_device::device::now() as i64));
+            device.behind("photos", |s| {
+                s.device().photos_backup_pass(commonty_app_device::device::now() as i64);
+            });
             Ok(serde_json::json!({ "ok": true }))
         }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
@@ -644,9 +652,8 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("importStart") => {
             device.photos_unlocked()?;
             let source = action["source"].as_str().unwrap_or_default().to_string();
-            let app = app.clone();
-            std::thread::spawn(move || {
-                let device = tauri::Manager::state::<Device>(&app);
+            device.behind("photos", move |s| {
+                let device = s.device();
                 match device.photos_import_plan(&source, pin) {
                     Ok(found) => device.photos_import_run(found),
                     Err(e) => device.photos_import_failed(&e),
@@ -700,8 +707,7 @@ fn sync_soon(app: &tauri::AppHandle) {
 pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     let later = |f: fn(&Device, &serde_json::Value), action: serde_json::Value| {
-        let app = app.clone();
-        std::thread::spawn(move || f(&tauri::Manager::state::<Device>(&app), &action));
+        device.behind("movies", move |s| f(s.device(), &action));
     };
     match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
@@ -759,6 +765,8 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
 #[tauri::command(async)]
 pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // unlocked only
+    device.unlocked_here()?;
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         use tauri_plugin_opener::OpenerExt;

@@ -106,7 +106,13 @@ def lose(name, worker):
             by = by_key[e["grants"][-1]["box"]]
             did.add("old" if by in older else "new")
             assert ("." in lease) == (worker == "old" or by in older), (worker, by, lease)
-    named[name].succeed("systemctl start commonty-storage")
+    # the test's own stops and starts are no failures: a box's five starts an
+    # hour (memory.nix) are for those
+    # systemd lets go of a stopped unit that did not fail: nothing to reset then
+    named[name].succeed(
+        "systemctl reset-failed commonty-storage || ! systemctl is-failed --quiet commonty-storage",
+        "systemctl start commonty-storage",
+    )
     named[name].wait_for_open_port(7480)
     laptop.succeed("commonty-storage sync")
     return did

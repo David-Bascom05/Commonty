@@ -143,6 +143,27 @@ fn a_version_the_history_let_go_is_no_answer_to_a_save() {
     assert!(held.contains(&text(b'Y')) && held.contains(&text(b'Z')), "{:?}", names(&w.c));
 }
 
+// By name the second delete could hit a copy the person kept: names pass on
+// once a copy is gone
+#[test]
+fn one_version_is_let_go_and_no_other_copy() {
+    let mut w = world();
+    let base = w.c.put("t", b"base").unwrap();
+    let put = |w: &mut World, at: u64, b: &[u8]| {
+        w.c.clock = Some(2_000_000 + at);
+        w.c.put_on("t", b, Some(base)).unwrap()
+    };
+    let (one, two, three, top) = (put(&mut w, 1, b"one"), put(&mut w, 2, b"two"), put(&mut w, 3, b"three"), put(&mut w, 4, b"top"));
+    for gone in [one, two] {
+        assert!(w.c.delete_version("t", gone).unwrap());
+        assert!(!w.c.delete_version("t", gone).unwrap(), "once");
+    }
+    assert!(!w.c.delete_version("t", base).unwrap(), "replaced: nothing to delete");
+    assert!(!w.c.delete_version("other", three).unwrap(), "another file's");
+    let left: Vec<_> = w.c.list().into_iter().filter(|l| l.path == "t").map(|l| (l.version, w.c.get(&l.name).unwrap())).collect();
+    assert_eq!(left, [(top, b"top".to_vec()), (three, b"three".to_vec())]);
+}
+
 // Cut short at any step of its writing: the old text, or both, never neither
 #[test]
 fn a_crash_at_any_step_keeps_what_it_was_typed_on() {

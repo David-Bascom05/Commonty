@@ -5,13 +5,18 @@
 //! again for a minute, doubling up to an hour (computers.rs, Paced)
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::computers::Paced;
+use crate::computers::{paced_list, Paced};
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::Held;
 use serde_json::{json, Value};
-use std::sync::Mutex;
 
-static BUILDS: Mutex<Option<Paced>> = Mutex::new(None);
+static BUILDS: Held<Paced> = Held::new(Paced::new());
+
+/// Locked: the builds go
+pub(crate) fn forget(ended: u64) {
+    BUILDS.forget(ended);
+}
 
 /// What images.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait ImagesExt {
@@ -23,12 +28,19 @@ impl ImagesExt for Device {
     fn image_builds(&self) -> Result<Value, String> {
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
         let now = commonty_app_device::device::now();
-        BUILDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).get(&me, now, || {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        // never asked with BUILDS held: a lock takes it, and does not wait on
+        // the controller
+        let out = paced_list(&BUILDS, || sitting.stands(), &me, now, || {
             let control = Control::from_fleet()?;
             let key = self.with_client(|c| Ok(c.device_key()))?;
             let answer = control.call(&|m| key.sign(m), &hex::encode(key.public()), "image-builds", "null".into())?;
             serde_json::from_str(&answer).map_err(|e| e.to_string())
-        })
+        });
+        if !sitting.now() {
+            return Err("locked".into());
+        }
+        out.map(|(builds, _)| builds)
     }
 
     /// A library answer (`{images: [...]}`) with each image's builds
