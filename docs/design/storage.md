@@ -177,6 +177,9 @@ independent expiry evidence.
   saves locally, and syncs when it can. A phone does not hold every file.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- One program at a time works on a device's folder: whoever opens it to write
+  holds the system's file lock in it, which goes with the process, and a
+  command that finds it held says which program has it (`folder.rs`).
 
 ## Keys
 
