@@ -201,6 +201,91 @@ class Workflows(unittest.TestCase):
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
 
 
+def triggers(text):
+    """The workflow's `on:` block"""
+    block = text.split("\non:\n", 1)[1]
+    return block[:re.search(r"\n[a-z]", block).start()]
+
+
+class MainRunsNoCI(unittest.TestCase):
+    """Main runs no CI, only CD (David, 2026-12-22): the merge queue tested
+    the tree main becomes, and main builds only the caches its runs read
+    (docs/design/ci.md)"""
+
+    def text(self, name):
+        return (WORKFLOWS / name).read_text()
+
+    def test_only_cache_builds_and_the_vm_session_run_on_a_push_to_main(self):
+        on_main = {p.name for p in WORKFLOWS.glob("*.yml")
+                   if re.search(r"push:\n\s+branches: \[main\]", triggers(p.read_text()))}
+        # vm.yml is another session's to change (docs/design/ci.md)
+        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml"})
+        for name in ("os.yml", "deps.yml"):
+            self.assertNotIn("push:", triggers(self.text(name)), name)
+
+    def test_the_queue_asks_main_for_its_cache_builds_only(self):
+        queue = (GITHUB / "queue.py").read_text()
+        caches = set(re.findall(r'"([a-z]+\.yml)"', re.search(r"^CACHES = \(([^)]*)\)", queue, re.M).group(1)))
+        self.assertEqual(caches, {"app.yml", "storage.yml", "proofs.yml"})
+        self.assertIn("self.dispatch(cur, BASE, start, CACHES)", queue)
+
+    def test_app_runs_no_test_on_main(self):
+        app = self.text("app.yml")
+        js = jobs(app)
+        for job in ("linux", "walk", "platforms"):
+            self.assertIn("MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}", js[job], job)
+        for job in ("linux", "platforms"):
+            self.assertIn("NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}", js[job], job)
+        # clippy builds for the cache on main, its findings fail only a queue run
+        for job in ("linux", "platforms", "android"):
+            self.assertIn("DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}", js[job], job)
+            self.assertNotIn("-- -D warnings", js[job], job)
+        self.assertIn('"$OFF_MAIN")"', js["changes"], "the walk on main")
+        self.assertIn("github.ref != 'refs/heads/main'", js["linux-clean"])
+        # a run on main proves nothing: it tested nothing
+        for step in re.findall(r"- name: proven [a-z]+\n\s+if: ([^\n]+)", js["app-required"]):
+            self.assertTrue(step.startswith("github.ref != 'refs/heads/main' && "), step)
+        self.assertEqual(len(re.findall(r"- name: proven ", js["app-required"])), 4)
+        for check in ("One of each Linux package", "The oldest macOS it runs on"):
+            step = js["bundle"][js["bundle"].index(check):][:300]
+            self.assertIn("github.ref != 'refs/heads/main'", step, check)
+
+    def test_storage_and_proofs_check_nothing_on_main(self):
+        storage, proofs = jobs(self.text("storage.yml")), jobs(self.text("proofs.yml"))
+        for job in ("coverage", "tests", "storage-required"):
+            self.assertIn("github.ref != 'refs/heads/main'", storage[job].split("\n", 3)[1] + storage[job].split("\n", 3)[2], job)
+        self.assertIn("github.ref != 'refs/heads/main'", proofs["current"])
+        self.assertIn("github.ref != 'refs/heads/main'", proofs["proofs-required"])
+        for job in ("models", "code"):
+            audit = proofs[job][proofs[job].index("- name: Axioms audit"):][:120]
+            self.assertIn("if: github.ref != 'refs/heads/main'", audit, job)
+
+    def test_main_builds_a_cache_only_when_its_key_is_new(self):
+        action = (GITHUB / "actions/cargo-cache/action.yml").read_text()
+        self.assertNotIn("GITHUB_SHA", action, "a cache keyed on the commit is saved on every merge")
+        self.assertIn("lookup-only: true", action)
+        self.assertIn("CARGO_CACHE_FRESH=true", action)
+        self.assertIn("env.CARGO_CACHE_FRESH != 'true'", action[action.rindex("- if:", 0, action.index("uses: actions/cache/save@")):action.index("uses: actions/cache/save@")])
+        js = jobs(self.text("app.yml"))
+        for job in ("linux", "platforms", "android", "bundle"):
+            steps = js[job][js[job].index("uses: ./.github/actions/cargo-cache"):]
+            for step in re.split(r"\n(?=      - )", steps)[1:]:
+                if "./.github/actions/cargo-cache" in step:
+                    continue
+                self.assertIn("env.CARGO_CACHE_FRESH != 'true'", step, f"{job}: {step.splitlines()[0]}")
+        storage = jobs(self.text("storage.yml"))
+        self.assertIn("lookup-only: true", storage["cache-lookup"])
+        self.assertIn("needs.cache-lookup.outputs.hit != 'true'", storage["cache"])
+        self.assertIn("save-if: false", storage["tests"])
+
+    def test_the_release_restores_no_cache(self):
+        # what a release builds comes from its commit alone: never a cache a
+        # queue branch or anybody else could have written
+        release = self.text("release.yml")
+        for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "magic-nix-cache"):
+            self.assertNotIn(marker, release)
+
+
 class Advisory(unittest.TestCase):
     """Jobs with continue-on-error fail without failing their run; GitHub's
     job data does not say which, so queue.py lists them (ADVISORY) and the
