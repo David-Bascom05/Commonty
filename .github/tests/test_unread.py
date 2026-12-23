@@ -131,6 +131,9 @@ HARMLESS = {
     "core/storage/store/src/usage_index.rs": 1,
 }
 
+# Counted with the Files drive (#388), which is on its way: delete this with it
+COMING = {"app/tauri/src/drive/linux.rs", "app/tauri/src/drive/bookmarks.rs", "app/tauri/src/drive/read.rs", "core/storage/store/src/staging.rs"}
+
 DROPPED = """
 let a = fs::read(dir.join("a")).unwrap_or_default();
 let b: Option<X> = std::fs::read(p(1, "a) b")).ok()
@@ -168,7 +171,7 @@ class Unread(unittest.TestCase):
         was = {f: STILL.get(f, 0) + HARMLESS.get(f, 0) for f in {*STILL, *HARMLESS}}
         more = {f: n for f, n in now.items() if n > was.get(f, 0)}
         self.assertFalse(more, "read a kept file with commonty_storage::kept::read: only no file is nothing (.github/unread.py lists the lines)")
-        less = {f: n for f, n in was.items() if now.get(f, 0) < n}
+        less = {f: n for f, n in was.items() if now.get(f, 0) < n and f not in COMING}
         self.assertFalse(less, "fewer now: lower these in STILL or HARMLESS")
 
 

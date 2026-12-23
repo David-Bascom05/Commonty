@@ -869,16 +869,14 @@ fn framed(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     (len > 0 && blake3::hash(payload).as_bytes() == &head[8..]).then_some((payload, end))
 }
 
-// where the next good record after a damaged one at `at` begins. A log sealed
-// at rest is looked through byte by byte, since nothing in it can pass for a
-// record; in a plain one only the damaged record's own length is believed
-fn after_damage(bytes: &[u8], at: usize, sealed: bool) -> Option<usize> {
-    if sealed {
-        return (at + 1..bytes.len()).find(|p| framed(bytes, *p).is_some());
-    }
-    let len = usize::try_from(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?)).ok()?;
-    let next = (at + FRAME).checked_add(len)?;
-    framed(bytes, next).map(|_| next)
+// where the next good record after a damaged one at `at` begins
+fn after_damage(bytes: &[u8], at: usize) -> Option<usize> {
+    (at + 1..bytes.len()).find(|p| framed(bytes, *p).is_some())
+}
+
+// whether `next` is where the damaged record at `at` says it ends
+fn says_so(bytes: &[u8], at: usize, next: usize) -> bool {
+    bytes.get(at..at + 8).and_then(|l| Some(u64::from_le_bytes(l.try_into().ok()?))) == Some((next - at).saturating_sub(FRAME) as u64)
 }
 
 /// The records of a log for catalog save `snapshot`, each opened first when
@@ -926,14 +924,15 @@ pub fn read_log_with(bytes: &[u8], snapshot: u64, open: Option<&OpenRecord>) -> 
     let mut at = HEAD;
     while at < bytes.len() {
         let Some((payload, end)) = framed(bytes, at) else {
-            match after_damage(bytes, at, open.is_some()) {
-                Some(next) => {
-                    out.damaged = true;
-                    at = next;
-                    continue;
-                }
-                None => break,
+            let Some(next) = after_damage(bytes, at) else { break };
+            out.damaged = true;
+            // nothing in a sealed record can pass for one; in a plain one a
+            // name could, so there the damaged one's own length has to agree
+            if open.is_none() && !says_so(bytes, at, next) {
+                break;
             }
+            at = next;
+            continue;
         };
         at = end;
         let opened;
