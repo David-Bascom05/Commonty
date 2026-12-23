@@ -63,22 +63,10 @@ runs:
     - name: The host of a box container
       if: steps.kind.outputs.container == 'true'
       shell: bash
-      env:
-        CHECK: ${{ inputs.check }}
       run: |
         sudo modprobe zfs
         sudo mkdir -p /var/lib/commonty-test-zfs
         sudo apt-get install -y -qq systemd-container
-        python3 .github/vm-plan.py host "$CHECK" "$RUNNER_TEMP/vm-host.json"
-        cat "$RUNNER_TEMP/vm-host.json"
-    # what the nightly's box containers ran on, for its signed list (vm.yml,
-    # sign); a later run prints it and nothing hangs on it
-    - if: steps.kind.outputs.container == 'true' && github.event_name == 'schedule'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-      with:
-        name: vm-host-${{ github.run_attempt }}-${{ inputs.check }}
-        path: ${{ runner.temp }}/vm-host.json
-        retention-days: 1
     - name: The test's machines
       env:
         CHECK: ${{ inputs.check }}
