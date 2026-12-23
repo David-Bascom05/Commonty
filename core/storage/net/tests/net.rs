@@ -2918,6 +2918,19 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
         fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
         fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
         fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> std::io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
     let w = World::new(3);
     let mut c = w.device("phone");
@@ -3224,7 +3237,7 @@ fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
     let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
     let w=World::new(1);
-    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32]))).unwrap();
+    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32])), commonty_storage::FleetConfig::TOOL).unwrap();
     let remote=w.space(0,Arc::new(owner_signer(&w.keys)));
     assert!(remote.retention_capability().unwrap(),"network forwards the separate retention authority capability");
     let authority=remote.authority_key().unwrap();

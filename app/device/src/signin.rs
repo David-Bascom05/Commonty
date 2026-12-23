@@ -60,6 +60,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// what every storage client this app makes is told of the fleet
+    pub fn fleet(&self) -> commonty_storage::FleetConfig {
+        commonty_storage::FleetConfig::app(self.storage_key)
+    }
+
     pub fn from_fleet() -> Config {
         let fleet: serde_json::Value = serde_json::from_str(FLEET).unwrap_or_default();
         let url = fleet["usersUrl"].as_str().unwrap_or(DEFAULT_URL);
@@ -153,6 +158,19 @@ impl PieceStore for Mailbox {
     fn free(&self) -> io::Result<u64> {
         Ok(u64::MAX)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 /// The join mailbox with the users Worker out of reach (accounts.md, Names:
@@ -216,6 +234,19 @@ impl PieceStore for FallbackMailbox {
     fn free(&self) -> io::Result<u64> {
         Ok(u64::MAX)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 /// The account this device belongs to, or is joining: public, in the app's

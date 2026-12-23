@@ -511,6 +511,7 @@ crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub st
 crate::signin: impl Bound
 crate::signin: impl Bound :: pub fn key(&self) -> Option<Key>
 crate::signin: impl Config
+crate::signin: impl Config :: pub fn fleet(&self) -> commonty_storage::FleetConfig
 crate::signin: impl Config :: pub fn from_fleet() -> Config
 crate::signin: impl PieceStore for FallbackMailbox
 crate::signin: impl PieceStore for Mailbox
@@ -543,15 +544,23 @@ crate::signin: pub struct FallbackMailbox :: pub worker: Mailbox
 crate::signin: pub struct Mailbox(pub Arc<Users>)
 crate::signin: pub struct Speak<'a>(pub &'a dyn KeySigner)
 crate::signin: pub use commonty_accounts::Users
+crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
+crate::testing: #[derive(Clone, Copy)] pub enum Kind
+crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
+crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining
+crate::testing: #[derive(Clone, Copy)] pub enum Kind :: V046
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
+crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const PIN: &str
+crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
+crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub struct Plugged(pub Arc<Fake>)
@@ -562,5 +571,6 @@ crate::testing: pub struct World :: pub key: Arc<Fake>
 crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
+crate::testing: pub use commonty_storage_net::config::place_id
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
