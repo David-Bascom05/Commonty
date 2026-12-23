@@ -200,12 +200,26 @@ impl Computers {
         self.of(owner).filter(|(id, _)| Some(id.as_str()) != except).fold(Res::default(), |r, (_, k)| r.add(charge(k)))
     }
 
-    /// The member's allowance on other people's boxes left for one more
-    /// thing (all but `except`): the always-on allowance less what they
-    /// gave (`placement::kept`) and what their things there take
+    /// What counts against the member's allowance, all but `except`: what
+    /// their things on other people's boxes are charged, and what runs on
+    /// those of their own whose size is in it
+    fn runs(&self, owner: &str, except: Option<&str>) -> Res {
+        let counted = self.allowances.get(owner);
+        self.of(owner)
+            .filter(|(id, k)| Some(id.as_str()) != except && k.ours && k.running && k.trashed == 0 && counted.is_some_and(|c| c.boxes.contains(&k.box_id)))
+            .fold(self.charged(owner, except), |r, (_, k)| r.add(k.held()))
+    }
+
+    /// The member's allowance in all
+    fn allowance(&self, owner: &str, policy: &Policy) -> Res {
+        self.allowances.get(owner).map_or(policy.always_on, |c| c.all)
+    }
+
+    /// What the member may still take on other people's boxes for one more
+    /// thing (all but `except`)
     pub fn free_elsewhere(&self, owner: &str, policy: &Policy, except: Option<&str>) -> Res {
-        use commonty_compute_core::placement::kept;
-        Res::of(kept(policy.always_on.core(), self.given(owner).core())).less(self.charged(owner, except))
+        use commonty_compute_core::placement::elsewhere;
+        Res::of(elsewhere(self.allowance(owner, policy).core(), self.given(owner).core(), self.runs(owner, except).core()))
     }
 
     /// The member's game servers running on other people's boxes (asleep
@@ -539,8 +553,8 @@ impl Computers {
                 return Err("an older invite list than one already seen".into());
             }
             k.invites_seen = version;
-            // the giver's own: the allowance less what their own things there take
-            let own = policy.always_on.less(self.charged(giver, None));
+            // the giver's own: the allowance less all they run
+            let own = self.allowance(giver, policy).less(self.runs(giver, None));
             let others = self.given(giver).less(now_given);
             if !chip_in_allowed(true, own.core(), others.core(), amount.core()) {
                 return Err("more than your allowance on other people's boxes has left".into());
