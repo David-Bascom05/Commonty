@@ -2592,6 +2592,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-voice-typex"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "libloading 0.8.9",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

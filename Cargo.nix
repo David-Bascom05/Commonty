@@ -743,6 +743,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-voice-typex" = rec {
+      packageId = "commonty-voice-typex";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typex";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -9744,6 +9754,24 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typex" = rec {
+        crateName = "commonty-voice-typex";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typex; };
+        libName = "commonty_voice_typex";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "libloading";
+            packageId = "libloading 0.8.9";
           }
         ];
 

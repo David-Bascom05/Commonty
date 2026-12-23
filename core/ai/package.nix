@@ -21,12 +21,13 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
         commonty-voice-net = crate ../voice/net [ ../voice/net/tests ];
+        commonty-voice-typex = crate ../voice/typex [ ../voice/typex/tests ];
         commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
         commonty-ai-engine = crate ./engine [
           ./engine/build.rs
@@ -68,6 +69,18 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
   { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
   { name = "voice-net"; path = (rust.tested members.commonty-voice-net).test; }
+  # typing into a real X11 window: a private Xvfb, xev, and the X libraries found at run time
+  {
+    name = "voice-typex";
+    path =
+      ((rust.tested members.commonty-voice-typex).override (old: {
+        testInputs = [
+          pkgs.xvfb
+          pkgs.xev
+        ];
+        testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
+      })).test;
+  }
   { name = "voice-run"; path = tested (withCmake members.commonty-voice-run); }
   { name = "engine"; path = tested (withCmake members.commonty-ai-engine); }
 ]

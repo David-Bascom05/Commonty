@@ -1,0 +1,183 @@
+//! Typing into other apps on X11 (docs/design/dictation.md, Typing into other
+//! apps): the XTest extension, through libX11 and libXtst opened at run time
+//! (no link, no crate for X), so a computer without them is only told so.
+//! Only what `commonty_voice::typing::plan` returns is typed, and only
+//! characters the keyboard has a key for: ASCII, the Return key. Anything
+//! else is the clipboard's job (`typing::strategy`), never a guessed key.
+use commonty_voice::typing::Action;
+use libloading::{Library, Symbol};
+use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+
+type Display = *mut c_void;
+
+const SHIFT_L: c_ulong = 0xffe1;
+const RETURN: c_ulong = 0xff0d;
+const TAB: c_ulong = 0xff09;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// libX11 or libXtst is not here
+    NoLibraries,
+    /// no display to type into
+    NoDisplay,
+    /// the X server has no XTest extension
+    NoXTest,
+    /// a character the keyboard has no key for: the clipboard's job
+    NoKey(char),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NoLibraries => write!(f, "the X libraries are not on this computer"),
+            Error::NoDisplay => write!(f, "there is no X display to type into"),
+            Error::NoXTest => write!(f, "this X server has no XTest extension"),
+            Error::NoKey(c) => write!(f, "no key types {c:?}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+pub struct Typer {
+    x11: Library,
+    xtst: Library,
+    dpy: Display,
+}
+
+// one thread types at a time (`&mut self`); the display is this struct's alone
+unsafe impl Send for Typer {}
+
+impl Typer {
+    /// Opens the display named by `DISPLAY` (or `display`).
+    pub fn open(display: Option<&str>) -> Result<Typer, Error> {
+        // SAFETY: loading a system library runs its initialisers, as any program using X does.
+        let (x11, xtst) = unsafe {
+            (
+                Library::new("libX11.so.6").map_err(|_| Error::NoLibraries)?,
+                Library::new("libXtst.so.6").map_err(|_| Error::NoLibraries)?,
+            )
+        };
+        let name = display.map(|d| std::ffi::CString::new(d).map_err(|_| Error::NoDisplay)).transpose()?;
+        // SAFETY: XOpenDisplay takes a NUL-terminated name or null.
+        let dpy = unsafe {
+            let open: Symbol<unsafe extern "C" fn(*const c_char) -> Display> = x11.get(b"XOpenDisplay\0").map_err(|_| Error::NoLibraries)?;
+            open(name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()))
+        };
+        if dpy.is_null() {
+            return Err(Error::NoDisplay);
+        }
+        let t = Typer { x11, xtst, dpy };
+        // SAFETY: the display is live.
+        let ok = unsafe {
+            let q: Symbol<unsafe extern "C" fn(Display, *mut c_int, *mut c_int, *mut c_int, *mut c_int) -> c_int> = t.xtst.get(b"XTestQueryExtension\0").map_err(|_| Error::NoLibraries)?;
+            let (mut a, mut b, mut c, mut d) = (0, 0, 0, 0);
+            q(t.dpy, &mut a, &mut b, &mut c, &mut d) != 0
+        };
+        if !ok {
+            return Err(Error::NoXTest);
+        }
+        Ok(t)
+    }
+
+    fn keycode(&self, keysym: c_ulong) -> Result<c_uint, ()> {
+        // SAFETY: the display is live and the symbol exists in libX11.
+        let kc = unsafe {
+            let f: Symbol<unsafe extern "C" fn(Display, c_ulong) -> c_uint> = self.x11.get(b"XKeysymToKeycode\0").map_err(|_| ())?;
+            f(self.dpy, keysym)
+        };
+        if kc == 0 { Err(()) } else { Ok(kc) }
+    }
+
+    /// The keysym the key has at a shift level (0 plain, 1 shifted).
+    fn level(&self, kc: c_uint, level: c_int) -> c_ulong {
+        // SAFETY: as above.
+        unsafe {
+            match self.x11.get::<unsafe extern "C" fn(Display, c_uint, c_int) -> c_ulong>(b"XKeycodeToKeysym\0") {
+                Ok(f) => f(self.dpy, kc, level),
+                Err(_) => 0,
+            }
+        }
+    }
+
+    fn fake(&self, kc: c_uint, press: bool) {
+        // SAFETY: the display is live; XTest fakes a key event on it.
+        unsafe {
+            if let Ok(f) = self.xtst.get::<unsafe extern "C" fn(Display, c_uint, c_int, c_ulong) -> c_int>(b"XTestFakeKeyEvent\0") {
+                f(self.dpy, kc, press as c_int, 0);
+            }
+        }
+    }
+
+    fn flush(&self) {
+        // SAFETY: as above.
+        unsafe {
+            if let Ok(f) = self.x11.get::<unsafe extern "C" fn(Display, c_int) -> c_int>(b"XSync\0") {
+                f(self.dpy, 0);
+            }
+        }
+    }
+
+    /// Moves the pointer (for a test window; typing goes where the focus or the pointer is).
+    pub fn pointer_to(&mut self, x: i32, y: i32) {
+        // SAFETY: as above.
+        unsafe {
+            if let Ok(f) = self.xtst.get::<unsafe extern "C" fn(Display, c_int, c_int, c_int, c_ulong) -> c_int>(b"XTestFakeMotionEvent\0") {
+                f(self.dpy, -1, x, y, 0);
+            }
+        }
+        self.flush();
+    }
+
+    fn key(&self, keysym: c_ulong, c: char) -> Result<(), Error> {
+        let kc = self.keycode(keysym).map_err(|_| Error::NoKey(c))?;
+        // a symbol on the shifted level of its key needs Shift held
+        let shift = self.level(kc, 0) != keysym && self.level(kc, 1) == keysym;
+        let sh = if shift { Some(self.keycode(SHIFT_L).map_err(|_| Error::NoKey(c))?) } else { None };
+        if let Some(s) = sh {
+            self.fake(s, true);
+        }
+        self.fake(kc, true);
+        self.fake(kc, false);
+        if let Some(s) = sh {
+            self.fake(s, false);
+        }
+        Ok(())
+    }
+
+    /// Types what a plan says, or says which character it cannot and types nothing of the rest
+    /// (what came before stays typed: the plan is chunked so the caller can check focus between).
+    pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error> {
+        // all of it is checked first, so a character without a key stops the whole plan
+        for a in plan {
+            if let Action::Text(t) = a {
+                if let Some(c) = t.chars().find(|c| !(c.is_ascii() && (*c == '\t' || !c.is_control()))) {
+                    return Err(Error::NoKey(c));
+                }
+            }
+        }
+        for a in plan {
+            match a {
+                Action::Return => self.key(RETURN, '\n')?,
+                Action::Text(t) => {
+                    for c in t.chars() {
+                        let sym = if c == '\t' { TAB } else { c as c_ulong };
+                        self.key(sym, c)?;
+                    }
+                }
+            }
+            self.flush();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Typer {
+    fn drop(&mut self) {
+        // SAFETY: the display was opened by `open` and is closed once.
+        unsafe {
+            if let Ok(f) = self.x11.get::<unsafe extern "C" fn(Display) -> c_int>(b"XCloseDisplay\0") {
+                f(self.dpy);
+            }
+        }
+    }
+}

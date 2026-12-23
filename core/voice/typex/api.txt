@@ -1,0 +1,15 @@
+# commonty-voice-typex: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDisplay
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoKey(char)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoXTest
+crate: impl Drop for Typer
+crate: impl Typer
+crate: impl Typer :: pub fn open(display: Option<&str>) -> Result<Typer, Error>
+crate: impl Typer :: pub fn pointer_to(&mut self, x: i32, y: i32)
+crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error>
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub struct Typer
+crate: unsafe impl Send for Typer

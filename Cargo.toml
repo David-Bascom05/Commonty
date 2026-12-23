@@ -23,6 +23,7 @@ members = [
     "core/voice/mic",
     "core/voice/run",
     "core/voice/net",
+    "core/voice/typex",
     "core/network",
     "core/network/testing",
     "core/accounts/core",
