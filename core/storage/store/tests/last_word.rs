@@ -4,8 +4,8 @@
 mod door;
 
 use commonty_storage::boxes::{MemStore, PieceStore};
-use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::client::{Client, FleetConfig};
+use commonty_storage::keys::{FileDeviceKey, Keys};
 use door::Door;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -115,11 +115,9 @@ fn a_box_that_was_away_gives_a_folder() {
         c.sync().unwrap();
     }
     assert!(!w.index_of(&other, &w.far), "it is gone from the box");
-    // these two syncs only until a device finds pieces laid out anew by
-    // itself: with both boxes there the files were laid out on both
-    for c in [&mut third, &mut other] {
-        c.sync().unwrap();
-    }
+    // with both boxes there the files were laid out on both by now: who has
+    // not synced since finds them all the same. The third hears of the folder
+    third.sync().unwrap();
     for c in [&other, &third, &w.client("later")] {
         assert_eq!(names(c), [format!("{FOLDER}/changed"), format!("{FOLDER}/new"), "changed".into(), "deleted".into(), "kept".into()]);
         assert_eq!((texts(c, "changed"), texts(c, &format!("{FOLDER}/changed"))), (vec!["one".to_string()], vec!["two".to_string()]));
@@ -223,23 +221,28 @@ fn a_box_from_before_the_device_was_added_has_no_removal() {
     drop(phone);
     let mut other = w.client("other");
     w.near.away(true);
-    let mut taken = w.client("taken");
-    let id = taken.cat.device;
+    let id = w.client("taken").cat.device;
+    let at = w.dir.path().join("taken");
     other.sync().unwrap();
     let (near, far) = (w.near.clone(), w.far.clone());
     // the near box is asked first, and is back once the far one has the removal
     w.far.after(door::Account::Put, move || {
         near.away(false);
-        let there = near.clone();
+        let (there, near_again) = (near.clone(), near.clone());
         near.after(door::Account::Read, move || {
             far.away(true);
+            // as the app opens it: it stores on whichever box is there, also
+            // in an account protected against losing a home
+            let secret: [u8; 32] = std::fs::read(at.join("device-key")).unwrap().try_into().unwrap();
+            let mut taken = Client::open_with(&at, Arc::new(FileDeviceKey::from_secret(secret)), FleetConfig::app(None)).unwrap();
+            taken.clock = Some(T);
+            taken.attach(1, "r", "h", "near", near_again.clone());
+            taken.attach(2, "s", "i", "far", far.clone());
             for n in ["kept", "passwords/bank"] {
                 taken.put(n, b"the thief's").unwrap();
             }
             taken.delete("deleted").unwrap();
-            // the catalog goes first to a box it never met, then the content
-            taken.sync().unwrap();
-            taken.sync().unwrap();
+            assert_eq!(taken.sync().unwrap().flush, None, "its files are on that box");
             assert!(there.inner.exists(&format!("index/{:016x}", taken.cat.device)).unwrap());
             far.away(false);
         });
