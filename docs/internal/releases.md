@@ -151,7 +151,7 @@ can reach only through the relay spends its 10,000 frames a day
 Boxes the release builds are all in its first wave and take it at once, each
 by itself; nothing checks that all are up first or stops the rest when one does
 not come back (docs/design/os.md, Updates in waves), so look before you
-publish: `commonty status`. Other members' boxes follow a day or more later,
+publish: `commonty alerts status`. Other members' boxes follow a day or more later,
 and matter while they run 0.46.
 
 The upload keeps under GitHub's secondary rate limit: three files at a time,
