@@ -115,6 +115,8 @@ let
     ./photos/map
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # Passwords' sign-in pages, compiled in (core/passwords api.rs)
+    ../core/passwords/pages
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
