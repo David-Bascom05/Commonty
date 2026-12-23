@@ -17,11 +17,13 @@ Nothing is released or deployed until GitHub's run records prove the commit
 tested whole (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`,
 alike; main runs no CI, docs/design/ci.md). A queue run tests only what
 differs from the main it was built on, so the gate proves a chain: from the
-commit back along main's first parents (at most 100), each is a merge the
+commit back along main's first parents (at most 100: about every hundred
+merges a full run is needed anyway), each is a merge the
 queue made whose run passed, as below, until a commit with a full run: each
 floor workflow dispatched on main at exactly that commit with no base (its
 title the workflow's name alone), every required check passed, and
-`MUST_RUN`'s jobs run, none skipped. An admin merge breaks the chain; only a
+`MUST_RUN`'s jobs run, none skipped (storage's `tests`, and at least one
+`vm (…)` job: a full run has no base, so every VM test runs). An admin merge breaks the chain; only a
 full run of the released commit itself closes it then, started by hand
 (the refusal prints the command; docs/design/ci.md has it). For each commit
 of the chain:
@@ -31,7 +33,7 @@ of the chain:
   request's head, with the tree of the queue's commit built from exactly
   those two (its message names them as `Queue-Base` and `Queue-Head`, on
   `queue/<Queue-PR>`, both full commit ids);
-- each of `app`, `os`, `proofs`, `deps` and `storage` has a run of that queue
+- each of `app`, `os`, `proofs`, `deps`, `storage` and `vm` has a run of that queue
   commit that is GitHub Actions' own dispatch on its queue branch, titled
   exactly `<workflow> queue/base <Queue-Base>`, in this repository (never a
   push, a pull request's, a fork's or a dispatch by hand), and its newest
@@ -39,7 +41,7 @@ of the chain:
   that passed;
 - every check main's protection requires ran in those runs and passed, and
   so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
-  `cargo-deny`, `storage-required`) whatever protection names. The list is read from
+  `cargo-deny`, `storage-required`, `vm-required`) whatever protection names. The list is read from
   `GET /repos/…/branches/main` (`protection`), which any token may read, so
   the workflow's own token can. The merge queue's `queue-tested`, which
   protection requires (docs/design/ci.md, How a merge is allowed), is set on
@@ -363,7 +365,9 @@ in the job; on AMD EPYC and other Intel runners they pass. A failure there
 is shown on a run by hand (the job may fail without failing the
 run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
-moves back under `vm-required` once the hang is found and fixed.
+moves back under `vm-required` once the hang is found and fixed. The
+release gates leave its jobs out too (`ADVISORY` in `.github/release/gate.py`
+and `checks.rs`).
 
 `vm-required` also passes when the change reaches no VM test (`changes.py`,
 `vm`: only notes or the Lean proofs changed: anything under `.github` runs

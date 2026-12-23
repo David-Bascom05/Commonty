@@ -740,9 +740,9 @@ runner for nothing.
   run (`queue/<n>`, with a base and `CHANGES_TREE`) picks its jobs as before;
   tags and dispatches by hand run everything: a dispatch on main with no
   base is a full run, tests and all, not a cache build. Every gated workflow
-  refuses a `base` that is not a full commit id (40 lowercase hex digits). `vm.yml` is another session's
-  to bring in line. `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds
-  all of this.
+  refuses a `base` that is not a full commit id (40 lowercase hex digits),
+  `vm.yml` too; `vm.yml` has no run on main at all.
+  `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds all of this.
 - Releases and the Workers' deploy read the queue's runs
   (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`, alike;
   docs/design/repository-ci.md); `release.yml` starts on every merge to
@@ -756,9 +756,17 @@ runner for nothing.
   with a full run: every floor workflow dispatched on main at exactly that
   commit with no base, all required checks passed, `MUST_RUN`'s jobs run
   (a skipped one counts only in a queue run of the chain, its `changes` job
-  passed). At most 100 first parents are walked. The chain does not yet end
-  at the last released commit: that needs the gate to verify the release's
-  signed record, not built.
+  passed). The floor is `app`, `os`, `proofs`, `deps`, `storage` and `vm`:
+  `vm-required` of every link's queue run and of the closing full run. A
+  queue run's VM test "same as main" is a passed job, right in a chain; a
+  full run has no base, so every VM test runs, and at least one `vm (…)`
+  job must have run, all passed. A queue run whose `changes` says no VM test
+  reads the change is right only in a chain. `vm-windows` stays advisory:
+  `ADVISORY` in `gate.py` (the queue reads it from there) and in `checks.rs`
+  leaves its jobs out. At most 100 first parents are walked, so about every
+  hundred merges a full run is needed anyway; the refusal says so. The
+  chain does not yet end at the last released commit: that needs the gate
+  to verify the release's signed record, not built.
 - An admin merge (or any commit the queue did not make) breaks the chain,
   and then only a full run of the released commit itself closes it, started
   by hand at release time with main at that commit; the refusal prints it:
