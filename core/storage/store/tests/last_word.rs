@@ -115,7 +115,11 @@ fn a_box_that_was_away_gives_a_folder() {
         c.sync().unwrap();
     }
     assert!(!w.index_of(&other, &w.far), "it is gone from the box");
-    third.sync().unwrap();
+    // both hear where the pieces lie by now: with both boxes there the files
+    // were laid out on both
+    for c in [&mut third, &mut other] {
+        c.sync().unwrap();
+    }
     for c in [&other, &third, &w.client("later")] {
         assert_eq!(names(c), [format!("{FOLDER}/changed"), format!("{FOLDER}/new"), "changed".into(), "deleted".into(), "kept".into()]);
         assert_eq!((texts(c, "changed"), texts(c, &format!("{FOLDER}/changed"))), (vec!["one".to_string()], vec!["two".to_string()]));
