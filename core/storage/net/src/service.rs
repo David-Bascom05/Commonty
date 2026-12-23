@@ -869,7 +869,9 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+        }
+        // (a round that has stripes left for the next is no piece waiting:
+        // scrub_pending says it)
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         if let Err(e) = self.quiet.save(t) {
             eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;

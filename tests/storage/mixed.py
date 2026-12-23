@@ -118,19 +118,21 @@ def records(name, whose):
 
 # where the owner's newest signed record on a box keeps each piece of a stripe
 # (stripe.rs, Keep::signed_part)
-def kept(name, whose, bundle):
+def kept_places(name, whose, bundle):
     said = named[name].succeed(f"cd /data/storage/o/{whose}/keep 2>/dev/null && for f in {bundle}.*; do base64 -w0 $f; echo; done || true")
     for line in said.split():
         b = base64.b64decode(line)
         if b.startswith(b"commonty keep v2"):
-            at = 16 + 32 + 8
-            rev, seen = struct.unpack_from("<QQ", b, at)
-            at += 16 + 8 * seen
+            rev, seen = struct.unpack_from("<QQ", b, 56)
+            at = 72 + 8 * seen
             count = struct.unpack_from("<Q", b, at)[0]
-            size = (len(b) - at - 8 - 96) // max(count, 1)
-            places = [struct.unpack_from("<QQ", b, at + 8 + size * i) for i in range(count)]
-            return f"rev {rev} " + " ".join(f"{i}@{place_names.get(p, p)}" for i, p in sorted(places))
-    return "none"
+            return rev, sorted(struct.unpack_from("<QQ", b, at + 8 + 16 * i) for i in range(count))
+    return None
+
+
+def kept(name, whose, bundle):
+    k = kept_places(name, whose, bundle)
+    return f"rev {k[0]} " + " ".join(f"{i}@{place_names.get(p, p)}" for i, p in k[1]) if k else "none"
 
 
 place_names: dict[int, str] = {}
@@ -160,41 +162,27 @@ faults: list[str] = []
 known_no_room: list[str] = []
 
 
-# the ends of a box's rounds of repair, seconds since 1970
-def round_ends(name):
-    said = named[name].succeed("journalctl -u commonty-storage --no-pager -o short-unix --since -11min | grep 'repair (disk' || true")
-    return sorted(float(line.split()[0]) for line in said.splitlines())
-
-
 # What the relay saw between a box that rebuilt at `at` and one that held the
-# piece: for the round that rebuilt and the one before, the holder's answers
-# to how much room it has, which a round begins with. (whether both rounds had
-# none, what to print). A box that is off is rebuilt around once two rounds in
-# a row asked in vain (service.rs, silence); one round is no loss, and an
-# answer that came and was not taken is none either
+# piece: its last two questions of how much room the other has, which a round
+# begins with. (whether both were asked and had no answer, what to print). A
+# box that is off is rebuilt around once two rounds in a row asked in vain
+# (service.rs, silence); one is no loss, nor is a question never asked, nor an
+# answer that came and was not taken
 def two_rounds_missed(by, holder, at):
-    ends = [e for e in round_ends(by) if e < at + 1]
-    after = [e for e in round_ends(by) if e >= at + 1][:1]
-    ends = (ends + after)[-3:]
-    if len(ends) < 3:
-        return False, f"{by} had {len(ends)} rounds to look at"
     heard = json.loads(cloud.succeed("curl -sf http://127.0.0.1:8787/test/heard"))
-    lines, missed = [], 0
-    for begin, end in zip(ends, ends[1:]):
-        asks = [h for h in heard if h[1] == boxes[by]["ip"] and h[3] == boxes[holder]["key"] and begin * 1000 <= h[0] <= end * 1000]
-        rooms = [h for h in asks if h[2] == 7]
-        good = [h for h in rooms if h[4] == 200 and h[5] == 0 and h[7]]
-        missed += not good
-        lines.append(f"{end - begin:.0f} s to {end - at:+.0f} s: {len(good)} of {len(rooms)} answered, the slowest in {max([h[6] for h in rooms], default=0)} ms;"
-                     f" other frames that failed or were slow: {[h[2:] for h in asks if h[2] != 7][:6]}")
-    return missed == 2, f"{by}'s last two rounds and {holder}: " + " | ".join(lines)
+    asks = [h for h in heard if h[1] == boxes[by]["ip"] and h[3] == boxes[holder]["key"] and h[0] <= at * 1000]
+    rooms = [h for h in asks if h[2] == 7][-2:]
+    missed = [h for h in rooms if not (h[4] == 200 and h[5] == 0 and h[7])]
+    said = [f"{h[0] / 1000 - at:+.0f} s: {h[4]}, said {h[5]}, {h[6]} ms" for h in rooms]
+    other = [h[2:] for h in asks if h[2] != 7 and h[0] >= at * 1000 - 60_000][-6:]
+    return len(missed) == 2, f"{by} last asked {holder}: {said}; other frames that failed or were slow: {other}"
 
 
 # every rebuild since the last look, said once. One of a piece the lost box
 # did not hold (`lost`: the names of those it did), or a second one for one
 # lost box, is a fault, shown with who holds what and what the relay saw: a
 # box took a request that failed for a lost piece. It is none when the relay
-# saw two rounds in a row ask a holder in vain; in one house the relay sees
+# saw the last two rounds ask a holder in vain; in one house the relay sees
 # nothing of it, and it always is
 missed_rounds: list[str] = []
 
@@ -232,7 +220,49 @@ SYNCS = 3
 CLEARED = 120
 
 
-def one_copy_each(name):
+known_doubles: list[str] = []
+
+
+# The one double that stays, a known fault (docs/design/storage.md): the
+# owner's record keeps the piece on one box alone, and every other copy is on
+# a higher one, which may not drop it. The box kept, or None for any other
+def known_double(bundle, holders):
+    keeps = {}
+    for n in named:
+        for whose in (owner, other):
+            k = kept_places(n, whose, bundle)
+            if k and k[0] > keeps.get("rev", (-1,))[0]:
+                keeps["rev"] = k
+    if "rev" not in keeps:
+        return None
+    _, record = keeps["rev"]
+    at = None
+    for piece in {i for i, _, _ in holders}:
+        has = {p for i, p, _ in holders if i == piece}
+        if len(has) < 2:
+            continue
+        keep = {p for i, p in record if i == piece}
+        if len(keep) != 1 or not has - keep or min(has - keep) < min(keep):
+            return None
+        at = place_names.get(min(keep))
+    return at
+
+
+# `name` away while the owners' devices sync, and back
+def turn_away(name):
+    names = frozenset(p.split("/")[-1] for whose in (owner, other) for p in pieces(name, whose))
+    rebuilds({})
+    m = named[name]
+    m.succeed("systemctl stop commonty-storage")
+    laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+    m.succeed("systemctl start commonty-storage")
+    m.wait_for_open_port(7480)
+    laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+    until(f"quiet after {name}", settled)
+    rebuilds({}, names)
+
+
+def one_copy_each(name, again=True):
     began, twice = time.time(), {}
     for sync in range(1, SYNCS + 1):
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
@@ -250,9 +280,23 @@ def one_copy_each(name):
                 assert time.time() - began < CLEARED, "too slow"
                 return
             time.sleep(5)
-    for bundle in twice:
-        print(f"  still on two boxes: a piece of {bundle}")
-        show(bundle)
+    lower = set()
+    for bundle, holders in list(twice.items()):
+        at = known_double(bundle, holders)
+        if at:
+            known_doubles.append(f"{bundle[:8]} on {at}")
+            lower.add(at)
+            twice.pop(bundle)
+        else:
+            print(f"  still on two boxes: a piece of {bundle}")
+            show(bundle)
+    if lower and again:
+        for at in sorted(lower):
+            turn_away(at)
+        return one_copy_each(name, again=False)
+    if not twice and not lower:
+        return
+    twice.update({at: [] for at in lower})
     faults.append(f"{len(twice)} stripe(s) with a piece on two boxes, {SYNCS} syncs after {name} was back")
 
 
@@ -321,16 +365,8 @@ def settled():
 # lower box of a double has to have been the one away, so all take a turn
 # before it is looked at. A box of 0.46 rebuilds what the box away held at once
 def doubles_go():
-    for name, m in named.items():
-        names = frozenset(p.split("/")[-1] for whose in (owner, other) for p in pieces(name, whose))
-        rebuilds({})
-        m.succeed("systemctl stop commonty-storage")
-        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
-        m.succeed("systemctl start commonty-storage")
-        m.wait_for_open_port(7480)
-        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
-        until(f"quiet after {name}", settled)
-        rebuilds({}, names)
+    for name in named:
+        turn_away(name)
     one_copy_each("every box")
 
 
@@ -465,6 +501,7 @@ for unit in ("load0", "load1", "load2", "loadw"):
     print(f"{unit}: {did}")
     assert did > 20, f"{unit} was to keep the boxes busy, and did {did}"
 print("known fault, no room beside a spare:", known_no_room)
+print("known fault, a spare on a higher box than the owner keeps:", known_doubles)
 print("rebuilt after two rounds in a row without an answer:", missed_rounds)
 assert not faults, "\n".join(faults)
 assert known_no_room, "the known fault is gone: every piece was rebuilt with no device syncing; make it a fault again"
