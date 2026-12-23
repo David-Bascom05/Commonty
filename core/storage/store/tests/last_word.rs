@@ -4,8 +4,8 @@
 mod door;
 
 use commonty_storage::boxes::{MemStore, PieceStore};
-use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::client::{Client, FleetConfig};
+use commonty_storage::keys::{FileDeviceKey, Keys};
 use door::Door;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -233,8 +233,10 @@ fn a_box_from_before_the_device_was_added_has_no_removal() {
         let (there, near_again) = (near.clone(), near.clone());
         near.after(door::Account::Read, move || {
             far.away(true);
-            // opened anew: it does not go by the near box having been away
-            let mut taken = Client::open(&at).unwrap();
+            // as the app opens it: it stores on whichever box is there, also
+            // in an account protected against losing a home
+            let secret: [u8; 32] = std::fs::read(at.join("device-key")).unwrap().try_into().unwrap();
+            let mut taken = Client::open_with(&at, Arc::new(FileDeviceKey::from_secret(secret)), FleetConfig::app(None)).unwrap();
             taken.clock = Some(T);
             taken.attach(1, "r", "h", "near", near_again.clone());
             taken.attach(2, "s", "i", "far", far.clone());
