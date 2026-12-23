@@ -696,11 +696,22 @@ every merge restarts every other pull request's run; a Mac or Windows run a
 change does not need, or one a Linux failure makes pointless, holds a scarce
 runner for nothing.
 
-- Linux first. In `app.yml` Linux's cargo tests (`linux`), the walk (`walk`)
-  and the Android build (`android`) start at once, side by side. Windows and
-  the two Macs (`platforms`) `needs:` all three and start only if they
-  passed. The walk failed 12 of the 14 failed pull request runs of
-  2026-12-18 to 20, and Windows and the Macs ran to the end for nothing.
+- Everything at once (David, 2026-12-22: "the rate of development is what
+  we need to strive to match"). In `app.yml` Linux's cargo tests (`linux`),
+  the walk (`walk`), Android (`android`), Windows and the Macs (`platforms`,
+  `platforms-lint`) all start when the changes job ends. The old order, Mac
+  and Windows runners only after Linux passed, was for dozens of pull request
+  runs competing for them; one run goes at a time now, and waiting for Linux
+  cost 23 minutes on every run that needed them.
+- A required job that fails ends its run: the `stop` job (`.github/stop.py`)
+  looks every 20 seconds and cancels the run, so the Macs are free again.
+  GitHub has no way to cancel one job of a run, so all end together. The
+  failed job stays failed though the run ends as cancelled, and the merge
+  queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
+  no failed job is asked for again (27). A job GitHub
+  never gave a machine does not count, and on main nothing is cancelled, since
+  the other jobs still build what later runs restore. The job builds nothing;
+  its token can cancel runs.
 - A queue run runs `platforms` only when `.github/changes.py` says the
   change needs it (`platforms=true`).
 - **Main runs no CI, only CD** (David, 2026-12-22): the merge queue tested
@@ -799,31 +810,43 @@ currently on main, and update when PRs merge to main so that they always
 build against most recent", and "an hour for an app build is insane".
 
 - One cargo cache a job and system (`.github/actions/cargo-cache`):
-  `linux-test` (Linux's tests and the walk's window), `platforms` (Windows
-  and each Mac), `android`, `bundle` (each system's packages). It holds the
-  registry and the whole target folder, so the third-party crates come
-  prebuilt and so do this repository's own. Its key ends in a hash of the
-  Rust sources (every `.rs`, `Cargo.toml`, `build.rs`, `Cargo.lock`, the
-  toolchain file, `app/web` and `app/isolation`), not the commit: main looks
-  its key up first (`lookup-only`) and builds and saves only when it is not
-  there (`CARGO_CACHE_FRESH`), so a merge that changed no Rust builds
-  nothing. Main's build is the tests compiled, none run. The queue's runs
-  restore main's newest and never save.
+- One cargo cache a job and system (`.github/actions/cargo-cache`):
+  `linux-test` (Linux's tests and the walk), `platforms` (Windows and each
+  Mac), `android`. It holds the registry and the whole target folder, so the
+  third-party crates come prebuilt and so do this repository's own. Its key
+  ends in a hash of the Rust sources (every `.rs`, `Cargo.toml`, `build.rs`,
+  `Cargo.lock`, the toolchain file, `app/web` and `app/isolation`), not the
+  commit: main looks its key up first (`lookup-only`) and builds and saves
+  only when it is not there (`CARGO_CACHE_FRESH`), so a merge that changed no
+  Rust builds nothing. Main's build is the tests compiled, none run, and it
+  saves as soon as that is done: a queue run's `linux` does the same before
+  its tests. The queue's runs restore main's newest and never save. A tag
+  restores none: what a release ships (and anything signed for boxes or
+  people) is built from its own commit alone, never from a cache, whose
+  contents nothing checks.
+- The packages have no cargo cache (2026-12-22). No test read them, a tag
+  restores none, and four of about 1.1 GB each pushed Windows' and the Intel
+  Mac's out of the 10 GB. Main therefore bundles nothing on a merge; the
+  daily schedule bundles every system.
 - The other caches main builds, each only when its key is new: storage's
   dependency cache (Swatinem's `storage-feedback`, looked up by
   `cache-lookup`, built by `cache` with the tests compiled and none run),
   proofs' elan, `lake build` of the models and of the code, and the Aeneas
   package (keys on their Lean sources), and Tauri's command (keyed on its
   version). Per Rust-changing merge: about 7 to 10 minutes on Linux and 20 on
-  Windows; the Macs' caches and bundles daily (01:30 UTC); storage only
-  after a `Cargo.lock` or toolchain change; Lean only when its sources
-  change. A merge of docs or CI alone builds nothing.
-  A tag restores none: what a release ships (and anything signed for boxes
-  or people) is built from its own commit alone, never from a cache, whose
-  contents nothing checks. App.yml's `caches` job, on main only and the only
-  job allowed to delete caches, then deletes the ones they replace, and
-  what no workflow writes any more, so the 10 GB holds one cache a job and
-  system.
+  Windows (measured with the earlier dependency profile); the Macs' caches
+  daily (01:30 UTC); storage only after a `Cargo.lock` or toolchain change;
+  Lean only when its sources change. A merge of docs or CI alone builds
+  nothing.
+- The replaced entry is deleted as soon as the job that saved its successor
+  ends (`caches-linux`, `caches-android`), and the rest at the end of the run
+  (`caches`), so both are held only for minutes. These jobs, on main only,
+  are the only ones allowed to delete caches, and build nothing.
+- The room (`cache.py`, `BUDGET`): GitHub keeps 10 GB and drops the least
+  recently used beyond it. Each entry has a line, the lines stay under 9 GB
+  (`.github/tests/test_cache.py`), and `tidy` warns when an entry outgrows
+  its line. Every job says whether it got a cache (a warning when it got
+  none), how old it was and how many crates it compiled.
 - Cargo decides what to rebuild of our own crates by file times, and a
   checkout makes every file new: that rebuilt all of them on every run, so
   the old caches held the dependencies alone. The restore now sets each
@@ -832,9 +855,11 @@ build against most recent", and "an hour for an app build is insane".
   rebuilds only the crates a change touches and the crates above them.
   Third-party crates are not keyed by time, so they always come from the
   cache.
-- Left out of a saved cache: incremental state, test and program
-  executables, and the packages a bundle made; all are made again in
-  seconds from what is kept.
+- Left out of a saved cache: incremental state and packaged bundles. Test
+  and program executables stay: they are 4.3 GB of a 10 GB target and 0.48 GB
+  stored, and linking them again took 213 s on four cores against about
+  14 s to restore them. The save is compressed with zstd 10 (9% smaller than
+  the default 3 for 24 s once a merge; restoring takes the same).
 - Not sccache or a Nix binary cache on GitHub's cache: both write one cache
   entry a compiled crate or store path, thousands of them, which the 10 GB
   cannot hold and which pushed main's own caches out. `check.yml` (ghbuild's
@@ -843,18 +868,44 @@ build against most recent", and "an hour for an app build is insane".
   David's choice of where.
 - Packages: what ships to other people, a public release (`app-v*` tags),
   is built with `profile.app` (whole-program optimisation, one codegen unit,
-  never cached). Everything else, the packages of every pull request and
-  every push to main and `nix build .#commonty-app` on our own computers,
+  never cached). Everything else, the packages the queue and the daily
+  schedule bundle and `nix build .#commonty-app` on our own computers,
   uses `profile.quick` (release optimisation, 16 codegen units, no
-  whole-program optimisation), from main's `bundle` cache. Nothing built
-  from a cache is signed for boxes or published to people. Main bundles
-  Linux and Windows when their sources changed and every system daily, so
-  each system's cache is main's newest.
-  Tauri's command is built once a version and system and kept
+  whole-program optimisation). Nothing of theirs is signed for boxes or
+  published to people. Tauri's command is built once a version and system and kept
   (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).
 - A run that restores no cache (the first after a toolchain or
   `Cargo.lock` change falls back to the newest of its job, then to nothing)
   builds everything, and main's next save is warm again.
+
+### One build a job
+
+A job chooses its packages once. `.github/app-build.sh` builds the window,
+the bundled commands and the test agent with every app crate selected, in the
+tests' profile, and the walk, Linux's tests, Windows and the Macs all start
+with it: cargo then works out one set of features and the tests reuse what the
+commands built. Before, four selections built four sets: 1,801 compilations
+on Windows against 1,298 now (cargo's unit graph, 2026-12-22).
+
+Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
+reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
+for both; no app crate has code for one Mac's processor
+(`.github/tests/test_units.py`). Linux lints in its own job.
+
+### Debug information and optimisation
+
+`Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
+build` and `cargo test` on our own computers get the same (release, app,
+quick and worker profiles are unchanged):
+
+- Our crates keep line tables only: a panic and a backtrace name the file and
+  line; a debugger shows no variables. Dependencies and build scripts carry no
+  debug information.
+- Dependencies are built at opt-level 1, not 3, except ciphers, hashes, key
+  derivation, signatures, compression, pictures and video, listed there one
+  by one. Measured on four cores (2026-12-22), building the app's crates and
+  their tests: 856 s against 1,004 s, 9.5 GB of `target` against 10.0, and the
+  app's tests took the same time.
 
 ## Merge queue of this repository
 
@@ -945,7 +996,7 @@ How it works:
   commit's `Queue-Base` in its run name (each gated workflow's `run-name`
   carries its `base` input), from this repository. A run anyone else
   dispatches on the branch, with another base or by hand, counts for
-  nothing. A cancelled run is asked for again: a cancel is not a result.
+  nothing. A cancelled run with no failed job is asked for again: a cancel is not a result.
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
@@ -1042,12 +1093,9 @@ How it works:
   run of that workflow of that tree was main's own (head on the same history)
   or the queue's dispatch, and its gate job ran the step `proven <job>`. A
   pull request's own runs prove nothing: they test a merge GitHub made.
-- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
-  push run of a tree the queue proved runs the list and the Windows tests but
-  no VM test, and its `vm-required` passes on the proof, which is what the
-  release gate reads. A queue run whose change no VM test reads proves its
-  tree only when the main it was built on was proven (vm.yml is another
-  session's to bring under main-runs-no-CI). Storage is not proven this way.
+- The VM tests keep no proof: `vm.yml` never runs for main, and a queue run
+  compares with main's head (VM tests of this repository). Storage is not
+  proven this way.
 - After merging, main's cache builds: merges by GitHub's own token start no
   push runs, so the driver dispatches `app.yml`, `storage.yml` and
   `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.
@@ -1184,15 +1232,21 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
-A queue run evaluates each VM test at main's head and at the change, and
-runs those whose derivation differs; nothing is stored or signed
-(`.github/vm-plan.py`). A change to `.github`, a test the change adds, and an
-evaluation that fails all run. Box containers are left out the same way: the
-runner's kernel, KVM and ZFS are GitHub's. `vm.yml` runs on no push and on no
-schedule (David, 2026-12-22); what a derivation does not show (the runner, the
-time, the network) is checked when a test next runs. An admin merge goes round the queue, so
-what it changed is not tested by the next queue run either: an allowed blind
-spot (David, 2026-12-22).
+Each VM test has a job of its own from the start of the run; nothing is
+planned first (David, 2026-12-22: it should take seconds). Its names are read
+from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
+`checks` holds them to nix's own), longest first by `.github/vm-times.json`,
+minutes, updated by hand now and then. In a queue run each job evaluates its
+test at main's head and at the change, side by side, and ends green without a
+build when the derivation is the same; otherwise it runs it. Nothing is stored
+or signed. A change to `.github`, a test the change adds, and an evaluation of
+main's head that fails all run. `vm-required` asks for a passed job for every
+test. Box containers are left out the same way: the runner's kernel, KVM and
+ZFS are GitHub's. `vm.yml` runs on no push and on no schedule (David,
+2026-12-22); what a derivation does not show (the runner, the time, the
+network) is checked when a test next runs. An admin merge goes round the
+queue, so what it changed is not tested by the next queue run either: an
+allowed blind spot (David, 2026-12-22).
 
 ## Units and their promises
 
@@ -1264,6 +1318,15 @@ itself, so it holds alone; `NEEDS` names the one that relies on another's
 steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
 `units.py`: the device is `settings` and `files`, app-core every section)
 and its pages (`SCREENS`).
+
+#### The walk side by side
+
+A step waits 1.4 s before it is first looked at, and each screen is then laid
+out at six sizes, so the whole walk takes about 17 minutes however fast the
+machine. `.github/walk-shards.py` splits the sections asked for over up to
+three machines of about equal time (`org` with `settings`); each walks the
+shell and its share, one of them also the agent test. No step, wait or budget
+differs.
 
 ## Required proofs
 

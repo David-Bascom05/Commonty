@@ -131,6 +131,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the workflows' and the queue's own tests, once a queue run, on every
+      # change. With nix: the VM tests' names vm.yml reads from the source are
+      # nix's own
+      - name: The workflows' own tests
+        env:
+          VM_PLAN_NEEDS_NIX: "1"
+        run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py'
       - name: The release's own tests
         run: python3 -m unittest discover -s .github/release -p 'test_*.py'
       # the other two still expect the self-hosted KVM runner (the allow list
@@ -143,6 +150,7 @@ jobs:
       - name: Checks
         run: >-
           nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.merge-queue
           .#checks.x86_64-linux.public-facts
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone

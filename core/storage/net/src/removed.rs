@@ -300,6 +300,19 @@ impl UsersLog {
         self.checked().map(|st| removed_roots(&st))
     }
 
+    /// Every account not removed, from the checked log: (account, storage
+    /// name), what a box needs to take each member's mail into their space
+    pub fn members(&self) -> Result<Vec<(Key, Key)>, String> {
+        self.checked().map(|st| {
+            st.signin
+                .accounts
+                .iter()
+                .filter(|a| !commonty_accounts_core::log::is_removed(&st.names, &a.account))
+                .map(|a| (a.account, a.storage))
+                .collect()
+        })
+    }
+
     // the whole log, fetched from where the last fetch ended and checked on
     // from the state kept: each record is checked once
     fn checked(&self) -> Result<State, String> {
