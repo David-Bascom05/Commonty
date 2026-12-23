@@ -165,8 +165,9 @@ fn faults_count_every_step() {
     let faults = Arc::new(Faults::default());
     let bs = boxes(tmp.path(), Some(&faults));
     bs[0].put("a/b", b"xyz").unwrap();
-    // Payload + name mapping + retained reference + live alias publication.
-    assert_eq!(faults.steps.load(Ordering::SeqCst), 17);
+    // Payload + name mapping + retained reference + live alias publication;
+    // without home-loss protection the value alone
+    assert_eq!(faults.steps.load(Ordering::SeqCst), if commonty_storage::protection::ON { 17 } else { 6 });
     faults.crash_after(3);
     assert!(bs[0].put("a/c", b"xyz").is_err());
     assert!(bs[0].get("a/b").is_err(), "a crashed box answers nothing");

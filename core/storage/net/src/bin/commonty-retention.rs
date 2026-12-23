@@ -61,8 +61,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 DirStore::create_local(path)?;
             }
             #[cfg(unix)]
-            if cfg.retention_custodian_socket.is_some() {commonty_storage::nofollow::require();retention_custodian::prepare(&cfg)?;}
+            if commonty_storage::protection::ON && cfg.retention_custodian_socket.is_some() {commonty_storage::nofollow::require();retention_custodian::prepare(&cfg)?;}
         },
+        // the unit stays, so turning protection on changes no unit: nothing to
+        // sign and no snapshot to hold until then
+        Command::Custodian if !commonty_storage::protection::ON => loop {
+            std::thread::park();
+        },
+        Command::Snapshots if !commonty_storage::protection::ON => {},
         Command::Custodian => {
             #[cfg(unix)] {commonty_storage::nofollow::require();retention_custodian::serve(&cfg)?;}
             #[cfg(not(unix))] return Err("receipt custodian requires Unix".into());
@@ -73,8 +79,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             for (disk, path) in paths.iter().enumerate() {
                 let store = if disk == 0 || path.is_dir() {
                     let store = DirStore::create_local(path)?.with_retention_policy(cfg.retention_time_policy.clone().unwrap_or_else(commonty_storage::time_evidence::Policy::public_default))?;
-                    let store=if let Some(socket)=&cfg.retention_custodian_socket {store.with_receipt_custodian(socket.clone())}else{store};
+                    let store=match &cfg.retention_custodian_socket {Some(socket) if commonty_storage::protection::ON=>store.with_receipt_custodian(socket.clone()),_=>store};
                     let store=match (&cfg.users_owner,&cfg.users_names_key) {
+                        _ if !commonty_storage::protection::ON=>store,
                         (Some(owner),Some(names_key))=>{
                             let decode=|v:&str|->Result<[u8;32],Box<dyn std::error::Error>>{Ok(hex::decode(v)?.try_into().map_err(|_|"invalid shared trust key")?)};
                             let trust=commonty_storage::shared_recovery::SharedTrust{owner:decode(owner)?,names_key:decode(names_key)?,box_key:store.authority_key()?};
@@ -94,6 +101,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         match store.retained_usage(){
                             Err(error) if error.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(std::time::Duration::from_millis(25));continue;},
                             Err(error)=>eprintln!("retention accounting unavailable: {error}"),Ok(_)=>(),
+                        }
+                        // off: no pins to index and no task to come due, but
+                        // a public copy's purge a crash left is still finished
+                        if !commonty_storage::protection::ON{
+                            if let Err(error)=store.finish_purges(){eprintln!("a public copy's purge did not finish: {error}");}
+                            std::thread::sleep(every);continue;
                         }
                         match store.reconcile_reference_index(){Ok(false)=>{std::thread::sleep(std::time::Duration::from_millis(25));continue;},Err(error)=>eprintln!("reference index reconciliation held: {error}"),Ok(true)=>()}
                         let pending=match commonty_storage::retention_lifecycle::poll(&store){Ok(status)=>status.reconciliation_pending,Err(error)=>{eprintln!("retention cleanup blocked: {error}");error.kind()==std::io::ErrorKind::WouldBlock}};

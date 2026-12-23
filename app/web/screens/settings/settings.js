@@ -437,7 +437,7 @@ function storageTab() {
   const shared = status.sharedProtection;
   const sharedOverdue = !shared || shared.checkedAt > Date.now() / 1000 || Date.now() / 1000 - shared.checkedAt > 2 * 86400;
   const sharedPending = sharedOverdue || shared?.pending > 0;
-  const sharedRow = status.organisations ? el("c-row", {
+  const sharedRow = status.organisations && status.protects ? el("c-row", {
     icon: "file", title: "Shared storage protection",
     badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
     badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",

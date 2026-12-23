@@ -1783,6 +1783,10 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     let held: Vec<bool> = (0..3).map(|i| theirs(i).join("pieces").exists()).collect();
     assert!(held.iter().filter(|h| **h).count() >= 2, "{held:?}");
     let a_before: Vec<Vec<String>> = (0..3).map(|i| w.boxes[i].store.list("").unwrap()).collect();
+    // read from the disk: `store` sees the first owner's space alone
+    let space = owner_prefix(&other.owner());
+    let b_before: Vec<Vec<String>> = w.boxes.iter().map(|bx| bx.disk.list(&space).unwrap()).collect();
+    assert!(b_before.iter().all(|n| !n.is_empty()), "{b_before:?}");
 
     for bx in &w.boxes {
         assert_eq!(bx.removed.note(&[other.owner()], now()).unwrap(), vec![other.owner()]);
@@ -1810,12 +1814,20 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     a.put("later", &data(100_000, 33)).unwrap();
     a.sync().unwrap();
 
-    // Even with no grace, account removal is not retention expiry evidence.
+    // Even with no grace, account removal is not retention expiry evidence:
+    // with protection nothing goes. Without it the space does, theirs alone
+    let on = commonty_storage::protection::ON;
     for bx in &w.boxes {
-        assert_eq!(bx.removed.erase(bx.disk.root(), &other.owner(), now()).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let r = bx.removed.erase(bx.disk.as_ref(), &other.owner(), now());
+        if on {
+            assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        } else {
+            assert!(r.unwrap() > 0);
+        }
     }
     for (i, before) in a_before.iter().enumerate() {
-        assert!(theirs(i).exists());
+        let left = w.boxes[i].disk.list(&space).unwrap();
+        assert_eq!(left, if on { b_before[i].clone() } else { vec![] }, "box{i}");
         let now_a = w.boxes[i].store.list("").unwrap();
         // a catalog's mark is replaced by its next one, and the old taken away
         let mark = |n: &String| n.rsplit_once("index/").is_some_and(|(_, m)| m.contains('.'));
@@ -3140,7 +3152,9 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
         at += 300;
     }
     assert_eq!(found, 1, "a week of rounds never read it in full");
-    assert_eq!(w.boxes[i].store.get(&name).unwrap(),whole,"pinned archive repairs the corrupt alias");
+    if commonty_storage::protection::ON {
+        assert_eq!(w.boxes[i].store.get(&name).unwrap(),whole,"pinned archive repairs the corrupt alias");
+    }
     w.repair(&[0, 1, 2], false);
     assert_eq!(w.boxes.iter().filter(|b| b.store.get(&name).ok().as_ref() == Some(&whole)).count(), 1, "not rebuilt");
     let holder = (0..3).find(|&j| w.boxes[j].store.exists(&name).unwrap()).unwrap();
@@ -3153,7 +3167,12 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
         let live=w.boxes[holder].disk.root().join(o(&name));
         std::fs::remove_file(&live).unwrap();std::fs::write(&live,&bad).unwrap();
         assert_eq!(round(holder, none_due, t).bad_pieces, 1);
-        assert_eq!(w.boxes[holder].store.get(&name).unwrap(),whole);
+        if commonty_storage::protection::ON {
+            assert_eq!(w.boxes[holder].store.get(&name).unwrap(),whole);
+        } else {
+            // as in 0.46: with no archive to put it back from, it goes
+            assert!(!w.boxes[holder].store.exists(&name).unwrap());
+        }
         w.boxes[holder].store.put(&name, &whole).unwrap();
         for (n, b) in &records {
             w.boxes[holder].store.put(n, b).unwrap();
@@ -3227,6 +3246,7 @@ fn a_device_joins_through_a_box_kept_mailbox() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
     let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
@@ -3314,6 +3334,7 @@ fn scrub_batches_resume_after_daemon_restart_and_report_pending() {
 // authority. With the inline limit lowered, every long list (pins,
 // requirements, placements) travels as chunks, the path a large library takes.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn a_device_commits_recovery_over_the_network_inline_and_chunked() {
     let _scenario = scenario_resources();
     struct Restore;

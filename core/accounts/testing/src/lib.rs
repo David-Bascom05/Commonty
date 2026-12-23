@@ -99,7 +99,8 @@ impl World {
 
 pub fn retaining_store(w: &World, capacity:u64) -> Arc<commonty_storage::boxes::MemStore> {
     let store=Arc::new(commonty_storage::boxes::MemStore::retaining(capacity));
-    store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();store
+    if commonty_storage::protection::ON { store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap(); }
+    store
 }
 
 pub fn world() -> World {
