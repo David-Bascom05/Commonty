@@ -1783,6 +1783,10 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     let held: Vec<bool> = (0..3).map(|i| theirs(i).join("pieces").exists()).collect();
     assert!(held.iter().filter(|h| **h).count() >= 2, "{held:?}");
     let a_before: Vec<Vec<String>> = (0..3).map(|i| w.boxes[i].store.list("").unwrap()).collect();
+    // read from the disk: `store` sees the first owner's space alone
+    let space = owner_prefix(&other.owner());
+    let b_before: Vec<Vec<String>> = w.boxes.iter().map(|bx| bx.disk.list(&space).unwrap()).collect();
+    assert!(b_before.iter().all(|n| !n.is_empty()), "{b_before:?}");
 
     for bx in &w.boxes {
         assert_eq!(bx.removed.note(&[other.owner()], now()).unwrap(), vec![other.owner()]);
@@ -1822,8 +1826,8 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
         }
     }
     for (i, before) in a_before.iter().enumerate() {
-        let left = w.boxes[i].store.list(&owner_prefix(&other.owner())).unwrap();
-        assert_eq!(left.is_empty(), !on, "box{i} still holds {left:?}");
+        let left = w.boxes[i].disk.list(&space).unwrap();
+        assert_eq!(left, if on { b_before[i].clone() } else { vec![] }, "box{i}");
         let now_a = w.boxes[i].store.list("").unwrap();
         // a catalog's mark is replaced by its next one, and the old taken away
         let mark = |n: &String| n.rsplit_once("index/").is_some_and(|(_, m)| m.contains('.'));

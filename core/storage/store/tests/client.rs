@@ -1333,6 +1333,7 @@ mod pins {
     // The signed assignment of boxes to homes that cannot be read now is not
     // "none yet": nothing is signed in its place
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn an_assignment_that_cannot_be_read_is_not_begun_again() {
         let t = tempfile::TempDir::new().unwrap();
         let s = stores();
@@ -1758,6 +1759,7 @@ fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
 // Saves first, the boxes' homes heard after: the commit made without them may
 // hold everything in one house, so the next flush commits again.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;
@@ -1779,6 +1781,7 @@ fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
 // Something new arrives at every sync for a week: the checks that read back
 // are put off, and each still runs.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_checks_run_though_every_sync_takes_something_in() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;

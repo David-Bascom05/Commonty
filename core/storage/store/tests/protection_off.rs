@@ -143,6 +143,9 @@ fn an_account_in_three_homes_is_never_marked_and_waits_for_nothing() {
     w.c.delete("f1").unwrap();
     w.c.sync().unwrap();
     assert!(w.c.holds_safely(), "mail's other copy may go");
+    // nor is a check called overdue that has nothing to read
+    let said = w.c.status().warnings;
+    assert!(!said.iter().any(|s| s.contains("VERIFICATION")), "{said:?}");
     w.nothing_was_made();
     // a new device has it all
     let t = TempDir::new().unwrap();

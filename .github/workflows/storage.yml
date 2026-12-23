@@ -133,7 +133,7 @@ jobs:
           command -v strace >/dev/null || sudo apt-get install -y -qq strace >/dev/null
           # two words, or none
           # shellcheck disable=SC2086
-          cargo test --locked $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
+          cargo test --locked --no-fail-fast $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
           suite=$!
           while kill -0 "$suite" 2>/dev/null; do
             for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
