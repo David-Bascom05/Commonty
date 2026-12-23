@@ -704,6 +704,7 @@ in
         cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
         cp ${../workers/storage/socket.mjs} storage/socket.mjs
         cp ${../workers/storage/socket.test.mjs} storage/socket.test.mjs
+        cp ${../core/storage/store/tests/chains.json} storage/chains.json
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
