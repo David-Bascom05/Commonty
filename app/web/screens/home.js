@@ -85,13 +85,15 @@ export const home = {
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
       el("c-notice", { tone: "warn", text: "Not stored on your boxes yet: your files are only on this device. Commonty keeps trying." }));
+    const damaged = el("div", { className: "home-check", hidden: !status.uploads?.damaged },
+      el("c-notice", { tone: "warn", text: `Some recent changes on this ${status.canScan ? "phone" : "computer"} may be damaged. Check what you edited last.` }));
     const look = () => setTimeout(() => {
       if (!unstored.isConnected) return;
       invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
     }, 5000);
     if (status.uploads?.waiting) look();
     return el("div", { className: "home-page" },
-      unstored, warn, askNote, check,
+      unstored, damaged, warn, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

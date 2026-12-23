@@ -1015,6 +1015,14 @@ pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
     Ok((free, total))
 }
 
+// A stored file's name as the store answers it: its parts under the root
+// joined with '/', on every system. A path's own text has '\\' on Windows,
+// which check_name refuses, so a name a listing gave could not be read or
+// deleted there (repair, missing pieces, a folder or USB backup)
+fn blob_name(rel:&Path)->String {
+    rel.components().map(|c|c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
     let entries = match crate::nofollow::read_dir(dir) {
         Ok(e) => e,
@@ -1028,7 +1036,7 @@ fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()
         if e.file_type()?.is_dir() {
             walk_visit(root, &p, visitor)?;
         } else if let Ok(rel) = p.strip_prefix(root) {
-            visitor(rel.to_string_lossy().into_owned())?;
+            visitor(blob_name(rel))?;
         }
     }
     Ok(())
@@ -1055,7 +1063,7 @@ fn walk_sorted(root:&Path,dir:&Path,resume:Option<&str>,visitor:&mut dyn FnMut(S
         let p = dir.join(&name);
         if p == root.join(crate::retention::DIRECTORY) { continue; }
         let Ok(rel) = p.strip_prefix(root) else { continue };
-        let rel = rel.to_string_lossy().into_owned();
+        let rel = blob_name(rel);
         let parts: Vec<&str> = rel.split('/').collect();
         let file_type = fs::symlink_metadata(&p)?.file_type();
         if let Some(after) = &after {
@@ -1079,7 +1087,7 @@ fn walk_page(root:&Path,dir:&Path,after:&str,limit:usize,out:&mut std::collectio
     for entry in entries {
         let entry=entry?;let path=entry.path();
         if path==root.join(crate::retention::DIRECTORY){continue;}
-        let relative=path.strip_prefix(root).map_err(io::Error::other)?.to_string_lossy().into_owned();
+        let relative=blob_name(path.strip_prefix(root).map_err(io::Error::other)?);
         if entry.file_type()?.is_dir(){
             let prefix=format!("{relative}/");
             if prefix.as_str()>after || after.starts_with(&prefix){walk_page(root,&path,after,limit,out)?;}
@@ -1614,5 +1622,30 @@ mod bootstrap_tests {
         BOOTSTRAP_VISITS.with(|v| v.set(0));
         DirStore::open(dir.path()).unwrap();
         assert_eq!(BOOTSTRAP_VISITS.with(|v| v.get()), 0, "a finished capture never walks again");
+    }
+}
+
+#[cfg(test)]
+mod listed_names_tests {
+    use super::*;
+
+    // a listing's names are '/'-joined on every system, and each can be
+    // read and deleted by that name (on Windows the path's own '\\' did not)
+    #[test]
+    fn what_a_listing_names_can_be_read_and_deleted_by_that_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DirStore::create_local(tmp.path()).unwrap();
+        for n in ["pieces/ab/one", "pieces/cd/ef/two", "top"] {
+            store.put(n, n.as_bytes()).unwrap();
+        }
+        let listed = store.list("pieces/").unwrap();
+        assert_eq!(listed, ["pieces/ab/one", "pieces/cd/ef/two"]);
+        assert_eq!(store.list_page("pieces/", "", 10).unwrap(), listed);
+        for n in &listed {
+            assert_eq!(store.get(n).unwrap(), n.as_bytes());
+            store.delete(n).unwrap();
+        }
+        assert!(store.list("pieces/").unwrap().is_empty());
+        assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
     }
 }

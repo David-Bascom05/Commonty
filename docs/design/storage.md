@@ -177,6 +177,9 @@ independent expiry evidence.
   saves locally, and syncs when it can. A phone does not hold every file.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- One program at a time works on a device's folder: whoever opens it to write
+  holds the system's file lock in it, which goes with the process, and a
+  command that finds it held says which program has it (`folder.rs`).
 
 ## Keys
 
@@ -1098,9 +1101,14 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   A device several accounts list is refused only when all of them are full, so
   listing somebody else's device cuts nobody off.
 - A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. When it returns, one of the two copies
-  of each rebuilt piece is removed, after the owner's next sync. Which one
-  stays is decided by box number, not age.
+  10 minutes, others after about a day. When it returns, each rebuilt piece is
+  there twice. The older copy's box stays the kept one while its copy is
+  whole; a rebuilt copy on a box with a lower number goes after the owner's
+  next sync, one with a higher number stays as a double.
+- A box that holds only doubles of a stripe counts as one that holds nothing:
+  when no other has room, it takes the next lost piece, and its doubles stay.
+  Boxes of 0.46 find no room there; a newer one does it for them after twice
+  the wait.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

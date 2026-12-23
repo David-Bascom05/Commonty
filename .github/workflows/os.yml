@@ -33,6 +33,7 @@ jobs:
       boxes: ${{ steps.changes.outputs.boxes }}
       cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
       rust_checks: ${{ steps.changes.outputs.rust_checks }}
+      ci_windows: ${{ steps.changes.outputs.ci_windows }}
     steps:
       # a run's base is a full commit id or none (the merge queue's, or a full
       # run by hand); anything else is refused, never measured against
@@ -49,6 +50,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - id: changes
         env:
           # a merge queue run's changes against the
@@ -61,7 +66,7 @@ jobs:
 
   os-required:
     if: always()
-    needs: [changes, boxes, cargo-nix, checks, rust-checks]
+    needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]
     runs-on: ubuntu-24.04
     steps:
       # a skipped job passes in the queue's run (changes.py found nothing for
@@ -70,7 +75,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes, cargo-nix, checks, rust-checks: $RESULTS"
+          echo "changes, boxes, cargo-nix, checks, rust-checks, ci-windows: $RESULTS"
           for r in $RESULTS; do
             case $r in
               success) ;;
@@ -90,6 +95,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Cargo.nix is current
         run: nix build -L --no-link .#checks.x86_64-linux.cargo-nix
@@ -114,6 +123,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       # the VM tests' two builds hold to the flake (tests/default.nix)
       - name: The VM tests' builds
@@ -160,6 +173,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       # the workflows' and the queue's own tests, once a queue run, on every
       # change. With nix: the VM tests' names vm.yml reads from the source are
@@ -201,6 +218,39 @@ jobs:
 
   # every crate's tests app.yml and storage.yml do not run, and what builds
   # crates with them: one job, so each dependency compiles once
+  # core/ci's crates as the Windows guest builds them (core/ci/windows): a
+  # Linux-only module used from code built for Windows broke the guest once
+  # and was found only by vm-windows, which runs outside the queue
+  # (docs/design/repository-ci.md). Only when the change reaches them
+  ci-windows:
+    needs: changes
+    if: needs.changes.outputs.ci_windows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-gnu
+      - name: The MinGW compiler, for the crates' C
+        run: |
+          bash .github/apt-update.sh
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+      - name: core/ci for Windows
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+        run: >-
+          cargo check --locked --target x86_64-pc-windows-gnu
+          -p commonty-ci-executor -p commonty-ci-client -p commonty-ci-core -p commonty-ci-workflow
+
   rust-checks:
     needs: changes
     if: needs.changes.outputs.rust_checks == 'true'
@@ -256,6 +306,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Checks
         env:

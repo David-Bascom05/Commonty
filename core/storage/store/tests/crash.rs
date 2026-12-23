@@ -351,3 +351,143 @@ fn a_sync_with_nothing_new_writes_no_catalog() {
     attach(&mut c, &bs);
     assert_eq!(c.get("two").unwrap(), b"second");
 }
+
+// Every byte of the newest saves is only in the log until the catalog is
+// written whole: what happens to that file is what happens to them.
+fn three_saves(dev: &std::path::Path) -> Vec<usize> {
+    // sealed on the disk, as the app's is
+    let keys = commonty_storage::keys::Keys::generate().unwrap();
+    let mut c = Client::init_keys_with(dev, "laptop", &keys, held(), commonty_storage::FleetConfig::app(None)).unwrap();
+    c.save().unwrap();
+    let mut ends = vec![std::fs::metadata(dev.join("log")).unwrap().len() as usize];
+    for n in ["one", "two", "three"] {
+        c.put(n, n.as_bytes()).unwrap();
+        ends.push(std::fs::metadata(dev.join("log")).unwrap().len() as usize);
+    }
+    ends
+}
+
+fn held() -> Arc<dyn commonty_storage::keys::DeviceKey> {
+    Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([7; 32]))
+}
+
+fn again(dev: &std::path::Path) -> Result<Client, commonty_storage::Error> {
+    Client::open_with(dev, held(), commonty_storage::FleetConfig::app(None))
+}
+
+fn asides(dev: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut found: Vec<_> = std::fs::read_dir(dev).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("log.unreadable-")).collect();
+    found.sort();
+    found.iter().map(|p| std::fs::read(p).unwrap()).collect()
+}
+
+#[test]
+fn a_log_that_cannot_be_read_stops_the_opening_and_stays_as_it_is() {
+    let tmp = TempDir::new().unwrap();
+    let dev = tmp.path().join("dev");
+    three_saves(&dev);
+    let (log, held, catalog) = (dev.join("log"), dev.join("held"), std::fs::read(dev.join("catalog")).unwrap());
+    // there, and not to be read as a file
+    std::fs::rename(&log, &held).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    assert!(again(&dev).is_err());
+    assert_eq!(std::fs::read(dev.join("catalog")).unwrap(), catalog, "nothing was written");
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::rename(&held, &log).unwrap();
+    let c = again(&dev).unwrap();
+    for n in ["one", "two", "three"] {
+        assert_eq!(c.get(n).unwrap(), n.as_bytes());
+    }
+    assert_eq!(c.damaged_at(), None);
+}
+
+#[test]
+fn a_damaged_record_takes_no_other_with_it() {
+    for at in 0..3 {
+        // its length, its hash, its bytes
+        for byte in [0, 5, 20, 60] {
+            let tmp = TempDir::new().unwrap();
+            let dev = tmp.path().join("dev");
+            let ends = three_saves(&dev);
+            let mut log = std::fs::read(dev.join("log")).unwrap();
+            log[ends[at] + byte] ^= 0x55;
+            std::fs::write(dev.join("log"), &log).unwrap();
+            for opening in 0..2 {
+                let c = again(&dev).unwrap();
+                for (n, name) in ["one", "two", "three"].iter().enumerate() {
+                    assert_eq!(c.get(name).is_ok(), n != at, "{name}, with record {at} damaged at byte {byte}, opening {opening}");
+                }
+                // the last one may have been cut by a crash: no more is said of it
+                let aside = if at == 2 { vec![] } else { vec![log.clone()] };
+                assert_eq!(asides(&dev), aside, "the log as it was found is kept once");
+                assert_eq!(c.damaged_at().is_some(), at != 2);
+            }
+            let mut c = again(&dev).unwrap();
+            c.put("four", b"four").unwrap();
+            assert_eq!(again(&dev).unwrap().get("four").unwrap(), b"four");
+        }
+    }
+}
+
+#[test]
+fn a_log_with_a_damaged_head_keeps_every_record() {
+    let tmp = TempDir::new().unwrap();
+    let dev = tmp.path().join("dev");
+    three_saves(&dev);
+    let (catalog, whole) = (std::fs::read(dev.join("catalog")).unwrap(), std::fs::read(dev.join("log")).unwrap());
+    // each byte of its form and of the catalog it follows, each bit
+    for byte in 0..16 {
+        for bit in 0..8 {
+            let mut log = whole.clone();
+            log[byte] ^= 1 << bit;
+            std::fs::write(dev.join("catalog"), &catalog).unwrap();
+            std::fs::write(dev.join("log"), &log).unwrap();
+            let c = again(&dev).unwrap();
+            assert!(["one", "two", "three"].iter().all(|n| c.get(n).is_ok()), "byte {byte}, bit {bit}");
+            assert!(asides(&dev).contains(&log));
+        }
+    }
+}
+
+// damage is put right in steps: a crash at any of them loses nothing that
+// was still there
+#[test]
+fn a_crash_while_setting_a_damaged_log_aside_loses_nothing_more() {
+    let tmp = TempDir::new().unwrap();
+    let dev = tmp.path().join("dev");
+    let ends = three_saves(&dev);
+    let (catalog, mut log) = (std::fs::read(dev.join("catalog")).unwrap(), std::fs::read(dev.join("log")).unwrap());
+    log[ends[0] + 60] ^= 1;
+    // the copy beside it is there, whole or torn, and the rest is as it was
+    for copy in [&log[..], &log[..log.len() / 2], b""] {
+        std::fs::write(dev.join("catalog"), &catalog).unwrap();
+        std::fs::write(dev.join("log"), &log).unwrap();
+        std::fs::write(dev.join("log.unreadable-1"), copy).unwrap();
+        let c = again(&dev).unwrap();
+        assert!(c.get("two").is_ok() && c.get("three").is_ok());
+        assert!(asides(&dev).contains(&log));
+    }
+}
+
+// the storage command's log is not sealed: a damaged record there is told
+// too, and those after it are read when its own length leads to them
+#[test]
+fn a_plain_log_tells_of_damage_too() {
+    for (byte, reads) in [(0, false), (20, true), (60, true)] {
+        let tmp = TempDir::new().unwrap();
+        let dev = tmp.path().join("dev");
+        let (mut c, _) = init_client(&dev, "laptop");
+        c.save().unwrap();
+        let at = std::fs::metadata(dev.join("log")).unwrap().len() as usize;
+        c.put("one", b"one").unwrap();
+        c.put("two", b"two").unwrap();
+        drop(c);
+        let mut log = std::fs::read(dev.join("log")).unwrap();
+        log[at + byte] ^= 1;
+        std::fs::write(dev.join("log"), &log).unwrap();
+        let c = Client::open(&dev).unwrap();
+        assert_eq!((c.get("one").is_ok(), c.get("two").is_ok()), (false, reads), "byte {byte}");
+        assert_eq!(asides(&dev), vec![log]);
+        assert!(c.damaged_at().is_some());
+    }
+}

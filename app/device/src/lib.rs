@@ -18,6 +18,8 @@ pub mod feed;
 pub mod guest_words;
 pub mod gitlocal;
 pub mod hooks;
+#[cfg(not(target_os = "android"))]
+pub mod instance;
 pub mod net;
 pub mod notify;
 pub mod online;
@@ -30,6 +32,7 @@ pub mod saves;
 pub mod send;
 pub mod shared;
 pub mod signin;
+pub mod sitting;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]

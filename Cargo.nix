@@ -493,6 +493,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-held" = rec {
+      packageId = "commonty-held";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-held";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-loopback" = rec {
       packageId = "commonty-loopback";
       build = internal.buildRustCrateWithFeatures {
@@ -5953,6 +5963,10 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-held";
+            packageId = "commonty-held";
+          }
+          {
             name = "commonty-mail";
             packageId = "commonty-mail";
           }
@@ -6180,11 +6194,6 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
-          }
-          {
-            name = "tauri";
-            packageId = "tauri";
-            features = [ "isolation" "custom-protocol" "tray-icon" ];
           }
           {
             name = "tokio";
@@ -8008,6 +8017,10 @@ rec {
             packageId = "commonty-git-view";
           }
           {
+            name = "commonty-held";
+            packageId = "commonty-held";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -8338,6 +8351,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-held" = rec {
+        crateName = "commonty-held";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/held; };
+        libName = "commonty_held";
 
       };
       "commonty-loopback" = rec {

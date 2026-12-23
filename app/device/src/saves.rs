@@ -16,6 +16,7 @@ use commonty_storage::keys::{seal_to, Ring};
 use commonty_storage::{inbox, Error, VersionId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -265,6 +266,8 @@ pub struct Folder {
     // held for each change of a file: a save, a removal, a text given to storage
     files: Mutex<()>,
     slots: Mutex<HashMap<String, Arc<Slot>>>,
+    // the app ends: no save waits for its pace
+    ending: AtomicBool,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -272,7 +275,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), files: Mutex::new(()), slots: Default::default() }))
+        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), files: Mutex::new(()), slots: Default::default(), ending: Default::default() }))
         .clone()
 }
 
@@ -362,7 +365,7 @@ impl Folder {
             let left = t.at.map_or(Duration::ZERO, |at| PACE.saturating_sub(at.elapsed()));
             if t.writing {
                 t = slot.wrote.wait(t).unwrap_or_else(|e| e.into_inner());
-            } else if !left.is_zero() && !now {
+            } else if !left.is_zero() && !now && !self.ending.load(Ordering::SeqCst) {
                 t = slot.wrote.wait_timeout(t, left).unwrap_or_else(|e| e.into_inner()).0;
             } else if let Some((text, on)) = t.next.take() {
                 let upto = t.asked;
@@ -377,6 +380,24 @@ impl Folder {
                 slot.wrote.notify_all();
             }
         }
+    }
+
+    /// The app ends itself: every text waiting for its turn is written now.
+    /// Back once all are on the disk, or after `most`; whether they are
+    pub fn settle(&self, most: Duration) -> bool {
+        self.ending.store(true, Ordering::SeqCst);
+        let slots: Vec<Arc<Slot>> = guard(&self.slots).values().cloned().collect();
+        let mut patience = crate::hooks::Patience::new(most);
+        let mut all = true;
+        for s in &slots {
+            all &= patience.until(|wait| {
+                let t = guard(&s.turn);
+                s.wrote.notify_all();
+                let waits = |t: &Turn| t.next.is_some() || t.writing;
+                !waits(&t) || !waits(&s.wrote.wait_timeout(t, wait).unwrap_or_else(|e| e.into_inner()).0)
+            });
+        }
+        all
     }
 
     fn put(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
@@ -544,9 +565,10 @@ impl Folder {
         if k.kind == Kind::Text {
             version = Some(c.put_on(&name, &bytes, k.base).map_err(text)?);
         }
-        let gone: Vec<String> = c.list().into_iter().filter(|l| l.path == name && k.gone.contains(&l.version)).map(|l| l.name).collect();
-        for n in gone {
-            c.delete(&n).map_err(text)?;
+        // by version, never by a listed name: a copy's name passes to another
+        // once one is gone. One replaced since is no longer what was let go
+        for v in &k.gone {
+            c.delete_version(&name, *v).map_err(text)?;
         }
         c.save().map_err(text)?;
         match version {
@@ -739,6 +761,71 @@ mod tests {
         assert_eq!(read(&b).map(|(x, t)| (x, t.others.len())), Some((first, 0)));
     }
 
+    // every text of the name there is, as the person opens each
+    fn texts(c: &Client) -> std::collections::BTreeMap<String, Stamp> {
+        let Some((first, t)) = read(c) else { return Default::default() };
+        let open = |s| String::from_utf8(at(c).bytes(c, "mail", N, s).unwrap()).unwrap();
+        t.others.iter().map(|o| (open(o.stamp), o.stamp)).chain([(first, t.stamp)]).collect()
+    }
+
+    fn written(c: &Client) -> Vec<String> {
+        texts(c).into_keys().collect()
+    }
+
+    // One device leaves two copies of one text beside another's. Either is let
+    // go, while the other device takes in what is new: only that one goes
+    #[test]
+    fn one_of_two_copies_of_one_device_is_let_go_and_the_other_stays() {
+        for round in 0..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, mut b) = two_devices(tmp.path());
+            save(&a, "first", None).unwrap();
+            sent(&mut a);
+            b.sync().unwrap();
+            let on = b.heads_of(N)[0].id;
+            for text in ["b one", "b two"] {
+                b.put_on(N, text.as_bytes(), Some(on)).unwrap();
+            }
+            b.save().unwrap();
+            b.sync().unwrap();
+            let s = read(&a).unwrap().1.stamp;
+            save(&a, "from a", Some(s)).unwrap();
+            sent(&mut a);
+            a.sync().unwrap();
+            assert_eq!(written(&a), ["b one", "b two", "from a"]);
+            let (goes, stays) = if round % 2 == 0 { ("b one", "b two") } else { ("b two", "b one") };
+            at(&a).remove("mail", N, texts(&a)[goes]).unwrap();
+            std::thread::scope(|s| {
+                s.spawn(|| b.sync().unwrap());
+                sent(&mut a);
+            });
+            b.sync().unwrap();
+            a.sync().unwrap();
+            assert_eq!((written(&a), written(&b)), (vec![stays.to_string(), "from a".into()], vec![stays.to_string(), "from a".into()]), "round {round}");
+        }
+    }
+
+    // Both let go before storage hears of either: both go, and the third stays
+    #[test]
+    fn two_copies_let_go_at_once_take_no_third() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        save(&a, "first", None).unwrap();
+        sent(&mut a);
+        let on = a.heads_of(N)[0].id;
+        for text in ["one", "two", "three"] {
+            a.put_on(N, text.as_bytes(), Some(on)).unwrap();
+        }
+        a.save().unwrap();
+        let all = texts(&a);
+        assert_eq!(all.len(), 3);
+        for goes in ["one", "two"] {
+            at(&a).remove("mail", N, all[goes]).unwrap();
+        }
+        sent(&mut a);
+        assert_eq!(written(&a), ["three"]);
+    }
+
     #[test]
     fn a_removal_outlives_a_restart_and_never_takes_a_text_it_did_not_see() {
         let tmp = tempfile::tempdir().unwrap();
@@ -750,7 +837,7 @@ mod tests {
         at(&a).remove("mail", N, sa).unwrap();
         assert_eq!(read(&a), None);
         // the app quits before storage hears of it: the file says it
-        let again = Folder { dir: a.dir().into(), files: Mutex::new(()), slots: Default::default() };
+        let again = Folder { dir: a.dir().into(), files: Mutex::new(()), slots: Default::default(), ending: Default::default() };
         assert_eq!(again.read(&a, "mail", N).unwrap(), None);
         // the phone, which had not heard, typed on
         save(&b, "sent soon, and more", Some(sb)).unwrap();

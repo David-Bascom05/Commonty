@@ -142,7 +142,7 @@ crate::closed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Closed ::
 crate::closed: impl Closures
 crate::closed: impl Closures :: pub fn erased(&self, storage: &Key, index: u64) -> bool
 crate::closed: impl Closures :: pub fn load(data: &Path, policy: Policy, time: Box<dyn TimeSource>) -> io::Result<Closures>
-crate::closed: impl Closures :: pub fn pass(&self, _data: &Path, closed: &[Closed]) -> io::Result<u64>
+crate::closed: impl Closures :: pub fn pass(&self, store: &dyn PieceStore, closed: &[Closed]) -> io::Result<usize>
 crate::closed: impl Closures :: pub fn started(&self, storage: &Key, index: u64) -> bool
 crate::closed: impl TimeSource for Roughtime
 crate::closed: pub const FILE: &str
@@ -727,8 +727,8 @@ crate::removed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RootSays :
 crate::removed: impl Removed
 crate::removed: impl Removed :: pub fn all(&self) -> BTreeMap<Key, Seen>
 crate::removed: impl Removed :: pub fn due(&self, now: u64) -> Vec<Key>
-crate::removed: impl Removed :: pub fn erase(&self, data: &Path, owner: &Key, now: u64) -> io::Result<u64>
-crate::removed: impl Removed :: pub fn erase_decision(&self, data: &Path, decision: &PurgeDecision) -> io::Result<u64>
+crate::removed: impl Removed :: pub fn erase(&self, store: &dyn PieceStore, owner: &Key, now: u64) -> io::Result<usize>
+crate::removed: impl Removed :: pub fn erase_decision(&self, store: &dyn PieceStore, decision: &PurgeDecision) -> io::Result<usize>
 crate::removed: impl Removed :: pub fn has(&self, owner: &Key) -> bool
 crate::removed: impl Removed :: pub fn load(data: &Path, grace: u64) -> io::Result<Removed>
 crate::removed: impl Removed :: pub fn none() -> Removed
@@ -765,6 +765,7 @@ crate::removed: pub const LOG_EVERY: u64
 crate::removed: pub const PROVISIONAL: u64
 crate::removed: pub const RETRY: u64
 crate::removed: pub const ROOTS_FROM_COPY: u64
+crate::removed: pub fn erase_space(store: &dyn PieceStore, owner: &Key) -> io::Result<usize>
 crate::removed: pub struct PurgeDecision
 crate::removed: pub struct Removed
 crate::removed: pub struct Removed :: pub grace: u64
@@ -883,8 +884,8 @@ crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
 crate::service: impl Repairer
 crate::service: impl Repairer :: pub fn bind(&self)
 crate::service: impl Repairer :: pub fn book_next(&self) -> Option<u64>
-crate::service: impl Repairer :: pub fn erase_closed(&self) -> u64
-crate::service: impl Repairer :: pub fn erase_removed(&self) -> u64
+crate::service: impl Repairer :: pub fn erase_closed(&self) -> usize
+crate::service: impl Repairer :: pub fn erase_removed(&self) -> usize
 crate::service: impl Repairer :: pub fn fleet(&self) -> Fleet
 crate::service: impl Repairer :: pub fn home_of(&self, key: &Key) -> Option<String>
 crate::service: impl Repairer :: pub fn learn_removals(&self)
