@@ -480,6 +480,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     let unheard = commonty_storage_net::backoff::Backoff::new();
                     // when the list is asked for next, and a round of the book
                     let (mut next, mut book) = (0, 0);
+                    let checking = Arc::new(tokio::sync::Mutex::new(()));
                     loop {
                         let t = commonty_storage_net::wire::now();
                         let mut news = false;
@@ -537,8 +538,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                                         Some((k, first.as_ref().and_then(|f| f.home_of(&b.key)), r.spec.clone()))
                                     })
                                     .collect();
-                                let (t, relays) = (t.clone(), relays.clone());
-                                rt.block_on(async move {
+                                // beside this loop, one at a time: a box that does
+                                // not answer takes a minute, and the asking for the
+                                // book goes on after seconds
+                                let (t, relays, checking) = (t.clone(), relays.clone(), checking.clone());
+                                rt.spawn(async move {
+                                    let _one = checking.lock().await;
                                     relays.listed(&t, listed).await;
                                     commonty_storage_net::relay_check::check_others(t, &relays, secret, mine, others).await;
                                 });
