@@ -593,6 +593,9 @@ crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
+crate::pages::sync_: #[derive(Clone, Debug, PartialEq, Eq)] pub enum KeptError
+crate::pages::sync_: #[derive(Clone, Debug, PartialEq, Eq)] pub enum KeptError :: Damaged(String)
+crate::pages::sync_: #[derive(Clone, Debug, PartialEq, Eq)] pub enum KeptError :: Passing(String)
 crate::pages::sync_: #[derive(Default)] pub struct Syncing
 crate::pages::sync_: impl Chain
 crate::pages::sync_: impl Chain :: pub fn listed_at(&self, d: &DeviceKey, at: u64) -> bool
@@ -606,8 +609,9 @@ crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Re
 crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
 crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
 crate::pages::sync_: impl Pages :: pub fn remote(&self) -> u64
-crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String>
+crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &mut dyn Objects) -> Result<bool, String>
 crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn unreadable(&self) -> &[String]
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
 crate::pages::sync_: pub trait Objects
@@ -617,13 +621,16 @@ crate::pages::sync_: pub trait Objects :: fn delete(&mut self, _path: &str) -> R
 crate::pages::sync_: pub trait Objects :: fn device(&self) -> DeviceKey
 crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
 crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Option<Vec<u8>>
+crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError>
 crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn set_aside(&mut self, _name: &str) -> Result<String, String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
+crate::pages_boxes: pub fn aside(dir: &Path, name: &str) -> Result<String, String>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages_boxes: pub fn kept_file(dir: &Path, name: &str, unseal: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Option<Vec<u8>>, KeptError>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path

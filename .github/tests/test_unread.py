@@ -15,7 +15,6 @@ import unread  # noqa: E402
 # change that takes the read away
 STILL = {
     "app/agent/src/bin/commonty-cli.rs": 1,
-    "app/core/src/pages_boxes.rs": 1,
     "app/device/src/control.rs": 1,
     "app/device/src/privnet.rs": 1,
     "app/device/src/signin.rs": 1,

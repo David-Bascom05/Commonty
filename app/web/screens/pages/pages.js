@@ -41,33 +41,54 @@ export function shortcut(text) {
   return null;
 }
 
-// edits waiting to go: one command per animation frame, each batch for the
-// page it was made on
+// Edits wait here until the command has kept them: one leaves the queue only when its call
+// answered, so a call that fails (locked, a full disk) loses none. What is typed meanwhile
+// joins the end, and the order is the order typed. The screen says "not saved" until they are
 let queue = [];
-let flushing = false;
-// edits not yet kept: typed and still waiting, or on their way
-let inflight = 0;
-function waiting() { return queue.length > 0 || flushing || inflight > 0; }
+let running = null;
+let retryTimer = null;
+let notSaved = null;
 let shown = null;
-async function flush() {
-  const batch = queue;
-  queue = [];
-  flushing = false;
-  // consecutive edits on one page go together, in the order made
-  const runs = [];
-  for (const { page, edit } of batch) {
-    if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
-    else runs.push({ page, edits: [edit] });
-  }
-  inflight++;
-  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); } finally { inflight--; }
-}
+// edits not yet kept: waiting in the queue, on their way, or waiting to be tried again
+function waiting() { return queue.length > 0 || running !== null || retryTimer !== null || notSaved !== null; }
 
 function send(edit) {
   queue.push({ page: shown, edit });
-  if (flushing) return;
-  flushing = true;
-  requestAnimationFrame(flush);
+  if (!running && !retryTimer) requestAnimationFrame(flush);
+}
+
+// the window of "not saved yet", while edits wait on a failed call
+function showUnsaved() {
+  for (const x of document.querySelectorAll(".punsaved")) x.remove();
+  const root = document.querySelector(".pages-screen");
+  if (notSaved === null || !root) return;
+  root.append(el("div", { className: "punsaved", role: "alert", text: `These changes are not saved yet (${notSaved}). Trying again…` }));
+}
+
+// Sends what waits, one page's edits at a time, and resolves when the queue is empty or a call failed (retried in a moment)
+function flush() {
+  if (running) return running;
+  const mine = (async () => {
+    while (queue.length) {
+      const page = queue[0].page;
+      let n = 0;
+      while (n < queue.length && queue[n].page === page) n++;
+      const edits = queue.slice(0, n).map((q) => q.edit);
+      try { await ask({ do: "edit", page, edits }); } catch (e) {
+        notSaved = String(e);
+        showUnsaved();
+        retryTimer ??= setTimeout(() => { retryTimer = null; flush(); }, 2000);
+        return;
+      }
+      // kept: these leave the queue, and what came after them stays
+      queue.splice(0, n);
+    }
+    if (notSaved !== null) { notSaved = null; showUnsaved(); }
+  })();
+  running = mine;
+  // cleared once it has settled, never before `running` is set (an empty queue settles at once)
+  mine.finally(() => { if (running === mine) running = null; });
+  return mine;
 }
 
 // ---- databases: the table view ----
@@ -297,6 +318,8 @@ const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
 
 let tree = [];
+// kept files this build could not read, set aside by the app: said under the tree
+let unreadable = [];
 // what the app could not take from another device's objects, said under the tree
 let problems = [];
 let shortcuts = true;
@@ -369,10 +392,14 @@ function sidebar(page, spaces) {
             ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : "No pages yet" })]))));
       }
     }
+    const lost = unreadable.length ? [el("div", { className: "plost", role: "alert" },
+      el("b", { text: "Something kept on this device could not be read" }),
+      el("p", { text: "Pages started without it. It is kept aside, not deleted, and nothing was written over it." }),
+      ...unreadable.map((t) => el("p", { className: "plostwhat", text: t })))] : [];
     const said = problems.length ? [el("details", { className: "psaid" },
       el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
       ...problems.map((t) => el("p", { text: t })))] : [];
-    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...said);
+    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...lost, ...said);
   };
   draw();
   return nav;
@@ -956,11 +983,14 @@ export const pages = {
     if (phone.matches) $("header").update({ sub: reading });
     const main_ = wrap.querySelector(".pmain");
     root = wrap;
+    // edits still waiting on a failed call: the notice is there again on a screen drawn anew
+    setTimeout(showUnsaved, 0);
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
       // a shared space shows only its own pages; the person's own are not in it
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
+      unreadable = o.unreadable ?? [];
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {

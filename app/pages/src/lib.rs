@@ -80,15 +80,16 @@ pub trait PagesExt {
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 // Reads what this device kept, then storage's, into a fresh Pages: with the client
-fn open_with(dir: PathBuf, client: &mut Client) -> Open {
+// What was kept here that cannot be read is set aside under a name of its own and said (Pages' `unreadable`);
+// when it cannot even be set aside this is an error and Pages stays closed, so nothing is written over it
+fn open_with(dir: PathBuf, client: &mut Client) -> Result<Open, String> {
     let (me, seal) = (client.device_key().public(), client.device_key().seal_public());
     let mut pages = Pages::new(me);
     let mut b = Boxes { client, dir: &dir, seal };
-    if let Err(e) = pages.restore(&b) { eprintln!("pages: what was kept here could not be read: {e}"); }
+    pages.restore(&mut b)?;
     read_prefs(&mut pages, b.client);
     if let Err(e) = pages.pull(&b) { eprintln!("pages: read what is stored: {e}"); }
-    let _ = &mut b;
-    Open { pages, dir, seal, device: me }
+    Ok(Open { pages, dir, seal, device: me })
 }
 
 impl PagesExt for Device {
@@ -98,10 +99,17 @@ impl PagesExt for Device {
         // client: wait for it, then open
         self.unlocked_here()?;
         let s = self.this_sitting().ok_or("locked")?;
-        while !s.memory(|d: &mut Docs| {
-            if d.0.is_none() { d.0 = self.with_client_away(|c| open_with(self.dir.join("pages"), c)); }
-            d.0.is_some()
-        }).ok_or("locked")? {
+        while !s.memory(|d: &mut Docs| -> Result<bool, String> {
+            if d.0.is_none() {
+                match self.with_client_away(|c| open_with(self.dir.join("pages"), c)) {
+                    Some(Ok(open)) => d.0 = Some(open),
+                    // what is kept here cannot be read nor set aside: closed, never written over
+                    Some(Err(e)) => return Err(e),
+                    None => {}
+                }
+            }
+            Ok(d.0.is_some())
+        }).ok_or("locked")?? {
             if begun.elapsed() > OPEN_WAIT { return Err("Pages is busy, try again".into()); }
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
@@ -145,7 +153,13 @@ fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Clien
     if state.is_none() {
         let kept = dir.join("pages");
         if !kept.exists() { return; }
-        *state = Some(open_with(kept, client));
+        match open_with(kept, client) {
+            Ok(open) => *state = Some(open),
+            Err(e) => {
+                eprintln!("pages: {e}");
+                return;
+            }
+        }
     }
     let Some(o) = state.as_mut() else { return };
     let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
@@ -230,7 +244,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let (mut a, mut b) = two_devices(tmp.path());
         let app_a = tmp.path().join("laptop-app");
-        let mut open_a = Some(open_with(app_a.join("pages"), &mut a));
+        let mut open_a = Some(open_with(app_a.join("pages"), &mut a).unwrap());
         {
             let o = open_a.as_mut().unwrap();
             let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
@@ -255,7 +269,7 @@ mod tests {
         sync_open(&mut open_b, &app_b, &mut b);
         assert!(open_b.is_none(), "nothing kept here: the sync leaves Pages alone");
         // and the first time it opens Pages the page is there
-        let opened = open_with(app_b.join("pages"), &mut b);
+        let opened = open_with(app_b.join("pages"), &mut b).unwrap();
         let tree = opened.pages.problems().to_vec();
         assert!(tree.is_empty(), "{tree:?}");
         let mut pages = opened.pages;
@@ -273,7 +287,7 @@ mod tests {
         let (mut a, mut b) = two_devices(tmp.path());
         let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
         let make = |c: &mut Client, app: &std::path::Path, title: &str| -> Open {
-            let mut o = open_with(app.join("pages"), c);
+            let mut o = open_with(app.join("pages"), c).unwrap();
             let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
             o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
             let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
@@ -302,5 +316,47 @@ mod tests {
         let want = vec!["From the laptop".to_string(), "From the phone".to_string()];
         assert_eq!(titles(&mut sa), want);
         assert_eq!(titles(&mut sb), want);
+    }
+
+    // what this device kept and cannot read (a file the device's key does not open, a journal cut off) is moved
+    // aside under a name of its own, said, and never written over
+    #[test]
+    fn what_cannot_be_read_is_set_aside_and_said_and_never_written_over() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let dir = tmp.path().join("laptop-app").join("pages");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("state"), b"not sealed to this device").unwrap();
+        std::fs::write(dir.join("journal"), b"[a journal cut off").unwrap();
+        let mut o = open_with(dir.clone(), &mut a).unwrap();
+        assert_eq!(o.pages.unreadable().len(), 2, "{:?}", o.pages.unreadable());
+        let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+        o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": "After" }] })).unwrap();
+        let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
+        o.pages.after_edit(&mut disk, 1_000).unwrap();
+        o.pages.save(&mut disk, true).unwrap();
+        assert_eq!(std::fs::read(dir.join("state.unreadable-1")).unwrap(), b"not sealed to this device");
+        assert_eq!(std::fs::read(dir.join("journal.unreadable-1")).unwrap(), b"[a journal cut off");
+        assert!(dir.join("state").exists() && dir.join("journal").exists(), "new ones of their own");
+        let reopened = open_with(dir.clone(), &mut a).unwrap();
+        assert!(reopened.pages.unreadable().is_empty(), "{:?}", reopened.pages.unreadable());
+        assert_eq!(reopened.pages.problems().len(), 0);
+    }
+
+    // a read that fails and does not pass (here a directory where the file should be) is not a damaged file:
+    // Pages stays closed with a message, and the file is left exactly where it is
+    #[test]
+    fn a_read_that_does_not_pass_keeps_pages_closed_and_leaves_the_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let dir = tmp.path().join("laptop-app").join("pages");
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let err = open_with(dir.clone(), &mut a).err().expect("closed");
+        assert!(err.contains("just now") && err.contains("left where it is"), "{err}");
+        assert!(dir.join("state").is_dir(), "not moved");
+        assert!(!dir.join("state.unreadable-1").exists());
+        // and once it reads again, Pages opens
+        std::fs::remove_dir(dir.join("state")).unwrap();
+        assert!(open_with(dir, &mut a).is_ok());
     }
 }
