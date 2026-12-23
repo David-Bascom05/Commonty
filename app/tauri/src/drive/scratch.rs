@@ -5,14 +5,18 @@
 //! the scratch before it). Readable while staged: a file being committed
 //! reads from here until the new version is in the catalog.
 //!
-//! Kept across a kill (files-drive.md, Durable writes): its key is sealed to
-//! the account's inbox key in its header when it is made, as a staged save's
-//! is, so it opens only after an unlock; at each fsync and close a small
-//! sealed record (its size, and what the program's file is) goes beside the
-//! blocks and the file is flushed. A block is never written over in place
-//! while the last flushed record may need it: a new write goes to a free
-//! place, and the place it left is free only after the next flush. So a kill
-//! or a power cut leaves every block as flushed, or newer.
+//! Kept across a kill and a power cut (files-drive.md, Durable writes): its
+//! key is sealed to the account's inbox key in its header when it is made,
+//! as a staged save's is, so it opens only after an unlock. At each close and
+//! fsync a small sealed record goes beside the blocks: its size, what the
+//! program's file is, the highest write count it holds and a hash of which
+//! block holds what. Written to the system at close (a kill after it loses
+//! nothing), flushed at fsync and, for closes, together a moment later. A
+//! block is never written over while the last flushed record may need it:
+//! a new write goes to a free place, and a place is free only after the next
+//! flush. After a power cut a record whose blocks did not all arrive does not
+//! match its hash, and the one before it is taken: the file as it was, never
+//! a mix.
 use super::read::ReadErr;
 use commonty_drive::store::StageId;
 use std::collections::HashMap;
@@ -42,8 +46,23 @@ pub(crate) trait Below: Send + Sync {
     fn remote(&self) -> bool;
 }
 
-/// Seals a scratch's key so it opens only after an unlock
-pub(crate) type SealKey<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>, String>;
+/// Unseals a kept scratch's sealed key, after an unlock
+pub(crate) type OpenKey<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>, String>;
+
+/// The key scratches are kept under, and it sealed so it opens only after
+/// an unlock: one for every scratch the app makes until it quits, each
+/// scratch's own key derived from it and its number
+pub(crate) struct KeptKey {
+    pub key: zeroize::Zeroizing<[u8; 32]>,
+    pub sealed: Vec<u8>,
+}
+
+fn own_key(master: &[u8; 32], own: u64) -> zeroize::Zeroizing<[u8; 32]> {
+    let mut h = blake3::Hasher::new_derive_key("commonty drive scratch key v1");
+    h.update(master);
+    h.update(&own.to_le_bytes());
+    zeroize::Zeroizing::new(*h.finalize().as_bytes())
+}
 
 struct St {
     size: u64,
@@ -58,9 +77,16 @@ struct St {
     free: Vec<u64>,
     left: Vec<u64>,
     next: u64,
-    // the record's number, and whether the folder holds the file's name
+    // the record's number, the place of the last flushed one (a record is
+    // written to the other), the place written last, and whether the
+    // folder holds the file's name
     seq: u64,
+    flushed_slot: u64,
+    written_slot: Option<u64>,
     named: bool,
+    // places given up (a truncation) whose numbers are cleared after the next
+    // flush, once no flushed record needs them
+    clear_later: Vec<u64>,
     // the storage staging item that keeps it across a quit, once written,
     // and the path it was staged under
     durable: Option<(String, String)>,
@@ -93,7 +119,7 @@ fn place_at(p: u64) -> u64 {
 
 fn new_st(below: Option<Arc<dyn Below>>) -> St {
     let below_len = below.as_ref().map_or(0, |b| b.len());
-    St { size: below_len, written: HashMap::new(), below, below_len, count: 0, free: vec![], left: vec![], next: 0, seq: 0, named: false, durable: None, writers: 0 }
+    St { size: below_len, written: HashMap::new(), below, below_len, count: 0, free: vec![], left: vec![], next: 0, seq: 0, flushed_slot: 1, written_slot: None, named: false, clear_later: vec![], durable: None, writers: 0 }
 }
 
 /// What a scratch kept across a kill says of itself, read back
@@ -101,13 +127,11 @@ pub(crate) struct Reopened {
     pub scratch: Arc<Scratch>,
     /// What the drive recorded with it (the file it is, its base)
     pub about: Vec<u8>,
-    /// How much of what was below still shows: the caller puts it back
-    pub below_len: u64,
 }
 
 impl Scratch {
-    /// A new scratch; kept across a kill when `seal` seals its key
-    pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>, seal: Option<SealKey>) -> Result<Arc<Scratch>, ReadErr> {
+    /// A new scratch; kept across a kill under `kept`
+    pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>, kept: Option<&KeptKey>) -> Result<Arc<Scratch>, ReadErr> {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
@@ -115,32 +139,27 @@ impl Scratch {
         let path = dir.join(format!("{:016x}", id.0));
         // never over a file there: a scratch kept from before may have this name
         let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path).map_err(ReadErr::io)?;
-        let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes().map_err(|e| ReadErr::Failed(e.to_string()))?);
-        let kept = match seal.map(|f| f(key.as_slice())) {
-            Some(Ok(sealed)) => {
-                let mut head = Vec::with_capacity(20 + sealed.len());
+        let (key, kept) = match kept {
+            Some(k) => {
+                let mut head = Vec::with_capacity(20 + k.sealed.len());
                 head.extend_from_slice(MAGIC);
                 head.extend_from_slice(&id.0.to_le_bytes());
-                head.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
-                head.extend_from_slice(&sealed);
+                head.extend_from_slice(&(k.sealed.len() as u32).to_le_bytes());
+                head.extend_from_slice(&k.sealed);
                 if head.len() as u64 > RECORD_AT {
                     return Err(ReadErr::Failed("a sealed key too long".into()));
                 }
                 file.write_all_at(&head, 0).map_err(ReadErr::io)?;
-                true
+                (own_key(&k.key, id.0), true)
             }
-            Some(Err(e)) => {
-                eprintln!("drive: a scratch kept in memory only: {e}");
-                false
-            }
-            None => false,
+            None => (zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes().map_err(|e| ReadErr::Failed(e.to_string()))?), false),
         };
         Ok(Arc::new(Scratch { id, own: id.0, path, file, key, kept, st: Mutex::new(new_st(below)) }))
     }
 
     /// A scratch kept from before a kill, with the key `open` unseals; under
     /// a new id. Blocks as flushed, or newer
-    pub fn reopen(path: &Path, id: StageId, open: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>) -> Result<Reopened, ReadErr> {
+    pub fn reopen(path: &Path, id: StageId, open: OpenKey) -> Result<Reopened, ReadErr> {
         let file = OpenOptions::new().read(true).write(true).open(path).map_err(ReadErr::io)?;
         let mut head = vec![0u8; HEAD as usize];
         let got = file.read_at(&mut head, 0).map_err(ReadErr::io)?;
@@ -152,63 +171,74 @@ impl Scratch {
         let own = u64::from_le_bytes(head[8..16].try_into().map_err(|_| bad())?);
         let n = u32::from_le_bytes(head[16..20].try_into().map_err(|_| bad())?) as usize;
         let sealed = head.get(20..20 + n).ok_or_else(bad)?;
-        let key: [u8; 32] = open(sealed).map_err(ReadErr::Failed)?.as_slice().try_into().map_err(|_| bad())?;
-        let key = zeroize::Zeroizing::new(key);
-        // the newer of the two records that open
-        let mut best: Option<(u64, Vec<u8>)> = None;
+        let master: [u8; 32] = open(sealed).map_err(ReadErr::Failed)?.as_slice().try_into().map_err(|_| bad())?;
+        let key = own_key(&master, own);
+        // the records that open, newest first
+        let mut records: Vec<(u64, u64, Vec<u8>)> = Vec::new();
         for slot in 0..2u64 {
             let at = (RECORD_AT + slot * RECORD_LEN) as usize;
             let Some(len) = head.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()) as usize) else { continue };
             let Some(body) = head.get(at + 4..at + 4 + len) else { continue };
             let aad = [RECORD_AAD, &own.to_le_bytes(), &slot.to_le_bytes()].concat();
             if let Ok(plain) = commonty_storage::crypto::open(&key, &aad, body) {
-                if plain.len() >= 8 {
-                    let seq = u64::from_le_bytes(plain[..8].try_into().unwrap_or_default());
-                    if best.as_ref().is_none_or(|(s, _)| seq > *s) {
-                        best = Some((seq, plain));
-                    }
+                if plain.len() >= 64 {
+                    records.push((u64::from_le_bytes(plain[..8].try_into().unwrap_or_default()), slot, plain));
                 }
             }
         }
-        let (seq, record) = best.ok_or_else(|| ReadErr::Failed("a kept scratch never flushed".into()))?;
-        let field = |i: usize| record.get(8 + i * 8..16 + i * 8).map(|b| u64::from_le_bytes(b.try_into().unwrap_or_default())).ok_or_else(bad);
-        let (size, below_len, count) = (field(0)?, field(1)?, field(2)?);
-        let about = record.get(32..).unwrap_or_default().to_vec();
+        records.sort_by_key(|r| std::cmp::Reverse(r.0));
         let s = Scratch { id, own, path: path.to_path_buf(), file, key, kept: true, st: Mutex::new(new_st(None)) };
-        {
-            let mut st = s.st();
-            st.size = size;
-            st.below_len = below_len;
-            st.seq = seq;
-            st.named = true;
-            st.count = count;
-            // every place: the newest block that opens, of each number in the file
-            let places = s.file.metadata().map_err(ReadErr::io)?.len().saturating_sub(HEAD).div_ceil(place_len());
-            let mut used = vec![false; places as usize];
-            for p in 0..places {
-                let mut ph = [0u8; PLACE_HEAD as usize];
-                if s.file.read_exact_at(&mut ph, place_at(p)).is_err() {
-                    continue;
-                }
-                let i = u64::from_le_bytes(ph[..8].try_into().unwrap_or_default());
-                let c = u64::from_le_bytes(ph[8..].try_into().unwrap_or_default());
-                if c == 0 || i * BLOCK >= size || st.written.get(&i).is_some_and(|(have, _)| *have >= c) {
-                    continue;
-                }
-                let mut sealed = vec![0u8; sealed_len() as usize];
-                if s.file.read_exact_at(&mut sealed, place_at(p) + PLACE_HEAD).is_err() || commonty_storage::crypto::open(&s.key, &s.aad(i, c), &sealed).is_err() {
-                    continue;
-                }
-                if let Some((_, old)) = st.written.insert(i, (c, p)) {
-                    used[old as usize] = false;
-                }
-                used[p as usize] = true;
-                st.count = st.count.max(c);
+        // every block on the disk that opens, and the highest count written
+        let places = s.file.metadata().map_err(ReadErr::io)?.len().saturating_sub(HEAD).div_ceil(place_len());
+        let mut blocks: Vec<(u64, u64, u64)> = Vec::new();
+        let mut top = 0u64;
+        for p in 0..places {
+            let mut ph = [0u8; PLACE_HEAD as usize];
+            if s.file.read_exact_at(&mut ph, place_at(p)).is_err() {
+                continue;
             }
-            st.next = places;
-            st.free = (0..places).filter(|p| !used[*p as usize]).collect();
+            let i = u64::from_le_bytes(ph[..8].try_into().unwrap_or_default());
+            let c = u64::from_le_bytes(ph[8..].try_into().unwrap_or_default());
+            if c == 0 {
+                continue;
+            }
+            top = top.max(c);
+            let mut sealed = vec![0u8; sealed_len() as usize];
+            if s.file.read_exact_at(&mut sealed, place_at(p) + PLACE_HEAD).is_ok() && commonty_storage::crypto::open(&s.key, &s.aad(i, c), &sealed).is_ok() {
+                blocks.push((i, c, p));
+            }
         }
-        Ok(Reopened { scratch: Arc::new(s), about, below_len })
+        // the newest record whose blocks are all there, as it names them
+        for (seq, slot, record) in &records {
+            let field = |i: usize| u64::from_le_bytes(record[8 + i * 8..16 + i * 8].try_into().unwrap_or_default());
+            let (size, below_len, high) = (field(0), field(1), field(2));
+            let mut map: HashMap<u64, (u64, u64)> = HashMap::new();
+            for (i, c, p) in &blocks {
+                if *c <= high && i * BLOCK < size && map.get(i).is_none_or(|(have, _)| have < c) {
+                    map.insert(*i, (*c, *p));
+                }
+            }
+            if map_hash(&map, size) != record[32..64] {
+                continue;
+            }
+            let about = record[64..].to_vec();
+            {
+                let mut st = s.st();
+                st.size = size;
+                st.below_len = below_len;
+                st.seq = *seq;
+                st.flushed_slot = *slot;
+                st.named = true;
+                // above every count on the disk: a new block never takes a number one there has
+                st.count = top;
+                let used: std::collections::HashSet<u64> = map.values().map(|(_, p)| *p).collect();
+                st.written = map;
+                st.next = places;
+                st.free = (0..places).filter(|p| !used.contains(p)).collect();
+            }
+            return Ok(Reopened { scratch: Arc::new(s), about });
+        }
+        Err(ReadErr::Failed("a kept scratch with no whole record".into()))
     }
 
     fn st(&self) -> std::sync::MutexGuard<'_, St> {
@@ -232,6 +262,9 @@ impl Scratch {
         }
         let mut out = match &st.below {
             Some(b) if i * BLOCK < st.below_len => b.read(i * BLOCK, BLOCK.min(st.below_len - i * BLOCK))?,
+            // what was under it is not here yet (read back after a kill, the
+            // boxes away): never zeros in its place
+            None if i * BLOCK < st.below_len => return Err(ReadErr::Failed("what was under this file is not here yet".into())),
             _ => Vec::new(),
         };
         out.resize(BLOCK as usize, 0);
@@ -256,14 +289,12 @@ impl Scratch {
         Ok(())
     }
 
-    // a block's place given up (a truncation): its number cleared, so it
-    // never reads back, and free after the next flush
-    fn drop_block(&self, st: &mut St, i: u64) -> Result<(), ReadErr> {
+    // a block's place given up (a truncation): free, and its number cleared
+    // so it never reads back, once no flushed record needs it
+    fn drop_block(&self, st: &mut St, i: u64) {
         if let Some((_, p)) = st.written.remove(&i) {
-            self.file.write_all_at(&[0u8; PLACE_HEAD as usize], place_at(p)).map_err(ReadErr::io)?;
-            st.left.push(p);
+            st.clear_later.push(p);
         }
-        Ok(())
     }
 
     /// [offset, offset+len), cut at its size
@@ -316,7 +347,7 @@ impl Scratch {
             }
             let gone: Vec<u64> = st.written.keys().copied().filter(|i| i * BLOCK >= size).collect();
             for i in gone {
-                self.drop_block(&mut st, i)?;
+                self.drop_block(&mut st, i);
             }
             st.below_len = st.below_len.min(size);
         }
@@ -334,13 +365,17 @@ impl Scratch {
         self.st().below.as_ref().is_some_and(|b| !b.remote())
     }
 
-    /// What it reads where it was not written, put back after a reopen
-    pub fn set_below(&self, below: Option<Arc<dyn Below>>) {
-        let mut st = self.st();
-        if below.is_none() {
-            st.below_len = 0;
-        }
-        st.below = below;
+    /// Whether all it reads is here: what was under it is attached or
+    /// copied in (a scratch read back after a kill may wait for it)
+    pub fn whole(&self) -> bool {
+        let st = self.st();
+        st.below.is_some() || st.below_len == 0
+    }
+
+    /// Its file gone now, before anything that names it (its staged save):
+    /// a kill between the two never brings it back alone
+    pub fn discard(&self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 
     /// Everything still read from below copied in, so a commit reads
@@ -381,41 +416,109 @@ impl Scratch {
         Ok(())
     }
 
-    /// Flushed: the blocks and, for a kept scratch, the record `about` (what
-    /// the drive needs to give it back after a kill) on the disk before this
-    /// returns
-    pub fn sync(&self, about: &[u8]) -> Result<(), ReadErr> {
-        let mut st = self.st();
-        if self.kept {
-            st.seq += 1;
-            let slot = st.seq % 2;
-            let mut plain = Vec::with_capacity(32 + about.len());
-            plain.extend_from_slice(&st.seq.to_le_bytes());
-            plain.extend_from_slice(&st.size.to_le_bytes());
-            plain.extend_from_slice(&st.below_len.to_le_bytes());
-            plain.extend_from_slice(&st.count.to_le_bytes());
-            plain.extend_from_slice(about);
-            let aad = [RECORD_AAD, &self.own.to_le_bytes(), &slot.to_le_bytes()].concat();
-            let sealed = commonty_storage::crypto::seal(&self.key, &aad, &plain).map_err(|e| ReadErr::Failed(e.to_string()))?;
-            if sealed.len() as u64 + 4 > RECORD_LEN {
-                return Err(ReadErr::Failed("a scratch record too long".into()));
-            }
-            let mut rec = (sealed.len() as u32).to_le_bytes().to_vec();
-            rec.extend_from_slice(&sealed);
-            self.file.write_all_at(&rec, RECORD_AT + slot * RECORD_LEN).map_err(ReadErr::io)?;
+    // the record `about` (what the drive needs to give the file back after a
+    // kill) written beside the blocks, to the place the last flushed one is
+    // not in: handed to the system, not flushed
+    fn record(&self, st: &mut St, about: &[u8]) -> Result<(), ReadErr> {
+        st.seq += 1;
+        let slot = 1 - st.flushed_slot;
+        let mut plain = Vec::with_capacity(64 + about.len());
+        plain.extend_from_slice(&st.seq.to_le_bytes());
+        plain.extend_from_slice(&st.size.to_le_bytes());
+        plain.extend_from_slice(&st.below_len.to_le_bytes());
+        plain.extend_from_slice(&st.count.to_le_bytes());
+        plain.extend_from_slice(&map_hash(&st.written, st.size));
+        plain.extend_from_slice(about);
+        let aad = [RECORD_AAD, &self.own.to_le_bytes(), &slot.to_le_bytes()].concat();
+        let sealed = commonty_storage::crypto::seal(&self.key, &aad, &plain).map_err(|e| ReadErr::Failed(e.to_string()))?;
+        if sealed.len() as u64 + 4 > RECORD_LEN {
+            return Err(ReadErr::Failed("a scratch record too long".into()));
         }
-        self.file.sync_data().map_err(ReadErr::io)?;
-        if self.kept && !st.named {
+        let mut rec = (sealed.len() as u32).to_le_bytes().to_vec();
+        rec.extend_from_slice(&sealed);
+        self.file.write_all_at(&rec, RECORD_AT + slot * RECORD_LEN).map_err(ReadErr::io)?;
+        st.written_slot = Some(slot);
+        Ok(())
+    }
+
+    /// Closed: the record written beside the blocks, so a kill from now on
+    /// loses nothing; flushed with others a moment later (`flush`). Whether
+    /// it waits for that flush (it outlives the app)
+    pub fn keep(&self, about: &[u8]) -> Result<bool, ReadErr> {
+        if !self.kept {
+            return Ok(false);
+        }
+        let mut st = self.st();
+        self.record(&mut st, about)?;
+        Ok(true)
+    }
+
+    /// Flushed: the blocks and, for a kept scratch, the record `about` on
+    /// the disk before this returns (fsync, and a rename over another file)
+    pub fn sync(&self, about: &[u8]) -> Result<(), ReadErr> {
+        if self.kept {
+            let mut st = self.st();
+            self.record(&mut st, about)?;
+        }
+        self.flush()
+    }
+
+    /// What was written to the system flushed to the disk: the last record
+    /// is the one a power cut keeps from now on
+    pub fn flush(&self) -> Result<(), ReadErr> {
+        if self.kept && !self.st().named {
             // its name in the folder, once
             if let Some(dir) = self.path.parent() {
                 File::open(dir).and_then(|d| d.sync_all()).map_err(ReadErr::io)?;
             }
-            st.named = true;
         }
-        // what the flushed record no longer needs is free to write
+        self.flush_data()
+    }
+
+    /// Whether its name still needs the folder flushed (one flush of the
+    /// folder serves every scratch flushed together)
+    pub fn needs_naming(&self) -> bool {
+        self.kept && !self.st().named
+    }
+
+    /// The blocks and record flushed; the folder flushed already
+    pub fn flush_data(&self) -> Result<(), ReadErr> {
+        let mut st = self.st();
+        self.file.sync_data().map_err(ReadErr::io)?;
+        if !self.kept {
+            return Ok(());
+        }
+        st.named = true;
+        if let Some(slot) = st.written_slot.take() {
+            st.flushed_slot = slot;
+        }
+        // what the flushed record no longer needs: numbers cleared, places free
+        for p in std::mem::take(&mut st.clear_later) {
+            self.file.write_all_at(&[0u8; PLACE_HEAD as usize], place_at(p)).map_err(ReadErr::io)?;
+            st.left.push(p);
+        }
         let left = std::mem::take(&mut st.left);
         st.free.extend(left);
         Ok(())
+    }
+
+    /// Whether all written to it is flushed: the last record is the one a
+    /// power cut keeps
+    #[cfg(test)]
+    pub fn flushed(&self) -> bool {
+        let st = self.st();
+        !self.kept || (st.written_slot.is_none() && st.named)
+    }
+
+    /// The folder it is in
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.path.parent().map(Path::to_path_buf)
+    }
+
+    /// Bytes written to it since it was made, for the flush that follows a
+    /// close (after so many bytes it comes sooner)
+    pub fn written_bytes(&self) -> u64 {
+        self.st().written.len() as u64 * BLOCK
     }
 
     pub fn writing(&self, on: bool) {
@@ -445,12 +548,34 @@ impl Scratch {
     }
 }
 
+// which block holds what, named by write count, below `size`: a record
+// whose blocks did not all reach the disk does not match it
+fn map_hash(map: &HashMap<u64, (u64, u64)>, size: u64) -> [u8; 32] {
+    let mut all: Vec<(u64, u64)> = map.iter().filter(|(i, _)| *i * BLOCK < size).map(|(i, (c, _))| (*i, *c)).collect();
+    all.sort_unstable();
+    let mut h = blake3::Hasher::new();
+    for (i, c) in all {
+        h.update(&i.to_le_bytes());
+        h.update(&c.to_le_bytes());
+    }
+    *h.finalize().as_bytes()
+}
+
 /// Whether a file in the scratch folder is a scratch kept across a kill
 /// (else it is one kept in memory only, of a process gone: nothing in it
 /// opens)
 pub(crate) fn is_kept(path: &Path) -> bool {
     let mut magic = [0u8; 8];
-    File::open(path).and_then(|f| f.read_exact_at(&mut magic, 0)).is_ok() && &magic == MAGIC
+    match File::open(path).and_then(|f| f.read_exact_at(&mut magic, 0)) {
+        Ok(()) => &magic == MAGIC,
+        // shorter than a header: never one kept
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => false,
+        Err(e) => {
+            // unreadable now: kept, so nothing is deleted that may be one
+            eprintln!("drive: a scratch not read: {e}");
+            true
+        }
+    }
 }
 
 /// The number a scratch file is named by

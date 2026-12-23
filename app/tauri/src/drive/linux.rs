@@ -716,19 +716,29 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, fs: &Fs, cl
     // as they were flushed; what of one's own stored version they did not
     // write read again from the boxes
     let open = |sealed: &[u8]| client.open_small(sealed).map_err(|e| e.to_string());
-    let back = fs.reopen_kept(&open, &names);
-    for (at, base, s, below_len) in back {
-        if below_len == 0 {
-            s.set_below(None);
-            continue;
+    let back = fs.reopen_kept(&open);
+    for (at, base, s) in back {
+        fs.wait_whole(at, base, s);
+    }
+    make_whole(fs, client);
+}
+
+/// The files read back after a kill whose stored version was not read yet:
+/// published once it is, never with holes. At each unlock and sync
+pub(crate) fn make_whole(fs: &Fs, client: &Client) {
+    for (at, base, s) in fs.take_unwhole() {
+        if !s.whole() {
+            let filled = match (&at.root, base) {
+                (Root::Own, Some(v)) => client.get_version(v).map_err(|e| e.to_string()).and_then(|b| s.fill_below(&b).map_err(|e| format!("{e:?}"))),
+                _ => Err("nothing to read it from".to_string()),
+            };
+            if let Err(e) = filled {
+                eprintln!("drive: a file from before waits for what was under it: {e}");
+                fs.wait_whole(at, base, s);
+                continue;
+            }
         }
-        let filled = match (&at.root, base) {
-            (Root::Own, Some(v)) => client.get_version(v).map_err(|e| e.to_string()).and_then(|b| s.fill_below(&b).map_err(|e| format!("{e:?}"))),
-            _ => Err("nothing to read it from".to_string()),
-        };
-        if let Err(e) = filled {
-            eprintln!("drive: a file from before read back without what was under it: {e}");
-        }
+        fs.put_back(at, base, s);
     }
 }
 
@@ -888,11 +898,9 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
             continue;
         }
         // renamed since it was staged (an editor's temporary file put in
-        // place): staged again under its name, the old one gone
-        if let Some((name, _)) = staged {
-            let _ = std::fs::remove_file(item(&name));
-            s.set_durable(None);
-        }
+        // place): staged again under its name, the old one gone once the
+        // new one is there and the scratch names it
+        let old = staged.map(|(name, _)| name);
         if commonty_drive::stage::litter(spot.name(), false) {
             continue;
         }
@@ -905,6 +913,9 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
                 s.set_durable(Some((name, path)));
                 // a restart takes the staged save, not the scratch as well
                 fs.mark_staged(&s, &spot, base);
+                if let Some(old) = old {
+                    let _ = std::fs::remove_file(item(&old));
+                }
             }
             Err(e) => eprintln!("drive: not staged yet: {e}"),
         }
@@ -923,6 +934,9 @@ pub(crate) fn staged_path(at: &Spot) -> String {
 /// Scratches committed: they and their staged saves go
 pub(crate) fn drop_staged(fs: &Fs, storage: &Path) {
     for s in fs.take_unused() {
+        // the scratch first, its staged save after: a kill between the two
+        // never brings back a scratch whose save went up
+        s.discard();
         if let Some((name, _)) = s.durable() {
             let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(name));
         }
@@ -998,6 +1012,8 @@ pub(crate) fn synced(device: &Device, c: &Client) {
         return;
     }
     lock(&l.retry).changed();
+    // files read back after a kill whose stored version can be read now
+    make_whole(&l.fs, c);
     let spaces = l.spaces.get();
     l.take(snapshot_with(c, device.session().is_some(), &spaces));
 }

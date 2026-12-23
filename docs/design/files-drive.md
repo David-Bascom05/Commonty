@@ -170,6 +170,38 @@ out). The drive adds no lock of its own on the window's path.
   runs on the drive's worker: it takes the client between the sync's steps
   (at most one step's wait, which no callback sees). A file being committed
   reads from its staging until the new version is in the catalog.
+- Durable writes. When close has returned, the file's bytes survive the
+  app killed, at any moment after; when fsync has returned (or a rename
+  over another file, as editors save), they survive a power cut too. A
+  power cut takes at most what was closed in the last second before it,
+  as on an ordinary disk with a journalling file system, and a file is
+  then as it was before, never a mix. Whoever holds the file open.
+  - How: a file being written is a sealed scratch in the storage folder.
+    Its key is derived from one key the app makes when it starts, sealed
+    to the account's inbox key in each scratch's header, so it opens only
+    after an unlock (nothing readable while locked). At close a small
+    sealed record goes beside the blocks: the size, the file it is, the
+    version it was based on, the highest write count and a hash of which
+    block holds what. Close writes it to the system and returns; the
+    flush follows for every file closed meanwhile together, at most a
+    second later or after 64 MiB. fsync writes the record and flushes
+    before it returns. A block is never written over while the last
+    flushed record needs it, and a record goes to the place the last
+    flushed one is not in: after a power cut a record whose blocks did not
+    all arrive does not match its hash, and the one before it is taken.
+  - Back after a restart: at the unlock the scratches kept from before
+    come back into the folder; what of one's own stored version they did
+    not write is read again from the boxes, and until it is the file
+    waits on the disk, listed as waiting, never shown or sent with holes.
+    A scratch staged since gives way to its staged save; the scratch is
+    deleted before its staged save, never after, so one whose save went
+    up never comes back over what came after it. A device taken off the
+    account tells the person of each change not sent, then deletes them.
+  - Cost on a laptop (measured, `measure_durable_costs`): fsync a little
+    slower than before (2,943 a second then, 2,832 now, a plain disk
+    5,600 to 6,900); 10,000 files of 2 KB written and closed take 6.2 s,
+    against 1.8 s before and 0.3 s on a plain disk. The phone's numbers
+    are not measured yet.
 - Photos changes (rename, Trash, import) run on the same worker through the
   Photos library's own writer (`photos::writer`), never inside a callback.
 - Every platform callback runs off the window's thread. A test holds the

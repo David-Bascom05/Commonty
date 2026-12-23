@@ -7,7 +7,10 @@
 //! sync's steps. `fuse.rs` puts this on `/dev/fuse`; the tests call it
 //! directly.
 use super::read::{self, Chunked, Env, Kept, ReadErr, Source};
-use super::scratch::{Below, Scratch};
+use super::scratch::{Below, KeptKey, OpenKey, Scratch};
+
+/// A scratch read back after a kill: where it goes, on what, and it
+pub(crate) type Back = (Spot, Option<VersionId>, Arc<Scratch>);
 use commonty_drive::guard::Question;
 use commonty_drive::names;
 use commonty_drive::stage::{self, Event, Refused, Stage, Staged, Target};
@@ -214,6 +217,77 @@ struct Restored {
     told: bool,
 }
 
+// The flush after closes: every scratch closed meanwhile flushed together,
+// at most a second after the first, or sooner after so many bytes
+pub(crate) struct Flusher {
+    todo: Mutex<(Vec<Arc<Scratch>>, u64, Option<Instant>)>,
+    wake: Condvar,
+}
+
+const FLUSH_AFTER: Duration = Duration::from_secs(1);
+const FLUSH_BYTES: u64 = 64 << 20;
+// in every build, the release's too: a power cut takes at most a second of
+// closed files (files-drive.md, Durable writes)
+const _: () = assert!(FLUSH_AFTER.as_secs() <= 1 && FLUSH_BYTES <= 64 << 20);
+
+impl Flusher {
+    fn new() -> Arc<Flusher> {
+        let f = Arc::new(Flusher { todo: Mutex::new((Vec::new(), 0, None)), wake: Condvar::new() });
+        let weak = Arc::downgrade(&f);
+        std::thread::spawn(move || loop {
+            let Some(f) = weak.upgrade() else { return };
+            let batch = {
+                let mut t = lock(&f.todo);
+                match t.2 {
+                    Some(first) if first.elapsed() >= FLUSH_AFTER || t.1 >= FLUSH_BYTES => {
+                        t.1 = 0;
+                        t.2 = None;
+                        std::mem::take(&mut t.0)
+                    }
+                    Some(first) => {
+                        let left = FLUSH_AFTER.saturating_sub(first.elapsed());
+                        drop(f.wake.wait_timeout(t, left));
+                        continue;
+                    }
+                    None => {
+                        drop(f.wake.wait_timeout(t, FLUSH_AFTER));
+                        continue;
+                    }
+                }
+            };
+            // the folder once for the new names, then each file
+            if let Some(dir) = batch.iter().find(|s| s.needs_naming()).and_then(|s| s.folder()) {
+                if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+                    eprintln!("drive: the scratch folder not flushed: {e}");
+                }
+            }
+            for s in batch {
+                if let Err(e) = s.flush_data() {
+                    eprintln!("drive: a closed file not flushed: {e:?}");
+                }
+            }
+        });
+        f
+    }
+
+    #[cfg(test)]
+    /// When the flush of what it holds is due: at most FLUSH_AFTER after
+    /// the first close it holds
+    pub fn due(&self) -> Option<Instant> {
+        lock(&self.todo).2.map(|first| first + FLUSH_AFTER)
+    }
+
+    fn add(&self, s: Arc<Scratch>) {
+        let mut t = lock(&self.todo);
+        t.1 += s.written_bytes();
+        if !t.0.iter().any(|x| x.id == s.id) {
+            t.0.push(s);
+        }
+        t.2.get_or_insert_with(Instant::now);
+        self.wake.notify_all();
+    }
+}
+
 // what a kept scratch's record says it is: where, on what, and the staged
 // save that keeps it now, if any
 fn about(at: &Spot, base: Option<VersionId>, item: Option<&str>) -> Vec<u8> {
@@ -302,6 +376,11 @@ pub(crate) struct Fs {
     // a space's saves staged before a restart, read back at the unlock:
     // recorded once the space is in the tree again
     restored: Mutex<Vec<Restored>>,
+    // the closed files written to the system and not flushed yet
+    pub(crate) flusher: Arc<Flusher>,
+    kept_key: Mutex<Option<Arc<KeptKey>>>,
+    // read back after a kill and waiting for what was under them
+    unwhole: Mutex<Vec<Back>>,
     // a tree read unlocked since the app started: until then (locked after a
     // restart) a folder's names are not known, and none is listed as empty
     known: AtomicBool,
@@ -431,6 +510,9 @@ impl Fs {
             freeing: Mutex::new(Default::default()),
             restored: Mutex::new(Vec::new()),
             known: AtomicBool::new(false),
+            flusher: Flusher::new(),
+            kept_key: Mutex::new(None),
+            unwhole: Mutex::new(Vec::new()),
         }
     }
 
@@ -742,12 +824,8 @@ impl Fs {
     // by which time it is staged or read back, or not needed
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
         let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
-        let storage = self.dir.parent().map(Path::to_path_buf);
-        let seal = move |k: &[u8]| match &storage {
-            Some(dir) => commonty_storage::staging::seal_small(dir, k).map_err(|e| e.to_string()),
-            None => Err("no storage folder".to_string()),
-        };
-        let s = Scratch::new(&self.scratch_dir, id, below, Some(&seal)).map_err(|_| Errno::EIO)?;
+        let kept = self.kept_key();
+        let s = Scratch::new(&self.scratch_dir, id, below, kept.as_deref()).map_err(|_| Errno::EIO)?;
         s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
         between_steps();
@@ -1033,6 +1111,24 @@ impl Fs {
     /// `exchange` are rename(2)'s flags
     #[allow(clippy::too_many_arguments)]
     pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()> {
+        let over = self.named(newparent, newname).is_ok();
+        self.rename_in(parent, name, newparent, newname, noreplace, exchange, pid)?;
+        // over another file, as an editor saves: flushed before it returns,
+        // under its new name
+        if over {
+            if let Ok(e) = self.named(newparent, newname) {
+                if let (Key::Store(spot), Body::Scratch(id)) = (&e.key, &e.body) {
+                    if let Some(s) = self.scratch(*id) {
+                        s.sync(&self.about_of(&s, spot)).map_err(|e| read_errno(&e))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rename_in(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()> {
         if exchange {
             return Err(Errno::EINVAL);
         }
@@ -1139,8 +1235,12 @@ impl Fs {
         if s.over_local() || (spot.root != Root::Own && s.waits_on_boxes()) {
             s.settle().map_err(|e| read_errno(&e))?;
         }
+        s.sync(&self.about_of(s, &spot)).map_err(|e| read_errno(&e))
+    }
+
+    fn about_of(&self, s: &Scratch, spot: &Spot) -> Vec<u8> {
         let base = lock(&self.stage).staged_files().into_iter().find(|(_, id, _)| *id == s.id).and_then(|(_, _, b)| b);
-        s.sync(&about(&spot, base, s.durable().map(|(item, _)| item).as_deref())).map_err(|e| read_errno(&e))
+        about(spot, base, s.durable().map(|(item, _)| item).as_deref())
     }
 
     /// A scratch's record written again once it is staged, so a restart
@@ -1156,9 +1256,16 @@ impl Fs {
     /// place is known (`record_restored`); each with how much of its stored
     /// version still shows, for the caller to put back. Those staged since
     /// (the staged save is taken instead) and those that never flushed go
-    pub fn reopen_kept(&self, open: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>, staged: &[String]) -> Vec<(Spot, Option<VersionId>, Arc<Scratch>, u64)> {
+    pub fn reopen_kept(&self, open: OpenKey) -> Vec<Back> {
         let mut out = Vec::new();
-        let Ok(rd) = std::fs::read_dir(&self.scratch_dir) else { return out };
+        let rd = match std::fs::read_dir(&self.scratch_dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+            Err(e) => {
+                eprintln!("drive: the scratches from before not read: {e}");
+                return out;
+            }
+        };
         let mine: std::collections::HashSet<StageId> = lock(&self.scratches).keys().copied().collect();
         for e in rd.flatten() {
             let path = e.path();
@@ -1174,29 +1281,75 @@ impl Fs {
                 }
             };
             let Some((at, base, item)) = about_parse(&r.about) else { continue };
-            if item.is_some_and(|i| staged.contains(&i)) || self.restored_or_staged_spot(&at) {
-                // taken from its staged save, or there already: this one goes with its drop
+            // staged since: taken from its staged save now, or gone up
+            // already (its staged save is deleted only after it): never
+            // brought back to be saved over what came after
+            if item.is_some() || self.restored_or_staged_spot(&at) {
+                r.scratch.discard();
                 continue;
             }
-            r.scratch.writing(true);
-            lock(&self.scratches).insert(id, r.scratch.clone());
-            lock(&self.restored).push(Restored { at: at.clone(), base, scratch: r.scratch.clone(), told: false });
-            r.scratch.writing(false);
-            out.push((at, base, r.scratch, r.below_len));
+            out.push((at, base, r.scratch));
         }
         out
     }
 
+    // the key scratches are kept under, sealed to the inbox key of the
+    // storage folder the drive's folder is in, once until the app quits;
+    // None (kept in memory only) where there is none
+    fn kept_key(&self) -> Option<Arc<KeptKey>> {
+        let mut k = lock(&self.kept_key);
+        if k.is_none() {
+            let dir = self.dir.parent()?;
+            let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().ok()?);
+            match commonty_storage::staging::seal_small(dir, key.as_slice()) {
+                Ok(sealed) => *k = Some(Arc::new(KeptKey { key, sealed })),
+                Err(e) => eprintln!("drive: scratches kept in memory only: {e}"),
+            }
+        }
+        k.clone()
+    }
+
     fn restored_or_staged_spot(&self, at: &Spot) -> bool {
-        lock(&self.restored).iter().any(|r| r.at == *at)
+        lock(&self.restored).iter().any(|r| r.at == *at) || lock(&self.unwhole).iter().any(|(a, _, _)| a == at)
+    }
+
+    /// A scratch read back after a kill, whole: in the folder again once its
+    /// place is known (`record_restored`)
+    pub fn put_back(&self, at: Spot, base: Option<VersionId>, s: Arc<Scratch>) {
+        s.writing(true);
+        lock(&self.scratches).insert(s.id, s.clone());
+        lock(&self.restored).push(Restored { at, base, scratch: s.clone(), told: false });
+        s.writing(false);
+    }
+
+    /// One read back whose stored version could not be read (the boxes
+    /// away): kept on the disk and listed as waiting, never published with
+    /// holes; tried again at the next sync and unlock (`take_unwhole`)
+    pub fn wait_whole(&self, at: Spot, base: Option<VersionId>, s: Arc<Scratch>) {
+        self.backend.tell(Notice::Waiting(at.clone(), true));
+        lock(&self.unwhole).push((at, base, s));
+    }
+
+    pub fn take_unwhole(&self) -> Vec<Back> {
+        std::mem::take(&mut *lock(&self.unwhole))
     }
 
     /// The program's close (the kernel's flush, answered before close
     /// returns; the release comes later, on its own)
     pub fn flush(&self, fh: u64) -> Res<()> {
         let h = self.handle(fh)?;
-        if h.wrote.load(Ordering::SeqCst) {
-            self.flushed(&h)?;
+        if !h.wrote.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let HBody::Scratch(s) = &*lock(&h.body) else { return Ok(()) };
+        let Key::Store(spot) = lock(&h.key).clone() else { return Ok(()) };
+        if s.over_local() || (spot.root != Root::Own && s.waits_on_boxes()) {
+            s.settle().map_err(|e| read_errno(&e))?;
+        }
+        // written to the system before close returns: a kill from now on
+        // loses nothing; flushed with the others a moment later
+        if s.keep(&self.about_of(s, &spot)).map_err(|e| read_errno(&e))? {
+            self.flusher.add(s.clone());
         }
         Ok(())
     }
@@ -1451,6 +1604,24 @@ impl Fs {
     /// This device was removed from the account: everything kept of the
     /// files goes, and the folder lists nothing
     pub fn revoked(&self) {
+        // the person told first of each change not sent, then nothing of
+        // them is kept: the scratches kept across a kill go with the rest
+        let mut unsent: Vec<Spot> = lock(&self.stage).staged_files().into_iter().map(|f| f.0).collect();
+        unsent.extend(lock(&self.restored).iter().map(|r| r.at.clone()));
+        unsent.extend(lock(&self.unwhole).iter().map(|u| u.0.clone()));
+        for at in unsent {
+            self.backend.tell(Notice::Refused(at, "not sent: this device was taken off the account".into()));
+        }
+        lock(&self.unwhole).clear();
+        match std::fs::read_dir(&self.scratch_dir) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("drive: the scratches not cleared: {e}"),
+        }
         self.kept.clear();
         lock(&self.restored).clear();
         *lock(&self.stage) = Stage::new();

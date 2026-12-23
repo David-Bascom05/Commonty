@@ -1944,7 +1944,7 @@ fn a_file_renamed_over_another_survives_a_kill() {
         }
         killed_and_started_again(&mut w);
         let report = w.read_all(&["Files", "report.txt"]).unwrap();
-        let beside = w.read_all(&["Files", ".report.txt.swp"]).ok();
+        let beside = w.fs.lookup(w.ino(&["Files"]), OsStr::new(".report.txt.swp")).ok().and_then(|_| w.read_all(&["Files", ".report.txt.swp"]).ok());
         // the new text is never lost: in place, or still beside it
         assert!(report == b"the new report" || beside.as_deref() == Some(&b"the new report"[..]), "kill after step {kill_after}: {:?}", String::from_utf8_lossy(&report));
     }
@@ -2085,4 +2085,122 @@ fn measure_durable_costs() {
     }
     let drive_copy = t.elapsed().as_secs_f64();
     println!("durable costs: fsyncs a second, disk {disk_fsync:.0}, drive {drive_fsync:.0}; 10,000 files of 2 KB written and closed, disk {disk_copy:.2} s, drive {drive_copy:.2} s");
+}
+
+// A power cut after a close and before the flush that follows it: the
+// blocks of the last write did not reach the disk, its record did. The
+// record does not match the blocks there, the one before it is taken: the
+// file as last flushed, whole, never a mix
+#[test]
+fn a_power_cut_before_the_flush_after_a_close_gives_the_file_before() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "plan.txt");
+    let first = [vec![1u8; 70_000], vec![2u8; 10]].concat();
+    f.write(&w, 0, &first);
+    f.fsync(&w);
+    f.write(&w, 0, &[9u8; 100]);
+    f.close(&w);
+    // the cut: the last block written never reached the disk
+    let dir = w.dir.path().join("dev").join("drive").join("scratch");
+    let scratch = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).max_by_key(|p| std::fs::metadata(p).map_or(0, |m| m.len())).unwrap();
+    let len = std::fs::metadata(&scratch).unwrap().len();
+    let place = 16 + (64 << 10) + commonty_storage::crypto::OVERHEAD as u64;
+    std::fs::OpenOptions::new().write(true).open(&scratch).unwrap().set_len(len - place).unwrap();
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "plan.txt"]).unwrap(), first, "as flushed, never a mix");
+}
+
+// One's own file read back after a kill while its stored version cannot be
+// read (the boxes' answers fail their checks): never shown or sent with
+// holes; meanwhile other files are read, written and sent; once the boxes
+// answer it is whole and goes up as it was written
+#[test]
+fn a_file_read_back_with_its_stored_version_away_waits_and_is_never_sent_with_holes() {
+    let mut w = world();
+    let old = data(300_000, 71);
+    w.put_up(&[("big.db", &old), ("other.txt", b"other")]);
+    let mut big = open_old(&w, &["Files", "big.db"], &old);
+    big.write(&w, 70_000, &data(5_000, 72));
+    big.close(&w);
+    for b in &w.boxes {
+        b.bad.store(true, Ordering::SeqCst);
+    }
+    killed_and_started_again(&mut w);
+    // meanwhile: a new file written and sent, nothing of big.db
+    let mut n = open_new(&w, &["Files"], "new.txt");
+    n.write(&w, 0, b"made meanwhile");
+    n.close(&w);
+    w.fs.release(n.fh).unwrap();
+    w.commit(SETTLE + 1);
+    // the boxes answer: nothing of big.db was sent meanwhile
+    for b in &w.boxes {
+        b.bad.store(false, Ordering::SeqCst);
+    }
+    assert_eq!(w.stored("new.txt").unwrap(), b"made meanwhile");
+    assert_eq!(w.stored("big.db").unwrap(), old, "never sent with holes");
+    // then whole, back, and sent as written
+    super::linux::make_whole(&w.fs, &w.c);
+    w.fs.record_restored(w.fake.now());
+    assert_eq!(w.read_all(&["Files", "big.db"]).unwrap(), big.now);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("big.db").unwrap(), big.now);
+}
+
+// A save staged and gone up, then a newer version from another device: a
+// kill after each step never brings the old save back over the newer one
+#[test]
+fn a_save_that_went_up_never_comes_back_over_a_newer_one_after_a_kill() {
+    for kill_after in 0..4 {
+        let mut w = world();
+        w.put_up(&[("plan.txt", b"the plan")]);
+        let mut f = open_old(&w, &["Files", "plan.txt"], b"the plan");
+        f.write(&w, 0, b"our plan");
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+        let dev = w.dir.path().join("dev");
+        for step in 0..kill_after {
+            match step {
+                0 => keep_staged(&w.fs, &dev, w.fake.now()),
+                1 => w.commit(SETTLE + 1),
+                _ => {
+                    w.c.put("plan.txt", b"their newer plan").unwrap();
+                    w.c.sync().unwrap();
+                    w.refresh();
+                }
+            }
+        }
+        killed_and_started_again(&mut w);
+        w.commit(SETTLE_DELETE + 1);
+        if kill_after < 3 {
+            w.c.put("plan.txt", b"their newer plan").unwrap();
+            w.c.sync().unwrap();
+            w.refresh();
+            w.commit(SETTLE_DELETE + 1);
+        }
+        assert_eq!(w.stored("plan.txt").unwrap(), b"their newer plan", "killed after step {kill_after}: the newer one stands");
+    }
+}
+
+// The flush after a close is due at most a second after it (asked of the
+// flusher, not timed) and happens when due, in this build as in the
+// release's (the bounds are asserted where they are set)
+#[test]
+fn a_closed_file_is_flushed_within_a_second() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "note.txt");
+    f.write(&w, 0, b"kept");
+    f.close(&w);
+    let closed = Instant::now();
+    let due = w.fs.flusher.due();
+    let id = w.fs.scratches.lock().unwrap().keys().copied().max().unwrap();
+    let s = w.fs.scratch(id).unwrap();
+    // already flushed (the flusher was quick), or due within the second
+    assert!(s.flushed() || due.is_some_and(|d| d <= closed + Duration::from_secs(1)), "due {:?} after the close", due.map(|d| d.saturating_duration_since(closed)));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.flushed() {
+        assert!(Instant::now() < end, "never flushed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
