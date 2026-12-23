@@ -96,6 +96,8 @@ let
     ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
+    # named by the storage crate's manifest, so cargo wants the file
+    ../core/storage/store/tests/scale_pins.rs
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
