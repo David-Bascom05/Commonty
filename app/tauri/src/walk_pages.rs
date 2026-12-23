@@ -106,6 +106,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         "remote" => return Ok(json!({ "n": REMOTE.load(Ordering::SeqCst) })),
         "walk_remote" => {
             REMOTE.fetch_add(1, Ordering::SeqCst);
+            // another device's new page, as its objects would bring it in
+            if let Some(title) = action["add_page"].as_str() {
+                let id = p.handle(&json!({ "do": "add_page", "section": "private" }))?["id"].as_str().ok_or("no page")?.to_string();
+                return p.handle(&json!({ "do": "edit", "page": id, "edits": [{ "do": "set_title", "title": title }] }));
+            }
             let page = p.handle(&json!({ "do": "open" }))?["last"].as_str().ok_or("no page is open")?.to_string();
             return p.handle(&json!({ "do": "edit", "page": page, "edits": action["edits"] }));
         }

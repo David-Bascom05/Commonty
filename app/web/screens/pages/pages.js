@@ -967,18 +967,22 @@ function watchOthers(page, mirror, rev, count, title, body, focusAt) {
   body.addEventListener("compositionend", () => { composing = false; });
   // what the app had taken in when this page was read
   let seen = count;
-  const tick = async () => {
-    if (!body.isConnected || shown !== page) { document.removeEventListener("visibilitychange", shownAgain); return; }
-    timer = document.hidden ? null : setTimeout(tick, 2500);
-    if (document.hidden || composing || waiting()) return;
+  let checking = false;
+  // Is there something new from another device? One number from the app, and only when it moved is the page
+  // (and the list of pages) read again
+  const check = async () => {
+    if (!body.isConnected || shown !== page) { stop(); return; }
+    if (document.hidden || composing || waiting() || checking) return;
+    checking = true;
     let fresh;
     try {
       const n = (await ask({ do: "remote" })).n;
       if (seen === null) { seen = n; return; }
       if (n === seen) return;
+      await refreshTree(page);
       fresh = await ask({ do: "read", page, since: rev });
       seen = n;
-    } catch { return; }
+    } catch { return; } finally { checking = false; }
     // what was typed while the answer came is not in it: look again next time
     if (fresh.same || waiting() || !body.isConnected || shown !== page) return;
     rev = fresh.rev;
@@ -1012,10 +1016,34 @@ function watchOthers(page, mirror, rev, count, title, body, focusAt) {
       if (mirror.blocks[i]) focusAt(mirror.blocks[i].id, "end");
     }
   };
-  let timer = setTimeout(tick, 2500);
-  // hidden: no timer runs; shown again: look now
-  const shownAgain = () => { if (!document.hidden && timer === null) tick(); };
+  // Told by the app when a sync took something in (`commonty-changed`, naming "pages"): look at once. A slow
+  // check besides, for a signal that did not come; none while the window is hidden, and a look when it is shown
+  const SLOW = 30_000;
+  let timer = null;
+  const loop = () => { timer = document.hidden ? null : setTimeout(async () => { await check(); loop(); }, SLOW); };
+  const shownAgain = () => { if (!document.hidden) { check(); if (timer === null) loop(); } };
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+    document.removeEventListener("visibilitychange", shownAgain);
+    if (checkNow === check) checkNow = null;
+  };
+  checkNow = check;
   document.addEventListener("visibilitychange", shownAgain);
+  loop();
+}
+
+// the open page's look at what other devices wrote, for the app's word that something came in
+let checkNow = null;
+
+// the list of pages read again when another device changed it: drawn anew only when it is not what is shown
+async function refreshTree(page) {
+  const o = await ask({ do: "open" });
+  const inSpace = Boolean(currentSpace()?.id);
+  const next = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
+  if (JSON.stringify(next) === JSON.stringify(tree)) return;
+  tree = next;
+  document.querySelector(".pages-screen > .pages-side")?.replaceWith(sidebar(page, o.spaces ?? []));
 }
 
 let drawBlocks = () => {};
@@ -1155,6 +1183,10 @@ export const pages = {
       fail(e);
     });
     return wrap;
+  },
+  // the app's word that a sync took something in (app.js, `commonty-changed`): the open page looks at once
+  changed(services) {
+    if (services.includes("pages")) checkNow?.();
   },
   leave() { closeSlash(); root = null; $("header").update({ sub: false }); },
   // on a phone, from a page back to the list of pages
