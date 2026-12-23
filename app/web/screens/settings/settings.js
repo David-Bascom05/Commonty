@@ -441,8 +441,15 @@ function storageTab() {
     meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
       `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
   }) : null;
+  // said once, here, where a member can add a box
+  const homes = status.homesShort ? el("c-row", {
+    icon: "box", title: "Protection against losing a home", badge: "Best effort", badgeTone: "amber",
+    meta: status.homesShort === 1
+      ? "Your boxes are all in one home. Add boxes in two other homes to protect your files."
+      : "Your boxes are in two homes. Add a box in a third home to protect your files.",
+  }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, sharedRow)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, sharedRow, homes)));
 }
 
 function device() {

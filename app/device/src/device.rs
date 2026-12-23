@@ -106,6 +106,8 @@ pub struct Device {
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
+    // Status::homes_short as the last sync found it; 0 for nothing to say
+    homes_short: std::sync::atomic::AtomicUsize,
     /// the client's read copies, what reads run on (reads.rs)
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
@@ -216,6 +218,7 @@ impl Device {
             back: std::sync::Condvar::new(),
             feed: Default::default(),
             sender: Default::default(),
+            homes_short: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
@@ -305,6 +308,7 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
             crash_waiting,
         }
     }
@@ -696,6 +700,7 @@ impl Device {
         // device's own key once listed
         self.learn_boxes(client);
         self.net.connect(client);
+        self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         crate::plans::renew(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,

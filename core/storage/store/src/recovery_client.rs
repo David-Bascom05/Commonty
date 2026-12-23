@@ -652,6 +652,15 @@ impl Client {
         Ok(if unknown && !(self.account_confirmed() && !self.account.links.is_empty()) { Protection::Unknown } else { Protection::BestEffort })
     }
 
+    /// For files that are not protected because the boxes are in too few
+    /// homes: in how many they are (one or two). None once protected, with
+    /// three homes, or before any box's home is known
+    pub fn homes_short(&self) -> Option<usize> {
+        if self.protection_established() { return None; }
+        let homes: BTreeSet<u64> = self.protection_places().ok()?.into_iter().filter(|p| p.up && p.home != 0).map(|p| p.home).collect();
+        (1..3).contains(&homes.len()).then_some(homes.len())
+    }
+
     // protected, or not known not to be: never best effort by mistake
     pub fn protection_established(&self) -> bool {
         !matches!(self.protection_state(), Ok(Protection::BestEffort))

@@ -115,6 +115,9 @@ pub struct Status {
     pub users_forked: Option<String>,
     /// Separate from personal storage: every shared namespace needs its own admission.
     pub shared_protection: Option<SharedProtection>,
+    /// the boxes are in only this many homes (one or two), so the files are
+    /// not protected against losing a home
+    pub homes_short: Option<usize>,
     /// crash reports waiting for the person to send or not (crash reports
     /// on and Always send off; docs/design/app.md, Crash reports)
     pub crash_waiting: usize,
