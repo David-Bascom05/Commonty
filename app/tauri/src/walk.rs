@@ -1589,7 +1589,7 @@ fn desktop() -> Vec<Step> {
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
         // again after
-        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In Family,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
@@ -2254,7 +2254,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         entries: (0..60).map(|i| (photo_id(202507, 900 + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
     });
-    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
         "canAdd": true, "canManage": true,
         "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600,
             // the second a phone's video (WALK_VIDEO), as a shared one plays
@@ -2270,7 +2270,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         json!({ "members": m, "others": others, "canManage": true })
     };
     match action["do"].as_str().unwrap_or_default() {
-        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
         "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
         "sharedAdd" => {
