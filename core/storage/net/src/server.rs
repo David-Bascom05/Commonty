@@ -611,7 +611,11 @@ impl PieceServer {
         // read and checked outside the lock the other owners' requests wait
         // on; a newer one a put stored meanwhile stays
         let space = Scoped::new(self.store.clone(), owner);
-        let found = crate::service::signers_in(&space, owner);
+        // a disk that did not answer says nothing of the account: nobody
+        // signs this time, and it is read again the next
+        let Ok(found) = crate::service::signers_read(&space, owner) else {
+            return Signers { owner: *owner, root: None, devices: vec![] };
+        };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
     }

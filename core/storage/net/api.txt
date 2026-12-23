@@ -947,6 +947,7 @@ crate::service: pub fn describe(r: &Report) -> String
 crate::service: pub fn lan_addrs(listen: &str) -> Vec<String>
 crate::service: pub fn my_place(key: &SigningKey) -> u64
 crate::service: pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers
+crate::service: pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Signers>
 crate::service: pub fn spaces(data: &std::path::Path) -> Vec<Key>
 crate::service: pub fn spaces_in(store: &dyn PieceStore) -> Vec<Key>
 crate::service: pub fn udp_addrs(http: &[String]) -> Vec<String>

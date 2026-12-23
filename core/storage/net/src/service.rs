@@ -6,8 +6,7 @@ use crate::resource::{DiskSaid, Said};
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
-use commonty_storage::boxes::PieceStore;
-use commonty_storage::boxes::Scoped;
+use commonty_storage::boxes::{says_absent, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
 use commonty_storage::repair::{deliver, missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
@@ -1160,20 +1159,21 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
-    let held = store
-        .get(ACCOUNT)
-        .ok()
-        .and_then(|b| Account::decode(&b).ok())
-        .filter(|a| a.owner == *owner && a.valid());
-    match held {
+    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![] })
+}
+
+// the same, or an error when the store could not be read
+pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Signers> {
+    let held = match store.get(ACCOUNT) {
+        Ok(b) => Account::decode(&b).ok().filter(|a| a.owner == *owner && a.valid()),
+        Err(e) if says_absent(&e) => None,
+        Err(e) => return Err(e),
+    };
+    Ok(match held {
         Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => Signers {
-            owner: *owner,
-            root: None,
-            devices: vec![],
-        },
+        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![] },
         None => Signers::root(*owner),
-    }
+    })
 }
 
 pub fn describe(r: &Report) -> String {

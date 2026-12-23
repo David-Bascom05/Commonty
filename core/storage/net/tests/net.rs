@@ -4015,3 +4015,19 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     assert!(old_budget.counts().0 <= u64::from(caps.minute));
     assert_eq!(all_pieces_somewhere(&w), stripes);
 }
+
+// A disk that does not answer for a moment says nothing of who signs: the box
+// refused the member until it started again
+#[test]
+fn a_disk_that_failed_once_leaves_no_member_refused() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let keys = Keys::generate().unwrap();
+    let power = Arc::new(commonty_storage::boxes::Faults::default());
+    let disk = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap().with_faults(power.clone()));
+    let server = PieceServer::new(disk, SigningKey::from_bytes(&[1; 32]), &[keys.owner()], &[], &[], 1 << 30);
+    power.crash_after(0);
+    assert!(power.step().is_err());
+    assert!(!server.signers(&keys.owner()).accepts(&keys.owner()), "with no disk nobody signs");
+    power.disarm();
+    assert!(server.signers(&keys.owner()).accepts(&keys.owner()));
+}
