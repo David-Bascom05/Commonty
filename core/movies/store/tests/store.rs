@@ -223,3 +223,56 @@ fn a_close_while_the_cache_writes_never_waits_on_it() {
 fn two_place(two: &std::sync::RwLock<Movies>, mine: &Mem, at: u32) {
     let _ = two.write().unwrap().set_place(&Mine(mine), "00000000000000000000000000000001", Place::new(at, Some(6000), i64::from(at), "laptop"), at % 50 == 0);
 }
+
+
+// the person's own storage, down or up at will
+struct Down<'a> { inner: &'a Mem, down: std::sync::atomic::AtomicBool }
+impl Down<'_> {
+    fn check(&self) -> Result<(), String> { if self.down.load(std::sync::atomic::Ordering::SeqCst) { Err("storage cannot be reached".into()) } else { Ok(()) } }
+}
+impl Blobs for Down<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.check()?; self.inner.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.check()?; self.inner.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.check()?; self.inner.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.check()?; self.inner.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn a_place_whose_save_failed_is_marked_not_sent_and_sent_at_the_next_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+    let file = bytes(1 << 20, 3);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = adding("Charade (1963).mp4", file.len() as u64);
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    let down = Down { inner: &mine, down: std::sync::atomic::AtomicBool::new(true) };
+
+    // the save to the person's own storage fails: the place stays here, with a mark that it was not sent
+    assert!(m.set_place(&Mine(&down), &v, Place::new(600, Some(6000), 200, "laptop"), true).is_err());
+    assert_eq!(m.unsent(), vec![t.clone()]);
+    assert!(mine.list("movies/p/").unwrap().is_empty());
+    // a place not asked to be stored (the player's own ticks) leaves no mark
+    let before = m.unsent();
+    m.set_place(&Mine(&down), &v, Place::new(650, Some(6000), 201, "laptop"), false).unwrap();
+    assert_eq!(m.unsent(), before);
+    // the mark is kept with the library: it is still there when the app is opened again
+    drop(m);
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+    assert_eq!(m.unsent(), vec![t.clone()]);
+
+    // a sync while storage is down changes nothing; the next one that reaches it sends the place
+    assert!(m.refresh(&lib, &Mine(&down)).is_err());
+    assert_eq!(m.unsent(), vec![t.clone()]);
+    down.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    m.refresh(&lib, &Mine(&down)).unwrap();
+    assert!(m.unsent().is_empty());
+    assert_eq!(mine.list("movies/p/family1/").unwrap().len(), 1);
+    let dir2 = tempfile::tempdir().unwrap();
+    let mut other = Movies::open(dir2.path(), [3; 32], [2; 32], "family1").unwrap();
+    other.refresh(&lib, &Mine(&mine)).unwrap();
+    assert_eq!(other.library().continuing(other.records()).len(), 1, "the other device sees where the person stopped");
+}
