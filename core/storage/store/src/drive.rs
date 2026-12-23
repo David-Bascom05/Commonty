@@ -86,7 +86,7 @@ impl Client {
         let src = self.resolve(from)?.clone();
         let target = match base {
             Base::Head => self.live_head(&to),
-            Base::On(_) => self.parent_for(&to, base),
+            Base::On(_) | Base::Late(_) => self.parent_for(&to, base),
         };
         if to.as_bytes() == src.path && target == Some(src.id) {
             return Ok(src.id);
