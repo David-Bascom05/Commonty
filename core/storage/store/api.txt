@@ -1791,6 +1791,7 @@ crate::round: impl Round
 crate::round: impl Round :: pub const MOST: Duration
 crate::round: impl Round :: pub const VAIN: Duration
 crate::round: impl Round :: pub fn new(most: Duration) -> Round
+crate::round: impl Round :: pub fn over(&self) -> bool
 crate::round: impl Round :: pub fn timed(most: Duration, clock: Clock) -> Round
 crate::round: impl Round :: pub fn watch(&self, store: Arc<dyn PieceStore>) -> Arc<dyn PieceStore>
 crate::round: impl Watched

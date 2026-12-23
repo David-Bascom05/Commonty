@@ -40,7 +40,7 @@ impl Round {
         Round { most, clock, vain: Arc::default() }
     }
 
-    fn over(&self) -> bool {
+    pub fn over(&self) -> bool {
         (self.clock)().saturating_sub(*self.vain.lock().unwrap_or_else(|e| e.into_inner())) >= self.most
     }
 

@@ -99,6 +99,8 @@ impl PieceStore for Way {
 const STRIPES: u32 = 20;
 
 struct World {
+    // whether a block of every piece is read too
+    spots: u32,
     clock: Clock,
     _dir: TempDir,
     c: Client,
@@ -145,7 +147,7 @@ fn world_on(n: usize, stripes: u32, on: fn(u32) -> [usize; 3]) -> World {
             boxes[b].put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
         }
     }
-    World { clock: Clock::default(), _dir: dir, c, boxes, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default() }
+    World { spots: 0, clock: Clock::default(), _dir: dir, c, boxes, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default() }
 }
 
 type Ways<'a> = &'a [(u64, &'a Arc<Way>)];
@@ -165,7 +167,7 @@ impl World {
             *s = s.take().map(|s| asks.watch(s));
         }
         let h = Helpers {
-            spots: 0, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet,
+            spots: self.spots, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet,
         };
         let me = fleet.places.iter().position(|p| p.id == me).unwrap();
         let silence = |p| if p == 1 { silent } else { 0 };
@@ -281,6 +283,20 @@ fn a_round_cut_short_goes_on_where_it_stopped() {
     }
     assert_eq!((looked, well.heard.lock().unwrap().len()), (70, 70));
     assert!(rounds > 3, "{rounds}");
+}
+
+// Boxes that answer each small question just in time: one stripe takes a
+// whole round, and yet those after it are reached
+#[test]
+fn a_stripe_that_takes_the_round_alone_does_not_hold_up_the_rest() {
+    let w = World { spots: 1, ..world_of(40) };
+    let mut after = String::new();
+    for i in 0..40 {
+        let late = [0, 2].map(|b| Arc::new(Way { takes: HANG, ..Way::to(&w, b, usize::MAX, HANG) }));
+        let (r, n) = w.page(2, T, &[(1, &late[0]), (3, &late[1])], 0, &mut after, 32);
+        assert_eq!((n, r.waiting, r.rebuilt), (1, 32.min(40 - i), 0), "{r:?}");
+        assert_eq!(after.is_empty(), i == 39);
+    }
 }
 
 // Two that hang cost the round one ask each, and none of its own time: every

@@ -1090,10 +1090,13 @@ fn run_box_names(
             };
             seen.push(report_for);
         }
-        // nothing is known of this stripe: the next round begins with it
+        // nothing is known of this stripe: the next round begins with it. A
+        // first one used the round up alone (none begins in a round that is
+        // over, Repairer::round), and is passed: no box may stop repair there
         if over {
             report.stripes -= 1;
-            return (report, at);
+            report.waiting += (at == 0) as usize;
+            return (report, at.max(1));
         }
         let alive = (0..st.n() as u64)
             .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
