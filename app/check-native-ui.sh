@@ -127,6 +127,9 @@ run_case() {
 }
 
 run_case smoke 180 1280x800
+# what a locked app answers, every call: seconds, so before the walk
+run_case door-test 120 1280x800
+grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
 bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"

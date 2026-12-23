@@ -15,6 +15,7 @@ pub fn status(device: State<'_, Device>) -> Status {
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();
+    crate::doortest::seen_status();
     device.status()
 }
 
@@ -147,6 +148,10 @@ pub fn set_setting(
 ) -> Result<Settings, String> {
     // `--frame-test` only: the page's report (frametest.rs), which exits
     crate::frametest::verdict(&name, &value);
+    // `--door-test` only: the page's answers (doortest.rs)
+    if crate::doortest::said(&name, &value) {
+        return Ok(device.settings());
+    }
     // `--live-check` only: the page's answers (livecheck.rs)
     if crate::livecheck::said(&name, &value) {
         return Ok(device.settings());
@@ -181,6 +186,8 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     match &action {
         #[cfg(not(target_os = "android"))]
         Mail::Attach => {
+            // a locked app opens no dialog
+            device.unlocked_here()?;
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(&paths)
@@ -367,6 +374,8 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // the servers are kept in memory past a lock (games.rs)
+    device.unlocked_here()?;
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {
@@ -387,6 +396,8 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 #[tauri::command(async)]
 pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // guests' names come from records held past a lock (guests.rs)
+    device.unlocked_here()?;
     device.guests(&action)
 }
 
@@ -708,6 +719,8 @@ mod isolation {
 #[tauri::command(async)]
 pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // what this device is on, its forwards and how it joins: the account's
+    device.unlocked_here()?;
     let router = device.net.router().map(|r| r.0);
     let p = &device.privnet;
     match action["do"].as_str() {
