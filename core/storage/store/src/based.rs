@@ -41,14 +41,20 @@ impl Client {
     }
 
     // a version of `path` on the same base with the same bytes, already saved:
-    // one that still stands, itself or in what was made from it. One that was
-    // deleted since is no answer to a new save
+    // one that still stands, itself or in what was made from it, its content
+    // kept. One deleted since is no answer to a new save, and a save given
+    // again after a deletion it did not hear of brings the file back: seen
+    // again rather than lost
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
         if matches!(base, Base::Head) {
             return None;
         }
         let all = &self.cat.index.versions[self.path_range(path)];
-        let mut like = all.iter().filter(|v| !v.deleted && v.content == content && v.parent == parent).peekable();
+        let gone = &self.cat.index.forgotten;
+        let mut like = all
+            .iter()
+            .filter(|v| !v.deleted && v.content == content && v.parent == parent && !contains_id(gone, &v.id))
+            .peekable();
         like.peek()?;
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
         let mut standing = BTreeSet::new();

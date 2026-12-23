@@ -119,6 +119,30 @@ fn a_file_made_again_after_it_was_deleted_is_there() {
     assert_eq!(w.c.get("list.txt").unwrap(), b"edit");
 }
 
+#[test]
+fn a_version_the_history_let_go_is_no_answer_to_a_save() {
+    let mut w = world();
+    let day = 86_400;
+    // a large file saved often, whose old versions are thinned to one a day
+    let text = |b: u8| vec![b; 9_000_000];
+    let mut last = None;
+    let mut saved = Vec::new();
+    for (i, b) in (b'A'..=b'Z').enumerate() {
+        w.c.clock = Some(10_000 * day + i as u64 * 60);
+        last = Some(w.c.put_on("big.bin", &text(b), last).unwrap());
+        saved.extend(last);
+    }
+    let on = saved[saved.len() - 3];
+    let y = saved[saved.len() - 2];
+    w.c.clock = Some(10_060 * day);
+    w.c.thin_history().unwrap();
+    assert!(w.c.is_forgotten(y), "nothing tested: Y was not let go");
+    let again = w.c.put_on("big.bin", &text(b'Y'), Some(on)).unwrap();
+    assert_ne!(again, y);
+    let held: Vec<Vec<u8>> = names(&w.c).iter().map(|n| w.c.get(n).unwrap()).collect();
+    assert!(held.contains(&text(b'Y')) && held.contains(&text(b'Z')), "{:?}", names(&w.c));
+}
+
 // Cut short at any step of its writing: the old text, or both, never neither
 #[test]
 fn a_crash_at_any_step_keeps_what_it_was_typed_on() {
