@@ -11,10 +11,12 @@ crate: pub type Outcome = commonty_sim::Outcome<Kind>
 crate: pub use script::
 crate: pub use world::
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content
+crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub file: u64
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub id: u64
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content :: pub len: u64
 crate::content: impl Content
 crate::content: impl Content :: pub fn bytes(self) -> Vec<u8>
+crate::content: impl Content :: pub fn bytes_hash(self) -> Hash
 crate::content: impl Content :: pub fn hash(self) -> Hash
 crate::content: impl Content :: pub fn of_hash(h: &Hash) -> Option<Content>
 crate::content: impl Content :: pub fn of_token(t: &[u8]) -> Option<Content>
@@ -38,6 +40,7 @@ crate::remote: impl Answer for()
 crate::remote: impl DriveStore for Own<'_>
 crate::remote: impl Files for Replica
 crate::remote: impl Replica
+crate::remote: impl Replica :: pub fn became(&self, was: VersionId) -> Option<VersionId>
 crate::remote: impl Replica :: pub fn forget(&mut self, ids: &[VersionId])
 crate::remote: impl Replica :: pub fn list_files(&self) -> Listing
 crate::remote: impl Replica :: pub fn new(device: u64) -> Replica
@@ -56,6 +59,7 @@ crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub trouble: &'a mut Trouble
 crate::remote: pub trait Files
 crate::remote: pub trait Files :: fn content(&self, version: VersionId) -> Option<Content>
 crate::remote: pub trait Files :: fn files(&self) -> Vec<(String, Content, bool)>
+crate::remote: pub trait Files :: fn follow(&self, version: VersionId) -> Option<VersionId>
 crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
@@ -110,18 +114,24 @@ crate::script: impl Faults :: pub const NONE: Faults
 crate::script: impl Step
 crate::script: impl Step :: pub fn is_user_op(&self) -> bool
 crate::script: pub fn generate(seed: u64, cfg: &Config) -> Script
+crate::shared: #[derive(Clone, Copy, Debug)] pub struct Change
+crate::shared: #[derive(Clone, Copy, Debug)] pub struct Change :: pub device: usize
+crate::shared: #[derive(Clone, Copy, Debug)] pub struct Change :: pub now: Option<Content>
+crate::shared: #[derive(Clone, Copy, Debug)] pub struct Change :: pub was: Option<Content>
 crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles
-crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub changes: u64
-crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub files: BTreeMap<String, Content>
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub files: BTreeMap<String, (Content, u64)>
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub log: Vec<Change>
+crate::shared: #[derive(Clone, Debug, Default)] pub struct SpaceFiles :: pub names: Vec<String>
 crate::shared: impl SharedFiles for Open<'_, '_>
+crate::shared: impl SpaceFiles
 crate::shared: impl Spaces for Call<'_>
 crate::shared: pub const RECORD: &str
 crate::shared: pub const THING: &str
 crate::shared: pub struct Call<'a>
+crate::shared: pub struct Call<'a> :: pub device: usize
 crate::shared: pub struct Call<'a> :: pub lost: RefCell<&'a mut u64>
 crate::shared: pub struct Call<'a> :: pub now: u64
 crate::shared: pub struct Call<'a> :: pub own: RefCell<&'a mut dyn Files>
-crate::shared: pub struct Call<'a> :: pub removed: RefCell<Vec<(String, Content)>>
 crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
 crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
@@ -129,6 +139,7 @@ crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub c
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Broken
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differs
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Disagree
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost

@@ -17,7 +17,9 @@ use commonty_drive::commit::{self, Kept};
 use commonty_drive::stage::Batch;
 use super::content::DeviceSpaces;
 use commonty_drive::space::SpaceStore;
-use commonty_drive::store::{DriveStore, Root, Spot, StageId};
+#[cfg(test)]
+use commonty_drive::store::DriveStore;
+use commonty_drive::store::{Root, Spot, StageId};
 use commonty_drive::VersionId;
 use std::collections::HashMap;
 use commonty_drive::tree::{self, Id, Kind, Sources, Tree};
@@ -554,7 +556,13 @@ impl Linux {
                 let staged = staged_reader(fs);
                 let open = DeviceSpaces(device);
                 commit::run_spaces(&mut b, &mut SpaceStore { spaces: &open, listing: &spaces.spaces, things: &spaces.things, staged: &staged });
-                go = !b.more() || device.with_client_lent(|client| Ok(run_own(fs, &mut b, client))).is_ok();
+                go = !b.more()
+                    || device
+                        .with_client_lent(|client| {
+                            run_own(fs, &mut b, client);
+                            Ok(())
+                        })
+                        .is_ok();
             }
             lock(&fs.stage).finish(b, now)
         });

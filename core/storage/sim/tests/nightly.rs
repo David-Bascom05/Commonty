@@ -17,7 +17,7 @@ fn nightly() {
     let all = Config::default();
     let own = Config { space: false, ..all };
     let calm = Config { devices: 1, faults: Faults::NONE, ..all };
-    let cases: [(&str, Config); 3] = [("every fault", all), ("own files, every fault", own), ("one device, no faults", calm)];
+    let cases: [(&str, Config); 4] = [("every fault", all), ("own files, every fault", own), ("one device, no faults", calm), ("own files, one device, no faults", Config { space: false, ..calm })];
     let mut ops = 0;
     let mut seen = BTreeMap::new();
     while std::time::Instant::now() < end {
@@ -48,5 +48,5 @@ fn nightly() {
     }
     let years = ops as f64 / OPS_PER_YEAR as f64;
     let secs = began.elapsed().as_secs_f64();
-    println!("{} scripts from seed {from}, {years:.0} years of traffic, {:.1} years a second; failures seen: {seen:#?}", (next - from) * 3, years / secs);
+    println!("{} scripts from seed {from}, {years:.0} years of traffic, {:.1} years a second; failures seen: {seen:#?}", (next - from) * 4, years / secs);
 }

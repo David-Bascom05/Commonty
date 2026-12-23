@@ -716,7 +716,6 @@ impl<'r> World<'r> {
             now: *now,
         };
         f(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader });
-        drop(call);
         if space.log[dev.space_seen..].iter().any(|c| c.device != d) {
             dev.space_mixed = true;
         }

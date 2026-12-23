@@ -152,7 +152,7 @@ crate::space: impl DriveStore for SpaceStore<'_>
 crate::space: impl SpaceStore<'_>
 crate::space: pub const NO_FILE: &str
 crate::space: pub fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String>
-crate::space: pub fn version_id(v: [u8; 32]) -> VersionId
+crate::space: pub fn version_id(content: [u8; 32], time: u64) -> VersionId
 crate::space: pub struct SpaceStore<'a>
 crate::space: pub struct SpaceStore<'a> :: pub listing: &'a[Space]
 crate::space: pub struct SpaceStore<'a> :: pub spaces: &'a dyn Spaces
@@ -161,11 +161,11 @@ crate::space: pub struct SpaceStore<'a> :: pub things: &'a HashMap<Spot, String>
 crate::space: pub trait SharedFiles
 crate::space: pub trait SharedFiles :: fn commit(&mut self) -> Result<(), String>
 crate::space: pub trait SharedFiles :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
-crate::space: pub trait SharedFiles :: fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String>
+crate::space: pub trait SharedFiles :: fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String>
 crate::space: pub trait SharedFiles :: fn put(&mut self, name: &str, from: &mut dyn Read, time: u64) -> Result<(), String>
 crate::space: pub trait SharedFiles :: fn remove(&mut self, name: &str) -> Result<(), String>
 crate::space: pub trait Spaces
-crate::space: pub trait Spaces :: fn new_thing(&self) -> Result<String, String>
+crate::space: pub trait Spaces :: fn new_thing(&self, record: &str, top: &str) -> Result<String, String>
 crate::space: pub trait Spaces :: fn now(&self) -> u64
 crate::space: pub trait Spaces :: fn open(&self, record: &str, thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String>
 crate::space: pub trait Spaces :: fn own_delete(&self, path: &str, base: Option<VersionId>) -> Result<bool, String>
@@ -214,11 +214,17 @@ crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target :: Photo([u
 crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Target :: Store(Spot)
 crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Planned
 crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Planned :: pub op: Op
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub since: u64
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub tries: u32
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub until: u64
+crate::stage: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub why: String
 crate::stage: #[derive(Debug, Default)] pub struct Batch
 crate::stage: #[derive(Default)] pub struct Stage
 crate::stage: #[derive(Default)] pub struct Stage :: pub guard: Guard
 crate::stage: impl Batch
 crate::stage: impl Batch :: pub fn answer(&mut self, r: Result<Made, StoreError>)
+crate::stage: impl Batch :: pub fn broken(&self) -> Option<String>
 crate::stage: impl Batch :: pub fn is_empty(&self) -> bool
 crate::stage: impl Batch :: pub fn more(&mut self) -> bool
 crate::stage: impl Batch :: pub fn next(&mut self, pick: &dyn Fn(&Op) -> bool) -> Option<Op>
@@ -230,10 +236,13 @@ crate::stage: impl Op :: pub fn call(&self, store: &mut dyn DriveStore) -> Resul
 crate::stage: impl Op :: pub fn root(&self) -> &Root
 crate::stage: impl Op :: pub fn roots(&self) -> Vec<&Root>
 crate::stage: impl Overlay
+crate::stage: impl Pace
 crate::stage: impl Planned
 crate::stage: impl Stage
 crate::stage: impl Stage :: pub fn answer(&mut self, tree: &Tree, program: &str, delete: bool, now: u64) -> Vec<Spot>
 crate::stage: impl Stage :: pub fn answer_upto(&mut self, tree: &Tree, program: &str, delete: bool, upto: u64, _now: u64) -> Vec<Spot>
+crate::stage: impl Stage :: pub fn broken(&self) -> Option<String>
+crate::stage: impl Stage :: pub fn closed_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)>
 crate::stage: impl Stage :: pub fn commit(&mut self, tree: &Tree, store: &mut dyn DriveStore, now: u64) -> Report
 crate::stage: impl Stage :: pub fn deletions(&self) -> usize
 crate::stage: impl Stage :: pub fn finish(&mut self, mut batch: Batch, now: u64) -> Report
@@ -242,27 +251,37 @@ crate::stage: impl Stage :: pub fn is_empty(&self) -> bool
 crate::stage: impl Stage :: pub fn is_held(&self, s: &Spot) -> bool
 crate::stage: impl Stage :: pub fn len(&self) -> usize
 crate::stage: impl Stage :: pub fn listed(&mut self, tree: &Tree, now: u64)
+crate::stage: impl Stage :: pub fn network_changed(&mut self)
 crate::stage: impl Stage :: pub fn new() -> Stage
 crate::stage: impl Stage :: pub fn pending(&self, s: &Spot) -> bool
 crate::stage: impl Stage :: pub fn plan(&self, tree: &Tree, now: u64) -> Vec<Planned>
 crate::stage: impl Stage :: pub fn record(&mut self, tree: &Tree, ev: Event, program: &str, now: u64) -> Result<Outcome, Refused>
+crate::stage: impl Stage :: pub fn set_salt(&mut self, salt: u64)
 crate::stage: impl Stage :: pub fn settle(&mut self, batch: &mut Batch, now: u64)
 crate::stage: impl Stage :: pub fn spots(&self) -> HashSet<Spot>
 crate::stage: impl Stage :: pub fn stage_ids(&self) -> HashSet<StageId>
 crate::stage: impl Stage :: pub fn staged(&self, s: &Spot) -> Option<Staged>
 crate::stage: impl Stage :: pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)>
 crate::stage: impl Stage :: pub fn staged_in(&self, dir: &Spot) -> Vec<(Spot, Staged)>
+crate::stage: impl Stage :: pub fn state(&self) -> String
 crate::stage: impl Stage :: pub fn take(&mut self, tree: &Tree, now: u64) -> Batch
 crate::stage: impl Stage :: pub fn take_photos(&mut self) -> Vec<photos::Change>
+crate::stage: impl Stage :: pub fn tell(&mut self, was: VersionId, now: VersionId)
 crate::stage: impl Stage :: pub fn unhold(&mut self, s: &Spot, now: u64)
+crate::stage: impl Stage :: pub fn versions(&self) -> Vec<VersionId>
+crate::stage: impl Stage :: pub fn waiting(&self) -> Vec<(Spot, Waiting)>
 crate::stage: impl Stage :: pub fn wrote_on(&mut self, tree: &Tree, s: Spot, stage: StageId, base: Option<VersionId>, program: &str, now: u64) -> Result<Outcome, Refused>
 crate::stage: impl Target
 crate::stage: impl Target :: pub fn child(&self, local: &str) -> Result<Target, Refused>
 crate::stage: impl std::fmt::Display for Refused
 crate::stage: impl std::ops::Deref for Overlay
+crate::stage: pub const FAILS_AT_ONCE: u64
+crate::stage: pub const FAIL_EVERY: u64
 crate::stage: pub const MOST_WAIT: u64
 crate::stage: pub const SETTLE: u64
 crate::stage: pub const SETTLE_DELETE: u64
+crate::stage: pub const WAIT_FIRST: u64
+crate::stage: pub const WAIT_MOST: u64
 crate::stage: pub fn litter(name: &str, open: bool) -> bool
 crate::stage: pub fn target_in(tree: &Tree, folder: &Id, local: &str) -> Result<Target, Refused>
 crate::stage: pub fn target_of(tree: &Tree, id: &Id) -> Option<Target>

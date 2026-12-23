@@ -42,6 +42,7 @@ crate::content: impl SharedFile :: pub fn open_chunk(&self, i: usize, sealed: &[
 crate::content: impl SharedFile :: pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn size(&self) -> u64
+crate::content: impl SharedFile :: pub fn time(&self) -> u64
 crate::content: impl SharedFile :: pub fn version(&self) -> Key
 crate::content: impl Speaker for ReaderKey
 crate::content: impl<'a> Content<'a>

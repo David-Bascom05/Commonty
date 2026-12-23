@@ -1,6 +1,49 @@
 # The drive's stage: what failed, the plan, and how to run it
 
-Handover, 2026-12-22. The stage (`core/drive/src/stage.rs`) is rewritten and
+## Handoff, 2026-12-23
+
+NOT READY: fresh seeds still fail, about one in ten thousand.
+
+In, on `files-drive-stage` (the simulator on `storage-sim-on-stage`):
+
+- File identity by number in the stage; storage says what became of a version
+  (`Client::became`).
+- Assertions in the stage, checked by the simulator after every step
+  (`Stage::broken`, `Batch::broken`).
+- Waits per file with jitter, "retry after" obeyed, one limit on failed calls,
+  a retry at once when boxes answer again.
+- A save tried again names the same space namespace (1,000 refused saves, one
+  name).
+- A space save from before a restart is put back in the drive: listed,
+  readable, waiting. The simulator does the same after each crash.
+- A message after five minutes of refusals.
+- A save onto a freed name takes it, not a conflict name.
+
+Passing: the 8 found stories, 24,000 fixed scripts in four setups, the drive,
+storage, accounts and app drive tests.
+
+Not done, in order:
+
+1. Fresh-seed failures. Replay with `SIM_SEED` on the gate or nightly. Seen:
+   30165239987179572 (own files, `Unseen`), 40415012944760549 (`Differs`, a
+   conflict copy after lost answers). The likely rule missing is the plan's
+   "seen": the stage still takes the listed version for one the person saw.
+2. A rename or deletion sent and not answered is not sealed, so it is not
+   asked about after a restart.
+3. The simulator has no refusing service with a budget of calls an hour (the
+   drive's own tests cover the waits).
+4. Judge: the steps skipped where the view is stale (from `1cf1d0120`).
+5. Agree the simulator's crate with #439's branch; rebase after #350.
+6. Speed: 4.5 years a second on 4 cores, not yet hundreds of years in seconds.
+7. #391 folder ids, after 1 and 2.
+
+For the laptop: the FUSE mount and `app/tauri` on Windows and Android, the
+real app against a refusing accounts service, and the accounts Worker sending
+`retry_after` (branch `content-rows`).
+
+## The starting point (2026-12-22)
+
+The stage (`core/drive/src/stage.rs`) is rewritten and
 NOT READY. The next step is the redesign below, not another fix. The rules it
 must keep are in `docs/design/files-drive.md` (Nothing lost, nothing replaced
 unseen).
