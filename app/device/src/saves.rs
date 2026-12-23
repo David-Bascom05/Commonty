@@ -8,6 +8,25 @@
 //! locked are (storage's inbox.rs), so it needs no secret to write and a lock
 //! never makes it unreadable. Each text knows the version it was typed on:
 //! one typed beside another device's is kept beside it (`Client::put_on`).
+//!
+//! An app asks `Device::saves` for its own and passes on the stamp it was
+//! last given:
+//!
+//! ```
+//! use commonty_app_device::saves::{NotSaved, Saves, Stamp};
+//!
+//! /// The stamp to type on from, or what to tell the person: the window
+//! /// keeps the text and tries again
+//! fn typed(mine: &Saves, id: &str, text: &str, on: Option<Stamp>) -> Result<Stamp, String> {
+//!     match mine.save(&format!("mail/drafts/{id}"), text.as_bytes(), on) {
+//!         Ok(stamp) => Ok(stamp),
+//!         // another window saved this name since: read it, or save this
+//!         // text under a name of its own. Never save again with its stamp
+//!         Err(NotSaved::Changed) => Err("it was changed in another window".into()),
+//!         Err(why) => Err(format!("not saved: {why}")),
+//!     }
+//! }
+//! ```
 use crate::device::Device;
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::client::Client;
@@ -34,7 +53,14 @@ pub const PACE: Duration = Duration::from_secs(1);
 const PAUSE_MS: u64 = 3_000;
 const MOST_MS: u64 = 60_000;
 
-/// Which text this is: what `save` and `remove` are told they build on
+/// Which text this is: what `save` and `remove` are told they build on. Goes
+/// to the window and back as text:
+///
+/// ```
+/// use commonty_app_device::saves::Stamp;
+/// let stamp: Stamp = "18f.2.7".parse().unwrap();
+/// assert_eq!(stamp.to_string(), "18f.2.7");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     // when it was saved here (ms), 0 for one read from storage
@@ -68,12 +94,15 @@ impl std::str::FromStr for Stamp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotSaved {
     DiskFull,
+    /// more than `MOST_BYTES`
     TooLarge,
     /// the app has too much waiting for the boxes already
     TooMuchWaiting,
+    /// no account's key is on this device yet
     NeverUnlocked,
     /// a newer text of this name was saved here since: read it first
     Changed,
+    /// not a name of the app's, or the disk's own error
     Refused(String),
 }
 
@@ -101,7 +130,8 @@ pub struct Waiting {
     pub bytes: u64,
 }
 
-/// Another text of the same name, typed beside the one read
+/// Another text of the same name, typed beside the one read: on another
+/// device, neither having seen the other's. Both stay until one is removed
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Other {
     /// `remove` with it lets this one go; `save` on it types on
@@ -341,7 +371,29 @@ impl Folder {
     /// `bytes` as the newest text of `name`, typed on `on` (None: a new one).
     /// On the disk when it returns. A name saved less than `PACE` ago waits
     /// for that, and then writes the newest text asked for meanwhile; `now`
-    /// does not wait (the screen left, the app hidden or locking)
+    /// does not wait (the screen left, the app hidden or locking).
+    ///
+    /// Needs no key, so it works while locked:
+    ///
+    /// ```
+    /// use commonty_app_device::saves::{folder, NotSaved};
+    /// use commonty_storage::client::Client;
+    ///
+    /// let tmp = tempfile::tempdir().unwrap();
+    /// let (client, _) = Client::init(tmp.path(), "laptop").unwrap();
+    /// drop(client); // locked: the keys are gone
+    ///
+    /// let saves = folder(tmp.path());
+    /// let first = saves.save("mail", "mail/drafts/1", b"Dear", None, true).unwrap();
+    /// saves.save("mail", "mail/drafts/1", b"Dear Ann", Some(first), true).unwrap();
+    ///
+    /// // a window that still has the first text is told, and overwrites nothing
+    /// assert_eq!(saves.save("mail", "mail/drafts/1", b"Dear Bob", Some(first), true), Err(NotSaved::Changed));
+    ///
+    /// // what waits is known while locked, its name only once unlocked
+    /// let waiting = saves.waiting(None);
+    /// assert_eq!((waiting.len(), waiting[0].app.as_str(), waiting[0].name.as_deref()), (1, "mail", None));
+    /// ```
     pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved> {
         if !under(app, name) {
             return Err(NotSaved::Refused(format!("not a name of {app}'s")));
@@ -474,7 +526,33 @@ impl Folder {
             .collect()
     }
 
-    /// The newest text of `name`, and what else there is of it
+    /// The newest text of `name`, and what else there is of it; None when
+    /// there is none, or all of it was removed.
+    ///
+    /// ```
+    /// use commonty_app_device::saves::folder;
+    /// use commonty_storage::client::Client;
+    ///
+    /// let tmp = tempfile::tempdir().unwrap();
+    /// let (mut client, _) = Client::init(tmp.path(), "laptop").unwrap();
+    /// // two devices typed on the same text, neither having seen the other's
+    /// let on = client.put_on("mail/drafts/1", b"Dear", None).unwrap();
+    /// client.put_on("mail/drafts/1", b"Dear Ann", Some(on)).unwrap();
+    /// client.put_on("mail/drafts/1", b"Dear Bob", Some(on)).unwrap();
+    ///
+    /// let saves = folder(tmp.path());
+    /// let text = saves.read(&client, "mail", "mail/drafts/1").unwrap().unwrap();
+    /// assert_eq!(text.others.len(), 1);
+    /// let other = saves.bytes(&client, "mail", "mail/drafts/1", text.others[0].stamp).unwrap();
+    /// let mut both = [text.bytes, other];
+    /// both.sort();
+    /// assert_eq!(both, [b"Dear Ann".to_vec(), b"Dear Bob".to_vec()]);
+    ///
+    /// // the person lets the other go: that one alone
+    /// saves.remove("mail", "mail/drafts/1", text.others[0].stamp).unwrap();
+    /// let left = saves.read(&client, "mail", "mail/drafts/1").unwrap().unwrap();
+    /// assert_eq!((left.stamp, left.others.len()), (text.stamp, 0));
+    /// ```
     pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String> {
         let mut all = self.texts(c, app, name)?;
         if all.is_empty() {
@@ -594,11 +672,13 @@ pub struct Saves {
 }
 
 impl Device {
+    /// The saves of `app`: only names that begin with `<app>/`
     pub fn saves(&self, app: &'static str) -> Saves {
         Saves { device: self.clone(), app }
     }
 
-    /// Every app's, for the window
+    /// What waits of every app, for the window; also while locked, then
+    /// without names
     pub fn saves_waiting(&self) -> Vec<Waiting> {
         let f = folder(&self.storage_dir());
         match self.read_copy() {
@@ -633,20 +713,25 @@ impl Saves {
         self.folder().save(self.app, name, bytes, on, true)
     }
 
+    /// The newest text, and the others beside it; only while unlocked
     pub fn read(&self, name: &str) -> Result<Option<Text>, String> {
         let c = self.device.read_copy()?;
         self.folder().read(&c, self.app, name)
     }
 
+    /// One of `Text::others`
     pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String> {
         let c = self.device.read_copy()?;
         self.folder().bytes(&c, self.app, name, stamp)
     }
 
+    /// The text of this stamp let go on every device; a newer one stays.
+    /// Works while locked
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
         self.folder().remove(self.app, name, upto)
     }
 
+    /// What of this app's the boxes do not have yet, oldest first
     pub fn waiting(&self) -> Vec<Waiting> {
         self.device.saves_waiting().into_iter().filter(|w| w.app == self.app).collect()
     }
