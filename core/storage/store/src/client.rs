@@ -7,6 +7,9 @@ pub use direct::{Cached, Direct};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "arrival.rs"]
+mod arrival;
+pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
@@ -103,6 +106,8 @@ pub struct FlushReport {
 // the device's own version counter at its last recovery commit from a
 // flush, and how it went: "ok" (protected), "best-effort <time>" or
 // "failed <time>"
+// there while something saved here is not yet sent (writes.rs)
+const UNSENT: &str = "unsent";
 const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
@@ -272,6 +277,10 @@ const CONFIRMED: &str = "account-confirmed";
 const HOSTILE: &str = "hostile-devices";
 
 pub struct Client {
+    // told of every save (writes.rs); shared with read copies
+    writes: Arc<crate::writes::Writes>,
+    // what another device saved and is still on its way (arrival.rs)
+    coming: Arc<arrival::Coming>,
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
@@ -825,6 +834,8 @@ impl Client {
 
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
+            writes: Default::default(),
+            coming: Default::default(),
             recovery_revalidation_failed: false,
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
@@ -1057,6 +1068,7 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         let dir = c.dir.clone();
         let dir = dir.as_path();
+        c.find_coming();
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
@@ -2351,6 +2363,8 @@ impl Client {
     /// it, since it is dropped when the client comes back
     pub fn read_copy(&self) -> Client {
         Client {
+            writes: self.writes.clone(),
+            coming: self.coming.clone(),
             dir: self.dir.clone(),
             device: self.device.clone(),
             ring: self.ring.clone(),
@@ -2477,6 +2491,8 @@ impl Client {
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
     fn commit_log(&mut self) -> Result<(), Error> {
+        // noted before it is on the disk: a change kept is never forgotten
+        self.note_write()?;
         let entries = std::mem::take(&mut self.pending);
         if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
             return self.save();
@@ -2500,6 +2516,88 @@ impl Client {
         f.sync_all()?;
         self.log_len += rec.len() as u64;
         Ok(())
+    }
+
+    fn note_write(&self) -> Result<(), Error> {
+        if !self.dir.join(UNSENT).exists() {
+            atomic_write(&self.dir, UNSENT, b"1", None)?;
+        }
+        self.writes.note();
+        Ok(())
+    }
+
+    /// Where saves are noted (writes.rs): what the app's sender waits on
+    pub fn writes(&self) -> Arc<crate::writes::Writes> {
+        self.writes.clone()
+    }
+
+    /// Whether something saved here is not yet on the boxes and told to the
+    /// other devices
+    /// Asks the app's sender for a send, as a write does, also for what no
+    /// write was noted for (chunks put ahead of their record)
+    pub fn ask_send(&mut self) -> Result<(), Error> {
+        self.note_write()
+    }
+
+    pub fn unsent(&self) -> bool {
+        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0
+    }
+
+    /// Whether anything of this account is on the boxes yet
+    pub fn stored_any(&self) -> bool {
+        self.cat.bundles.values().any(|b| b.state == BundleState::Stored)
+    }
+
+    /// The first step of a send (the app's sender): what was saved goes into
+    /// bundles closed for upload
+    pub fn seal_open(&mut self) -> Result<(), Error> {
+        let mut any = false;
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+                any = true;
+            }
+        }
+        if any {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// The step of a send that tells: this device's catalog to every place,
+    /// which signals the other devices (during a long upload too: what is not
+    /// up yet reads as on its way there, arrival.rs). `count`:
+    /// `Writes::now` when the send began. True when a place has it and what
+    /// was written by then is sent; false to try again
+    pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
+        if self.copy || self.reading_only {
+            return Ok(false);
+        }
+        if self.unsaved_intake {
+            self.save()?;
+        }
+        let mine = format!("index/{:016x}", self.cat.device);
+        let mut listed = HashMap::new();
+        for (place, s) in &self.stores {
+            if let Ok(names) = s.list("index/") {
+                if !names.contains(&mine) {
+                    self.told.remove(place);
+                }
+                listed.insert(*place, names);
+            }
+        }
+        let key = self.change_key();
+        if self.tell(&key, &listed)? == 0 {
+            return Ok(false);
+        }
+        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed);
+        if all_up && self.writes.sent(count) {
+            match fs::remove_file(self.dir.join(UNSENT)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(true)
     }
 
     fn rebuild_parents(&mut self) {
@@ -3291,7 +3389,8 @@ impl Client {
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in &self.cat.index.versions[self.path_range(path)] {
-            if self.parents.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            let replaced = self.parents.contains(&v.id) && !self.coming.still_newest.contains(&v.id);
+            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
                 continue;
             }
             best = match best {
@@ -3343,6 +3442,11 @@ impl Client {
         }
         if let Some(p) = v.parent {
             self.parents.insert(p);
+            if self.coming.still_newest.contains(&p) {
+                let coming = Arc::make_mut(&mut self.coming);
+                coming.still_newest.remove(&p);
+                coming.unread.insert(p);
+            }
         }
         vs.insert(at, v);
     }
@@ -3493,7 +3597,15 @@ impl Client {
     // Reading
 
     pub fn list(&self) -> Vec<Listed> {
-        let idx = &self.cat.index;
+        if self.coming.unread.is_empty() {
+            return self.list_in(&self.cat.index);
+        }
+        let mut seen = self.cat.index.clone();
+        seen.versions.retain(|v| !self.coming.unread.contains(&v.id));
+        self.list_in(&seen)
+    }
+
+    fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
         listing(idx)
             .into_iter()
             .map(|e| {
@@ -3526,7 +3638,8 @@ impl Client {
     // a bundle whose pieces were placed, none only on this device
     pub fn on_boxes(&self, prefix: &str) -> bool {
         let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
-        self.list().iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+        // the whole catalog: a version on its way counts, and is not there
+        self.list_in(&self.cat.index).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
             let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
             refs.iter().all(|r| {
                 self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
@@ -3548,6 +3661,9 @@ impl Client {
                     return Ok(v);
                 }
             }
+        }
+        if self.on_its_way(&path) {
+            return Err(Error::OnItsWay(path));
         }
         Err(Error::NotFound(name.to_string()))
     }
@@ -4178,6 +4294,7 @@ impl Client {
     }
 
     pub fn set_keep(&mut self, folder: &str, policy: Policy) -> Result<(), Error> {
+        self.note_write()?;
         let folder = if folder.trim_matches('/').is_empty() {
             String::new()
         } else {
@@ -4247,6 +4364,7 @@ impl Client {
 
     // deleting for good, which needs the path typed again
     pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error> {
+        self.note_write()?;
         let path = clean_path(name)?;
         if clean_path(confirm).ok().as_deref() != Some(path.as_str()) {
             return Err(Error::Refused(
@@ -4282,6 +4400,7 @@ impl Client {
     }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
+        self.note_write()?;
         if !valid_ratio(k, m) {
             return Err(Error::BadRatio);
         }
@@ -5039,6 +5158,7 @@ impl Client {
                 self.cat.absorb(c);
             }
         }
+        self.find_coming();
         self.attach_known_boxes();
         report.devices = theirs.len();
         let me = self.cat.device;
@@ -6244,7 +6364,7 @@ pub fn finish_join_as(
     })?;
     let boxes = mailbox
         .get(&format!("{jname}.boxes"))
-        .map_err(|_| Error::Tampered("the approval came without the boxes"))?;
+        .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?;
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
@@ -6312,17 +6432,38 @@ pub fn finish_join_as(
         .into_iter()
         .filter_map(|b| connect(&b, access.clone()).map(|s| (b, s)))
         .collect();
+    // a box behind, or one not knowing this device yet, is waited for (the
+    // caller asks again on Refused); a record that does not check out is
+    // tampering, and said only when no box has a good one
+    let mut wrong = false;
     let account = reached
         .iter()
-        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        // only a chain that opens to the keys the approving device sealed
-        // (anyone can list this device in a chain of a root of their own)
-        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
+        .filter_map(|(_, s)| {
+            let bytes = s.get(ACCOUNT).ok()?;
+            let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == owner && a.valid()) else {
+                wrong = true;
+                return None;
+            };
+            a.member(&key.public())?;
+            // only a chain that opens to the keys the approving device sealed
+            // (anyone can list this device in a chain of a root of their own)
+            match a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) {
+                Some(k) if *k == keys => Some(a),
+                Some(_) => {
+                    wrong = true;
+                    None
+                }
+                None => None,
+            }
+        })
         .max_by_key(|a| a.len())
-        .ok_or(Error::Tampered(
-            "no box reached has an account of that owner listing this device",
-        ))?;
+        .ok_or_else(|| {
+            if wrong {
+                Error::Tampered("the account record a box gave does not check out: refused")
+            } else {
+                Error::Refused("your boxes do not have this device's account yet: trying again".into())
+            }
+        })?;
     let dev = key.clone();
     let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
     if ring.gens.get(&gen) != Some(&keys) {

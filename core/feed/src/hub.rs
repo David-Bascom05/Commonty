@@ -401,6 +401,15 @@ impl Hub {
     /// (`topic_of`), to its followers, to the boxes interested, and a wake
     /// for the devices parked here. True when it made a new signal.
     pub fn stored(&self, name: &str, body: &[u8]) -> bool {
+        self.stored_from(name, body, None)
+    }
+
+    /// As `stored`, for a change `from` this device: it is not told of its own
+    pub fn stored_by(&self, name: &str, body: &[u8], from: &Key) -> bool {
+        self.stored_from(name, body, Some(from))
+    }
+
+    fn stored_from(&self, name: &str, body: &[u8], from: Option<&Key>) -> bool {
         if let Some((prefix, inner)) = crate::split(name) {
             if prefix.starts_with("s/") && inner.starts_with("notes/") {
                 self.note(prefix, body);
@@ -416,13 +425,13 @@ impl Hub {
         let Some((prefix, topic)) = topic_of(name) else {
             return false;
         };
-        self.signal(prefix, topic, crate::change_id(name, body), true)
+        self.signal(prefix, topic, crate::change_id(name, body), true, from)
     }
 
     /// Another box's word that it stored a change in `prefix`: taken only
     /// for a space this box serves, and never passed on
     pub fn origin(&self, prefix: &str, topic: Topic, change: [u8; 16]) -> bool {
-        prefix_ok(prefix) && self.gate.serves(prefix) && self.signal(prefix, topic, change, false)
+        prefix_ok(prefix) && self.gate.serves(prefix) && self.signal(prefix, topic, change, false, None)
     }
 
     /// A change told by another program on this box (local.rs), or a
@@ -431,7 +440,7 @@ impl Hub {
         self.stored(name, &now().to_le_bytes())
     }
 
-    fn signal(&self, prefix: &str, topic: Topic, change: [u8; 16], ours: bool) -> bool {
+    fn signal(&self, prefix: &str, topic: Topic, change: [u8; 16], ours: bool, from: Option<&Key>) -> bool {
         let space = SpaceId::of(prefix);
         let (seq, out) = {
             let mut st = self.st();
@@ -453,13 +462,14 @@ impl Hub {
             let subs = st
                 .subs
                 .iter()
+                .filter(|(_, s)| Some(&s.device) != from)
                 .filter_map(|(id, s)| s.wants.get(&space).map(|w| (*id, s.device, w.clone(), s.tx.clone())))
                 .collect();
             let live: HashSet<Key> = st.subs.values().map(|s| s.device).collect();
             let parked = st
                 .parked
                 .iter()
-                .filter(|(d, p)| !live.contains(*d) && p.wants.iter().any(|w| w.prefix == prefix))
+                .filter(|(d, p)| !live.contains(*d) && Some(*d) != from && p.wants.iter().any(|w| w.prefix == prefix))
                 .map(|(d, p)| (*d, p.clone()))
                 .collect();
             let links = if ours {
