@@ -271,7 +271,8 @@ impl Users {
         let whole: usize = lines[..good].iter().map(|l| l.len() + 1).sum();
         if good < read.len() {
             // the last record that follows from the one before it: neither
-            // of the two is what was damaged
+            // of the two is what was damaged. One right after the damaged
+            // record is left out; a signed head tells of it, if one came
             let follows = |j: &usize| match (&read[j - 1], &read[*j]) {
                 (Some(a), Some(b)) => self.links(a, b),
                 _ => false,

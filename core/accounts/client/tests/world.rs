@@ -1038,12 +1038,14 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
                     let _ = device.state();
                 }
             }
-            // a device with a damaged log decides nothing on less than it held
-            // (the last record itself may be the damaged one, and nothing
-            // but a signed head tells of it then)
+            // a device with a damaged log decides nothing on less than it
+            // held: never less than a head signed for it covers, and of what
+            // no head covers all but the last two records (the damaged one,
+            // and the one after it, which nothing whole leads to)
             if mending {
                 let decides = device.state().is_ok();
-                let (now, sure) = (device.records(), held.len().saturating_sub(1));
+                let signed = device.signed_head().map_or(0, |h| h.count as usize).min(held.len());
+                let (now, sure) = (device.records(), held.len().saturating_sub(2).max(signed));
                 if stopped && device.forked().is_none() {
                     return Err(fail("forgot it was shown two histories".into()));
                 }
