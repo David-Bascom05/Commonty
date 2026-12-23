@@ -71,6 +71,11 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "test_runner.Setup"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
+    "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
+    "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
+    "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
+    "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/ci/queue.sh": (".github/workflows/vm.yml", "bash tests/ci/queue.sh"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
@@ -85,6 +90,8 @@ FILES = {
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
+    "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
+    "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
 }
 

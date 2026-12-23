@@ -399,6 +399,12 @@ impl Graph {
         self.nodes().ok().and_then(|n| n.into_iter().find(|n| n.id == job).map(|n| !self.continues(&n))).unwrap_or(true)
     }
 
+    /// Whether another job `needs` this one, and so reads its outputs and
+    /// downloads what it uploaded
+    pub fn needed(&self, job: &str) -> bool {
+        self.nodes().map_or(true, |n| n.iter().any(|n| n.needs.iter().any(|d| d == job)))
+    }
+
     fn continues(&self, node: &Node) -> bool {
         get(node.body, "continue-on-error").and_then(Yaml::as_bool).unwrap_or(false)
     }

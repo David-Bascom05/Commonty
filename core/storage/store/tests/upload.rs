@@ -50,6 +50,16 @@ impl PieceStore for Held {
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
     fn free(&self) -> std::io::Result<u64> { self.0.free() }
     fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // Uploads have nothing to do with reading or saving (the app's uploader):
@@ -425,6 +435,16 @@ impl PieceStore for NoPieces {
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
     fn free(&self) -> std::io::Result<u64> { self.0.free() }
     fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // A stripe is recorded only once every piece is on its box: when one box
@@ -476,6 +496,16 @@ impl PieceStore for Away {
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.check()?; self.0.list(prefix) }
     fn free(&self) -> std::io::Result<u64> { self.check()?; self.0.free() }
     fn space(&self) -> std::io::Result<(u64, u64)> { self.check()?; self.0.space() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // 2026-12-20: an app's uploader at its start, no box reached yet, said "no

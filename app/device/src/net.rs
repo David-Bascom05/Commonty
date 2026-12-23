@@ -81,9 +81,14 @@ impl Reach {
         self.noted(f(self.inner.as_ref()), true)
     }
 
-    /// One try now, away or not: any failure counts as away
+    /// One try now, away or not: any failure counts as away, but a box's own
+    /// refusal. That box answers, and takes a new account at the next send
+    /// (it may not have read of it yet): held away, the account never gets
+    /// there
     pub fn probe(&self) -> bool {
-        self.noted(self.inner.free(), false).is_ok()
+        let r = self.inner.free();
+        let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        self.noted(r, refused).is_ok()
     }
 
     /// A new network: every box is worth a try again
@@ -117,15 +122,86 @@ impl PieceStore for Reach {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.call(|s| s.space())
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.call(|s| s.list_page(prefix, after, limit))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.call(|s| s.disks())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.call(|s| s.takes_checkpoints())
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.call(|s| s.retention_capability())
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.call(|s| s.commit_recovery(name, bytes, deps))
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        self.call(|s| s.commit_recovery_listed(name, bytes, list))
+    }
+    fn retention_protected(&self, ns: &str) -> io::Result<bool> {
+        self.call(|s| s.retention_protected(ns))
+    }
+    fn latch_protection(&self, ns: &str) -> io::Result<()> {
+        self.call(|s| s.latch_protection(ns))
+    }
+    fn protection_receipt(&self, ns: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.protection_receipt(ns))
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.call(|s| s.authority_key())
+    }
+    fn shared_challenge(&self, ns: &str) -> io::Result<[u8; 32]> {
+        self.call(|s| s.shared_challenge(ns))
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> io::Result<()> {
+        self.call(|s| s.authorize_shared(ns, commit, auth))
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.retirement_proof(name))
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.call(|s| s.recovery_receipt(name, epoch))
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.call(|s| s.admit_recovery_certificate(name, bytes))
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> io::Result<u64> {
+        self.call(|s| s.reserve_capacity(ns, desired))
+    }
+    fn capacity_grant(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.capacity_grant(ns))
+    }
+    fn charged_usage(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.charged_usage(ns))
+    }
 }
+
+// a Worker being told of the account: done only once it took it
+struct Telling {
+    took: bool,
+    wait: Duration,
+    next: Instant,
+}
+
+// a Worker that refused or did not answer is asked again after this long,
+// twice as long each time, up to TELL_MOST (someone who just signed up is
+// known to it within seconds)
+const TELL_FIRST: Duration = Duration::from_secs(2);
+const TELL_MOST: Duration = Duration::from_secs(300);
 
 type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
 
 #[derive(Default)]
 pub struct Net {
     nearest: Arc<Nearest>,
-    // relays whose Worker has been given the account this run
-    told: Mutex<BTreeSet<String>>,
+    // each relay's Worker the account is given to this run, and whether it
+    // took it yet
+    told: Mutex<BTreeMap<String, Telling>>,
+    /// the first wait before a Worker is told again, in ms (0: TELL_FIRST);
+    /// tests shorten it
+    pub tell_first_ms: std::sync::atomic::AtomicU64,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
@@ -480,12 +556,54 @@ impl Net {
             .map(|t| (t.link.clone(), t.boxes.clone()))
     }
 
+    /// The storage Workers of the catalog's boxes given the account, those
+    /// that have not taken it yet and are due. True when one took it now
+    pub fn tell(&self, c: &Client) -> bool {
+        let access = c.access();
+        let Some(account) = &access.account else { return false };
+        let bases: BTreeSet<String> = c
+            .cat
+            .boxes
+            .iter()
+            .filter_map(|b| parse_spec(&b.path).filter(|(key, _)| place_id(key) == b.place))
+            .flat_map(|(_, routes)| routes.into_iter().filter_map(|r| match r { Route::Relay(base) => Some(base), _ => None }))
+            .collect();
+        let first = match self.tell_first_ms.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => TELL_FIRST,
+            ms => Duration::from_millis(ms),
+        };
+        let mut now_taken = false;
+        for base in bases {
+            {
+                let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+                let t = told.entry(base.clone()).or_insert(Telling { took: false, wait: Duration::ZERO, next: Instant::now() });
+                if t.took || Instant::now() < t.next {
+                    continue;
+                }
+                // not asked twice while this request is out
+                t.wait = (t.wait * 2).clamp(first, TELL_MOST);
+                t.next = Instant::now() + t.wait;
+            }
+            match Worker::new(&base, access.signer.clone()).account(account) {
+                Ok(()) => {
+                    if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base) {
+                        t.took = true;
+                        now_taken = true;
+                    }
+                }
+                Err(e) => eprintln!("the Worker did not take the account: {e}"),
+            }
+        }
+        now_taken
+    }
+
     /// Every box in the catalog named by a network address, reached as this
     /// device reaches it now (its key, or the recovery key while the account
     /// does not list it yet). Called again after a sync: boxes another device
     /// added, and every box again once the device signs with its own key.
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
+        self.tell(c);
         let access = c.access();
         self.show_chain(access.account.as_deref());
         let me = access.signer.public();
@@ -517,22 +635,6 @@ impl Net {
                     c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
                 }
                 continue;
-            }
-            if let Some(account) = &access.account {
-                for r in &routes {
-                    if let Route::Relay(base) = r {
-                        let new = self
-                            .told
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(base.clone());
-                        if new {
-                            if let Err(e) = Worker::new(base, access.signer.clone()).account(account) {
-                                eprintln!("the Worker did not take the account: {e}");
-                            }
-                        }
-                    }
-                }
             }
             let mut routes = routes;
             if let Some(via) = self.via() {
@@ -700,6 +802,62 @@ mod tests {
         c.save().unwrap();
     }
 
+    // A Worker that refuses, drops or is away when a new account is first
+    // sent is asked again until it takes it, and not after; the first file
+    // is on the box for a second device all along
+    #[test]
+    fn a_refused_new_account_is_sent_again_until_taken() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // what meets each send in turn: a refusal, nothing at all, then
+        // away (as long as the app's waits span about a minute), then taken
+        let answers = [Some("403 Forbidden"), None, Some("503 Service Unavailable"), None, None, None, Some("200 OK")];
+        let asked = Arc::new(AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let worker = format!("http://{}", listener.local_addr().unwrap());
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut buf = vec![0u8; 1 << 16];
+                let n = c.read(&mut buf).unwrap_or(0);
+                if !String::from_utf8_lossy(&buf[..n]).starts_with("POST /storage/account") {
+                    continue;
+                }
+                let i = seen.fetch_add(1, Ordering::SeqCst);
+                if let Some(status) = answers.get(i).copied().unwrap_or(Some("200 OK")) {
+                    let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\nno");
+                }
+            }
+        });
+        let (mut laptop, recovery) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let direct = serve(&rt, &tmp.path().join("box"), laptop.owner());
+        let (key, mut routes) = parse_spec(&direct).unwrap();
+        routes.push(Route::Relay(worker));
+        add(&mut laptop, &spec(&key, &routes));
+        let net = Net::default();
+        net.tell_first_ms.store(5, Ordering::SeqCst);
+        assert_eq!(net.connect(&mut laptop), 1);
+        laptop.put("first.txt", b"the first file").unwrap();
+        laptop.sync().unwrap();
+        let began = std::time::Instant::now();
+        while !net.tell(&laptop) {
+            assert!(began.elapsed() < Duration::from_secs(20), "given up after {asked:?} sends");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), answers.len());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!net.tell(&laptop));
+        assert_eq!(asked.load(Ordering::SeqCst), answers.len(), "sent again after it was taken");
+        let mut phone = Client::create(&tmp.path().join("phone"), "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        add(&mut phone, &direct);
+        assert_eq!(Net::default().connect(&mut phone), 1);
+        phone.sync().unwrap();
+        assert_eq!(phone.get("first.txt").unwrap(), b"the first file");
+    }
+
     #[test]
     fn the_app_lists_and_opens_another_devices_files_from_a_real_box() {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -727,7 +885,7 @@ mod tests {
         drop(old);
         let store = FileStore::new(tmp.path().join("keys"));
         let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("123456")).unwrap());
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         assert_eq!(net.connect(&mut c), 1);
         c.sync().unwrap();
@@ -790,7 +948,7 @@ mod tests {
         let held = HeldKey::load(&store, Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut c);
@@ -860,7 +1018,7 @@ mod tests {
         let held = HeldKey::load(&FileStore::new(tmp.path().join("keys")), Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut phone = Client::open_with(&app_dir, device).unwrap();
+        let mut phone = Client::open_with(&app_dir, device, commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut phone);
@@ -1183,6 +1341,19 @@ mod reach_tests {
         fn free(&self) -> io::Result<u64> {
             self.answer().map(|_| 1)
         }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
 
     fn fake(fail: Option<io::ErrorKind>) -> (Arc<Fake>, Reach) {

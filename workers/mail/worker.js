@@ -52,6 +52,8 @@ const DAY = 24 * 60 * 60;
 // a message that never finished arriving is swept after this long
 const SWEEP = 60 * 60;
 const MOST_FETCHERS = 16;
+// box entries kept, named or removed
+const MOST_BOXES = 256;
 // a device is woken at most once a minute, and forgotten after five wakes failed running
 export const WAKE_EVERY = 60;
 // boxes watching one account's hold at once (Hold.watch)
@@ -1278,12 +1280,42 @@ export class Hold {
     return json({ dropped: false, acks: m.acks.length });
   }
 
-  async setFetchers({ keys }, devices) {
-    if (!Array.isArray(keys) || keys.length > MOST_FETCHERS || !keys.every((k) => HEX64.test(k))) return text(400, 'keys: up to 16 hex keys');
-    await this.keep('fetchers', [...new Set(keys)]);
-    // a fetcher no longer named loses its socket at once
-    this.closeWatchers((key) => !keys.includes(key) && !(devices ?? []).includes(key));
-    return json({ fetchers: keys.length });
+  // Which boxes may collect. A device sends `boxes`, an entry each: {key, at,
+  // removed}. The newest `at` a key has been given wins (removed, on a tie), so
+  // devices that know different things, in any order, come to one list, and a
+  // device that has not heard of a removal cannot bring the box back. A list set
+  // before stays: only a removal takes a key out. `boxes: []` reads the list.
+  // `keys`, as set by hand, replaces the list, less the removed
+  async setFetchers({ keys, boxes }, devices) {
+    const given = boxes === undefined ? keys : boxes;
+    const most = boxes === undefined ? MOST_FETCHERS : MOST_BOXES;
+    const entry = (b) => b && HEX64.test(b.key) && Number.isSafeInteger(b.at) && b.at >= 0 && typeof b.removed === 'boolean';
+    const fine = boxes === undefined ? (k) => HEX64.test(k) : entry;
+    if (!Array.isArray(given) || given.length > most || !given.every(fine)) return text(400, `keys: up to ${MOST_FETCHERS} hex keys, or boxes: up to ${MOST_BOXES} entries`);
+    const known = (await this.storage.get('boxes')) ?? {};
+    const before = (await this.storage.get('fetchers')) ?? [];
+    let changed = false;
+    for (const { key, at, removed } of boxes ?? []) {
+      const had = known[key];
+      if (had && !(at > had.at || (at === had.at && removed && !had.removed))) continue;
+      known[key] = { at, removed };
+      changed = true;
+    }
+    // over the most kept, the oldest entries go
+    const kept = Object.entries(known).sort((x, y) => y[1].at - x[1].at).slice(0, MOST_BOXES);
+    if (changed) await this.keep('boxes', Object.fromEntries(kept));
+    const gone = (k) => known[k]?.removed === true;
+    const named = [...new Set(boxes === undefined ? keys : before)].filter((k) => !gone(k));
+    // past the most named: those already named stay, then the others by key
+    const more = Object.keys(known).filter((k) => !known[k].removed && !named.includes(k)).sort();
+    const list = boxes === undefined ? named : [...named, ...more].slice(0, MOST_FETCHERS);
+    const left = boxes === undefined ? 0 : named.length + more.length - list.length;
+    if (list.join() !== before.join()) {
+      await this.keep('fetchers', list);
+      // a box no longer named loses its socket at once
+      this.closeWatchers((key) => !list.includes(key) && !(devices ?? []).includes(key));
+    }
+    return json(boxes === undefined ? { fetchers: list.length } : { fetchers: list, left });
   }
 
   async purge(terminal) {

@@ -15,6 +15,7 @@ pub mod ci;
 pub mod device;
 pub mod dispatch;
 pub mod pulls;
+pub mod queue;
 pub mod gitcli;
 pub mod gixops;
 pub mod images;

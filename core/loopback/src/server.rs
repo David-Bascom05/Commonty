@@ -110,6 +110,10 @@ impl Duplex for Upgraded {
 /// What answers under the secret
 pub trait Handler: Send + Sync + 'static {
     fn handle(&self, req: &Request, ctx: &Ctx) -> Response;
+    /// The most a request's body may be; a service that takes files asks for more
+    fn most_body(&self) -> usize {
+        MOST_BODY
+    }
 }
 
 /// The server's own answers, before anything of Bitwarden's: `/alive`
@@ -352,7 +356,7 @@ fn serve(conn: TcpStream, s: &Shared) {
         if s.stop.load(Ordering::SeqCst) {
             return;
         }
-        let req = match http::read(&mut stream, MOST_BODY) {
+        let req = match http::read(&mut stream, s.handler.most_body()) {
             Ok(r) => r,
             Err(http::Error::Bad(_)) => {
                 let _ = http::write(stream.get_mut(), &Response::bare(400), true);
