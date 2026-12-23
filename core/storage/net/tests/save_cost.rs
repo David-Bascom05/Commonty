@@ -312,10 +312,18 @@ fn past_22000_files() {
 fn ten(bundles: usize) {
     let (w, keys) = World::new(10);
     let mut members: Vec<Client> = Vec::new();
+    let mut homes = Vec::new();
     for (m, k) in keys.iter().enumerate() {
-        let (_, mut c) = w.device(m, k);
+        let (at, mut c) = w.device(m, k);
         w.grow(&mut c, 0, bundles);
         members.push(c);
+        homes.push(at);
+    }
+    // a normal morning: each app just started
+    for (c, at) in members.iter_mut().zip(&homes) {
+        let mut again = Client::open(at).unwrap();
+        w.attach(&mut again);
+        *c = again;
     }
     w.refused.lock().unwrap().clear();
     w.forget_nonces();
