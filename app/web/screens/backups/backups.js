@@ -438,6 +438,7 @@ function deviceView() {
       el("div", { className: "t" }, el("h1", {}, d.name, d.here ? badge("green", "This computer") : null, d.old ? badge("grey", "Removed") : null), el("span", { className: "meta", text: d.meta || (d.kind === "phone" ? "Phone" : "") })),
       el("div", { className: "buttons" }, ...buttons)),
     d.kind === "phone" ? el("p", { className: "honest", text: "Photos, files, contacts, messages, calls and the app list. Apps' own data and settings stay on the phone." }) : null,
+    V?.settingsError ? notice("warn", `${V.settingsError}. Nothing was changed; it is tried again by itself.`) : null,
     delAll, tabList.length ? tabs : null, ...body,
   ];
 }

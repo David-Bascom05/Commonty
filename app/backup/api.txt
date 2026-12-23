@@ -121,15 +121,23 @@ crate::settings: impl Default for Keep
 crate::settings: impl Default for Schedule
 crate::settings: impl Keep
 crate::settings: impl Keep :: pub fn policy(&self) -> Policy
+crate::settings: impl SettingsFile for commonty_storage::client::Client
 crate::settings: impl Shared
 crate::settings: impl Shared :: pub fn bytes(&self) -> Vec<u8>
 crate::settings: impl Shared :: pub fn is_pinned(&self, id: &str) -> bool
 crate::settings: impl Shared :: pub fn keep(&self, device: &str, kind: &str) -> Keep
 crate::settings: impl Shared :: pub fn parse(bytes: &[u8]) -> Shared
+crate::settings: impl Shared :: pub fn parse_strict(bytes: &[u8]) -> std::result::Result<Shared, String>
 crate::settings: pub const KINDS: &[&str]
 crate::settings: pub const PATH: &str
 crate::settings: pub fn add_folders(shared: &mut Shared, device: &str, picked: &[std::path::PathBuf]) -> Result<(), String>
 crate::settings: pub fn apply(shared: &mut Shared, device: &str, change: &Change) -> Result<(), String>
+crate::settings: pub fn load<F: SettingsFile>(f: &F) -> std::result::Result<(Shared, Option<F::Ver>), String>
+crate::settings: pub fn update<F: SettingsFile>(f: &mut F, change: impl FnOnce(&mut Shared) -> std::result::Result<(), String>) -> std::result::Result<Shared, String>
+crate::settings: pub trait SettingsFile
+crate::settings: pub trait SettingsFile :: fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error>
+crate::settings: pub trait SettingsFile :: fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error>
+crate::settings: pub trait SettingsFile :: type Ver: Copy
 crate::store: impl BackupStore for ClientStore
 crate::store: impl BackupStore for MemSink
 crate::store: impl ClientStore

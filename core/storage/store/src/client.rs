@@ -3765,6 +3765,14 @@ impl Client {
         self.read_version(v)
     }
 
+    /// The file's bytes and the version they are, for a change made over
+    /// exactly what was read (`put_over`)
+    pub fn get_versioned(&self, name: &str) -> Result<(Vec<u8>, VersionId), Error> {
+        let v = self.resolve(name)?;
+        let id = v.id;
+        Ok((self.read_version(v)?, id))
+    }
+
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
         self.still_open()?;
         let keep = self.kept_kind(&v.path, v.size);

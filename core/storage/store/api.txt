@@ -523,6 +523,7 @@ crate::client: impl Client :: pub fn flush(&mut self) -> Result<FlushReport, Err
 crate::client: impl Client :: pub fn freshest_stripe(&self, known: &Stripe) -> Stripe
 crate::client: impl Client :: pub fn gc(&mut self) -> Result<GcReport, Error>
 crate::client: impl Client :: pub fn get(&self, name: &str) -> Result<Vec<u8>, Error>
+crate::client: impl Client :: pub fn get_versioned(&self, name: &str) -> Result<(Vec<u8>, VersionId), Error>
 crate::client: impl Client :: pub fn hand_over(&mut self, old: &Keys, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_ready(&mut self, old: &Keys) -> Result<(), Error>

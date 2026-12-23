@@ -707,3 +707,19 @@ fn commit_hands_its_last_bundle_to_the_sender() {
     w.c.backup_commit(s, &id, b"rec", &refs).unwrap();
     assert_eq!(w.c.backup_list().len(), 1);
 }
+
+// a shared file is written only over the version that was read
+#[test]
+fn a_file_is_written_only_over_the_version_that_was_read() {
+    let mut w = world();
+    assert!(matches!(w.c.get_versioned("shared/f"), Err(commonty_storage::Error::NotFound(_))));
+    w.c.put_over("shared/f", b"one", None, &[]).unwrap();
+    let (bytes, v1) = w.c.get_versioned("shared/f").unwrap();
+    assert_eq!(bytes, b"one");
+    // a new file cannot be written over nothing once it exists
+    assert!(w.c.put_over("shared/f", b"x", None, &[]).is_err());
+    w.c.put_over("shared/f", b"two", Some(v1), &[]).unwrap();
+    // the version read first is out of date now
+    assert!(w.c.put_over("shared/f", b"three", Some(v1), &[]).is_err());
+    assert_eq!(w.c.get("shared/f").unwrap(), b"two");
+}

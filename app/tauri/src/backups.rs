@@ -46,6 +46,8 @@ struct Cache {
     devices: Vec<(String, String, bool)>,
     usage: Option<(u64, u64)>,
     reading: bool,
+    // why the shared settings could not be read, said on the page
+    settings_error: Option<String>,
 }
 
 fn job() -> &'static Mutex<Option<Job>> {
@@ -105,11 +107,6 @@ fn home() -> Option<PathBuf> {
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-
-// The shared settings, read from the space
-fn read_shared(c: &commonty_storage::client::Client) -> Shared {
-    c.get(settings::PATH).map(|b| Shared::parse(&b)).unwrap_or_default()
 }
 
 /// What the window adds to the device for backups (an extension trait, as the
@@ -249,13 +246,11 @@ impl BackupsExt for Device {
 
     // read, change and write the shared settings in one step with the client
     fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String> {
-        let shared = self.with_client_lent(|c| {
-            let mut s = read_shared(c);
-            f(&mut s)?;
-            c.put(settings::PATH, &s.bytes()).map_err(err)?;
-            Ok(s)
-        })?;
-        lock(cache()).shared = shared;
+        // over the version that was read; a file that cannot be read is never replaced
+        let shared = self.with_client_lent(|c| settings::update(c, f))?;
+        let mut cache = lock(cache());
+        cache.shared = shared;
+        cache.settings_error = None;
         Ok(())
     }
 
@@ -293,6 +288,7 @@ impl BackupsExt for Device {
             "usage": c.usage.map(|(used, limit)| json!({ "used": used, "limit": limit })),
             "job": j.as_ref().map(job_view),
             "reading": c.reading,
+            "settingsError": c.settings_error,
         })
     }
 
@@ -650,19 +646,28 @@ fn refresh(app: &tauri::AppHandle) {
     let read = device.with_client_lent(|c| {
         let devices: Vec<(String, String, bool)> = c.devices().into_iter().map(|d| (format!("{:016x}", d.0), d.1, d.2)).collect();
         let me = c.devices().into_iter().find(|d| d.3).map(|d| format!("{:016x}", d.0));
-        let mut shared = read_shared(c);
-        // this device says what it is, once and when that changes
-        if let Some(me) = &me {
-            let name = devices.iter().find(|d| &d.0 == me).map(|d| d.1.clone()).unwrap_or_default();
-            let kind = if system() == "android" { "phone" } else { "computer" };
-            let info = shared.devices.entry(me.clone()).or_insert_with(DeviceInfo::default);
-            if info.name != name || info.kind != kind || info.system != system() || info.meta != meta() {
-                (info.name, info.kind, info.system, info.meta) = (name, kind.into(), system().into(), meta());
-                if let Err(e) = c.put(settings::PATH, &shared.bytes()) {
-                    eprintln!("backups: this device's line not saved: {e}");
+        // only "no such file" is an empty start; any other answer leaves the
+        // file as it is and the page says it could not be read
+        let (mut shared, base, problem) = match settings::load(c) {
+            Ok((s, base)) => (s, base, None),
+            Err(e) => (lock(cache()).shared.clone(), None, Some(e)),
+        };
+        if problem.is_none() {
+            // this device says what it is, once and when that changes
+            if let Some(me) = &me {
+                let name = devices.iter().find(|d| &d.0 == me).map(|d| d.1.clone()).unwrap_or_default();
+                let kind = if system() == "android" { "phone" } else { "computer" };
+                let info = shared.devices.entry(me.clone()).or_insert_with(DeviceInfo::default);
+                if info.name != name || info.kind != kind || info.system != system() || info.meta != meta() {
+                    (info.name, info.kind, info.system, info.meta) = (name, kind.into(), system().into(), meta());
+                    // over what was read: a change on another device meanwhile refuses this, and the next refresh tries again
+                    if let Err(e) = settings::SettingsFile::write_over(c, &shared.bytes(), base) {
+                        eprintln!("backups: this device's line not saved: {e}");
+                    }
                 }
             }
         }
+        lock(cache()).settings_error = problem;
         Ok((devices, me, shared, c.backup_list(), c.backup_deleted()))
     });
     let Ok((devices, me, shared, listed, deleted)) = read else {

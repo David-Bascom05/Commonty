@@ -232,3 +232,186 @@ mod tests {
         assert_eq!(s.devices["x"].name, "P");
     }
 }
+
+// ---- the shared file: read, changed, written over the version that was read ----
+//
+// Only "there is no such file" is an empty start. A box that did not answer,
+// one that refused, a file that does not parse: nothing is written, and the
+// page says the settings could not be read. A write goes only over the
+// version that was read: another device's change in between is not lost, the
+// write is refused and the change made again on what is there now.
+
+/// The file's two ends, as the storage client gives them (and a test fake)
+pub trait SettingsFile {
+    type Ver: Copy;
+    /// the bytes and the version they are
+    fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error>;
+    /// `data` as the file's next version, over `base` (none: the file is new)
+    fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error>;
+}
+
+impl Shared {
+    /// `bytes` as settings; a file that does not parse is an error, not empty settings
+    pub fn parse_strict(bytes: &[u8]) -> std::result::Result<Shared, String> {
+        serde_json::from_slice(bytes).map_err(|e| format!("the settings file is damaged: {e}"))
+    }
+}
+
+/// The settings and the version they were read at; none for a file that does not exist yet
+pub fn load<F: SettingsFile>(f: &F) -> std::result::Result<(Shared, Option<F::Ver>), String> {
+    match f.read() {
+        Ok((bytes, v)) => Ok((Shared::parse_strict(&bytes)?, Some(v))),
+        Err(commonty_storage::Error::NotFound(_)) => Ok((Shared::default(), None)),
+        Err(e) => Err(format!("the settings could not be read: {e}")),
+    }
+}
+
+/// Reads, changes and writes the settings in one step, over what was read
+pub fn update<F: SettingsFile>(f: &mut F, change: impl FnOnce(&mut Shared) -> std::result::Result<(), String>) -> std::result::Result<Shared, String> {
+    let (mut s, base) = load(f)?;
+    change(&mut s)?;
+    f.write_over(&s.bytes(), base).map_err(|e| match e {
+        commonty_storage::Error::Refused(_) => "the settings changed on another device meanwhile: try again".to_string(),
+        e => format!("the settings were not saved: {e}"),
+    })?;
+    Ok(s)
+}
+
+impl SettingsFile for commonty_storage::client::Client {
+    type Ver = commonty_storage::VersionId;
+    fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error> {
+        self.get_versioned(PATH)
+    }
+    fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error> {
+        self.put_over(PATH, data, base, &[]).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod shared_file_tests {
+    use super::*;
+    use commonty_storage::Error as E;
+
+    // a file that answers as told, and keeps what was written
+    struct Fake {
+        file: Option<(Vec<u8>, u32)>,
+        read_fails: Option<fn() -> E>,
+        // another device writes just before this one does
+        rival: Option<Vec<u8>>,
+        wrote: Vec<Vec<u8>>,
+    }
+    impl Fake {
+        fn with(s: &Shared) -> Fake {
+            Fake { file: Some((s.bytes(), 1)), read_fails: None, rival: None, wrote: vec![] }
+        }
+    }
+    impl SettingsFile for Fake {
+        type Ver = u32;
+        fn read(&self) -> Result<(Vec<u8>, u32), E> {
+            if let Some(f) = self.read_fails {
+                return Err(f());
+            }
+            self.file.clone().ok_or_else(|| E::NotFound(PATH.into()))
+        }
+        fn write_over(&mut self, data: &[u8], base: Option<u32>) -> Result<(), E> {
+            if let Some(r) = self.rival.take() {
+                self.file = Some((r, self.file.as_ref().map_or(1, |f| f.1) + 1));
+            }
+            if self.file.as_ref().map(|f| f.1) != base {
+                return Err(E::Refused("changed".into()));
+            }
+            self.wrote.push(data.to_vec());
+            self.file = Some((data.to_vec(), base.unwrap_or(0) + 1));
+            Ok(())
+        }
+    }
+
+    fn mine() -> Shared {
+        let mut s = Shared::default();
+        s.pinned.insert("laptop/5".into());
+        s.devices.insert("a1".into(), DeviceInfo { name: "Laptop".into(), ..DeviceInfo::default() });
+        s
+    }
+
+    #[test]
+    fn a_box_that_does_not_answer_writes_nothing() {
+        for fail in [(|| E::BoxesAway { asked: 3 }) as fn() -> E, || E::NotEnoughPieces { have: 1, need: 2 }, || E::OnItsWay("x".into())] {
+            let mut f = Fake::with(&mine());
+            f.read_fails = Some(fail);
+            let r = update(&mut f, |s| {
+                s.pinned.insert("x".into());
+                Ok(())
+            });
+            assert!(r.unwrap_err().contains("could not be read"));
+            assert!(f.wrote.is_empty(), "nothing is written over what was not read");
+        }
+    }
+
+    #[test]
+    fn a_box_that_refuses_writes_nothing() {
+        let mut f = Fake::with(&mine());
+        f.read_fails = Some(|| E::Refused("no".into()));
+        assert!(load(&f).is_err());
+        assert!(update(&mut f, |_| Ok(())).is_err());
+        assert!(f.wrote.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_empty_settings() {
+        let mut f = Fake::with(&mine());
+        f.file = Some((b"{ not json".to_vec(), 1));
+        assert!(load(&f).unwrap_err().contains("damaged"));
+        assert!(update(&mut f, |_| Ok(())).is_err());
+        assert!(f.wrote.is_empty());
+        // and the lenient reader that emptied it is not what the app reads with
+        assert_eq!(Shared::parse(b"{ not json"), Shared::default());
+        assert!(Shared::parse_strict(b"{ not json").is_err());
+    }
+
+    #[test]
+    fn no_such_file_is_the_one_empty_start() {
+        let mut f = Fake { file: None, read_fails: None, rival: None, wrote: vec![] };
+        let (s, v) = load(&f).unwrap();
+        assert_eq!((s, v), (Shared::default(), None));
+        let s = update(&mut f, |s| {
+            s.pinned.insert("p".into());
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.pinned.contains("p"));
+        assert_eq!(f.wrote.len(), 1);
+    }
+
+    #[test]
+    fn a_change_is_made_on_what_was_read_and_kept() {
+        let mut f = Fake::with(&mine());
+        let s = update(&mut f, |s| {
+            s.seen.insert("laptop/6".into());
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.pinned.contains("laptop/5") && s.seen.contains("laptop/6"), "what was there stays");
+    }
+
+    #[test]
+    fn two_devices_at_once_never_overwrite_each_other() {
+        let mut f = Fake::with(&mine());
+        let mut theirs = mine();
+        theirs.pinned.insert("phone/9".into());
+        f.rival = Some(theirs.bytes());
+        // this device read version 1; the other wrote version 2 before this write
+        let r = update(&mut f, |s| {
+            s.seen.insert("laptop/6".into());
+            Ok(())
+        });
+        assert!(r.unwrap_err().contains("another device"));
+        assert!(f.wrote.is_empty(), "the other device's file is untouched");
+        // the change made again on what is there now keeps both
+        let s = update(&mut f, |s| {
+            s.seen.insert("laptop/6".into());
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.pinned.contains("phone/9") && s.seen.contains("laptop/6"));
+    }
+}
