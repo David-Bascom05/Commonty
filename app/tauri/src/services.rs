@@ -10,6 +10,8 @@ pub mod prelude {
     pub use commonty_app_mail::prelude::*;
     pub use commonty_app_movies::prelude::*;
     pub use commonty_app_org::prelude::*;
+    pub use commonty_app_pages::prelude::*;
+    pub use commonty_app_passwords::prelude::*;
     pub use commonty_app_photos::prelude::*;
 }
 
@@ -18,10 +20,42 @@ pub mod prelude {
 /// the updater, the Files drive
 pub fn register() {
     commonty_app_photos::register();
+    commonty_app_mail::register();
     commonty_app_movies::register();
+    commonty_app_pages::register();
     commonty_app_computers::register();
+    commonty_app_passwords::register();
     commonty_app_git::register();
     commonty_app_games::register();
     commonty_app_updater::register();
     crate::drive::register();
+}
+
+/// The window, as Passwords' server sees it: the device, events to the page,
+/// and the window brought forward with a PIN step
+pub struct PasswordsShell(pub tauri::AppHandle);
+
+impl commonty_app_passwords::passwords::Shell for PasswordsShell {
+    fn device(&self, f: &mut dyn FnMut(&commonty_app_device::device::Device)) {
+        use tauri::Manager;
+        let d = self.0.state::<commonty_app_device::device::Device>();
+        f(&d);
+    }
+
+    fn tell(&self, js: &str) {
+        use tauri::Manager;
+        if let Some(w) = self.0.get_webview_window("main") {
+            let _ = w.eval(js);
+        }
+    }
+
+    fn show(&self) {
+        use tauri::Manager;
+        if let Some(w) = self.0.get_webview_window("main") {
+            let _ = w.show();
+            #[cfg(desktop)]
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
 }

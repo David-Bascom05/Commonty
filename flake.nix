@@ -9,6 +9,11 @@
     lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
+    # the last release every box has run, whose code the mixed-release tests
+    # run beside this tree's (tests/network/mixed-feed.nix); nothing that
+    # ships reads it
+    released.url = "github:David-Bascom05/Commonty/v0.46";
+    released.flake = false;
   };
 
   outputs =

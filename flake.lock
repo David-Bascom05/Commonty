@@ -114,11 +114,29 @@
         "type": "github"
       }
     },
+    "released": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797797029,
+        "narHash": "sha256-dKfREUUkhxAVrrlYAAWm0io+fBIz6mOxmL7uVlvRaqA=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "efd6fd05ba6e6f75c13414f5b4a3f0ff05ee782e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "ref": "v0.46",
+        "repo": "Commonty",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "disko": "disko",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs",
+        "released": "released",
         "sops-nix": "sops-nix"
       }
     },

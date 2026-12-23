@@ -69,7 +69,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Fork { .. }
         | Action::NewForkPull { .. }
         | Action::Merge { .. }
-        | Action::Revise { .. } => true,
+        | Action::Revise { .. }
+        // the queue merges, and judges with git
+        | Action::Queue { .. }
+        | Action::QueuePass { .. }
+        | Action::QueueSetting { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
         | Action::Notifications { .. }
@@ -78,6 +82,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
+        | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
         // a saved image and an entry's settings need no git
@@ -107,6 +112,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Packages { .. }
         | Action::PackageSave { .. }
         | Action::Images { .. }
+        | Action::PullDiff { .. }
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }

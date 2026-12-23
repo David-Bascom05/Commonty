@@ -271,7 +271,7 @@ fn supplied_owner_keys_take_protection_from_the_boxes() {
     assert!(owner.protection_status().established);
     let imported=tempfile::tempdir().unwrap();
     let mut c=Client::init_keys_with(imported.path(),"import",&Keys::from_recovery(&key).unwrap(),
-        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32]))).unwrap();
+        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32])), commonty_storage::FleetConfig::TOOL).unwrap();
     assert!(!c.protection_status().established);
     c.attach(100,"region","home0","box0",stores[0].clone());
     assert!(c.protection_status().established);assert!(c.protection_status().pending);
@@ -381,6 +381,24 @@ impl PieceStore for InterruptedAuthority {
         let cert:commonty_storage::recovery_certificate::Certificate=serde_json::from_slice(b).unwrap();
         if cert.protected && !cert.upgrade && self.reject_final.load(Ordering::SeqCst){return Err(std::io::Error::other("interrupted final publication"));}
         self.inner.admit_recovery_certificate(n,b)
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

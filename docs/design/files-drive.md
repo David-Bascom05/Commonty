@@ -497,7 +497,9 @@ listed while locked; no file's bytes are handed out until the unlock.
 - Names while locked. Windows and macOS keep the placeholders, so names are
   on the disk whether locked or not (Threats). On Linux the tree is held in
   the app's memory only and stays listed while locked; after the app
-  restarts it lists nothing until the first unlock. On Android, if the
+  restarts no name is known until the first unlock, so listing waits for
+  the unlock window and then fails (EACCES), never shown empty. On
+  Android, if the
   process was ended, the root shows "Unlock Commonty" and lists nothing
   until then. Nothing new is written to disk unsealed for this.
 - Saving while locked: a file changed or dropped in while locked is staged
@@ -836,7 +838,8 @@ Built:
   - Locked: listing from memory; an open waits up to 30 s while the unlock
     window shows (event `commonty-drive`, `{unlock: true}`), then EACCES;
     a new file may be written while locked and is staged sealed. After a
-    restart the folder is empty until the first unlock. Offline: kept files
+    restart, listing waits for the first unlock as an open does, then
+    EACCES; never empty. Offline: kept files
     open, others fail at once with EIO and an `offline` notice. After each
     sync the kernel is told only what changed (`inval_entry`,
     `inval_inode`). A revoked device's kept chunks go.
@@ -959,6 +962,35 @@ Built:
     a_move_out_of_a_view_only_space_is_a_copy,
     kept_lists_every_space_and_ones_own, and the walk's FilesSpace* steps,
     FilesSettings with both roots, SettingsFreeUpSpaceSpace and FilesSearch.
+  - A store saying "not now" (a first device's log: the users service busy,
+    a recovery commitment pending, a shared file still being protected,
+    767 times in a row) is asked again after growing pauses (`retry.rs`:
+    2 s doubling up to 5 minutes, half to all of each by chance), each root
+    on its own (`Batch::hold`), at once only when something changed (a
+    sync, an unlock, the network back); its changes stay staged and show as
+    waiting. The three refusals are the same "not now" to the drive: a
+    shared file still being protected is not told apart from a busy service.
+    Tests: a_store_saying_not_now_is_asked_after_growing_pauses (each of the
+    three over a simulated hour), a_space_in_its_pause_holds_up_only_itself.
+  - A change made in a space while it could not commit is staged like one's
+    own (staging.rs `space_path`): the client passes it over, and after a
+    restart the drive finds it by its space, path and base
+    (`Client::staged_spaces`, `read_staged`). Test:
+    a_spaces_staged_save_is_the_drives_after_a_restart.
+  - Linux: the worker holds each root in its pause and does no pass while
+    only paused roots have changes (no snapshot, so nothing kicks it again);
+    a sync or the boxes answering again ends the pauses. A space's closed
+    change is staged like one's own while it waits; after a restart and
+    the unlock it is read back (`Fs::restore`) and in the folder again once
+    the space is listed (`record_restored`), committed as before. Locked
+    since the app started, a folder of files is never listed empty: the
+    unlock window shows and the call waits as an open does, then EACCES.
+    The Files screen lists the files changed here and not sent yet, as
+    waiting, and says "No files yet" only once the list is read. Tests:
+    a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart
+    (each of the three refusals over a simulated hour), the walk's
+    FilesQuietStatus and FilesErrorPane (an unsent file listed, then gone
+    once sent) and FilesEmpty (a new account, unlocked: "No files yet").
 
 Not yet:
 

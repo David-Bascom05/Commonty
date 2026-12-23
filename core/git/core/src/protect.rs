@@ -114,7 +114,9 @@ pub enum Rule {
         elsewhere: bool,
     },
     Deployments { envs: Vec<Vec<u8>> },
-    MergeQueue,
+    // changes land only by the merge queue (queue.rs), which tests `depth`
+    // candidates at once
+    MergeQueue { depth: u8 },
     // these workflow files' checks pass (ci.md)
     Workflows { paths: Vec<Vec<u8>> },
     Message(Pattern),
@@ -167,7 +169,7 @@ impl Rule {
             Rule::PullRequest { .. } => R_PULL,
             Rule::Checks { .. } => R_CHECKS,
             Rule::Deployments { .. } => R_DEPLOYMENTS,
-            Rule::MergeQueue => R_QUEUE,
+            Rule::MergeQueue { .. } => R_QUEUE,
             Rule::Workflows { .. } => R_WORKFLOWS,
             Rule::Message(_) => R_MESSAGE,
             Rule::AuthorEmail(_) => R_AUTHOR_EMAIL,
@@ -303,6 +305,7 @@ impl Ruleset {
                     o.u8(bit(*strict, 0) | bit(*elsewhere, 1));
                 }
                 Rule::Deployments { envs } => write_list(&mut o, envs),
+                Rule::MergeQueue { depth } => o.u8(*depth),
                 Rule::Workflows { paths } | Rule::FilePath { paths } => write_list(&mut o, paths),
                 Rule::Extension { exts } => write_list(&mut o, exts),
                 Rule::Message(p) | Rule::AuthorEmail(p) | Rule::CommitterEmail(p) | Rule::RefName(p) => write_pattern(&mut o, p),
@@ -378,7 +381,13 @@ impl Ruleset {
                     Rule::Checks { names, strict: f & 1 != 0, elsewhere: f & 2 != 0 }
                 }
                 R_DEPLOYMENTS => Rule::Deployments { envs: read_list(&mut i)? },
-                R_QUEUE => Rule::MergeQueue,
+                R_QUEUE => {
+                    let depth = i.u8()?;
+                    if depth == 0 || depth > crate::queue::MOST_DEPTH {
+                        return None;
+                    }
+                    Rule::MergeQueue { depth }
+                }
                 R_WORKFLOWS => Rule::Workflows { paths: read_list(&mut i)? },
                 R_MESSAGE => Rule::Message(read_pattern(&mut i)?),
                 R_AUTHOR_EMAIL => Rule::AuthorEmail(read_pattern(&mut i)?),
@@ -510,6 +519,8 @@ pub struct Pull {
     pub method: Method,
     // its base is another open pull request's branch (a stack): merge that first
     pub stacked: bool,
+    // this move is the merge queue's (queue.rs): a tested candidate
+    pub queued: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -696,7 +707,7 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                         broke(R_DEPLOYMENTS, format!("the deployment to {} must succeed first", short(e)));
                     }
                 }
-                Rule::MergeQueue if !p.queued && !p.deleted => broke(R_QUEUE, "changes must go through the merge queue".into()),
+                Rule::MergeQueue { .. } if !p.queued && !p.deleted => broke(R_QUEUE, "changes must go through the merge queue".into()),
                 Rule::Workflows { paths } if !p.deleted => {
                     let checks = p.pull.as_ref().map(|pr| pr.checks.as_slice()).unwrap_or(&[]);
                     for w in paths {

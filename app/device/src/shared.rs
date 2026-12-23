@@ -122,6 +122,7 @@ impl Device {
                 if writing { backed_up?; }
             }
             let result = opened.and_then(|mut content| {
+                content.set_store_first();
                 let creation_path=format!("creations/{}/{}/{}",namespace.record,namespace.service,namespace.thing);
                 let protected_path=format!("{creation_path}.protected");
                 let homes:std::collections::BTreeSet<_>=boxes.iter().filter(|b|b.store.retention_capability().unwrap_or(false)).filter_map(|b|b.home).collect();
@@ -132,9 +133,12 @@ impl Device {
                 if !root.join(&protected_path).exists() {
                     if let Ok(bytes)=read_limited(&root.join(&creation_path),1024*1024) {
                         let mut creation=commonty_accounts_keys::content::Creation::open_local(&bytes,device.as_ref())?;
-                        creation.bind_anchors(&boxes)?;
-                        atomic_write(&root,&creation_path,&creation.seal_local(device.as_ref())?,None).map_err(|e|e.to_string())?;
-                        content.authorize_creation(&creation)?;
+                        // with no home known yet there is no box to anchor it
+                        // on: left for a later write
+                        if creation.bind_anchors(&boxes).is_ok() {
+                            atomic_write(&root,&creation_path,&creation.seal_local(device.as_ref())?,None).map_err(|e|e.to_string())?;
+                            content.authorize_creation(&creation)?;
+                        }
                     }
                 }
                 let roots_path=format!("recovery-roots/{}/{}/{}.signed",namespace.record,namespace.service,namespace.thing);
@@ -161,8 +165,7 @@ impl Device {
                     }
                     if accepted==0{return Err("shared remembered roots need a reachable recovery disk".into());}
                     client.retain_recovery_auxiliary(&backup,&bytes).map_err(|e|e.to_string())?;
-                    let status=client.commit_recovery().map_err(|e|e.to_string())?;
-                    if status.established && !status.current_protected{return Err("shared remembered roots await protected personal admission".into());}
+                    commit_when_it_can(client);
                 }
                 result
             });
@@ -210,6 +213,13 @@ impl Device {
 }
 
 const ARCHIVES: &str = "shared-keys/";
+
+// The personal recovery commitment over what was just kept. A shared save is
+// never refused for want of it: the sync commits again until it takes
+// (Settings shows the account's protection meanwhile)
+fn commit_when_it_can(client: &mut commonty_storage::Client) {
+    if let Err(e) = client.commit_recovery() { eprintln!("shared recovery keys, protection pending: {e}"); }
+}
 const ARCHIVE_MAGIC: &[u8; 8] = b"CTYKEYS1";
 fn archive_key(client: &commonty_storage::Client, generation: u64) -> Result<Zeroizing<Key>, String> {
     let key = client.ring().gen(generation).map_err(|e| e.to_string())?;
@@ -277,8 +287,7 @@ fn save_archive(client: &mut commonty_storage::Client, account: Key, device: &Ke
             store.put(&path, &bytes).is_ok()
         }).count();
     if accepted < 1 { return Err("the shared recovery keys need a reachable storage disk".into()); }
-    let protection=client.commit_recovery().map_err(|e|e.to_string())?;
-    if protection.established && !protection.current_protected {return Err("shared recovery keys await protected personal admission".into());}
+    commit_when_it_can(client);
     Ok(())
 }
 

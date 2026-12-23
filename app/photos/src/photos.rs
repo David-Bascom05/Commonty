@@ -307,6 +307,15 @@ pub enum Bring {
     Big(PathBuf, Upload),
 }
 
+/// The library reads what changed under photos/ (only those entries and
+/// packs: library.rs, refresh): the screen reads the library's own list
+pub fn read_again(device: &Device) {
+    let done = opened(device).and_then(|o| o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&Store(device)));
+    if let Err(e) = done {
+        eprintln!("photos not read again: {e}");
+    }
+}
+
 fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }

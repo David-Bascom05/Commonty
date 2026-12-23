@@ -60,7 +60,7 @@ fn plans_for_link_and_hardware() {
     let url = "http://127.0.0.1:9/abc/v";
     let a = args(url, "mkv", Encoder::Software, Target::COPY, 61.5, None, None).unwrap();
     let s = a.join(" ");
-    assert!(s.contains("-protocol_whitelist http,tcp -f matroska -ss 61.500 -i http://127.0.0.1:9/abc/v"));
+    assert!(s.contains("-protocol_whitelist http,tcp -multiple_requests 1 -f matroska -ss 61.500 -i http://127.0.0.1:9/abc/v"));
     assert!(s.contains("-c:v libx264"));
     assert!(s.contains("frag_keyframe+empty_moov+default_base_moof"));
     assert!(s.ends_with("pipe:1"));
@@ -120,6 +120,8 @@ fn serves_one_address_to_one_client() {
     let text = String::from_utf8_lossy(&ok);
     assert!(text.starts_with("HTTP/1.1 206") && text.contains("Content-Range: bytes 100-199/10000"));
     assert_eq!(&ok[ok.len() - 100..], &data[100..200]);
+    // a connection it will close, it says it will (ffmpeg 8 reuses it otherwise)
+    assert!(text.contains("\r\nConnection: close\r\n"), "{text}");
     assert!(String::from_utf8_lossy(&get("/wrong/v", "bytes=0-1")).starts_with("HTTP/1.1 404"));
     s.stop();
 }
@@ -799,4 +801,18 @@ fn ffmpeg_converts_under_landlock() {
     let mut media = 0;
     while seg.next_piece().unwrap().is_some() { media += 1; }
     assert!(child.wait().unwrap().success() && media > 0);
+}
+
+// ffmpeg reads the session over one kept-open connection, converting and
+// remuxing alike: a new one for each seek lost a film's last frames (what
+// that did is `a_picture_subtitle_is_burned_in`'s to catch)
+#[test]
+fn ffmpeg_keeps_its_connection_open() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    for copy in [Copy::default(), Copy { video: true, ..Copy::default() }] {
+        let a = args_copying("http://127.0.0.1:1/t/v", "mkv", Encoder::Software, Target { height: 480, kbps: 1000 }, 0.0, None, None, copy).unwrap();
+        let at = |s: &str| a.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s}: {a:?}"));
+        assert_eq!(a[at("-multiple_requests") + 1], "1");
+        assert!(at("-multiple_requests") < at("-i"), "an option of the input's");
+    }
 }

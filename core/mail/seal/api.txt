@@ -2,6 +2,7 @@
 crate: pub mod index
 crate: pub mod keys
 crate: pub mod member
+crate: pub mod monty
 crate: pub mod open
 crate: pub mod sealed
 crate: pub mod summary
@@ -42,6 +43,7 @@ crate::index: impl Index :: pub fn encode(&self) -> Vec<u8>
 crate::index: impl Index :: pub fn get_mut(&mut self, id: &str) -> Option<&mut Entry>
 crate::index: impl Index :: pub fn list(&self, f: &Filter) -> Vec<&Entry>
 crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
+crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index
 crate::index: impl Index :: pub fn unread(&self) -> usize
 crate::keys: pub fn mail_public(g: &GenKeys) -> Result<Key, Error>
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key
@@ -50,6 +52,24 @@ crate::member: pub fn hex(b: &[u8]) -> String
 crate::member: pub fn seal_for_member(recipient: &Key, gen: u64, account: &Key, device: &dyn KeySigner, mut summary: Summary, raw: &[u8]) -> Result<Sealed, Error>
 crate::member: pub fn signed_part(id: &Id, account: &Key, recipient: &Key, to: &str, json: &[u8], raw: &[u8]) -> Vec<u8>
 crate::member: pub fn unhex(s: &str) -> Option<Vec<u8>>
+crate::monty: impl IndexProvider for MailApp
+crate::monty: impl MailApp
+crate::monty: impl MailApp :: pub fn new(index: Index) -> MailApp
+crate::monty: impl MontyApp for MailApp
+crate::monty: pub const APP: &str
+crate::monty: pub const INDEX_DEFAULT_ON: bool
+crate::monty: pub fn index_items(index: &Index, lim: &Limits) -> Vec<IndexItem>
+crate::monty: pub fn item_id(message: &str) -> String
+crate::monty: pub fn manifest() -> Manifest
+crate::monty: pub fn must_ask(effect: Effect, tainted: bool, named_allow: bool) -> bool
+crate::monty: pub fn rule_allows(rule: &str, action: &Action) -> bool
+crate::monty: pub fn tainted(state: &AppState, shortlist: &[IndexItem]) -> bool
+crate::monty: pub struct MailApp
+crate::monty: pub struct MailApp :: pub index: Index
+crate::monty: pub struct MailApp :: pub open: Option<Entry>
+crate::monty: pub struct MailApp :: pub place: String
+crate::monty: pub struct MailApp :: pub selected: Vec<String>
+crate::monty: pub struct MailApp :: pub visible: Vec<Entry>
 crate::open: #[derive(Clone, Debug)] pub struct Opened
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub id: Id
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub origin: Origin

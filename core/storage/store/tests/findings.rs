@@ -146,6 +146,19 @@ impl PieceStore for Liar {
     fn free(&self) -> io::Result<u64> {
         Ok(1 << 40)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // Security 2: a lying box cannot make an honest box delete its pieces, and no
@@ -480,6 +493,19 @@ impl PieceStore for Hooked {
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // A lying Worker, pieces 0 and 1 of a 2+1 stripe. Each piece i is at its
@@ -1377,6 +1403,19 @@ impl PieceStore for Refuses {
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 #[test]
@@ -1459,6 +1498,11 @@ impl PieceStore for NotSaying {
     fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix) }
     fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+    fn list_page(&self, p: &str, a: &str, n: usize) -> std::io::Result<Vec<String>> { commonty_storage::boxes::page_of(self.list(p)?, a, n) }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.free().map(|f| (f, 0)) }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { Ok(vec![]) }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
 }
 
 // A failed read says nothing of the piece: a box whose own store did not
@@ -1489,6 +1533,11 @@ fn a_box_whose_own_store_does_not_answer_deletes_and_rebuilds_nothing() {
         fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
         fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
         fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, p: &str, a: &str, n: usize) -> std::io::Result<Vec<String>> { commonty_storage::boxes::page_of(self.list(p)?, a, n) }
+        fn space(&self) -> std::io::Result<(u64, u64)> { self.free().map(|f| (f, 0)) }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { Ok(vec![]) }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+        commonty_storage::no_retention!();
     }
     let inner = honest[mine.place as usize - 1].clone();
     let silent = Arc::new(AfterTheRecord(NotSaying { inner: inner.clone(), on: true.into(), names: false.into() }, record.clone()));

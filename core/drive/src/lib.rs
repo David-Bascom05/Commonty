@@ -8,7 +8,8 @@
 //! - `names`: stored names mapped to what each system allows, and back
 //! - `diff`: what to tell the system after a sync
 //! - `cache`: what is kept, pins and eviction, the lock's plan
-//! - `stage`: changes made in the folder, planned and committed
+//! - `stage`: changes made in the folder, planned and committed; `retry`,
+//!   when a store that said "not now" is asked again
 //! - `photos`: the Photos folder's edits as library changes
 //! - `guard`: mass deletions stopped and asked about
 //! - `store`: what the drive asks of storage; `client`, the storage client;
@@ -19,6 +20,7 @@ pub mod diff;
 pub mod guard;
 pub mod names;
 pub mod photos;
+pub mod retry;
 pub mod space;
 pub mod stage;
 pub mod store;

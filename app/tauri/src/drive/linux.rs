@@ -13,7 +13,8 @@ use commonty_app_org::prelude::*;
 use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
 use commonty_drive::names::System;
-use commonty_drive::stage::{Batch, Op};
+use commonty_drive::retry::Retry;
+use commonty_drive::stage::{Batch, Op, Report};
 use super::content::DeviceSpaces;
 use commonty_drive::space::SpaceStore;
 use commonty_drive::store::{DriveStore, Root, Spot, StageId};
@@ -62,6 +63,10 @@ pub(crate) struct Linux {
     spaces: HeldSpaces,
     // the files told as waiting to upload
     waiting: Mutex<std::collections::HashSet<Spot>>,
+    // when each root that said "not now" is asked again (retry.rs)
+    retry: Mutex<Retry>,
+    // whether a box answered at the last turn: back, the pauses end
+    answering: AtomicBool,
 }
 
 static LINUX: OnceLock<Arc<Linux>> = OnceLock::new();
@@ -470,6 +475,9 @@ impl Linux {
         }
         self.tell_kernel();
         self.keep_staged(device);
+        // a change undone (a file deleted before it went) leaves the staging
+        // at once, locked or offline too: never back after a restart
+        self.drop_staged(device);
         tell_waiting(&self.fs, &mut lock(&self.waiting));
         if device.session().is_none() {
             return;
@@ -477,8 +485,14 @@ impl Linux {
         if super::with_cache(device, |_| (), false).is_err() {
             return;
         }
+        let up = device.net.answering_any();
+        if up && !self.answering.swap(up, Ordering::SeqCst) {
+            lock(&self.retry).changed();
+        }
+        self.answering.store(up, Ordering::SeqCst);
         self.settle();
         self.read_spaces(device);
+        self.fs.record_restored(commonty_app_device::device::now());
         self.commit(device);
         self.questions();
         self.cache(device);
@@ -512,17 +526,23 @@ impl Linux {
     fn commit(&self, device: &Device) {
         let fs = &self.fs;
         let now = commonty_app_device::device::now();
+        let ms = now_ms();
         let leftovers = lock(&self.leftovers).as_ref().is_some_and(|l| !l.is_empty());
-        let due = !lock(&fs.stage).plan(&fs.snap().tree, now).is_empty();
+        let held = lock(&self.retry).held(ms);
+        let due = due(fs, &held, now);
         if !due && !leftovers && self.found.load(Ordering::SeqCst) {
             return;
         }
         // nothing waits on the boxes once the client is held
         let waiting = lock(&fs.stage).staged_files().iter().any(|f| fs.scratch(f.1).is_some_and(|s| s.waits_on_boxes()));
         let spaces = self.spaces.get();
-        let mut batch = (due && !waiting).then(|| take(fs, now));
+        let mut batch = (due && !waiting).then(|| {
+            let mut b = take(fs, now);
+            b.hold(held.iter().cloned());
+            b
+        });
         let done = device.with_client_lent(|client| {
-            take_leftovers(&self.leftovers, client);
+            take_leftovers(&self.leftovers, fs, client);
             if let Some(b) = batch.as_mut() {
                 run_own(fs, b, client);
             }
@@ -534,7 +554,7 @@ impl Linux {
                 let open = DeviceSpaces(device);
                 run_spaces(&mut b, &mut SpaceStore { spaces: &open, listing: &spaces.spaces, things: &spaces.things, staged: &staged });
             }
-            lock(&fs.stage).finish(b, now)
+            finish_pass(fs, &self.retry, b, &held, now, ms, chance())
         });
         let done = device.with_client_lent(|client| Ok((report, snapshot_with(client, true, &spaces))));
         let Ok((report, snap)) = done else { return };
@@ -557,9 +577,6 @@ impl Linux {
         if let Some(r) = report {
             for (s, why) in r.refused {
                 fs.backend().tell(refused_notice(s, why));
-            }
-            if let Some(e) = r.later {
-                eprintln!("drive: committing later: {e}");
             }
         }
         self.drop_staged(device);
@@ -673,13 +690,27 @@ pub(crate) fn fetch_pinned(fs: &Fs, snap: &Snap, ids: &[Id], offline: &dyn Fn() 
     out
 }
 
-/// Staged saves from before this sitting (a quit, a crash) taken in, once;
-/// the drive's own from now on are committed by its worker, never here
-pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, client: &mut Client) {
+/// Staged saves from before this sitting (a quit, a crash), once: one's own
+/// taken in by the client, a space's back in the folder, staged as they
+/// were, for the worker to commit to the space; the drive's own from now on
+/// are committed by its worker, never here
+pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, fs: &Fs, client: &mut Client) {
     let Some(names) = lock(leftovers).take() else { return };
     if let Err(e) = client.take_staged_named(&names) {
         eprintln!("drive: saves from before not taken in yet: {e}");
         *lock(leftovers) = Some(names);
+        return;
+    }
+    let spaces = match client.staged_spaces() {
+        Ok(s) => s,
+        Err(e) => return eprintln!("drive: a space's saves from before not read yet: {e}"),
+    };
+    for st in spaces.into_iter().filter(|st| names.contains(&st.name)) {
+        let at = Spot::space(&st.record, &st.path);
+        let restored = client.read_staged(&st.name).map_err(|e| e.to_string()).and_then(|mut r| fs.restore(at, st.base, &mut r, st.name.clone()).map_err(|e| format!("{e:?}")));
+        if let Err(e) = restored {
+            eprintln!("drive: a space's save from before not read: {e}");
+        }
     }
 }
 
@@ -687,8 +718,45 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, client: &mu
 /// when the drive is not running here (its staged saves are all taken)
 pub(crate) fn take_leftovers_now(client: &mut Client) -> bool {
     let Some(l) = LINUX.get() else { return false };
-    take_leftovers(&l.leftovers, client);
+    take_leftovers(&l.leftovers, &l.fs, client);
     true
+}
+
+// the clock the pauses go by, in milliseconds
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+// a pause's chance, 0 to 1
+fn chance() -> f64 {
+    commonty_storage::crypto::random_bytes::<8>().map_or(0.5, |b| (u64::from_le_bytes(b) % 10_000) as f64 / 10_000.0)
+}
+
+/// Whether a pass has anything to ask: a settled change in a root not in
+/// its pause
+pub(crate) fn due(fs: &Fs, held: &[Root], now: u64) -> bool {
+    lock(&fs.stage).plan(&fs.snap().tree, now).iter().any(|p| p.op.roots().iter().all(|r| !held.contains(r)))
+}
+
+/// A pass's calls settled: each root a call was put off in pauses (longer
+/// for each refusal in a row), each that committed is asked again as soon
+/// as it has something. Said once a refusal, with its pause
+pub(crate) fn finish_pass(fs: &Fs, retry: &Mutex<Retry>, batch: Batch, held: &[Root], now: u64, ms: u64, chance: f64) -> Report {
+    let stopped: Vec<Root> = batch.stopped().iter().filter(|r| !held.contains(r)).cloned().collect();
+    let report = lock(&fs.stage).finish(batch, now);
+    let mut r = lock(retry);
+    for root in &stopped {
+        let pause = r.refused(root, ms, chance);
+        eprintln!("drive: committing later, asked again in {} s: {}", pause / 1000, report.later.as_deref().unwrap_or("not now"));
+    }
+    for op in &report.committed {
+        for root in op.roots() {
+            if !stopped.contains(root) {
+                r.done(root);
+            }
+        }
+    }
+    report
 }
 
 /// The staged changes that have settled committed through the client in
@@ -797,7 +865,8 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
     for (spot, id, base) in files {
         let Some(s) = fs.scratch(id) else { continue };
         let staged = s.durable();
-        if staged.as_ref().is_some_and(|(_, p)| *p == spot.path) || s.writers() > 0 || s.waits_on_boxes() {
+        let path = staged_path(&spot);
+        if staged.as_ref().is_some_and(|(_, p)| *p == path) || s.writers() > 0 || s.waits_on_boxes() {
             continue;
         }
         // renamed since it was staged (an editor's temporary file put in
@@ -806,30 +875,36 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
             let _ = std::fs::remove_file(item(&name));
             s.set_durable(None);
         }
-        if spot.root != Root::Own || commonty_drive::stage::litter(spot.name(), false) {
+        if commonty_drive::stage::litter(spot.name(), false) {
             continue;
         }
-        let kept = commonty_storage::staging::stage(storage, &spot.path, base, now).and_then(|mut w| {
+        let kept = commonty_storage::staging::stage(storage, &path, base, now).and_then(|mut w| {
             std::io::copy(&mut s.reader(), &mut w)?;
             w.finish()
         });
         match kept {
-            Ok(name) => s.set_durable(Some((name, spot.path.clone()))),
+            Ok(name) => s.set_durable(Some((name, path))),
             Err(e) => eprintln!("drive: not staged yet: {e}"),
         }
     }
 }
 
+/// The path a staged save carries: one's own file's, or a space's marked
+/// with its space (staging::space_path), which the client passes over
+pub(crate) fn staged_path(at: &Spot) -> String {
+    match &at.root {
+        Root::Own => at.path.clone(),
+        Root::Space(r) => commonty_storage::staging::space_path(r, &at.path),
+    }
+}
+
 /// Scratches committed: they and their staged saves go
 pub(crate) fn drop_staged(fs: &Fs, storage: &Path) {
-    let staged = lock(&fs.stage).stage_ids();
-    let going: Vec<_> = lock(&fs.scratches).values().filter(|s| !staged.contains(&s.id) && s.writers() == 0).cloned().collect();
-    for s in going {
+    for s in fs.take_unused() {
         if let Some((name, _)) = s.durable() {
             let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(name));
         }
     }
-    fs.drop_unused_scratches();
 }
 
 fn plan_len(src: &Source) -> usize {
@@ -873,6 +948,8 @@ pub(crate) fn start(app: &AppHandle) {
         told: Mutex::new(Vec::new()),
         spaces: HeldSpaces::default(),
         waiting: Mutex::new(Default::default()),
+        retry: Mutex::new(Retry::new()),
+        answering: AtomicBool::new(true),
     });
     if LINUX.set(l.clone()).is_err() {
         return;
@@ -894,6 +971,7 @@ pub(crate) fn synced(device: &Device, c: &Client) {
     if !l.mounted() && !device.settings().drive {
         return;
     }
+    lock(&l.retry).changed();
     let spaces = l.spaces.get();
     l.take(snapshot_with(c, device.session().is_some(), &spaces));
 }

@@ -33,16 +33,19 @@ let
         "commonty-git"
         "commonty-git-view"
         "commonty-git-box"
+        "commonty-git-monty"
         "commonty-git-testing"
         "commonty-agent"
       ]
       (rust.workspace {
         commonty-git-core = crate ./core [ ./core/tests ];
-        commonty-git = crate ./remote [ ];
+        commonty-git = crate ./remote [ ./remote/tests ];
         commonty-git-testing = crate ./testing [ ./testing/tests ];
         commonty-agent = crate ../../app/agent [ ];
         commonty-git-view = crate ./view [ ./view/tests ];
         commonty-git-box = crate ./box [ ./box/tests ];
+        commonty-git-monty = crate ./monty [ ./monty/tests ];
+        commonty-monty-api = crate ../monty/api [ ../monty/api/tests ];
       }).workspaceMembers;
   device = members.commonty-git.build;
   # tests only: an agent for devices whose keys are in files
@@ -86,6 +89,11 @@ if runTests then
     {
       name = "commonty-git-view";
       path = withGit members.commonty-git-view [ ];
+    }
+    {
+      # what Git publishes to Monty: manifest, state, index, contract tests
+      name = "commonty-git-monty";
+      path = (rust.tested members.commonty-git-monty).test;
     }
     {
       name = "commonty-git-box";

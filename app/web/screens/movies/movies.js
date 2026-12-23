@@ -124,6 +124,8 @@ function holdPlayer(id) {
 }
 
 let tab = "all";
+// a title a place asked to open (`title` route parameter), opened once the library is
+let wantTitle = null;
 
 function draw(page, l) {
   const t0 = page.__t0;
@@ -131,12 +133,12 @@ function draw(page, l) {
   page.__l = l;
   const films = l.films.map((id) => l.titles[id]).filter(Boolean);
   const shows = l.shows.map((id) => l.titles[id]).filter(Boolean);
-  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show" },
+  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show", dataset: { monty: "movies.tabs" } },
     ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
-    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
-    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: openImport }));
+    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", dataset: { monty: "movies.downloads" }, onclick: () => downloadsDialog(l) }),
+    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", dataset: { monty: "movies.import" }, onclick: openImport }));
   const parts = [head];
   // what the page is waiting on, or what went wrong, in a word: never a blank page
   if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
@@ -187,7 +189,10 @@ function draw(page, l) {
 export const movies = {
   frame: "app",
   service: "Movies",
-  render() {
+  render(p) {
+    // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
+    if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
+    if (typeof p?.title === "string" && p.title) wantTitle = p.title;
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
     const here = spaceId();
@@ -226,6 +231,25 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// storage's copy behind the one drawn. An entry that does not come is left
+// out, said, and asked for again by itself, less often each time
+function refreshed(page, again, tries) {
+  const space = libSpace;
+  ask({ do: "refresh" }).then((n) => {
+    if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
+    if (n.unread) {
+      say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
+      if (tries < 5) setTimeout(() => { if (page.isConnected && libSpace === space) refreshed(page, again, tries + 1); }, 5000 * 2 ** tries);
+    } else if (tries) {
+      say(page, "");
+    }
+    if (!tries) ask({ do: "lookup" }).catch(() => {});
+  }, (e) => {
+    console.error(e);
+    say(page, "Showing what is on this device. The library could not be refreshed just now.", again);
+  });
+}
+
 // this device's copy, then storage's behind it, then TMDB; nothing asked
 // holds the page up, and a call that fails or takes long says so quietly
 function load(page, here) {
@@ -241,12 +265,10 @@ function load(page, here) {
     page.__note = "";
     page.__retry = null;
     show(page, l);
+    if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
-    ask({ do: "refresh" }).then((n) => {
-      if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
-      ask({ do: "lookup" }).catch(() => {});
-    }, () => say(page, "Showing what is on this device: storage did not answer.", again));
+    refreshed(page, again, 0);
   }, (e) => {
     opened = true;
     clearTimeout(slow);
@@ -877,6 +899,10 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       if (source.readyState === "open") sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
       if (stopped || g !== gen) return;
+      // moved after the answer and before the clearing was done: the place
+      // still counted as here, so nothing asked for it, and it is gone now
+      const moved = video.currentTime;
+      if (!(moved >= at - 0.01 && moved - at < 10)) { trace("moved", mine, at.toFixed(1), moved.toFixed(1), "cleared"); begin(moved); return; }
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
     sb.timestampOffset = r.offset ?? at;

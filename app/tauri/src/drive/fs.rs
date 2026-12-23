@@ -204,6 +204,32 @@ struct Handle {
     program: String,
 }
 
+// a save staged before a restart, read back at the unlock: where it goes,
+// the version it was based on, its bytes, and whether the person was told it
+// cannot go there (a space now view only)
+struct Restored {
+    at: Spot,
+    base: Option<VersionId>,
+    scratch: Arc<Scratch>,
+    told: bool,
+}
+
+// the race tests' hook: run once a new scratch can be seen and before its
+// caller goes on (the clean-up, put in that moment every time)
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BETWEEN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn between_steps() {
+    #[cfg(test)]
+    BETWEEN.with(|b| {
+        if let Some(f) = &*b.borrow() {
+            f()
+        }
+    });
+}
+
 pub(crate) struct Fs {
     snap: Mutex<Arc<Snap>>,
     unlocked: Condvar,
@@ -226,6 +252,12 @@ pub(crate) struct Fs {
     // "Free up space" on files open or with a change not committed: their
     // kept chunks go when that ends
     freeing: Mutex<std::collections::HashSet<Id>>,
+    // a space's saves staged before a restart, read back at the unlock:
+    // recorded once the space is in the tree again
+    restored: Mutex<Vec<Restored>>,
+    // a tree read unlocked since the app started: until then (locked after a
+    // restart) a folder's names are not known, and none is listed as empty
+    known: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -350,6 +382,8 @@ impl Fs {
             gid: me.as_ref().map_or(0, |m| m.gid()),
             seen: Mutex::new(HashMap::new()),
             freeing: Mutex::new(Default::default()),
+            restored: Mutex::new(Vec::new()),
+            known: AtomicBool::new(false),
         }
     }
 
@@ -368,9 +402,22 @@ impl Fs {
 
     /// A new snapshot in, the one it replaced back
     pub fn swap(&self, s: Snap) -> Arc<Snap> {
+        if s.unlocked {
+            self.known.store(true, Ordering::SeqCst);
+        }
         let old = std::mem::replace(&mut *lock(&self.snap), Arc::new(s));
         self.unlocked.notify_all();
         old
+    }
+
+    // a folder of files whose names are not known yet (locked since the app
+    // started): the unlock window shows and the call waits for it, as an
+    // open does, then EACCES; never an empty folder that is not
+    fn names_known(&self, k: &Key) -> Res<()> {
+        if !matches!(k, Key::Store(_) | Key::Root | Key::Photos) || self.known.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.wait_unlocked().map(|_| ())
     }
 
     /// The device locked: the plans and their keys go, the tree stays
@@ -582,6 +629,7 @@ impl Fs {
     pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr> {
         let name = name_str(name).map_err(|_| Errno::ENOENT)?;
         let pk = self.key(parent)?;
+        self.names_known(&pk)?;
         let snap = self.snap();
         let e = {
             let stage = lock(&self.stage);
@@ -603,6 +651,7 @@ impl Fs {
     /// A folder's entries, `.` and `..` first
     pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>> {
         let k = self.key(ino)?;
+        self.names_known(&k)?;
         let snap = self.snap();
         let kids = {
             let stage = lock(&self.stage);
@@ -641,10 +690,15 @@ impl Fs {
         })
     }
 
+    // a scratch, counted as being written from before anyone can see it: a
+    // clean-up never takes it until its writer lets go (`writing(false)`),
+    // by which time it is staged or read back, or not needed
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
         let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
         let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
+        s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
+        between_steps();
         Ok(s)
     }
 
@@ -681,14 +735,17 @@ impl Fs {
         {
             let mut stage = lock(&self.stage);
             let now = self.backend.now();
-            match base {
+            let recorded = match base {
                 Some(base) => stage.wrote_on(&snap.tree, spot.clone(), s.id, base, &h.program, now),
                 None => stage.record(&snap.tree, Event::Wrote { at: Target::Store(spot.clone()), stage: s.id }, &h.program, now),
+            };
+            if let Err(r) = recorded {
+                // not a change: the scratch is let go, for the clean-up
+                s.writing(false);
+                return Err(errno(r));
             }
-            .map_err(errno)?;
             stage.hold(&spot);
         }
-        s.writing(true);
         h.wrote.store(true, Ordering::SeqCst);
         *body = HBody::Scratch(s.clone());
         *lock(&h.memo) = None;
@@ -1128,6 +1185,87 @@ impl Fs {
         matches!(lock(&self.stage).staged(&at), Some(Staged::File { .. }))
     }
 
+    /// A save staged before a restart (staging item `item`), its bytes read
+    /// back into a scratch: in the folder again once its root is in the
+    /// tree, committed by the worker as it was before (`record_restored`)
+    pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()> {
+        if self.restored_or_staged(&item) {
+            return Ok(());
+        }
+        // counted as being written until it is in `restored`; on an error it
+        // is let go with no staging item named, so its staging stays
+        let s = self.new_scratch(None)?;
+        let mut buf = vec![0u8; 1 << 20];
+        let mut at_byte = 0u64;
+        let read = loop {
+            let n = match from.read(&mut buf) {
+                Ok(n) => n,
+                Err(_) => break Err(Errno::EIO),
+            };
+            if n == 0 {
+                break Ok(());
+            }
+            if let Err(e) = s.write(at_byte, &buf[..n]) {
+                break Err(read_errno(&e));
+            }
+            at_byte += n as u64;
+        };
+        if let Err(e) = read {
+            s.writing(false);
+            return Err(e);
+        }
+        s.set_durable(Some((item, super::linux::staged_path(&at))));
+        lock(&self.restored).push(Restored { at, base, scratch: s.clone(), told: false });
+        s.writing(false);
+        Ok(())
+    }
+
+    // a staging item already back in the folder, or waiting to be
+    fn restored_or_staged(&self, item: &str) -> bool {
+        let named = |s: &Scratch| s.durable().is_some_and(|(n, _)| n == item);
+        lock(&self.restored).iter().any(|r| named(&r.scratch)) || lock(&self.scratches).values().any(|s| named(s))
+    }
+
+    /// The saves read back since the restart recorded where their root is in
+    /// the tree now (a space's after its listing is read); the rest wait
+    pub fn record_restored(&self, now: u64) {
+        let snap = self.snap();
+        let mut waiting = lock(&self.restored);
+        let before = waiting.len();
+        let mut stage = lock(&self.stage);
+        let mut refused = Vec::new();
+        waiting.retain_mut(|Restored { at, base, scratch: s, told }| {
+            let tree_has = match &at.root {
+                Root::Own => true,
+                Root::Space(r) => snap.tree.get(&Id::space(r, b"", true)).is_some(),
+            };
+            if !tree_has {
+                return true;
+            }
+            match stage.wrote_on(&snap.tree, at.clone(), s.id, *base, "restored", now) {
+                Ok(_) => false,
+                // the space is view only now: the bytes stay here, and the
+                // person is told, once
+                Err(_) => {
+                    if !*told {
+                        *told = true;
+                        refused.push(at.clone());
+                    }
+                    true
+                }
+            }
+        });
+        let recorded = waiting.len() < before;
+        drop(stage);
+        drop(waiting);
+        for at in refused {
+            self.backend.tell(Notice::ViewOnly(at, true));
+        }
+        if recorded {
+            self.backend.kick();
+        }
+    }
+
     /// "Free up space": each file's kept chunks leave the disk now, but a
     /// file open or with a change not committed keeps them until that ends
     /// (`freed_later`). The files freed now
@@ -1163,18 +1301,40 @@ impl Fs {
     }
 
     /// Every staged file's bytes still waited on or written now; the rest go
-    pub fn drop_unused_scratches(&self) {
-        let staged = lock(&self.stage).stage_ids();
-        lock(&self.scratches).retain(|id, s| staged.contains(id) || s.writers() > 0);
+    /// The scratches no change needs any more, out of the map and back: the
+    /// ones in use taken and the rest removed under one hold of the locks
+    /// (what was read back, the stage, the scratches), so nothing registered
+    /// meanwhile is taken; one being written is counted from its first byte
+    pub fn take_unused(&self) -> Vec<Arc<Scratch>> {
+        let restored = lock(&self.restored);
+        let stage = lock(&self.stage);
+        let mut used = stage.stage_ids();
+        used.extend(restored.iter().map(|r| r.scratch.id));
+        let mut scratches = lock(&self.scratches);
+        let going: Vec<StageId> = scratches.iter().filter(|(id, s)| !used.contains(id) && s.writers() == 0).map(|(id, _)| *id).collect();
+        going.iter().filter_map(|id| scratches.remove(id)).collect()
+    }
+
+    /// The scratches a change still needs: staged ones, and those read back
+    /// after a restart and not in the stage yet (`restore`). Locks as
+    /// `record_restored` does: what was read back, then the stage
+    #[cfg(test)]
+    pub fn ids_in_use(&self) -> std::collections::HashSet<StageId> {
+        let restored = lock(&self.restored);
+        let mut used = lock(&self.stage).stage_ids();
+        used.extend(restored.iter().map(|r| r.scratch.id));
+        used
     }
 
     /// This device was removed from the account: everything kept of the
     /// files goes, and the folder lists nothing
     pub fn revoked(&self) {
         self.kept.clear();
+        lock(&self.restored).clear();
         *lock(&self.stage) = Stage::new();
         lock(&self.scratches).clear();
         self.swap(Snap::default());
+        self.known.store(false, Ordering::SeqCst);
     }
 
     /// The scratch behind a staged file's bytes

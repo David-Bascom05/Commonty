@@ -21,7 +21,8 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 
 # what every job reads besides its own files
 SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
-          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
+          ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -95,20 +96,25 @@ JOBS = {
     # what evaluating a box reads: every Nix file, the fleet, the os, the
     # lock files and the few files the os modules read while evaluating
     # Cargo.nix is what crate2nix makes from the manifests and the lock: a
-    # dependency added without regenerating it breaks every Nix build
-    "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix",
-                           ".github/workflows/os.yml"],
+    # dependency added without regenerating it breaks every Nix build; with
+    # it, no box binary built with a feature for tests (core/rust.nix).
+    # The same job checks the icons (tests/default.nix, logo): the logo, its
+    # script and every folder that holds what the script makes
+    "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix", "core/rust.nix",
+                           ".github/workflows/os.yml", "app/logo", "app/tauri/icons", "app/android/app/src/main/res",
+                           "app/web/kit", "os/installer", "workers/site", "workers/status"],
     "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
-                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
+                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/full-image.py",
+              ".github/workflows/os.yml"],
 }
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
-# The VM tests (vm.yml) read the whole flake: every file but the notes, the
-# Lean proofs and the other workflows' own files; vm.yml and what every job
-# reads are theirs too
-VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
-VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes and the
+# Lean proofs. A change to anything under .github runs every one of them: the
+# workflows and scripts decide what runs (.github/vm-plan.py)
+VM_UNREAD = DOCS + ["docs", "proofs"]
+VM_READ = SHARED + [".github"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
@@ -262,10 +268,10 @@ def changed(base, head):
 
 
 def main_push(env):
-    """A run for main itself: a push, or a dispatch on main (the merge
+    """A run for main itself: a push, the daily run, or a dispatch on main (the merge
     queue's after it merged gives a base, and main still runs everything).
     Never a queue branch's run"""
-    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
+    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch", "schedule") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
 def plan(files, reasons_of):
@@ -278,6 +284,10 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    # the flake's checks that no other workflow runs (os.yml, rust-checks)
+    # build every crate and more: any file but notes and proofs
+    out["rust_checks"] = files is None or any(
+        needs([f], SHARED + [".github/workflows/os.yml"]) or not needs([f], VM_UNREAD + [".github"]) for f in files)
     out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 

@@ -62,6 +62,64 @@ impl PieceStore for Boxed {
     fn free(&self) -> std::io::Result<u64> {
         self.inner.free()
     }
+    // the rest as the box in memory answers them
+    fn list_page(&self, p: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.inner.list_page(p, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.inner.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.inner.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.inner.takes_checkpoints()
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.inner.retention_capability()
+    }
+    fn commit_recovery(&self, a: &str, b: &[u8], c: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        self.inner.commit_recovery(a, b, c)
+    }
+    fn commit_recovery_listed(&self, a: &str, b: &[u8], c: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        self.inner.commit_recovery_listed(a, b, c)
+    }
+    fn retention_protected(&self, a: &str) -> std::io::Result<bool> {
+        self.inner.retention_protected(a)
+    }
+    fn latch_protection(&self, a: &str) -> std::io::Result<()> {
+        self.inner.latch_protection(a)
+    }
+    fn protection_receipt(&self, a: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.protection_receipt(a)
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        self.inner.authority_key()
+    }
+    fn shared_challenge(&self, a: &str) -> std::io::Result<[u8; 32]> {
+        self.inner.shared_challenge(a)
+    }
+    fn authorize_shared(&self, a: &str, b: [u8; 32], c: &[u8]) -> std::io::Result<()> {
+        self.inner.authorize_shared(a, b, c)
+    }
+    fn retirement_proof(&self, a: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.retirement_proof(a)
+    }
+    fn recovery_receipt(&self, a: &str, b: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.recovery_receipt(a, b)
+    }
+    fn admit_recovery_certificate(&self, a: &str, b: &[u8]) -> std::io::Result<()> {
+        self.inner.admit_recovery_certificate(a, b)
+    }
+    fn reserve_capacity(&self, a: &str, b: u64) -> std::io::Result<u64> {
+        self.inner.reserve_capacity(a, b)
+    }
+    fn capacity_grant(&self, a: &str) -> std::io::Result<u64> {
+        self.inner.capacity_grant(a)
+    }
+    fn charged_usage(&self, a: &str) -> std::io::Result<u64> {
+        self.inner.charged_usage(a)
+    }
 }
 
 #[derive(Default)]
@@ -357,10 +415,11 @@ fn threat_file_opened_while_locked_waits_for_unlock_then_eacces() {
 }
 
 #[test]
-fn after_a_restart_empty_until_the_first_unlock() {
+fn after_a_restart_nothing_said_until_the_first_unlock() {
+    // no name is known yet: never an empty top, never a Files that is missing
     let w = world();
-    assert!(w.names(1).is_empty());
-    assert_eq!(w.fs.lookup(1, OsStr::new("Files")).map(|_| ()), Err(Errno::ENOENT));
+    assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES));
+    assert_eq!(w.fs.lookup(1, OsStr::new("Files")).map(|_| ()), Err(Errno::EACCES));
 }
 
 #[test]
@@ -792,7 +851,7 @@ fn a_stored_file_changed_and_renamed_while_locked_is_one_history() {
     keep_staged(&w.fs, &dev, T0);
     // the unlock: the inbox, then only the saves from before
     w.c.take_inbox_items().unwrap();
-    super::linux::take_leftovers(&leftovers, &mut w.c);
+    super::linux::take_leftovers(&leftovers, &w.fs, &mut w.c);
     assert_eq!(w.stored("before.txt").unwrap(), b"from before");
     assert!(w.stored("final.txt").is_none(), "the drive's own save waits for its worker");
     w.fs.swap(snapshot(&w.c, true));
@@ -852,7 +911,8 @@ fn threat_revoked_device_keeps_nothing() {
     let mut kept = Vec::new();
     walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
     assert!(kept.is_empty());
-    assert!(w.names(1).is_empty());
+    // nothing listed: no name is known any more, and none is said to be missing
+    assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES));
 }
 
 #[test]
@@ -905,6 +965,29 @@ fn places_bookmarks_added_once_and_taken_off() {
     let none = Places { gtk: dir.path().join("g2"), kde: dir.path().join("none.xbel") };
     bookmarks::add(&none, folder).unwrap();
     assert!(!none.kde.exists());
+}
+
+// The person's own bookmarks are never replaced: a line that is not UTF-8
+// is kept byte for byte, and a list that cannot be read is left alone
+#[test]
+fn threat_bookmarks_of_the_person_never_lost() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("gtk-3.0")).unwrap();
+    let places = Places { gtk: dir.path().join("gtk-3.0/bookmarks"), kde: dir.path().join("user-places.xbel") };
+    let theirs = b"file:///home/u/M%FCsik M\xfcsik\nfile:///home/u/Docs Docs\n".to_vec();
+    std::fs::write(&places.gtk, &theirs).unwrap();
+    let folder = std::path::Path::new("/home/u/Commonty");
+    bookmarks::add(&places, folder).unwrap();
+    let mut want = theirs.clone();
+    want.extend_from_slice(b"file:///home/u/Commonty Commonty\n");
+    assert_eq!(std::fs::read(&places.gtk).unwrap(), want);
+    bookmarks::remove(&places, folder).unwrap();
+    assert_eq!(std::fs::read(&places.gtk).unwrap(), theirs);
+    // unreadable (here a folder where the list goes): an error, nothing written
+    let odd = Places { gtk: dir.path().join("odd"), kde: dir.path().join("none.xbel") };
+    std::fs::create_dir_all(&odd.gtk).unwrap();
+    assert!(bookmarks::add(&odd, folder).is_err());
+    assert!(odd.gtk.is_dir());
 }
 
 #[test]
@@ -1468,4 +1551,278 @@ fn a_move_out_of_a_view_only_space_is_a_copy() {
     assert_eq!(w.space.bytes(&Spot::own("plan.txt")), Some(&b"the plan"[..]), "copied into one's own files");
     assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"the plan"[..]), "the space keeps its file");
     assert_eq!(w.names(acme), ["plan.txt"]);
+}
+
+// A file copied into a family space with its boxes not answering (a first
+// device's log: the users service busy, a recovery commitment pending, a
+// shared file still being protected, 767 tries in a row): over a simulated
+// hour the space is asked a few dozen times, never on every turn; the file
+// shows as waiting to upload; after the app is closed and opened again and
+// unlocked it is in the folder still, and once the boxes answer it commits
+// to the space and its staged copy goes (files-drive.md, Changes both ways)
+#[test]
+fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
+    use super::linux::{due, finish_pass, run_own, run_spaces, take, take_leftovers};
+    use commonty_drive::retry::Retry;
+    for why in ["the users service refused (503): busy: try again", "recovery commitment is pending verified data placement", "corrupt file: recovery chunk missing"] {
+        let mut w = world();
+        w.put_up(&[("mine.txt", b"mine")]);
+        w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+        w.with_space(Some(Rung::Write));
+        w.write_new(&["Files", "Acme"], "family.jpg", b"not sent yet");
+        w.space.away.insert(Root::Space(ACME.into()));
+        w.space.why_later = Some(why.into());
+        let retry = std::sync::Mutex::new(Retry::new());
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut chance = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 1000) as f64 / 1000.0
+        };
+        // the worker's turns, one a second, for an hour
+        let start = T0 + SETTLE + 1;
+        let mut passes = 0;
+        for sec in 0..3600 {
+            let (now, ms) = (start + sec, (start + sec) * 1000);
+            let held = retry.lock().unwrap().held(ms);
+            if !due(&w.fs, &held, now) {
+                continue;
+            }
+            passes += 1;
+            let mut batch = take(&w.fs, now);
+            batch.hold(held.iter().cloned());
+            run_own(&w.fs, &mut batch, &mut w.c);
+            run_spaces(&mut batch, &mut Through { mem: &mut w.space, fs: &w.fs });
+            let r = finish_pass(&w.fs, &retry, batch, &held, now, ms, chance());
+            assert!(r.committed.is_empty(), "{why}");
+        }
+        let asked = w.space.calls.len();
+        assert!((8..=30).contains(&asked) && passes == asked, "{why}: asked {asked} times in an hour ({passes} passes)");
+        let mut was = std::collections::HashSet::new();
+        tell_waiting(&w.fs, &mut was);
+        assert!(was.contains(&Spot::space(ACME, "family.jpg")), "{why}: shown as waiting");
+        // the app closed an hour on: the file is staged, sealed; then
+        // opened, locked
+        w.fake.now.store(start + 3600, Ordering::SeqCst);
+        keep_staged(&w.fs, &w.dir.path().join("dev"), start + 3600);
+        let staged = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+        assert_eq!(staged.len(), 1, "{why}");
+        let mut fs = Fs::new(&w.dir.path().join("dev").join("drive"), w.fake.clone());
+        fs.locked_wait = Duration::from_millis(300);
+        w.fs = Arc::new(fs);
+        // locked after the restart: the folder is never shown empty
+        assert_eq!(w.fs.readdir(1).err(), Some(Errno::EACCES), "{why}: the top not known, not empty");
+        assert_eq!(w.fs.lookup(1, OsStr::new("Files")).err(), Some(Errno::EACCES), "{why}: Files not known, not missing");
+        // unlocked: one's own saves taken in, the space's back in the folder
+        take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+        // a worker's clean-up before the space is listed again keeps it
+        drop_staged(&w.fs, &w.dir.path().join("dev"));
+        assert_eq!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().len(), 1, "{why}: its staged copy kept");
+        w.with_space(Some(Rung::Write));
+        w.fs.record_restored(start + 3600);
+        assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["family.jpg", "plan.txt"], "{why}: there again");
+        assert_eq!(w.read_all(&["Files", "Acme", "family.jpg"]).unwrap(), b"not sent yet");
+        // the boxes answer: committed to the space, and the staged copy goes
+        w.space.away.clear();
+        w.commit_space(SETTLE + 1, Rung::Write);
+        assert_eq!(w.space.bytes(&Spot::space(ACME, "family.jpg")), Some(&b"not sent yet"[..]), "{why}");
+        assert!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().is_empty(), "{why}");
+    }
+}
+
+// The drive's state after a restart and a staged space save read back
+fn restarted_with_a_space_save(w: &mut World, name: &str) -> Vec<String> {
+    use super::linux::take_leftovers;
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.write_new(&["Files", "Acme"], name, b"not sent yet");
+    keep_staged(&w.fs, &w.dir.path().join("dev"), T0 + 1);
+    let staged = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+    let mut fs = Fs::new(&w.dir.path().join("dev").join("drive"), w.fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    w.fs = Arc::new(fs);
+    take_leftovers(&std::sync::Mutex::new(Some(staged.clone())), &w.fs, &mut w.c);
+    staged
+}
+
+// A device removed from a space (or the account) after a restart: what was
+// read back of its unsent files goes with everything else, never brought
+// back into the folder (files-drive.md, Threats: a revoked device)
+#[test]
+fn threat_revoked_after_a_restart_brings_nothing_back() {
+    let mut w = world();
+    restarted_with_a_space_save(&mut w, "family.jpg");
+    w.fs.revoked();
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(T0 + 2);
+    assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["plan.txt"]);
+    assert!(w.fs.ids_in_use().is_empty());
+}
+
+// A space now view only after a restart: the unsent file stays on this
+// device and the person is told, once; nothing is dropped
+#[test]
+fn a_space_view_only_after_a_restart_keeps_the_unsent_file_and_says_so() {
+    let mut w = world();
+    restarted_with_a_space_save(&mut w, "family.jpg");
+    w.fake.told.lock().unwrap().clear();
+    w.with_space(Some(Rung::Read));
+    w.fs.record_restored(T0 + 2);
+    w.fs.record_restored(T0 + 3);
+    assert_eq!(*w.fake.told.lock().unwrap(), [Notice::ViewOnly(Spot::space(ACME, "family.jpg"), true)]);
+    drop_staged(&w.fs, &w.dir.path().join("dev"));
+    assert_eq!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().len(), 1, "its bytes kept");
+    assert_eq!(w.fs.ids_in_use().len(), 1);
+}
+
+// A file written while its space was out of reach, staged, then deleted by
+// the person before it went: its staged copy leaves at once (locked or
+// offline too), so after a restart nothing comes back and nothing is sent
+#[test]
+fn a_file_deleted_before_it_went_never_comes_back_after_a_restart() {
+    use super::linux::take_leftovers;
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.space.away.insert(Root::Space(ACME.into()));
+    w.write_new(&["Files", "Acme"], "oops.jpg", b"not to be shared");
+    let dev = w.dir.path().join("dev");
+    keep_staged(&w.fs, &dev, T0 + 1);
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap().len(), 1);
+    w.fs.unlink(w.ino(&["Files", "Acme"]), OsStr::new("oops.jpg"), 0).unwrap();
+    // the worker's turn: no commit is due while the space is away
+    keep_staged(&w.fs, &dev, T0 + 2);
+    drop_staged(&w.fs, &dev);
+    let staged = commonty_storage::staging::items(&dev).unwrap();
+    assert!(staged.is_empty(), "gone from the staging at once");
+    let mut fs = Fs::new(&dev.join("drive"), w.fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    w.fs = Arc::new(fs);
+    take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+    w.space.away.clear();
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(T0 + 3);
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["plan.txt"], "nothing restored");
+    assert!(w.space.bytes(&Spot::space(ACME, "oops.jpg")).is_none(), "nothing sent");
+}
+
+// The worker's clean-up landing in the moment a scratch can be seen and its
+// caller has not gone on (the hook below runs it there, every round), and
+// clean-ups on two other threads meanwhile
+fn cleaning_between(fs: &Arc<Fs>, dev: &std::path::Path) -> impl Drop {
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            super::fs::BETWEEN.with(|b| *b.borrow_mut() = None);
+        }
+    }
+    let (fs, dev) = (Arc::downgrade(fs), dev.to_path_buf());
+    super::fs::BETWEEN.with(|b| {
+        *b.borrow_mut() = Some(Box::new(move || {
+            if let Some(fs) = fs.upgrade() {
+                drop_staged(&fs, &dev);
+            }
+        }))
+    });
+    Off
+}
+
+fn cleaners(fs: &Arc<Fs>, dev: &std::path::Path, stop: &Arc<AtomicBool>) -> Vec<std::thread::JoinHandle<()>> {
+    (0..2)
+        .map(|_| {
+            let (fs, dev, stop) = (fs.clone(), dev.to_path_buf(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    drop_staged(&fs, &dev);
+                    // a worker's turn, often: never a tight loop on the locks
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            })
+        })
+        .collect()
+}
+
+// Saves read back after a restart while the worker's clean-up runs: a save
+// being read back is never taken before it is recorded as read back, so no
+// file that was never sent goes missing
+#[test]
+fn threat_a_save_read_back_is_never_taken_by_a_cleanup_meanwhile() {
+    let w = world();
+    let dev = w.dir.path().join("dev");
+    let stop = Arc::new(AtomicBool::new(false));
+    let others = cleaners(&w.fs, &dev, &stop);
+    let _between = cleaning_between(&w.fs, &dev);
+    let body = data(64 << 10, 41);
+    for i in 0..200 {
+        let path = format!("Family/{i}.jpg");
+        let mut st = commonty_storage::staging::stage(&dev, &commonty_storage::staging::space_path(ACME, &path), None, T0).unwrap();
+        std::io::Write::write_all(&mut st, &body[..1024]).unwrap();
+        let item = st.finish().unwrap();
+        w.fs.restore(Spot::space(ACME, &path), None, &mut &body[..], item.clone()).unwrap();
+        let back = w.fs.ids_in_use().into_iter().find(|id| w.fs.scratch(*id).is_some_and(|s| s.durable().is_some_and(|(n, _)| n == item)));
+        assert!(back.is_some(), "round {i}: the save read back was taken");
+        assert!(dev.join(commonty_storage::staging::STAGING).join(&item).exists(), "round {i}: its staged copy went");
+    }
+    stop.store(true, Ordering::SeqCst);
+    for c in others {
+        c.join().unwrap();
+    }
+}
+
+// A file being written while the clean-up runs: its bytes are counted from
+// its first write, never taken before it is staged
+#[test]
+fn threat_a_file_being_written_is_never_taken_by_a_cleanup_meanwhile() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let dev = w.dir.path().join("dev");
+    let stop = Arc::new(AtomicBool::new(false));
+    let others = cleaners(&w.fs, &dev, &stop);
+    let _between = cleaning_between(&w.fs, &dev);
+    for i in 0..200 {
+        let name = format!("new {i}.txt");
+        let bytes = format!("written {i}");
+        w.write_new(&["Files"], &name, bytes.as_bytes());
+        assert_eq!(w.read_all(&["Files", &name]).unwrap(), bytes.as_bytes(), "round {i}");
+    }
+    stop.store(true, Ordering::SeqCst);
+    for c in others {
+        c.join().unwrap();
+    }
+}
+
+// A day of saves (a file written every few minutes, some written over, the
+// worker's turns between, commits as they settle): once all are committed
+// nothing is left of them on the disk, neither scratches nor staged copies
+// (the clean-up on every turn takes what no change needs, drop_staged)
+#[test]
+fn a_day_of_saves_leaves_nothing_behind() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let dev = w.dir.path().join("dev");
+    let files = |dir: &std::path::Path| std::fs::read_dir(dir).map_or(0, |d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).count());
+    for i in 0..288 {
+        // every five minutes, ten names written in turn
+        let name = format!("note {}.txt", i % 10);
+        let bytes = format!("save {i}");
+        let (_, fh) = w.fs.create(w.ino(&["Files"]), OsStr::new(&format!("tmp {i}")), 0).unwrap();
+        w.fs.write(fh, 0, bytes.as_bytes()).unwrap();
+        w.fs.release(fh).unwrap();
+        w.fs.rename(w.ino(&["Files"]), OsStr::new(&format!("tmp {i}")), w.ino(&["Files"]), OsStr::new(&name), false, false, 0).unwrap();
+        keep_staged(&w.fs, &dev, T0 + i * 300);
+        drop_staged(&w.fs, &dev);
+        if i % 12 == 11 {
+            w.commit(SETTLE_DELETE + 1);
+        }
+    }
+    w.commit(SETTLE_DELETE + 1);
+    keep_staged(&w.fs, &dev, T0 + 288 * 300);
+    drop_staged(&w.fs, &dev);
+    assert_eq!(w.stored("note 7.txt").unwrap(), b"save 287");
+    assert_eq!(files(&dev.join("drive").join("scratch")), 0, "no scratch left");
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no staged copy left");
 }

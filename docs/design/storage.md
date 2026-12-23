@@ -892,8 +892,10 @@ Existing history behavior (subject to the retention requirement above):
   in force, by its storage name. A removed member's root is no key at all
   there, and once the box has seen the removal it never serves them again,
   whatever a later read says. A new member is served from the first read of
-  the log that holds them (a name the box does not know asks the log again
-  after two seconds at most), and a removed one is refused from the first
+  the log that holds them (a name the box does not know reads the log again,
+  past the users Worker's kept answers, once the last read is 5 seconds old;
+  since anyone can send such a name, a box does this six times, then once a
+  minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
   a root). After a start a box asks the log first; with the log unreadable,
   the members it held before count for ten minutes only, and never a new

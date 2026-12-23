@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const FILES: usize = 50;
-const SIZE: usize = 2_500_000;
+// two chunks each: still downloading while the frames are timed, and
+// quick to put up first
+const SIZE: usize = 1_200_000;
 const CHUNK_WAIT: Duration = Duration::from_secs(3);
 
 // a box that answers each read 3 s late once the load starts
@@ -56,6 +58,64 @@ impl PieceStore for Slow {
     }
     fn free(&self) -> std::io::Result<u64> {
         self.inner.free()
+    }
+    // the rest as the box in memory answers them
+    fn list_page(&self, p: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.inner.list_page(p, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.inner.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.inner.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.inner.takes_checkpoints()
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.inner.retention_capability()
+    }
+    fn commit_recovery(&self, a: &str, b: &[u8], c: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        self.inner.commit_recovery(a, b, c)
+    }
+    fn commit_recovery_listed(&self, a: &str, b: &[u8], c: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        self.inner.commit_recovery_listed(a, b, c)
+    }
+    fn retention_protected(&self, a: &str) -> std::io::Result<bool> {
+        self.inner.retention_protected(a)
+    }
+    fn latch_protection(&self, a: &str) -> std::io::Result<()> {
+        self.inner.latch_protection(a)
+    }
+    fn protection_receipt(&self, a: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.protection_receipt(a)
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        self.inner.authority_key()
+    }
+    fn shared_challenge(&self, a: &str) -> std::io::Result<[u8; 32]> {
+        self.inner.shared_challenge(a)
+    }
+    fn authorize_shared(&self, a: &str, b: [u8; 32], c: &[u8]) -> std::io::Result<()> {
+        self.inner.authorize_shared(a, b, c)
+    }
+    fn retirement_proof(&self, a: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.retirement_proof(a)
+    }
+    fn recovery_receipt(&self, a: &str, b: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.recovery_receipt(a, b)
+    }
+    fn admit_recovery_certificate(&self, a: &str, b: &[u8]) -> std::io::Result<()> {
+        self.inner.admit_recovery_certificate(a, b)
+    }
+    fn reserve_capacity(&self, a: &str, b: u64) -> std::io::Result<u64> {
+        self.inner.reserve_capacity(a, b)
+    }
+    fn capacity_grant(&self, a: &str) -> std::io::Result<u64> {
+        self.inner.capacity_grant(a)
+    }
+    fn charged_usage(&self, a: &str) -> std::io::Result<u64> {
+        self.inner.charged_usage(a)
     }
 }
 

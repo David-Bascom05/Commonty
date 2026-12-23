@@ -5,6 +5,7 @@ crate: pub mod diff
 crate: pub mod guard
 crate: pub mod names
 crate: pub mod photos
+crate: pub mod retry
 crate: pub mod space
 crate: pub mod stage
 crate: pub mod store
@@ -137,6 +138,17 @@ crate::photos: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: TrashAf
 crate::photos: pub const KINDS: &[&str]
 crate::photos: pub fn change(a: Action) -> Change
 crate::photos: pub fn is_media(name: &str) -> bool
+crate::retry: #[derive(Clone, Debug, Default)] pub struct Retry
+crate::retry: impl Retry
+crate::retry: impl Retry :: pub fn changed(&mut self)
+crate::retry: impl Retry :: pub fn done(&mut self, root: &Root)
+crate::retry: impl Retry :: pub fn held(&self, now: u64) -> Vec<Root>
+crate::retry: impl Retry :: pub fn new() -> Retry
+crate::retry: impl Retry :: pub fn refusals(&self, root: &Root) -> u32
+crate::retry: impl Retry :: pub fn refused(&mut self, root: &Root, now: u64, chance: f64) -> u64
+crate::retry: impl Retry :: pub fn waiting(&self, root: &Root, now: u64) -> bool
+crate::retry: pub const FIRST_MS: u64
+crate::retry: pub const MOST_MS: u64
 crate::space: impl DriveStore for SpaceStore<'_>
 crate::space: impl SpaceStore<'_>
 crate::space: pub const NO_FILE: &str
@@ -207,10 +219,12 @@ crate::stage: #[derive(Debug, Default)] pub struct Batch
 crate::stage: #[derive(Default)] pub struct Stage
 crate::stage: #[derive(Default)] pub struct Stage :: pub guard: Guard
 crate::stage: impl Batch
+crate::stage: impl Batch :: pub fn hold(&mut self, roots: impl IntoIterator<Item = Root>)
 crate::stage: impl Batch :: pub fn is_empty(&self) -> bool
 crate::stage: impl Batch :: pub fn ops(&self) -> impl Iterator<Item = &Op>
 crate::stage: impl Batch :: pub fn run(&mut self, store: &mut dyn DriveStore)
 crate::stage: impl Batch :: pub fn run_where(&mut self, store: &mut dyn DriveStore, pick: &dyn Fn(&Op) -> bool)
+crate::stage: impl Batch :: pub fn stopped(&self) -> &HashSet<Root>
 crate::stage: impl Op
 crate::stage: impl Op :: pub fn root(&self) -> &Root
 crate::stage: impl Op :: pub fn roots(&self) -> Vec<&Root>
@@ -258,6 +272,7 @@ crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub now: u
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub refuse: BTreeSet<Root>
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub seq: u64
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub stages: HashMap<StageId, Vec<u8>>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub why_later: Option<String>
 crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing
 crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing :: pub files: Vec<File>
 crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing :: pub folders: Vec<Vec<u8>>

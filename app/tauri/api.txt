@@ -79,11 +79,15 @@ crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<Str
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
 crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
+crate::commands: pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
+crate::commands: pub fn opened_code() -> Option<String>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
+crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
@@ -120,7 +124,6 @@ crate::drive::fs: impl Fs :: pub fn backend(&self) -> &Arc<dyn Backend>
 crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
 crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
 crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
-crate::drive::fs: impl Fs :: pub fn drop_unused_scratches(&self)
 crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
 crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>
@@ -140,10 +143,12 @@ crate::drive::fs: impl Fs :: pub fn new(dir: &Path, backend: Arc<dyn Backend>) -
 crate::drive::fs: impl Fs :: pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)>
 crate::drive::fs: impl Fs :: pub fn read(&self, fh: u64, offset: u64, size: u32) -> Res<Vec<u8>>
 crate::drive::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>>
+crate::drive::fs: impl Fs :: pub fn record_restored(&self, now: u64)
 crate::drive::fs: impl Fs :: pub fn refuse_link(&self) -> Errno
 crate::drive::fs: impl Fs :: pub fn release(&self, fh: u64) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn revoked(&self)
 crate::drive::fs: impl Fs :: pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>>
@@ -151,6 +156,7 @@ crate::drive::fs: impl Fs :: pub fn set_size(&self, ino: u64, size: u64, fh: Opt
 crate::drive::fs: impl Fs :: pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn snap(&self) -> Arc<Snap>
 crate::drive::fs: impl Fs :: pub fn swap(&self, s: Snap) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn take_unused(&self) -> Vec<Arc<Scratch>>
 crate::drive::fs: impl Fs :: pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32>
 crate::drive::fs: impl Inodes
@@ -259,6 +265,12 @@ crate::livecheck: pub fn run(app: tauri::AppHandle)
 crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
 crate::livecheck: pub fn seen_status()
 crate::livecheck: pub fn start()
+crate::monty: impl Default for Monty
+crate::monty: impl Store for DeviceStore<'_>
+crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
+crate::monty: pub struct Inner
+crate::monty: pub struct Monty(Mutex<Inner>)
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
@@ -266,18 +278,23 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
 crate::services: pub fn register()
 crate::services: pub mod prelude
+crate::services: pub struct PasswordsShell(pub tauri::AppHandle)
 crate::services::prelude: pub use commonty_app_computers::prelude::*
 crate::services::prelude: pub use commonty_app_games::prelude::*
 crate::services::prelude: pub use commonty_app_git::prelude::*
 crate::services::prelude: pub use commonty_app_mail::prelude::*
 crate::services::prelude: pub use commonty_app_movies::prelude::*
 crate::services::prelude: pub use commonty_app_org::prelude::*
+crate::services::prelude: pub use commonty_app_pages::prelude::*
+crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn seen_status()
 crate::smoke: pub fn start()
+crate::tell: pub fn account(app: &tauri::AppHandle)
 crate::tell: pub fn changed(app: &tauri::AppHandle, services: &[&str])
 crate::tell: pub fn feed(app: &tauri::AppHandle, p: &Pending)
 crate::tell: pub fn online(app: &tauri::AppHandle, offline: bool)
@@ -312,5 +329,7 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_passwords: pub fn on() -> bool
+crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- Where the Bitwarden browser extension reads its code (docs/design/
+     passwords.md): it posts {command: "authResult", code, state} to its own
+     content script on this page, as Bitwarden's own connector does -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Commonty Passwords</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+<p id="say">Signed in. You can close this page.</p>
+<script>
+"use strict";
+const q = new URLSearchParams(location.search);
+const code = q.get("code");
+const state = q.get("state");
+if (code && state && state.includes(":clientId=browser")) {
+  window.postMessage({ command: "authResult", code, state, lastpass: false }, window.location.origin);
+} else {
+  document.getElementById("say").textContent = "Nothing to hand over.";
+}
+</script>
+</body>
+</html>

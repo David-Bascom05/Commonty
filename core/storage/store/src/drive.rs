@@ -43,6 +43,19 @@ fn drive_name(name: &str) -> Result<String, Error> {
     }
 }
 
+/// A change made in a space, staged by the drive (Client::staged_spaces)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedSpace {
+    /// its name in the staging
+    pub name: String,
+    /// the space's record
+    pub record: String,
+    /// its path in the space
+    pub path: String,
+    /// the version it was based on (None: a new file)
+    pub base: Option<VersionId>,
+}
+
 impl Client {
     pub(super) fn parent_for(&self, path: &str, base: Base) -> Option<VersionId> {
         match base {
@@ -307,6 +320,33 @@ impl Client {
         self.take_staged_named(&names)
     }
 
+    /// The spaces' staged saves (staging::space_path), oldest first. One
+    /// that fails its checks is set aside
+    pub fn staged_spaces(&self) -> Result<Vec<StagedSpace>, Error> {
+        let mut out = Vec::new();
+        for name in staging::items(&self.dir)? {
+            let at = self.dir.join(staging::STAGING).join(&name);
+            match staging::open(&self.ring, File::open(&at)?) {
+                Ok((path, base, _)) => {
+                    if let Some((record, p)) = staging::space_of(&path) {
+                        out.push(StagedSpace { name, record: record.to_string(), path: p.to_string(), base });
+                    }
+                }
+                Err(e) if staging::damaged(&e) => {
+                    fs::rename(&at, self.dir.join(staging::STAGING).join(format!(".damaged-{name}")))?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
+
+    /// A staged save's bytes, each segment checked as it is read
+    pub fn read_staged(&self, name: &str) -> Result<impl Read, Error> {
+        let at = self.dir.join(staging::STAGING).join(name);
+        Ok(staging::open(&self.ring, File::open(at)?)?.2)
+    }
+
     /// The same for the staged saves named only (the drive's left from
     /// before a quit, not those its worker commits itself); names no longer
     /// there are passed over
@@ -315,10 +355,16 @@ impl Client {
         let here = staging::items(&self.dir)?;
         for name in names.iter().filter(|n| here.contains(n)) {
             let at = self.dir.join(staging::STAGING).join(name);
-            let taken = staging::open(&self.ring, File::open(&at)?)
-                .and_then(|(path, base, reader)| self.put_reader_at(drive_name(&path)?, reader, Base::On(base)));
+            let taken = staging::open(&self.ring, File::open(&at)?).and_then(|(path, base, reader)| {
+                // a space's: the drive takes it to the space, never here
+                if staging::space_of(&path).is_some() {
+                    return Ok(None);
+                }
+                self.put_reader_at(drive_name(&path)?, reader, Base::On(base)).map(Some)
+            });
             match taken {
-                Ok(_) => {
+                Ok(None) => {}
+                Ok(Some(_)) => {
                     self.save()?;
                     fs::remove_file(&at)?;
                     n += 1;
