@@ -642,7 +642,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 36);
+        // each once; their number is no promise, every new app adds one
+        assert!(COMMANDS.iter().enumerate().all(|(i, c)| !COMMANDS[..i].contains(c)));
         assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"opened_code"));
         assert!(COMMANDS.contains(&"guests"));

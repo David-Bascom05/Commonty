@@ -755,8 +755,10 @@ in
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
         cp -r ${../app/web/fonts} site/app/web/fonts
-        mkdir -p site/app/tauri
+        mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
+        # /add leads into the app: the Android links file, one copy
+        cp ${../app/android/assetlinks.json} site/app/android/assetlinks.json
         cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
         HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
