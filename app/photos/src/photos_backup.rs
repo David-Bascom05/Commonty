@@ -38,6 +38,13 @@ struct Running { on: bool, done: usize, total: usize, failed: Vec<String> }
 
 fn running() -> &'static Mutex<BTreeMap<PathBuf, Running>> { static R: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Running>>> = std::sync::OnceLock::new(); R.get_or_init(Default::default) }
 
+/// Locked: the names in what failed go
+pub(crate) fn forget(dir: &std::path::Path) {
+    if let Some(r) = running().lock().unwrap_or_else(|e| e.into_inner()).get_mut(dir) {
+        r.failed.clear();
+    }
+}
+
 fn is_media(p: &std::path::Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&e.to_ascii_lowercase().as_str()))
 }
