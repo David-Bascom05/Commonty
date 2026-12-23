@@ -334,22 +334,11 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
-  # the box report's "only box storing": the storage Worker's signed list
-  # decides (commonty-storage-box peers checks each entry); anything that
-  # cannot be checked keeps the alert
-  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.gnugrep ]; } ''
-    sed -n '/^alone() {/,/^}/p' ${../os/base/alerts/report.sh} > alone.sh
-    printf '#!/bin/sh\n[ "$1" = peers ] || exit 2\n[ -e "$ANSWER" ] || exit 1\ncat "$ANSWER"\n' > peers
-    chmod +x peers
-    export BOX=home1 STORAGE_ALONE=1 STORAGE_PEERS=$PWD/peers ANSWER=$PWD/answer
-    . ./alone.sh
-    printf 'home1\n' > answer; alone
-    printf 'home1\nhome2\n' > answer; if alone; then exit 1; fi
-    printf 'home2\n' > answer; if alone; then exit 1; fi
-    : > answer; alone
-    ANSWER=$PWD/none alone
-    STORAGE_PEERS= alone
-    if STORAGE_ALONE= alone; then exit 1; fi
+  # what the box report says of the boxes storing with it: "ONE COPY ONLY"
+  # only for a list that was read (commonty-storage-box peers checks each
+  # entry), and a list that cannot be fetched as its own matter
+  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.jq pkgs.gawk ]; } ''
+    bash ${./alerts/boxes-list.sh} ${../os/base/alerts/report.sh}
     touch $out
   '';
 
