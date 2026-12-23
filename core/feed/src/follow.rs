@@ -11,6 +11,9 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 const DIAL: Duration = Duration::from_secs(5);
+/// how long a box has to answer the follow before the next one is tried:
+/// doubled after each round in which none did, up to eight times this
+const ANSWER: Duration = Duration::from_secs(5);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MOST: Duration = Duration::from_secs(30);
 
@@ -175,6 +178,8 @@ async fn run(
 ) {
     let mut backoff = BACKOFF_FIRST;
     let mut next = 0usize;
+    // the box tried last has not answered
+    let mut silent = false;
     loop {
         let w = rx.borrow_and_update().clone();
         if w.boxes.is_empty() || w.spaces.is_empty() {
@@ -183,9 +188,7 @@ async fn run(
             }
             continue;
         }
-        let to = w.boxes[next % w.boxes.len()].clone();
-        let followed = tokio::time::timeout(DIAL, transport.dial(&to, crate::ALPN)).await;
-        let Ok(Ok(conn)) = followed else {
+        if std::mem::take(&mut silent) {
             next += 1;
             // every box tried once: wait before the next round
             if next.is_multiple_of(w.boxes.len()) {
@@ -195,41 +198,46 @@ async fn run(
                     r = rx.changed() => if r.is_err() { return },
                 }
                 backoff = (backoff * 2).min(BACKOFF_MOST);
+                continue;
             }
+        }
+        let to = w.boxes[next % w.boxes.len()].clone();
+        silent = true;
+        let Ok(Ok(conn)) = tokio::time::timeout(DIAL, transport.dial(&to, crate::ALPN)).await else {
             continue;
         };
-        let Ok(s) = conn.open().await else {
-            next += 1;
+        let by = tokio::time::Instant::now() + ANSWER * (1 << (next / w.boxes.len()).min(3));
+        let snapshot = cursors.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut offered = w.records.clone();
+        let ask = async {
+            let mut s = conn.open().await.ok()?;
+            wire::write(&mut s.send, &Frame::Follow(follow_for(&to.key, &w, &cfg, &snapshot))).await.ok()?;
+            for f in wire::record_frames(offered.clone()) {
+                wire::write(&mut s.send, &f).await.ok()?;
+            }
+            Some(s)
+        };
+        let Ok(Some(s)) = tokio::time::timeout_at(by, ask).await else {
+            conn.close("done");
             continue;
         };
         let commonty_transport::Stream { send: mut tx_half, recv: mut rx_half } = s;
-        let snapshot = cursors.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if wire::write(&mut tx_half, &Frame::Follow(follow_for(&to.key, &w, &cfg, &snapshot))).await.is_err() {
-            next += 1;
-            continue;
-        }
-        let mut offered = w.records.clone();
-        let mut sent_ok = true;
-        for f in wire::record_frames(offered.clone()) {
-            sent_ok &= wire::write(&mut tx_half, &f).await.is_ok();
-        }
-        if !sent_ok {
-            next += 1;
-            continue;
-        }
-        *connected.lock().unwrap_or_else(|e| e.into_inner()) = Some(to.key);
-        on(Event::Connected(to.key));
-        backoff = BACKOFF_FIRST;
         let mut prefixes: HashMap<SpaceId, String> = w.spaces.iter().map(|s| (SpaceId::of(&s.prefix), s.prefix.clone())).collect();
         let mut run_of = 0u64;
         loop {
             tokio::select! {
                 _ = conn.closed() => break,
+                _ = tokio::time::sleep_until(by), if silent => break,
                 frame = wire::read(&mut rx_half) => {
                     let Ok(frame) = frame else { break };
                     match frame {
                         Frame::Followed { space, ok, run, seq } => {
                             run_of = run;
+                            if std::mem::take(&mut silent) {
+                                *connected.lock().unwrap_or_else(|e| e.into_inner()) = Some(to.key);
+                                on(Event::Connected(to.key));
+                                backoff = BACKOFF_FIRST;
+                            }
                             let Some(p) = prefixes.get(&space) else { continue };
                             if ok {
                                 // on this box's run the signals and gaps that
@@ -289,6 +297,9 @@ async fn run(
         }
         *connected.lock().unwrap_or_else(|e| e.into_inner()) = None;
         conn.close("done");
+        if silent {
+            continue;
+        }
         // the nearest again first: it may only have restarted
         next = 0;
         on(Event::Lost);

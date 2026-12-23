@@ -64,7 +64,10 @@ grants anything new.
   measures them), all boxes serving every member's personal space and
   every namespace. One connection carries every space the device follows.
   When it drops, the next nearest is tried (1 s, doubling to 30 s), and on
-  a new network all of them again.
+  a new network all of them again. A box counts as followed once it answers
+  the follow: one that has not within 5 s, or hangs up first, is passed over
+  for the next. After a round in which none answered, each has twice as long
+  (at most 40 s).
 - Steady state: no polling. The connection's QUIC keepalive is the only
   traffic while nothing changes. The app keeps a safety resync every hour
   (`sync::SAFETY_EVERY`), at once on a new network, and one catch-up after

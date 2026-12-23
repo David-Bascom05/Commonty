@@ -333,6 +333,69 @@ async fn a_follower_moves_to_the_next_box_and_looks_once() {
     assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
 }
 
+impl World {
+    // a box that takes connections and never answers a follow: it hangs up
+    // once it has read one, or keeps the connection
+    fn silent(&self, b: &SigningKey, hangs_up: bool) -> NodeAddr {
+        self.roster.set(nk(b), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
+        let t: Arc<dyn Transport> = self.switch.node(nk(b), self.roster.clone(), vec![ALPN.to_vec()]);
+        tokio::spawn(async move {
+            while let Some(c) = t.accept().await {
+                tokio::spawn(async move {
+                    let Ok(mut s) = c.accept().await else { return };
+                    let _ = commonty_feed::wire::read(&mut s.recv).await;
+                    if hangs_up {
+                        c.close("done");
+                    } else {
+                        c.closed().await;
+                    }
+                });
+            }
+        });
+        NodeAddr::new(nk(b))
+    }
+}
+
+async fn followed_past_a_silent_box(hangs_up: bool, within: Duration) {
+    let w = World::new();
+    let first = w.silent(&key(1), hangs_up);
+    let b = w.boxed(&key(2), vec![]);
+    let alice = key(10);
+    let mine = space(1);
+    w.rules.allow(&alice, &mine);
+    let (tx, mut r) = mpsc::unbounded_channel();
+    let dk = alice.clone();
+    let cfg = FollowerConfig {
+        me: alice.verifying_key().to_bytes(),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let began = Instant::now();
+    let boxes = vec![first, NodeAddr::new(nk(&b.key))];
+    let f = Follower::start(&tokio::runtime::Handle::current(), w.device(&alice), boxes, own(&mine), cfg, Arc::new(move |e| {
+        let _ = tx.send((Instant::now(), e));
+    }));
+    let (at, e) = tokio::time::timeout(within, r.recv()).await.expect("a box followed").unwrap();
+    assert_eq!(e, Event::Connected(nk(&b.key)), "never said to follow the silent one");
+    assert!(at - began < within);
+    assert_eq!(f.connected(), Some(nk(&b.key)));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    b.hub.stored(&format!("{mine}index/a.1"), b"1");
+    assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_that_hangs_up_before_answering_is_passed_over() {
+    followed_past_a_silent_box(true, Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_that_does_not_answer_a_follow_is_passed_over() {
+    followed_past_a_silent_box(false, Duration::from_secs(8)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_shared_space_needs_its_current_reader_key() {
     let w = World::new();
