@@ -119,8 +119,8 @@ fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
 }
 
 /// Forget the open library and what Import held (the device locked).
-pub fn forget(device: &Device) {
-    forget_keys(&device.dir);
+pub fn forget(device: &Device, ended: u64) {
+    forget_keys(&device.dir, ended);
     crate::movies_convert::forget();
     crate::movies_cast::locked();
     open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
@@ -937,9 +937,10 @@ pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, ep
     });
 }
 
-/// The device locked, by any way: the kept keys go.
-pub fn forget_keys(dir: &std::path::Path) {
+/// The device locked, by any way: the kept keys of the sitting `ended` go.
+pub fn forget_keys(dir: &std::path::Path, ended: u64) {
     let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
     k.0.remove(dir);
     k.1 += 1;
 }
@@ -964,7 +965,7 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let dir = device.dir.join("movies");
     // the keys kept from this sitting's unlock: a sync holding the client
     // never holds the library up. Else the client's (the first time here)
-    let epoch = device.session().ok_or("locked")?;
+    let epoch = device.sitting().ok_or("locked")?;
     let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
         .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
     let (key, fp_key) = match ready {
@@ -981,7 +982,14 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     lib.read().unwrap_or_else(|e| e.into_inner()).set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(k, o.clone());
+    // asked with the map held, which `forget` takes: a lock begun by now finds
+    // this one, and after a lock none is put in
+    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
+    if device.sitting() != Some(epoch) {
+        return Err("locked".into());
+    }
+    all.insert(k, o.clone());
+    drop(all);
     Ok(o)
 }
 
