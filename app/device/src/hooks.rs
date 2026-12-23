@@ -110,11 +110,13 @@ pub fn services() -> Vec<(&'static str, &'static dyn Service)> {
 /// device, and behind the window
 pub const WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(2) };
 pub const WAIT_BEHIND: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
-// calls waiting for a service to be done with the ones before
+// calls waiting for a service to be done with the ones before; the oldest is
+// dropped for one more. FORGET is none of them: it always has its place
 const MOST_WAITING: usize = 64;
+const FORGET: &str = "forget";
 
 /// The most a lock waits for its services to forget; past it the app ends
-pub const LOCK_WAIT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(10) };
+pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// Time given to somebody else to come to an end, counted in short waits: one
 /// that took far longer than it should (a lid closed, the app frozen, a
@@ -218,8 +220,9 @@ fn ask<T: Send + 'static>(service: &'static str, lane: &'static str, dir: &Path,
     let mut all = lanes();
     let l = all.entry((service, lane, dir.to_path_buf())).or_default();
     l.waiting.retain(|j| !instead.contains(&j.what.as_str()));
-    if l.waiting.len() >= MOST_WAITING {
-        l.waiting.pop_front();
+    let calls = || l.waiting.iter().enumerate().filter(|(_, j)| j.what != FORGET).map(|(at, _)| at);
+    if let Some(oldest) = calls().next().filter(|_| calls().count() >= MOST_WAITING) {
+        l.waiting.remove(oldest);
     }
     l.waiting.push_back(Job { what: what.clone(), run });
     let busy = l.since.map(|t| t.elapsed());
@@ -397,13 +400,22 @@ fn give_keys(device: &Device, name: &'static str, s: One) {
     let _ = client_synced_of(device, name, s);
 }
 
+// Before every call that waits: those are dropped for it, unasked. The one that
+// runs as the lock comes is let to its end, and the lock waits for both
 fn forget_of(device: &Device, name: &'static str, s: One, ended: u64) -> Asked<()> {
     let d = device.clone();
-    ask(name, SITTING, &device.dir, "forget".into(), HOLDS_KEYS, move || {
+    let asked = ask(name, SITTING, &device.dir, FORGET.into(), HOLDS_KEYS, move || {
         s.forget(&d, ended);
         d.memory.forget(name, ended);
-    })
+    });
+    #[cfg(test)]
+    FORGETS.lock().unwrap().push((name, device.dir.clone()));
+    asked
 }
+
+// each time a service was asked to forget
+#[cfg(test)]
+pub(crate) static FORGETS: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
 
 /// The services told of a sitting begun, with nothing of the device's held
 pub fn keep_keys(device: &Device) {
@@ -424,12 +436,16 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
     for name in device.memory.apps() {
         if !asked.iter().any(|(n, _)| *n == name) {
             let d = device.clone();
-            asked.push((name, ask(name, SITTING, &device.dir, "forget".into(), &[], move || d.memory.forget(name, ended))));
+            asked.push((name, ask(name, SITTING, &device.dir, FORGET.into(), &[], move || d.memory.forget(name, ended))));
         }
     }
     let device = device.clone();
     move || {
-        let mut patience = Patience::new(LOCK_WAIT);
+        #[cfg(not(test))]
+        let most = LOCK_WAIT;
+        #[cfg(test)]
+        let most = device.lock_wait.get().copied().unwrap_or(LOCK_WAIT);
+        let mut patience = Patience::new(most);
         // no answer: it failed, or never came to it
         let not: Vec<&'static str> = asked
             .into_iter()

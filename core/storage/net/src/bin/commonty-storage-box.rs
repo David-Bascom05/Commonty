@@ -45,7 +45,8 @@ enum Command {
     },
     /// The storing boxes the storage Worker lists, one name a line: only
     /// entries signed with its key (the box's settings' worker_key); fails
-    /// when the Worker or its key is not known or its answer does not read
+    /// when the Worker or its key is not known, or no answer that reads came
+    /// within 15 s
     Peers,
 }
 
@@ -99,7 +100,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .as_deref()
                 .and_then(unhex32)
                 .ok_or_else(|| Error::Refused("no storage Worker key in the settings".into()))?;
-            for b in commonty_storage_net::arbiter::fleet_boxes(base, &key).map_err(Error::Refused)? {
+            // the box report waits for this: tries of 7 s within 15 s
+            let (total, each) = (std::time::Duration::from_secs(15), std::time::Duration::from_secs(7));
+            for b in commonty_storage_net::arbiter::fleet_boxes_within(base, &key, total, each).map_err(Error::Refused)? {
                 println!("{}", b.name);
             }
         }

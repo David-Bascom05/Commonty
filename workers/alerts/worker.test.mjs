@@ -45,7 +45,7 @@ function service(own = false, extra = {}) {
   const { env, mail } = local(
     // the timings these tests were written to; `own`: the service's own
     own ? { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', ...extra }
-      : { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', SILENCE: String(15 * 60), VIEW_KEPT: '0', GRACE: '0', ...extra },
+      : { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', SILENCE: String(15 * 60), VIEW_KEPT: '0', GRACE: '0', SETTLE: '0', ...extra },
     { timers: false },
   );
   const post = async (path, body) => {
@@ -979,8 +979,89 @@ test('a storage problem that stays is mailed once, then once when mended', async
   assert.equal(s.mail.length, 1, `not again while it stays: ${s.mail.map((m) => m.subject + '|' + m.text).join(' // ')}`);
   later(60);
   await s.report('home', key, well);
+  assert.equal(s.mail.length, 1, 'said once it has stayed well');
+  for (let i = 0; i < 6; i += 1) {
+    later(10 * 60);
+    await s.report('home', key, well);
+  }
   assert.equal(s.mail.length, 2);
   assert.match(s.mail[1].subject, /well again/);
+});
+
+test('a check that comes and goes is mailed once, and once when it has stayed well an hour', async () => {
+  const [s, key] = await one(true);
+  await s.report('home', key, sick);
+  later(9 * 60);
+  await s.report('home', key, sick);
+  assert.equal(s.mail.length, 1);
+  for (let turn = 0; turn < 6; turn += 1) {
+    later(50 * 60);
+    await s.report('home', key, well);
+    later(5 * 60);
+    await s.report('home', key, sick);
+  }
+  assert.equal(s.mail.length, 1, s.mail.map((m) => m.text).join(' // '));
+  await s.report('home', key, well);
+  const [, body] = await s.order('status');
+  assert.deepEqual(JSON.parse(body)[0].open, {}, 'well is not shown as wrong while it waits to be said');
+  later(59 * 60);
+  await s.report('home', key, well);
+  assert.equal(s.mail.length, 1);
+  later(2 * 60);
+  await s.report('home', key, well);
+  await s.report('home', key, well);
+  assert.equal(s.mail.length, 2);
+  assert.match(s.mail[1].text, /well again: disks/);
+});
+
+test('a rollout stopped by a check that comes and goes is mailed once', async () => {
+  const s = service(false, { ...fleetEnv, SETTLE: String(60 * 60) });
+  const key = boxKey();
+  assert.equal((await s.publish({ a: { key: key.public, owner: 'admin' } }))[0], 200);
+  const bad = [{ name: 'services', ok: false, detail: 'failed: x' }, release(5)];
+  const good = [{ name: 'services', ok: true, detail: '' }, release(5)];
+  await s.report('a', key, [release(4)]);
+  assert.equal((await s.post('/api/rollout', question('a', key, signedRelease(5, ['a']))))[0], 200);
+  await s.report('a', key, good);
+  const stops = () => s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length;
+  await s.report('a', key, bad);
+  assert.equal(stops(), 1);
+  for (let turn = 0; turn < 4; turn += 1) {
+    later(10 * 60);
+    await s.report('a', key, good);
+    later(5 * 60);
+    await s.report('a', key, bad);
+  }
+  assert.equal(stops(), 1);
+  // resumed by an admin, it says when it stops again
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  later(5 * 60);
+  await s.report('a', key, good);
+  later(5 * 60);
+  await s.report('a', key, bad);
+  assert.equal(stops(), 2);
+  // after an hour well, the same check failing is a new matter
+  await s.report('a', key, good);
+  later(61 * 60);
+  await s.report('a', key, good);
+  await s.report('a', key, bad);
+  assert.equal(stops(), 3);
+});
+
+test('a box that cannot fetch the list of boxes pauses no rollout', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: true, detail: '' }, release(5)]);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  later(10 * 60);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  // the rollout goes on: no pause, none mailed
+  const next = await may('b', 5, ['a']);
+  assert.equal(next.go, true, next.why);
+  assert.equal(rolloutMail(s).length, 0);
+  // it is still told, in its own words
+  assert.ok(s.mail.some((m) => /boxes-list: the list of boxes could not be fetched/.test(m.text)));
 });
 
 test('a box down longer than its silence is mailed; a box in a reboot loop is kept for the app', async () => {

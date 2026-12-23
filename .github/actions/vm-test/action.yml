@@ -39,7 +39,7 @@ runs:
       run: |
         sudo modprobe zfs
         sudo mkdir -p /var/lib/commonty-test-zfs
-        sudo apt-get install -y -qq systemd-container
+        bash "$GITHUB_WORKSPACE/.github/apt-install.sh" systemd-container
     # the crates and wrkflw built before, pinned by hash
     # (tests/prebuilt.sh): Nix takes the ones this test would build
     - id: prebuilt
