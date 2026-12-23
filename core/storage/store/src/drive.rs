@@ -342,6 +342,11 @@ impl Client {
     }
 
     /// A staged save's bytes, each segment checked as it is read
+    /// A secret sealed with `staging::seal_small` (a drive scratch's key)
+    pub fn open_small(&self, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        staging::open_small(&self.ring, sealed)
+    }
+
     pub fn read_staged(&self, name: &str) -> Result<impl Read, Error> {
         let at = self.dir.join(staging::STAGING).join(name);
         Ok(staging::open(&self.ring, File::open(at)?)?.2)

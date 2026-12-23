@@ -3745,6 +3745,13 @@ impl Client {
         self.read_version(v)
     }
 
+    /// A version's bytes by its id, current or in the history (a drive
+    /// scratch read back after a kill reads what was below it from here)
+    pub fn get_version(&self, id: VersionId) -> Result<Vec<u8>, Error> {
+        let v = self.cat.index.versions.iter().find(|v| v.id == id).ok_or_else(|| Error::NotFound(format!("version {}.{}", id.device, id.seq)))?;
+        self.read_version(v)
+    }
+
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
         self.still_open()?;
         let keep = self.kept_kind(&v.path, v.size);

@@ -712,6 +712,24 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, fs: &Fs, cl
             eprintln!("drive: a space's save from before not read: {e}");
         }
     }
+    // the files written and flushed before a kill, not staged yet: back
+    // as they were flushed; what of one's own stored version they did not
+    // write read again from the boxes
+    let open = |sealed: &[u8]| client.open_small(sealed).map_err(|e| e.to_string());
+    let back = fs.reopen_kept(&open, &names);
+    for (at, base, s, below_len) in back {
+        if below_len == 0 {
+            s.set_below(None);
+            continue;
+        }
+        let filled = match (&at.root, base) {
+            (Root::Own, Some(v)) => client.get_version(v).map_err(|e| e.to_string()).and_then(|b| s.fill_below(&b).map_err(|e| format!("{e:?}"))),
+            _ => Err("nothing to read it from".to_string()),
+        };
+        if let Err(e) = filled {
+            eprintln!("drive: a file from before read back without what was under it: {e}");
+        }
+    }
 }
 
 /// At an unlock, with the drive running: its leftovers taken in. False
@@ -883,7 +901,11 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
             w.finish()
         });
         match kept {
-            Ok(name) => s.set_durable(Some((name, path))),
+            Ok(name) => {
+                s.set_durable(Some((name, path)));
+                // a restart takes the staged save, not the scratch as well
+                fs.mark_staged(&s, &spot, base);
+            }
             Err(e) => eprintln!("drive: not staged yet: {e}"),
         }
     }
@@ -927,10 +949,14 @@ pub(crate) fn start(app: &AppHandle) {
     }
     let device = app.state::<Device>();
     let dir = device.storage_dir().join("drive");
-    // a scratch from before has lost its key with the process: nothing in it opens
+    // a scratch from before kept in memory only has lost its key with the
+    // process: nothing in it opens; those kept across a kill wait for the
+    // unlock (take_leftovers)
     if let Ok(rd) = std::fs::read_dir(dir.join("scratch")) {
         for e in rd.flatten() {
-            let _ = std::fs::remove_file(e.path());
+            if !super::scratch::is_kept(&e.path()) {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
     }
     let leftovers = commonty_storage::staging::items(&device.storage_dir()).unwrap_or_default();

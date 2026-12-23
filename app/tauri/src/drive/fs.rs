@@ -214,6 +214,53 @@ struct Restored {
     told: bool,
 }
 
+// what a kept scratch's record says it is: where, on what, and the staged
+// save that keeps it now, if any
+fn about(at: &Spot, base: Option<VersionId>, item: Option<&str>) -> Vec<u8> {
+    let mut out = Vec::new();
+    let put = |out: &mut Vec<u8>, b: &[u8]| {
+        out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        out.extend_from_slice(b);
+    };
+    match &at.root {
+        Root::Own => put(&mut out, b""),
+        Root::Space(r) => put(&mut out, r.as_bytes()),
+    }
+    put(&mut out, at.path.as_bytes());
+    match base {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.device.to_le_bytes());
+            out.extend_from_slice(&v.seq.to_le_bytes());
+        }
+        None => out.push(0),
+    }
+    put(&mut out, item.unwrap_or_default().as_bytes());
+    out
+}
+
+fn about_parse(b: &[u8]) -> Option<(Spot, Option<VersionId>, Option<String>)> {
+    let mut at = 0usize;
+    let mut take = |n: usize| -> Option<&[u8]> {
+        let s = b.get(at..at + n)?;
+        at += n;
+        Some(s)
+    };
+    let len = |t: &[u8]| u32::from_le_bytes(t.try_into().unwrap_or_default()) as usize;
+    let n = len(take(4)?);
+    let root = String::from_utf8(take(n)?.to_vec()).ok()?;
+    let n = len(take(4)?);
+    let path = String::from_utf8(take(n)?.to_vec()).ok()?;
+    let base = match take(1)?[0] {
+        1 => Some(VersionId { device: u64::from_le_bytes(take(8)?.try_into().ok()?), seq: u64::from_le_bytes(take(8)?.try_into().ok()?) }),
+        _ => None,
+    };
+    let n = len(take(4)?);
+    let item = String::from_utf8(take(n)?.to_vec()).ok()?;
+    let spot = if root.is_empty() { Spot::own(&path) } else { Spot::space(&root, &path) };
+    Some((spot, base, (!item.is_empty()).then_some(item)))
+}
+
 // the race tests' hook: run once a new scratch can be seen and before its
 // caller goes on (the clean-up, put in that moment every time)
 #[cfg(test)]
@@ -695,7 +742,12 @@ impl Fs {
     // by which time it is staged or read back, or not needed
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
         let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
-        let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
+        let storage = self.dir.parent().map(Path::to_path_buf);
+        let seal = move |k: &[u8]| match &storage {
+            Some(dir) => commonty_storage::staging::seal_small(dir, k).map_err(|e| e.to_string()),
+            None => Err("no storage folder".to_string()),
+        };
+        let s = Scratch::new(&self.scratch_dir, id, below, Some(&seal)).map_err(|_| Errno::EIO)?;
         s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
         between_steps();
@@ -1073,8 +1125,78 @@ impl Fs {
     /// Bytes on the disk; the commit is the worker's
     pub fn fsync(&self, fh: u64) -> Res<()> {
         let h = self.handle(fh)?;
-        if let HBody::Scratch(s) = &*lock(&h.body) {
-            s.sync().map_err(|e| read_errno(&e))?;
+        self.flushed(&h)
+    }
+
+    // a handle's file on the disk before the program is told so: its bytes
+    // and the record that gives it back after a kill (Durable writes)
+    fn flushed(&self, h: &Handle) -> Res<()> {
+        let HBody::Scratch(s) = &*lock(&h.body) else { return Ok(()) };
+        let Key::Store(spot) = lock(&h.key).clone() else { return s.sync(&[]).map_err(|e| read_errno(&e)) };
+        // what it reads where it was not written must outlive it too: a
+        // scratch below it (this device's) or a space's file is copied in;
+        // one's own stored version is read again after a kill
+        if s.over_local() || (spot.root != Root::Own && s.waits_on_boxes()) {
+            s.settle().map_err(|e| read_errno(&e))?;
+        }
+        let base = lock(&self.stage).staged_files().into_iter().find(|(_, id, _)| *id == s.id).and_then(|(_, _, b)| b);
+        s.sync(&about(&spot, base, s.durable().map(|(item, _)| item).as_deref())).map_err(|e| read_errno(&e))
+    }
+
+    /// A scratch's record written again once it is staged, so a restart
+    /// takes the staged save and not this one as well
+    pub fn mark_staged(&self, s: &Scratch, spot: &Spot, base: Option<VersionId>) {
+        if let Err(e) = s.sync(&about(spot, base, s.durable().map(|(item, _)| item).as_deref())) {
+            eprintln!("drive: a scratch's record not written: {e:?}");
+        }
+    }
+
+    /// The scratches kept from before a kill, read back once the device is
+    /// unlocked (`open` unseals their keys): in the folder again once their
+    /// place is known (`record_restored`); each with how much of its stored
+    /// version still shows, for the caller to put back. Those staged since
+    /// (the staged save is taken instead) and those that never flushed go
+    pub fn reopen_kept(&self, open: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>, staged: &[String]) -> Vec<(Spot, Option<VersionId>, Arc<Scratch>, u64)> {
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir(&self.scratch_dir) else { return out };
+        let mine: std::collections::HashSet<StageId> = lock(&self.scratches).keys().copied().collect();
+        for e in rd.flatten() {
+            let path = e.path();
+            if super::scratch::number(&path).is_some_and(|n| mine.contains(&StageId(n))) || !super::scratch::is_kept(&path) {
+                continue;
+            }
+            let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
+            let r = match Scratch::reopen(&path, id, open) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("drive: a kept scratch not read back: {e:?}");
+                    continue;
+                }
+            };
+            let Some((at, base, item)) = about_parse(&r.about) else { continue };
+            if item.is_some_and(|i| staged.contains(&i)) || self.restored_or_staged_spot(&at) {
+                // taken from its staged save, or there already: this one goes with its drop
+                continue;
+            }
+            r.scratch.writing(true);
+            lock(&self.scratches).insert(id, r.scratch.clone());
+            lock(&self.restored).push(Restored { at: at.clone(), base, scratch: r.scratch.clone(), told: false });
+            r.scratch.writing(false);
+            out.push((at, base, r.scratch, r.below_len));
+        }
+        out
+    }
+
+    fn restored_or_staged_spot(&self, at: &Spot) -> bool {
+        lock(&self.restored).iter().any(|r| r.at == *at)
+    }
+
+    /// The program's close (the kernel's flush, answered before close
+    /// returns; the release comes later, on its own)
+    pub fn flush(&self, fh: u64) -> Res<()> {
+        let h = self.handle(fh)?;
+        if h.wrote.load(Ordering::SeqCst) {
+            self.flushed(&h)?;
         }
         Ok(())
     }
