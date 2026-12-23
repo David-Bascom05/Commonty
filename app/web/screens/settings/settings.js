@@ -9,10 +9,13 @@ import "../../kit/sidebar.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
+import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
+import { montyTab } from "./monty.js";
 import { passwordsTab } from "./passwords.js";
-import { mineOn } from "../../apps.js";
+import { mineOn, catalog } from "../../apps.js";
 import { spaceList } from "../../space.js";
+import { placeOfTab, shareState } from "../monty-w9.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -66,7 +69,7 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
@@ -375,7 +378,7 @@ function hardware() {
   draw();
   drawJoined();
   return el("div", { className: "tab" }, section("Your boxes", boxes,
-    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })),
+    el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
 
@@ -462,7 +465,9 @@ function device() {
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
-      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+      el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
+      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
+      el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
 }
 
 // Crash reports (docs/design/app.md, Crash reports): off to start with;
@@ -652,6 +657,9 @@ function developer() {
 let devRedraw = null;
 window.addEventListener("commonty-agent", () => { if (here() === "settings" && document.querySelector(".tab.developer")) devRedraw?.(); });
 
+let unshare = null;
+const shown_title = (tabs, tab) => tabs.find((t) => t.key === tab)?.label ?? "Settings";
+
 export const settings = {
   frame: "app",
   service: "Settings",
@@ -659,18 +667,23 @@ export const settings = {
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account && status.apps?.includes("movies") && mineOn("movies")) tabs.push({ key: "movies", label: "Movies", icon: "film" });
+    if (status.account && status.apps?.includes("pages") && mineOn("pages")) tabs.push({ key: "pages", label: "Pages", icon: "file" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
+    if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "person" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
     if (status.account) tabs.push({ key: "passwords", label: "Passwords", icon: "password" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "passwords", "admin", "hardware", "storage"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "pages", "network", "passwords", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
+    // what Monty may know of this page: which one, and the apps that are off
+    unshare?.();
+    unshare = shareState("settings", placeOfTab(tab), shown_title(tabs, tab), () => catalog.filter((a) => !mineOn(a.key)).map((a) => a.key));
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
     const back = cameFrom();
     const bar = el("c-sidebar", { className: "side", items: shown.map(({ key, label }) => ({ key, label })), active: tab, label: "Settings", back: `Back to ${back.service === "Commonty" ? "Home" : back.service}` });
@@ -679,12 +692,13 @@ export const settings = {
       if (!phone.matches) document.querySelector(".settings c-sidebar")?.focusActive();
     });
     bar.addEventListener("back", () => go(back.name, back.params));
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, network: networkTab, passwords: passwordsTab, admin, hardware, storage: storageTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, pages: pagesTab, network: networkTab, passwords: passwordsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       bar,
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
   },
   sub: (p) => p.tab !== undefined,
+  leave() { unshare?.(); unshare = null; },
   back() {
     if (!opened) return false;
     go("settings");

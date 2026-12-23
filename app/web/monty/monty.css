@@ -1,0 +1,42 @@
+#monty { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 40; font: inherit; }
+#monty .m-btn { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--accent, #2457d6); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+#monty .m-btn:focus-visible, #monty .m-arrow:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+#monty .m-face { position: relative; display: block; width: 32px; height: 28px; }
+#monty .m-mark { position: absolute; inset: 0 0 5px 0; background: #fff; border-radius: 8px; }
+#monty .m-mark::after { content: ""; position: absolute; left: 5px; bottom: -5px; border: 5px solid transparent; border-top-color: #fff; border-bottom: 0; border-left-width: 2px; }
+#monty .m-eyes { position: absolute; left: 0; right: 0; top: 7px; display: flex; justify-content: center; gap: 8px; transition: transform .12s; }
+#monty .m-eyes[hidden], #monty .m-z[hidden], #monty .m-hat[hidden] { display: none; }
+#monty .m-eye { width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #2457d6); }
+#monty .m-eyes[data-look="wink"] .m-eye:last-child { height: 2px; margin-top: 2px; }
+#monty .m-eyes[data-look="surprised"] .m-eye { width: 8px; height: 8px; margin-top: -1px; }
+#monty .m-eyes[data-look="happy"] .m-eye { height: 3px; border-radius: 6px 6px 0 0; }
+#monty .m-hat { position: absolute; left: 6px; top: -12px; border: 10px solid transparent; border-bottom: 14px solid #c0392b; border-top: 0; }
+#monty .m-hat[data-hat="witch"] { border-bottom-color: #3a2a5a; }
+#monty .m-hat[data-hat="party"] { border-bottom-color: #e6a700; }
+#monty .m-sleepy .m-eye { height: 2px; margin-top: 2px; }
+#monty .m-z { position: absolute; right: -6px; top: -6px; color: #fff; font-size: 11px; animation: m-z 2s ease-out infinite; }
+@keyframes m-z { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-8px); } }
+#monty .m-panel { position: absolute; right: 0; bottom: 64px; width: min(380px, calc(100vw - 32px)); height: min(520px, 70vh); display: flex; flex-direction: column; background: var(--surface, #fff); color: var(--text, #111); border: 1px solid var(--line, #ccd); border-radius: 12px; box-shadow: 0 8px 28px #0003; }
+#monty .m-panel[hidden] { display: none; }
+#monty .m-head { display: flex; gap: 4px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line, #ccd); }
+#monty .m-chip { flex: 1; text-align: left; background: none; border: 0; font-size: 12px; opacity: .75; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#monty .m-x { background: none; border: 0; font-size: 18px; cursor: pointer; padding: 2px 8px; }
+#monty .m-log { flex: 1; overflow: auto; padding: 8px 12px; }
+#monty .m-line { margin: 6px 0; }
+#monty .m-member { text-align: right; }
+#monty .m-step { opacity: .65; font-size: 13px; }
+#monty .m-opt { display: block; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--line, #ccd); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+#monty .m-card { border: 1px solid var(--line, #ccd); border-radius: 8px; padding: 8px; margin: 8px 0; }
+#monty .m-form { padding: 8px; border-top: 1px solid var(--line, #ccd); }
+#monty .m-in { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+/* the original hidden strip: 24 x 52 at the edge where he sits, its arrow invisible until hover or focus */
+#monty .m-arrow { position: absolute; right: -16px; bottom: 0; width: 24px; height: 52px; background: none; border: 0; color: inherit; cursor: pointer; opacity: 0; padding: 0; }
+#monty:hover .m-arrow, #monty .m-arrow:focus-visible { opacity: 1; }
+#monty .m-arrow-i { display: inline-block; }
+#monty.m-tucked .m-btn { transform: translateX(46px); }
+#monty.m-tucked .m-arrow { right: -16px; }
+#monty.m-tucked .m-arrow-i { transform: scaleX(-1); }
+#monty.m-tucked .m-panel { display: none; }
+#monty.m-tucked.m-peek .m-btn { transform: translateX(34px); transition: transform .3s; }
+@media (pointer: coarse) { #monty .m-arrow { opacity: .7; } #monty .m-panel { position: fixed; left: 0; right: 0; bottom: 0; width: auto; height: 70vh; border-radius: 12px 12px 0 0; } }
+@media (prefers-reduced-motion: reduce) { #monty *, #monty { animation: none !important; transition: none !important; } #monty.m-tucked.m-peek .m-btn { transform: translateX(34px); } }

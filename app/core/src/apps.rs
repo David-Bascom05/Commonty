@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Every app the window knows, in Home's order
-pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "git", "games", "computers", "sites", "passwords"];
+pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "games", "computers", "sites", "passwords"];
 
 /// Those this build has: the others are listed once they are built
 /// (Passwords: on Home only on a device where it is turned on, apps.js)
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "git", "computers", "passwords"];
+pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "computers", "passwords"];
+
 
 /// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";
@@ -163,7 +164,7 @@ mod tests {
     fn home_s_order_is_the_later_one_and_every_app_has_a_place() {
         let mine = order_of(&["git".into(), "mail".into(), "git".into(), "../x".into()], 10);
         assert_eq!(mine.keys, vec!["git", "mail"]);
-        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "games", "computers", "sites", "passwords"]);
+        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "pages", "games", "computers", "sites", "passwords"]);
         let later = order_of(&["photos".into()], 20);
         assert_eq!(merge_order(&mine, &later), later);
         assert_eq!(merge_order(&later, &mine), later, "either way round");

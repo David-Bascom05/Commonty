@@ -1,0 +1,145 @@
+{"id":"w9-settings.account-1","registry":"manifests:w9","state":"screen:settings","message":"open my account settings","expect":{"k":"go","p":"settings.account"},"tags":["navigation","w9"]}
+{"id":"w9-settings.account-2","registry":"manifests:w9","state":"screen:settings","message":"where is my recovery key","expect":{"k":"go","p":"settings.account"},"tags":["navigation","w9"]}
+{"id":"w9-settings.account-3","registry":"manifests:w9","state":"screen:settings","message":"change my pin","expect":{"k":"go","p":"settings.account"},"tags":["navigation","w9"]}
+{"id":"w9-settings.account-4","registry":"manifests:w9","state":"screen:settings","message":"where do I change my password","expect":{"k":"go","p":"settings.account"},"tags":["navigation","w9"]}
+{"id":"w9-settings.account-5","registry":"manifests:w9","state":"screen:settings","message":"show my sign-in methods","expect":{"k":"go","p":"settings.account"},"tags":["navigation","w9"]}
+{"id":"w9-settings.apps-1","registry":"manifests:w9","state":"screen:settings","message":"which apps are on","expect":{"k":"go","p":"settings.apps"},"tags":["navigation","w9"]}
+{"id":"w9-settings.apps-2","registry":"manifests:w9","state":"screen:settings","message":"settings for apps","expect":{"k":"go","p":"settings.apps"},"tags":["navigation","w9"]}
+{"id":"w9-settings.apps-3","registry":"manifests:w9","state":"screen:settings","message":"take me to apps in settings","expect":{"k":"go","p":"settings.apps"},"tags":["navigation","w9"]}
+{"id":"w9-settings.apps-4","registry":"manifests:w9","state":"screen:settings","message":"hide an app I don't use","expect":{"k":"go","p":"settings.apps"},"tags":["navigation","w9"]}
+{"id":"w9-settings.apps-5","registry":"manifests:w9","state":"screen:settings","message":"where do I switch off mail","expect":{"k":"go","p":"settings.apps"},"tags":["navigation","w9"]}
+{"id":"w9-settings.movies-1","registry":"manifests:w9","state":"screen:settings","message":"movies settings","expect":{"k":"go","p":"settings.movies"},"tags":["navigation","w9"]}
+{"id":"w9-settings.movies-2","registry":"manifests:w9","state":"screen:settings","message":"change how movies plays","expect":{"k":"go","p":"settings.movies"},"tags":["navigation","w9"]}
+{"id":"w9-settings.movies-3","registry":"manifests:w9","state":"screen:settings","message":"movie playback options","expect":{"k":"go","p":"settings.movies"},"tags":["navigation","w9"]}
+{"id":"w9-settings.movies-4","registry":"manifests:w9","state":"screen:settings","message":"subtitle and casting options","expect":{"k":"go","p":"settings.movies"},"tags":["navigation","w9"]}
+{"id":"w9-settings.movies-5","registry":"manifests:w9","state":"screen:settings","message":"settings for the movies app","expect":{"k":"go","p":"settings.movies"},"tags":["navigation","w9"]}
+{"id":"w9-settings.admin-1","registry":"manifests:w9","state":"screen:settings","message":"invite someone to the account","expect":{"k":"go","p":"settings.admin"},"tags":["navigation","w9"]}
+{"id":"w9-settings.admin-2","registry":"manifests:w9","state":"screen:settings","message":"show members","expect":{"k":"go","p":"settings.admin"},"tags":["navigation","w9"]}
+{"id":"w9-settings.admin-3","registry":"manifests:w9","state":"screen:settings","message":"admin settings","expect":{"k":"go","p":"settings.admin"},"tags":["navigation","w9"]}
+{"id":"w9-settings.admin-4","registry":"manifests:w9","state":"screen:settings","message":"add a member to the account","expect":{"k":"go","p":"settings.admin"},"tags":["navigation","w9"]}
+{"id":"w9-settings.admin-5","registry":"manifests:w9","state":"screen:settings","message":"who has access to this account","expect":{"k":"go","p":"settings.admin"},"tags":["navigation","w9"]}
+{"id":"w9-settings.storage-1","registry":"manifests:w9","state":"screen:settings","message":"how much space do I have","expect":{"k":"go","p":"settings.storage"},"tags":["navigation","w9"]}
+{"id":"w9-settings.storage-2","registry":"manifests:w9","state":"screen:settings","message":"storage settings","expect":{"k":"go","p":"settings.storage"},"tags":["navigation","w9"]}
+{"id":"w9-settings.storage-3","registry":"manifests:w9","state":"screen:settings","message":"am I running out of space","expect":{"k":"go","p":"settings.storage"},"tags":["navigation","w9"]}
+{"id":"w9-settings.storage-4","registry":"manifests:w9","state":"screen:settings","message":"how full are my boxes","expect":{"k":"go","p":"settings.storage"},"tags":["navigation","w9"]}
+{"id":"w9-settings.storage-5","registry":"manifests:w9","state":"screen:settings","message":"where is the storage page","expect":{"k":"go","p":"settings.storage"},"tags":["navigation","w9"]}
+{"id":"w9-settings.hardware-1","registry":"manifests:w9","state":"screen:settings","message":"show my boxes","expect":{"k":"go","p":"settings.hardware"},"tags":["navigation","w9"]}
+{"id":"w9-settings.hardware-2","registry":"manifests:w9","state":"screen:settings","message":"where are my boxes","expect":{"k":"go","p":"settings.hardware"},"tags":["navigation","w9"]}
+{"id":"w9-settings.hardware-3","registry":"manifests:w9","state":"screen:settings","message":"hardware settings","expect":{"k":"go","p":"settings.hardware"},"tags":["navigation","w9"]}
+{"id":"w9-settings.hardware-4","registry":"manifests:w9","state":"screen:settings","message":"add or remove a box","expect":{"k":"go","p":"settings.hardware"},"tags":["navigation","w9"]}
+{"id":"w9-settings.hardware-5","registry":"manifests:w9","state":"screen:settings","message":"rename one of my boxes","expect":{"k":"go","p":"settings.hardware"},"tags":["navigation","w9"]}
+{"id":"w9-settings.device-1","registry":"manifests:w9","state":"screen:settings","message":"this device settings","expect":{"k":"go","p":"settings.device"},"tags":["navigation","w9"]}
+{"id":"w9-settings.device-2","registry":"manifests:w9","state":"screen:settings","message":"settings for this computer","expect":{"k":"go","p":"settings.device"},"tags":["navigation","w9"]}
+{"id":"w9-settings.device-3","registry":"manifests:w9","state":"screen:settings","message":"rename this device","expect":{"k":"go","p":"settings.device"},"tags":["navigation","w9"]}
+{"id":"w9-settings.device-4","registry":"manifests:w9","state":"screen:settings","message":"lock settings for this device","expect":{"k":"go","p":"settings.device"},"tags":["navigation","w9"]}
+{"id":"w9-settings.device-5","registry":"manifests:w9","state":"screen:settings","message":"what does this device keep","expect":{"k":"go","p":"settings.device"},"tags":["navigation","w9"]}
+{"id":"w9-settings.network-1","registry":"manifests:w9","state":"screen:settings","message":"network settings","expect":{"k":"go","p":"settings.network"},"tags":["navigation","w9"]}
+{"id":"w9-settings.network-2","registry":"manifests:w9","state":"screen:settings","message":"open the private network settings","expect":{"k":"go","p":"settings.network"},"tags":["navigation","w9"]}
+{"id":"w9-settings.network-3","registry":"manifests:w9","state":"screen:settings","message":"where is the vpn","expect":{"k":"go","p":"settings.network"},"tags":["navigation","w9"]}
+{"id":"w9-settings.network-4","registry":"manifests:w9","state":"screen:settings","message":"names of my devices on the network","expect":{"k":"go","p":"settings.network"},"tags":["navigation","w9"]}
+{"id":"w9-settings.network-5","registry":"manifests:w9","state":"screen:settings","message":"private network names","expect":{"k":"go","p":"settings.network"},"tags":["navigation","w9"]}
+{"id":"w9-settings.orgs-1","registry":"manifests:w9","state":"screen:settings","message":"my organisations","expect":{"k":"go","p":"settings.orgs"},"tags":["navigation","w9"]}
+{"id":"w9-settings.orgs-2","registry":"manifests:w9","state":"screen:settings","message":"found an organisation","expect":{"k":"go","p":"settings.orgs"},"tags":["navigation","w9"]}
+{"id":"w9-settings.orgs-3","registry":"manifests:w9","state":"screen:settings","message":"go to teams","expect":{"k":"go","p":"settings.orgs"},"tags":["navigation","w9"]}
+{"id":"w9-settings.orgs-4","registry":"manifests:w9","state":"screen:settings","message":"start an organisation","expect":{"k":"go","p":"settings.orgs"},"tags":["navigation","w9"]}
+{"id":"w9-settings.orgs-5","registry":"manifests:w9","state":"screen:settings","message":"switch to my work space settings","expect":{"k":"go","p":"settings.orgs"},"tags":["navigation","w9"]}
+{"id":"w9-settings.developer-1","registry":"manifests:w9","state":"screen:settings","message":"developer settings","expect":{"k":"go","p":"settings.developer"},"tags":["navigation","w9"]}
+{"id":"w9-settings.developer-2","registry":"manifests:w9","state":"screen:settings","message":"let the terminal use commonty","expect":{"k":"go","p":"settings.developer"},"tags":["navigation","w9"]}
+{"id":"w9-settings.developer-3","registry":"manifests:w9","state":"screen:settings","message":"cli access","expect":{"k":"go","p":"settings.developer"},"tags":["navigation","w9"]}
+{"id":"w9-settings.developer-4","registry":"manifests:w9","state":"screen:settings","message":"connect a program in my terminal","expect":{"k":"go","p":"settings.developer"},"tags":["navigation","w9"]}
+{"id":"w9-settings.developer-5","registry":"manifests:w9","state":"screen:settings","message":"which programs are connected","expect":{"k":"go","p":"settings.developer"},"tags":["navigation","w9"]}
+{"id":"w9-settings.licences-1","registry":"manifests:w9","state":"screen:settings","message":"show licences","expect":{"k":"go","p":"settings.licences"},"tags":["navigation","w9"]}
+{"id":"w9-settings.licences-2","registry":"manifests:w9","state":"screen:settings","message":"what open source does this use","expect":{"k":"go","p":"settings.licences"},"tags":["navigation","w9"]}
+{"id":"w9-settings.licences-3","registry":"manifests:w9","state":"screen:settings","message":"open source notices","expect":{"k":"go","p":"settings.licences"},"tags":["navigation","w9"]}
+{"id":"w9-settings.licences-4","registry":"manifests:w9","state":"screen:settings","message":"software licences","expect":{"k":"go","p":"settings.licences"},"tags":["navigation","w9"]}
+{"id":"w9-settings.licences-5","registry":"manifests:w9","state":"screen:settings","message":"third party licences","expect":{"k":"go","p":"settings.licences"},"tags":["navigation","w9"]}
+{"id":"w9-settings.connect-box-1","registry":"manifests:w9","state":"screen:settings","message":"connect a box","expect":{"k":"run","r":"settings.connect-box"},"tags":["routine","w9"]}
+{"id":"w9-settings.connect-box-2","registry":"manifests:w9","state":"screen:settings","message":"help me add a box","expect":{"k":"run","r":"settings.connect-box"},"tags":["routine","w9"]}
+{"id":"w9-settings.connect-box-3","registry":"manifests:w9","state":"screen:settings","message":"set up a new box","expect":{"k":"run","r":"settings.connect-box"},"tags":["routine","w9"]}
+{"id":"w9-settings.connect-box-4","registry":"manifests:w9","state":"screen:settings","message":"how do I add a box to my account","expect":{"k":"run","r":"settings.connect-box"},"tags":["routine","w9"]}
+{"id":"w9-settings.connect-box-5","registry":"manifests:w9","state":"screen:settings","message":"I got a new box, connect it","expect":{"k":"run","r":"settings.connect-box"},"tags":["routine","w9"]}
+{"id":"w9-settings.apps-tour-1","registry":"manifests:w9","state":"screen:settings","message":"show me where apps are switched","expect":{"k":"run","r":"settings.apps-tour"},"tags":["routine","w9"]}
+{"id":"w9-settings.apps-tour-2","registry":"manifests:w9","state":"screen:settings","message":"tour of the apps page","expect":{"k":"run","r":"settings.apps-tour"},"tags":["routine","w9"]}
+{"id":"w9-settings.apps-tour-3","registry":"manifests:w9","state":"screen:settings","message":"how do I hide an app","expect":{"k":"run","r":"settings.apps-tour"},"tags":["routine","w9"]}
+{"id":"w9-settings.apps-tour-4","registry":"manifests:w9","state":"screen:settings","message":"show me the apps switches","expect":{"k":"run","r":"settings.apps-tour"},"tags":["routine","w9"]}
+{"id":"w9-settings.apps-tour-5","registry":"manifests:w9","state":"screen:settings","message":"walk me through turning apps off","expect":{"k":"run","r":"settings.apps-tour"},"tags":["routine","w9"]}
+{"id":"w9-backups.status-1","registry":"manifests:w9","state":"screen:home","message":"are my backups up to date","expect":{"k":"go","p":"backups.status"},"tags":["navigation","w9"]}
+{"id":"w9-backups.status-2","registry":"manifests:w9","state":"screen:home","message":"check backups","expect":{"k":"go","p":"backups.status"},"tags":["navigation","w9"]}
+{"id":"w9-backups.status-3","registry":"manifests:w9","state":"screen:home","message":"is everything backed up","expect":{"k":"go","p":"backups.status"},"tags":["navigation","w9"]}
+{"id":"w9-backups.status-4","registry":"manifests:w9","state":"screen:home","message":"when was my last backup","expect":{"k":"go","p":"backups.status"},"tags":["navigation","w9"]}
+{"id":"w9-backups.status-5","registry":"manifests:w9","state":"screen:home","message":"are my devices backed up","expect":{"k":"go","p":"backups.status"},"tags":["navigation","w9"]}
+{"id":"w9-backups.photos-1","registry":"manifests:w9","state":"screen:home","message":"is my photo backup working","expect":{"k":"go","p":"backups.photos"},"tags":["navigation","w9"]}
+{"id":"w9-backups.photos-2","registry":"manifests:w9","state":"screen:home","message":"photo backup settings","expect":{"k":"go","p":"backups.photos"},"tags":["navigation","w9"]}
+{"id":"w9-backups.photos-3","registry":"manifests:w9","state":"screen:home","message":"are my photos backed up","expect":{"k":"go","p":"backups.photos"},"tags":["navigation","w9"]}
+{"id":"w9-backups.photos-4","registry":"manifests:w9","state":"screen:home","message":"photo backup status","expect":{"k":"go","p":"backups.photos"},"tags":["navigation","w9"]}
+{"id":"w9-backups.photos-5","registry":"manifests:w9","state":"screen:home","message":"is this phone backing up photos","expect":{"k":"go","p":"backups.photos"},"tags":["navigation","w9"]}
+{"id":"w9-network.settings-1","registry":"manifests:w9","state":"screen:home","message":"show the private network","expect":{"k":"go","p":"network.settings"},"tags":["navigation","w9"]}
+{"id":"w9-network.settings-2","registry":"manifests:w9","state":"screen:home","message":"what are my internal names","expect":{"k":"go","p":"network.settings"},"tags":["navigation","w9"]}
+{"id":"w9-network.settings-3","registry":"manifests:w9","state":"screen:home","message":"network devices","expect":{"k":"go","p":"network.settings"},"tags":["navigation","w9"]}
+{"id":"w9-network.settings-4","registry":"manifests:w9","state":"screen:home","message":"is my private network on","expect":{"k":"go","p":"network.settings"},"tags":["navigation","w9"]}
+{"id":"w9-network.settings-5","registry":"manifests:w9","state":"screen:home","message":"show network settings","expect":{"k":"go","p":"network.settings"},"tags":["navigation","w9"]}
+{"id":"w9-devices.this-1","registry":"manifests:w9","state":"screen:home","message":"show my devices","expect":{"k":"go","p":"devices.this"},"tags":["navigation","w9"]}
+{"id":"w9-devices.this-2","registry":"manifests:w9","state":"screen:home","message":"which devices are signed in","expect":{"k":"go","p":"devices.this"},"tags":["navigation","w9"]}
+{"id":"w9-devices.this-3","registry":"manifests:w9","state":"screen:home","message":"go to devices","expect":{"k":"go","p":"devices.this"},"tags":["navigation","w9"]}
+{"id":"w9-devices.this-4","registry":"manifests:w9","state":"screen:home","message":"list my signed in devices","expect":{"k":"go","p":"devices.this"},"tags":["navigation","w9"]}
+{"id":"w9-devices.this-5","registry":"manifests:w9","state":"screen:home","message":"which phones are on my account","expect":{"k":"go","p":"devices.this"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-1","registry":"manifests:w9","state":"screen:home","message":"add a new phone","expect":{"k":"go","p":"devices.add"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-2","registry":"manifests:w9","state":"screen:home","message":"sign in another computer","expect":{"k":"go","p":"devices.add"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-3","registry":"manifests:w9","state":"screen:home","message":"add a device","expect":{"k":"go","p":"devices.add"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-4","registry":"manifests:w9","state":"screen:home","message":"sign in my tablet","expect":{"k":"go","p":"devices.add"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-5","registry":"manifests:w9","state":"screen:home","message":"pair a new laptop","expect":{"k":"go","p":"devices.add"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-passkey-1","registry":"manifests:w9","state":"screen:home","message":"add a passkey","expect":{"k":"go","p":"devices.add-passkey"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-passkey-2","registry":"manifests:w9","state":"screen:home","message":"set up a passkey","expect":{"k":"go","p":"devices.add-passkey"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-passkey-3","registry":"manifests:w9","state":"screen:home","message":"use my fingerprint to sign in","expect":{"k":"go","p":"devices.add-passkey"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-passkey-4","registry":"manifests:w9","state":"screen:home","message":"add a passkey to my account","expect":{"k":"go","p":"devices.add-passkey"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-passkey-5","registry":"manifests:w9","state":"screen:home","message":"set up face unlock sign in","expect":{"k":"go","p":"devices.add-passkey"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-key-1","registry":"manifests:w9","state":"screen:home","message":"add a security key","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-key-2","registry":"manifests:w9","state":"screen:home","message":"register my yubikey","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-key-3","registry":"manifests:w9","state":"screen:home","message":"hardware key sign in","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-key-4","registry":"manifests:w9","state":"screen:home","message":"add a hardware key","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-key-5","registry":"manifests:w9","state":"screen:home","message":"use a usb key to sign in","expect":{"k":"go","p":"devices.add-key"},"tags":["navigation","w9"]}
+{"id":"w9-devices.add-device-1","registry":"manifests:w9","state":"screen:home","message":"walk me through adding a device","expect":{"k":"run","r":"devices.add-device"},"tags":["routine","w9"]}
+{"id":"w9-devices.add-device-2","registry":"manifests:w9","state":"screen:home","message":"help me add my phone","expect":{"k":"run","r":"devices.add-device"},"tags":["routine","w9"]}
+{"id":"w9-devices.add-device-3","registry":"manifests:w9","state":"screen:home","message":"guide me to sign in a new laptop","expect":{"k":"run","r":"devices.add-device"},"tags":["routine","w9"]}
+{"id":"w9-devices.add-device-4","registry":"manifests:w9","state":"screen:home","message":"help me sign in a new phone","expect":{"k":"run","r":"devices.add-device"},"tags":["routine","w9"]}
+{"id":"w9-devices.add-device-5","registry":"manifests:w9","state":"screen:home","message":"guide me through adding my laptop","expect":{"k":"run","r":"devices.add-device"},"tags":["routine","w9"]}
+{"id":"w9-computers.open-1","registry":"manifests:w9","state":"screen:home","message":"show my computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
+{"id":"w9-computers.open-2","registry":"manifests:w9","state":"screen:home","message":"open computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
+{"id":"w9-computers.open-3","registry":"manifests:w9","state":"screen:home","message":"remote computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
+{"id":"w9-computers.open-4","registry":"manifests:w9","state":"screen:home","message":"open my remote computers","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
+{"id":"w9-computers.open-5","registry":"manifests:w9","state":"screen:home","message":"computers page","expect":{"k":"go","p":"computers.open"},"tags":["navigation","w9"]}
+{"id":"w9-computers.list-1","registry":"manifests:w9","state":"screen:home","message":"list my computers","expect":{"k":"do","a":"computers.list","x":[]},"tags":["action","w9"]}
+{"id":"w9-computers.list-2","registry":"manifests:w9","state":"screen:home","message":"what computers do I have","expect":{"k":"do","a":"computers.list","x":[]},"tags":["action","w9"]}
+{"id":"w9-computers.list-3","registry":"manifests:w9","state":"screen:home","message":"names of my computers","expect":{"k":"do","a":"computers.list","x":[]},"tags":["action","w9"]}
+{"id":"w9-computers.list-4","registry":"manifests:w9","state":"screen:home","message":"which computers do I have","expect":{"k":"do","a":"computers.list","x":[]},"tags":["action","w9"]}
+{"id":"w9-computers.list-5","registry":"manifests:w9","state":"screen:home","message":"give me my computers' names","expect":{"k":"do","a":"computers.list","x":[]},"tags":["action","w9"]}
+{"id":"w9-games.library-1","registry":"manifests:w9","state":"screen:home","message":"open games","expect":{"k":"go","p":"games.library"},"tags":["navigation","w9"]}
+{"id":"w9-games.library-2","registry":"manifests:w9","state":"screen:home","message":"game servers","expect":{"k":"go","p":"games.library"},"tags":["navigation","w9"]}
+{"id":"w9-games.library-3","registry":"manifests:w9","state":"screen:home","message":"go to my minecraft server","expect":{"k":"go","p":"games.library"},"tags":["navigation","w9"]}
+{"id":"w9-games.library-4","registry":"manifests:w9","state":"screen:home","message":"show my game servers","expect":{"k":"go","p":"games.library"},"tags":["navigation","w9"]}
+{"id":"w9-games.library-5","registry":"manifests:w9","state":"screen:home","message":"games page","expect":{"k":"go","p":"games.library"},"tags":["navigation","w9"]}
+{"id":"w9-home.start-1","registry":"manifests:w9","state":"screen:home","message":"go home","expect":{"k":"go","p":"home.start"},"tags":["navigation","w9"]}
+{"id":"w9-home.start-2","registry":"manifests:w9","state":"screen:home","message":"take me to the start screen","expect":{"k":"go","p":"home.start"},"tags":["navigation","w9"]}
+{"id":"w9-home.start-3","registry":"manifests:w9","state":"screen:home","message":"home","expect":{"k":"go","p":"home.start"},"tags":["navigation","w9"]}
+{"id":"w9-home.start-4","registry":"manifests:w9","state":"screen:home","message":"main page","expect":{"k":"go","p":"home.start"},"tags":["navigation","w9"]}
+{"id":"w9-home.start-5","registry":"manifests:w9","state":"screen:home","message":"back to the start","expect":{"k":"go","p":"home.start"},"tags":["navigation","w9"]}
+{"id":"w9-home.search-1","registry":"manifests:w9","state":"screen:home","message":"search","expect":{"k":"go","p":"home.search"},"tags":["navigation","w9"]}
+{"id":"w9-home.search-2","registry":"manifests:w9","state":"screen:home","message":"open search","expect":{"k":"go","p":"home.search"},"tags":["navigation","w9"]}
+{"id":"w9-home.search-3","registry":"manifests:w9","state":"screen:home","message":"I want to find something","expect":{"k":"go","p":"home.search"},"tags":["navigation","w9"]}
+{"id":"w9-home.search-4","registry":"manifests:w9","state":"screen:home","message":"open the search page","expect":{"k":"go","p":"home.search"},"tags":["navigation","w9"]}
+{"id":"w9-home.search-5","registry":"manifests:w9","state":"screen:home","message":"search everything","expect":{"k":"go","p":"home.search"},"tags":["navigation","w9"]}
+{"id":"w9-home.whats-new-1","registry":"manifests:w9","state":"screen:home","message":"what's new","expect":{"k":"go","p":"home.whats-new"},"tags":["navigation","w9"]}
+{"id":"w9-home.whats-new-2","registry":"manifests:w9","state":"screen:home","message":"show release notes","expect":{"k":"go","p":"home.whats-new"},"tags":["navigation","w9"]}
+{"id":"w9-home.whats-new-3","registry":"manifests:w9","state":"screen:home","message":"what changed in this version","expect":{"k":"go","p":"home.whats-new"},"tags":["navigation","w9"]}
+{"id":"w9-home.whats-new-4","registry":"manifests:w9","state":"screen:home","message":"what changed recently","expect":{"k":"go","p":"home.whats-new"},"tags":["navigation","w9"]}
+{"id":"w9-home.whats-new-5","registry":"manifests:w9","state":"screen:home","message":"show the changelog","expect":{"k":"go","p":"home.whats-new"},"tags":["navigation","w9"]}
+{"id":"w9-home.bug-report-1","registry":"manifests:w9","state":"screen:home","message":"report a bug","expect":{"k":"go","p":"home.bug-report"},"tags":["navigation","w9"]}
+{"id":"w9-home.bug-report-2","registry":"manifests:w9","state":"screen:home","message":"something is broken","expect":{"k":"go","p":"home.bug-report"},"tags":["navigation","w9"]}
+{"id":"w9-home.bug-report-3","registry":"manifests:w9","state":"screen:home","message":"I want to send a problem report","expect":{"k":"go","p":"home.bug-report"},"tags":["navigation","w9"]}
+{"id":"w9-home.bug-report-4","registry":"manifests:w9","state":"screen:home","message":"something is wrong, report it","expect":{"k":"go","p":"home.bug-report"},"tags":["navigation","w9"]}
+{"id":"w9-home.bug-report-5","registry":"manifests:w9","state":"screen:home","message":"send a bug report","expect":{"k":"go","p":"home.bug-report"},"tags":["navigation","w9"]}
+{"id":"w9-home.status-1","registry":"manifests:w9","state":"screen:home","message":"is everything OK","expect":{"k":"run","r":"home.status"},"tags":["routine","w9"]}
+{"id":"w9-home.status-2","registry":"manifests:w9","state":"screen:home","message":"check that everything is working","expect":{"k":"run","r":"home.status"},"tags":["routine","w9"]}
+{"id":"w9-home.status-3","registry":"manifests:w9","state":"screen:home","message":"give me a status check","expect":{"k":"run","r":"home.status"},"tags":["routine","w9"]}
+{"id":"w9-home.status-4","registry":"manifests:w9","state":"screen:home","message":"is everything working","expect":{"k":"run","r":"home.status"},"tags":["routine","w9"]}
+{"id":"w9-home.status-5","registry":"manifests:w9","state":"screen:home","message":"check my backups boxes and network","expect":{"k":"run","r":"home.status"},"tags":["routine","w9"]}

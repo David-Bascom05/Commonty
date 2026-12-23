@@ -185,7 +185,10 @@ export function build(out, rel, { root = ROOT } = {}) {
   };
   const css = asset("site.css", readFileSync(join(HERE, "static", "site.css")));
   const js = asset("site.js", readFileSync(join(HERE, "static", "site.js")));
+  // made by app/logo/generate.py
   const icon = asset("icon.svg", readFileSync(join(HERE, "static", "icon.svg")));
+  const touch = asset("apple-touch-icon.png", readFileSync(join(HERE, "static", "apple-touch-icon.png")));
+  const social = asset("social.png", readFileSync(join(HERE, "static", "social.png")));
   // fonts keep their names: the stylesheet asks for them by name
   const fonts = join(root, "app", "web", "fonts");
   for (const f of ["PublicSans.woff2", "IBMPlexMono-Medium.woff2", "IBMPlexMono-SemiBold.woff2", "OFL.txt"]) {
@@ -194,7 +197,7 @@ export function build(out, rel, { root = ROOT } = {}) {
 
   const r = releaseValues(rel);
   const releaseJson = JSON.stringify(rel).replace(/</g, "\\u003c");
-  const base = { ...r, css, js, icon, width: "", releaseJson };
+  const base = { ...r, css, js, icon, touch, social, width: "", releaseJson };
   const files = {};
   const page = (path, template, values) => {
     const html = render(pages[template], { ...base, ...values, path }, partials, logos);

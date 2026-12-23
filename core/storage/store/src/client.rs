@@ -114,7 +114,7 @@ pub struct FlushReport {
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
 const UNSENT: &str = "unsent";
-const FLUSH_COMMITTED: &str = "recovery-flush-seq";
+pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
@@ -282,6 +282,30 @@ const CONFIRMED: &str = "account-confirmed";
 // devices taken out as hostile, one key a line (Client::note_hostile)
 const HOSTILE: &str = "hostile-devices";
 
+/// What a client is told of the fleet. It is needed to make a client with a
+/// device key, so the app cannot forget it: without the storage Worker's key
+/// the client believes no word on where boxes are, and every box is one home.
+/// The key is kept beside the catalog; a service that moves to a new one is
+/// followed by giving the new one (the app's comes with each release).
+#[derive(Clone, Copy, Debug)]
+pub struct FleetConfig {
+    /// the storage Worker's public key (fleet.json `storageWorkerKey`)
+    pub worker_key: Option<[u8; 32]>,
+    /// a save is stored as best it can be and protected after, never refused
+    /// for want of protection
+    pub store_first: bool,
+}
+
+impl FleetConfig {
+    /// The command line and tests: the key is given by hand
+    /// (`set_worker_key`), and a protected account's save waits for its homes
+    pub const TOOL: FleetConfig = FleetConfig { worker_key: None, store_first: false };
+
+    pub fn app(worker_key: Option<[u8; 32]>) -> FleetConfig {
+        FleetConfig { worker_key, store_first: true }
+    }
+}
+
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
@@ -358,6 +382,9 @@ pub struct Client {
     // the Worker's public key, kept beside the catalog: only receipts it
     // signed count as rebuilds this device has seen
     pub worker_key: Option<[u8; 32]>,
+    // the app's client (FleetConfig::app): a save is stored wherever it can be and
+    // protected after (commit_recovery), never refused for want of it
+    pub(crate) store_first: bool,
     // where boxes are, as the Worker signed it and the owner named homes
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
@@ -734,8 +761,10 @@ impl Client {
         device_name: &str,
         keys: &Keys,
         device: Arc<dyn DeviceKey>,
+        fleet: FleetConfig,
     ) -> Result<Client, Error> {
-        let c=Self::init_generated_with(dir,device_name,keys,device)?;
+        let mut c=Self::init_generated_with(dir,device_name,keys,device)?;
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -770,7 +799,7 @@ impl Client {
         device: Arc<dyn DeviceKey>,
     ) -> Result<Client, Error> {
         let owner = keys.owner();
-        Client::create_with_for(dir, device_name, keys, device, owner)
+        Client::create_with_for(dir, device_name, keys, device, owner, FleetConfig::TOOL)
     }
 
     // ... of the account named `owner` (create_for)
@@ -780,6 +809,7 @@ impl Client {
         keys: Keys,
         device: Arc<dyn DeviceKey>,
         owner: Key,
+        fleet: FleetConfig,
     ) -> Result<Client, Error> {
         let mut c = Client::make_held(dir, device_name, owner, device)?;
         if owner == keys.owner() {
@@ -788,6 +818,7 @@ impl Client {
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save()?;
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -880,6 +911,7 @@ impl Client {
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
+            store_first: false,
             seen: Vec::new(),
             named: Vec::new(),
             observed: Default::default(),
@@ -999,7 +1031,7 @@ impl Client {
     // lists this device, which the first sync that reaches a box does with a
     // link the recovery key signs (refresh_account); after that the file is
     // never read again, and the owner removes it.
-    pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>) -> Result<Client, Error> {
+    pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>, fleet: FleetConfig) -> Result<Client, Error> {
         let local = local_key(dir, device.as_ref())?;
         let raw = fs::read(dir.join("catalog"))?;
         // a plain catalog (from before, or the storage command) is sealed
@@ -1071,6 +1103,7 @@ impl Client {
         if !sealed {
             c.save()?;
         }
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -2409,6 +2442,7 @@ impl Client {
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
             worker_key: self.worker_key,
+            store_first: self.store_first,
             seen: self.seen.clone(),
             named: self.named.clone(),
             account_service: self.account_service.clone(),
@@ -4426,6 +4460,15 @@ impl Client {
 
     // Ratios and uploading
 
+    // what the fleet is to this client, set as it is made
+    fn join_fleet(&mut self, fleet: FleetConfig) -> Result<(), Error> {
+        self.store_first = fleet.store_first;
+        match fleet.worker_key {
+            Some(key) if self.worker_key != Some(key) => self.set_worker_key(key),
+            _ => Ok(()),
+        }
+    }
+
     // bytes per second repair may move from this device's boxes; 0 for no limit
     // the Worker's public key (fleet.json's storageWorkerKey)
     pub fn set_worker_key(&mut self, key: [u8; 32]) -> Result<(), Error> {
@@ -4669,7 +4712,8 @@ impl Client {
         };
         st.sign(self.device.as_ref());
         let (mut places, totals) = self.places_and_totals();
-        if self.protection_established() {
+        let wait_for_homes = !self.store_first && self.protection_established();
+        if wait_for_homes {
             places = self.protection_places()?;
             for p in &mut places {
                 p.up &= self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false));
@@ -4695,7 +4739,7 @@ impl Client {
                 gen: 0,
             })
             .collect();
-        if self.protection_established() && !commonty_storage_core::durable::survives_home_loss(&st.holders,&places,k,m) {
+        if wait_for_homes && !commonty_storage_core::durable::survives_home_loss(&st.holders,&places,k,m) {
             return Err(Error::Refused("protected upload is pending enough capacity in independent homes".into()));
         }
         // where this attempt writes, on disk before it writes: a retry that

@@ -17,6 +17,7 @@ pub const COMMANDS: &[&str] = &[
     "sign_in",
     "manage",
     "mail",
+    "monty",
     "set_setting",
     "my_boxes",
     "rename_box",
@@ -34,6 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "agent",
     "photos",
     "movies",
+    "pages",
     "apps",
     "games",
     "guests",
@@ -640,7 +642,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 34);
+        assert_eq!(COMMANDS.len(), 36);
+        assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"opened_code"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
@@ -648,6 +651,7 @@ mod tests {
         assert!(COMMANDS.contains(&"passwords"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
+        assert!(COMMANDS.contains(&"pages"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));
         assert!(COMMANDS.contains(&"control"));

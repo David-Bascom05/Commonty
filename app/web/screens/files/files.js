@@ -81,6 +81,7 @@ export const files = {
   frame: "app",
   service: "Files",
   placeholder: "Search files",
+  searchMonty: "files.search",
   sub: (p) => Boolean(p.sel) || ["recent", "shared", "kept", "trash", "errors", "search"].includes(p.view),
   onSearch(q) { go("files", { view: "search", query: q }); },
   render(p) {
@@ -334,8 +335,8 @@ export const files = {
       const head = el("div", { className: "fhead" }, el("span", { text: "Name" }), el("span"), el("span", { className: "when", text: view === "trash" ? "Deleted" : "Changed" }), el("span", { text: "Size" }));
       const empty = !l.rows.length;
       const table = empty && l.crumbs && !folder && !things().length
-        ? el("div", { className: "no-files" }, icon("folder"), el("b", { text: "No files yet" }))
-        : el("div", { className: "card ftable" }, head, ...(empty ? [el("div", { className: "empty", text: l.none ?? "Nothing here" })] : l.rows));
+        ? el("div", { className: "no-files", dataset: { monty: "files.table" } }, icon("folder"), el("b", { text: "No files yet" }))
+        : el("div", { className: "card ftable", dataset: { monty: "files.table" } }, head, ...(empty ? [el("div", { className: "empty", text: l.none ?? "Nothing here" })] : l.rows));
       main.replaceChildren(el("div", { className: "fnotes" }, ...notices()),
         el("div", { className: "files-top" }, el("h1", {}, ...(l.crumbs ? crumbs() : [l.title]))),
         table);

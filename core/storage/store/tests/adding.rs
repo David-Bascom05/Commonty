@@ -37,6 +37,19 @@ impl PieceStore for Once {
     fn free(&self) -> io::Result<u64> {
         self.0.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.0.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.0.space()
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.0.disks()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.0.takes_checkpoints()
+    }
+    commonty_storage::no_retention!();
 }
 
 struct World {

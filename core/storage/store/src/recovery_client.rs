@@ -657,6 +657,22 @@ impl Client {
         Ok(hash.finalize().to_hex().to_string())
     }
 
+    /// Whether what this device has taken in is held as safely as the rest of
+    /// the account, so another service's copy of it (mail waiting in its
+    /// hold) may be let go: every bundle on the boxes and, for an account
+    /// that is protected, the recovery commitment over it verified. A box
+    /// that cannot say whether the account is protected, among boxes that
+    /// keep retention, counts as protected
+    pub fn holds_safely(&self) -> bool {
+        if self.waiting_uploads() > 0 { return false; }
+        let protected = self.account.protected() || match self.protection_state() {
+            Ok(Protection::Established) => true,
+            Ok(Protection::BestEffort) => false,
+            _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
+        };
+        !protected || self.protection_status().current_protected
+    }
+
     pub fn protection_status(&self) -> ProtectionStatus {
         let established = self.protection_established();
         let expected=self.recovery_ack_hash().ok();
@@ -1150,6 +1166,8 @@ impl Client {
         crate::recovery::bounded_json(&existing,limit)?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
+        // the next flush commits it, whatever the last one said
+        let _=fs::remove_file(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.

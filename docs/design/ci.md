@@ -3,8 +3,8 @@
 For the checks and release gate of Commonty itself, see
 [Repository CI](repository-ci.md).
 
-Status: designed 2026-12-05 (David, in conversation), nothing built. Open
-questions are listed near the end.
+Status: designed 2026-12-05 (David, in conversation) and partly built (Built
+and not yet, at the end). Open questions are listed near the end.
 
 This page covers running members' workflows for their repositories on
 Commonty Git (git.md): builds, tests, releases, packages and deploys, like
@@ -247,14 +247,17 @@ branch_protection_rule        a protection rule changed
 deployment / deployment_status   environments' deployments
 registry_package              a package published (Packages)
 member                        someone given or losing access (accounts.md, Access)
-gollum, discussion, discussion_comment, merge_group, page_build
-                              when wikis, discussions, the merge queue and hosting exist
+merge_group                   a merge queue candidate (git.md, Merge queue)
+gollum, discussion, discussion_comment, page_build
+                              when wikis, discussions and hosting exist
 ```
 
 - Workflows come from the event's commit: a push's and a pull request's
   own, everything else the default branch's, as on GitHub. A pull request
   runs its head commit (`refs/pull/<n>/head`): merging happens on a device,
-  so there is no merge commit to test.
+  so there is no merge commit to test. The merge queue is the exception: its
+  candidate is the merge itself, raised as `merge_group` (git.md, Merge
+  queue).
 - GitHub's filter rules: `branches`, `tags`, `paths` and their `-ignore`
   forms, `!` patterns, the last match deciding; a workflow with only branch
   filters skips tags and the other way round; paths are not read for tags,

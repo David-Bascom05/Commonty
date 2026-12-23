@@ -87,6 +87,9 @@ jobs:
       # evaluation only, from the same manifests
       - name: No test features in a box binary
         run: nix build -L --no-link .#checks.x86_64-linux.shipped-features
+      # every icon is what app/logo makes (app/logo/README.md)
+      - name: The icons are current
+        run: nix build -L --no-link .#checks.x86_64-linux.logo
 
   boxes:
     needs: changes
@@ -210,6 +213,19 @@ jobs:
               .#checks.x86_64-linux.pages
               .#checks.x86_64-linux.provenance
               .#checks.x86_64-linux.updates
+          - name: Monty
+            checks: >-
+              .#checks.x86_64-linux.monty-all
+              .#checks.x86_64-linux.monty-api
+              .#checks.x86_64-linux.monty-docs
+              .#checks.x86_64-linux.monty-eval
+              .#checks.x86_64-linux.monty-ui
+              .#checks.x86_64-linux.monty-w8
+              .#checks.x86_64-linux.monty-window
+              .#checks.x86_64-linux.monty-w9
+              .#checks.x86_64-linux.monty-w9-ui
+              .#checks.x86_64-linux.pages-monty
+              .#checks.x86_64-linux.projects-monty
           - name: app and command
             checks: >-
               .#checks.x86_64-linux.app-audit

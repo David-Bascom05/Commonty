@@ -44,6 +44,7 @@ pub mod stripe;
 pub mod time_evidence;
 
 pub use client::Client;
+pub use client::FleetConfig;
 pub use commonty_storage_core::index::{Version, VersionId};
 
 #[derive(Debug)]

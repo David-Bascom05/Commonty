@@ -68,6 +68,7 @@ crate::content: impl<'a> Content<'a> :: pub fn recovery_protected(&self) -> bool
 crate::content: impl<'a> Content<'a> :: pub fn reencrypt(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn remove(&mut self, name: &str) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn reseal(&mut self) -> Result<Receipt, String>
+crate::content: impl<'a> Content<'a> :: pub fn set_store_first(&mut self)
 crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key

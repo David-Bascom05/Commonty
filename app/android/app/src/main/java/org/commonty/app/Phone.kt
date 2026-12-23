@@ -210,7 +210,7 @@ object Phone {
         )
         val text = if (count == 1) "1 new message" else "$count new messages"
         val note = NotificationCompat.Builder(context, MAIL_CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle("Commonty")
             .setContentText(text)
             .setContentIntent(open)

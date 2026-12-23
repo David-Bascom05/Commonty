@@ -391,7 +391,7 @@ impl Device {
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
-        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         // `standing` fetched and checked the log: the root to stand on before
@@ -685,10 +685,21 @@ impl Device {
         self.with_client_away(|client| self.after_sync(client))
     }
 
+    /// A sync now, outside the timer: what a service that just saved asks so
+    /// its change leaves this device within seconds. None when there was no
+    /// client to take (locked, or a sync already under way, which covers it)
+    pub fn sync_now(&self) -> Option<Result<(), String>> {
+        if !self.is_unlocked_now() {
+            return None;
+        }
+        self.sync_steps()
+    }
+
     // what a sync does once the catalogs are in, with the client
     fn after_sync(&self, client: &mut Client) -> Result<(), String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        crate::hooks::after_sync(&self.dir, client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -2157,7 +2168,7 @@ mod tests {
         syncing.join().unwrap();
         sync.join().unwrap();
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
-        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
+        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap(), commonty_storage::FleetConfig::app(None)).unwrap();
         assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
     }
 

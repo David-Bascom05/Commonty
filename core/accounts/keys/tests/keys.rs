@@ -1116,6 +1116,21 @@ impl commonty_storage::boxes::PieceStore for GatedStore {
     fn delete(&self, name: &str) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Delete, name, 0, 0, &[]).map(|_| ()) }
     fn list(&self,prefix:&str)->std::io::Result<Vec<String>>{Ok(commonty_storage_net::wire::names_of(&self.request(commonty_storage_net::wire::Op::List,prefix,0,0,&[])?))}
     fn free(&self) -> std::io::Result<u64> { commonty_storage::boxes::PieceStore::free(self.disk.as_ref()) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 struct Boxes {
@@ -1718,6 +1733,18 @@ impl commonty_storage::boxes::PieceStore for Flaky {
     fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix).map(|names|names.into_iter().filter(|name|self.hidden.as_ref()!=Some(name)).collect()) }
     fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
 }
 
 // A rewrite after a member leaves is resumable: one cut short leaves the old
@@ -2343,6 +2370,54 @@ fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
         fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
         fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
         fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> std::io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> {
+            Ok(true)
+        }
+        fn commit_recovery(&self, _: &str, _: &[u8], _: &[(String, [u8; 32])]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn latch_protection(&self, _: &str) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn protection_receipt(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn recovery_receipt(&self, _: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn admit_recovery_certificate(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn reserve_capacity(&self, _: &str, _: u64) -> std::io::Result<u64> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn capacity_grant(&self, _: &str) -> std::io::Result<u64> {
+            Ok(0)
+        }
+        fn charged_usage(&self, _: &str) -> std::io::Result<u64> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
     }
     let w=world();let way=key(2);let mut device=w.honest("nested owner",w.david,key(2));settle(&mut [&mut device],&w.record);
     let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();

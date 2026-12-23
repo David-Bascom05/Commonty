@@ -18,8 +18,21 @@ members = [
     "core/transport/testing",
     "core/feed",
     "core/drive",
+    "core/monty/api",
+    "core/monty/all",
+
+    "core/monty/docs",
+
+
+    "core/git/monty",
+    "core/projects/monty",
+    "core/pages/monty",
+
+    "core/monty/w8",
+
     "core/network",
     "core/network/testing",
+    "core/monty/w9",
     "core/accounts/core",
     "core/accounts/guests",
     "core/accounts/worker",
@@ -35,6 +48,8 @@ members = [
     "core/movies/core",
     "core/movies/store",
     "core/movies/convert",
+    "core/monty/w5",
+
     "core/pages/core",
     "core/pages/engine",
     "core/games/core",
@@ -49,6 +64,8 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/loopback",
+    "core/monty",
+
     "core/passwords",
     "core/updates/core",
     "core/updates/provenance",
@@ -59,6 +76,7 @@ members = [
     "app/org",
     "app/photos",
     "app/movies",
+    "app/pages",
     "app/mail",
     "app/git",
     "app/computers",
@@ -67,6 +85,8 @@ members = [
     "app/updater",
     "app/tauri",
     "app/agent",
+    "tests/monty",
+    "tests/monty/bench",
 ]
 # the proofs' toy crates, each its own workspace
 exclude = ["proofs/code/example", "proofs/code/probe"]
