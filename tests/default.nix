@@ -355,13 +355,13 @@ in
 
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./docs-links.py} ${self} > $out
+    python3 ${./docs-links.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # no Worker reads the caller's address but where listed, and every Worker
   # deploys with its logs off (docs/design/addresses.md)
   no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
-    bash ${./no-addresses.sh} ${self} > $out
+    bash ${./no-addresses.sh} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
@@ -384,7 +384,7 @@ in
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${./cookies.py} ${self} > $out
+    python3 ${./cookies.py} ${self} > $out || { cat $out; exit 1; }
   '';
 
   # git.commonty.org's page, for an anonymous visitor in a real browser
@@ -813,6 +813,22 @@ in
     commonty = pkgs.callPackage ../core/cli/package.nix { };
     commontyGit = pkgs.callPackage ../core/git/package.nix { testing = true; };
   };
+
+  # hostile HTML in the window's mail frame (part of `app`, and alone here:
+  # the walk runs in app.yml, this did not)
+  app-mail-frame = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.mail-frame;
+  # no window command reads a member's files unlisted (part of `app` too)
+  app-audit = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.audit;
+
+  # the update replay rules' tests
+  updates =
+    let
+      rust = import ../core/rust.nix {
+        inherit pkgs;
+        lib = pkgs.lib;
+      };
+    in
+    (rust.tested (rust.workspace { }).workspaceMembers.commonty-updates-core).test;
 
   # the app for Android, as phones install it (unsigned; app/android.nix)
   android-apk = android.release;
