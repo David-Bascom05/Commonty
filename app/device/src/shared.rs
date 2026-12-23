@@ -815,7 +815,29 @@ impl Device {
         }
         std::fs::remove_file(path).map_err(|e|e.to_string())?;Ok(())
     }
+    /// The upkeep behind the window, after an unlock and after the clock's
+    /// sync: the look over the spaces, then every queued save there is time
+    /// for. What time did not reach goes at the sync loop's next turn
+    pub(crate) fn shared_upkeep(&self) -> Result<(), String> {
+        let looked = self.shared_maintenance();
+        let most = std::time::Duration::from_millis(self.outbox_ms.load(std::sync::atomic::Ordering::SeqCst));
+        let sent = self.shared_send(most).map(|more| {
+            if more {
+                self.sync_soon();
+            }
+        });
+        looked.and(sent)
+    }
+
+    // one queued save, for who must not be held up: a save and the window
     fn shared_outbox(&self) -> Result<(), String> {
+        self.shared_send(std::time::Duration::ZERO).map(|_| ())
+    }
+
+    // Queued saves sent in turn until `most` has passed (one at least); true
+    // when the time ended it
+    fn shared_send(&self, most: std::time::Duration) -> Result<bool, String> {
+        let began = std::time::Instant::now();
         self.with_client(|client|{
             let device=client.device_key();
             commonty_storage::outbox::reclaim(&self.dir.join("shared/outbox-data"),&self.dir.join("shared/outbox"),&mut |path,id|{
@@ -830,16 +852,133 @@ impl Device {
         {let mut discovered=DISCOVERED.get_or_init(Default::default).lock().map_err(|e|e.to_string())?;
             if !discovered.contains(&self.dir){
                 if discovered.len()>=64{return Err("too many shared outbox roots in one process".into());}
-                if !commonty_storage::outbox::discover_legacy(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())?{return Ok(());}discovered.insert(self.dir.clone());
+                if !commonty_storage::outbox::discover_legacy(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())?{return Ok(false);}discovered.insert(self.dir.clone());
             }
         }
-        let files=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())?;
-        let mut failures = Vec::new();
-        if let Some(path) = files {
-            let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
-            if let Err(error) = attempt { failures.push(error); }
+        let (failures, more) = send_queued(
+            || commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string()),
+            |path| if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(path)}else{self.migrate_legacy_outbox(path)},
+            || began.elapsed() < most,
+        )?;
+        if failures.is_empty() { Ok(more) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }
+    }
+}
+
+// Whether a send failed for want of something that comes back (the users
+// service, a box, the keys, the unlock), so the rest would fare no better now
+fn try_later(error: &str) -> bool {
+    ["cannot be reached", "did not answer", "refused (429)", "refused (5", "reachable", "synchronising", "locked", "busy"]
+        .iter()
+        .any(|sign| error.contains(sign))
+}
+
+// The queued saves `next` gives in turn, sent while there is time. The first
+// that says to try later ends it; one refused for itself is passed over, and
+// those behind it go all the same. Why each that failed did, and whether it
+// was the time that ended it
+fn send_queued(
+    mut next: impl FnMut() -> Result<Option<std::path::PathBuf>, String>,
+    mut send: impl FnMut(&std::path::Path) -> Result<(), String>,
+    time_left: impl Fn() -> bool,
+) -> Result<(Vec<String>, bool), String> {
+    let mut refused = std::collections::BTreeSet::new();
+    let mut failures = Vec::new();
+    // refused ones met again in a row: a whole turn of them ends it
+    let mut again = 0;
+    while let Some(path) = next()? {
+        if refused.contains(&path) {
+            again += 1;
+            if again > refused.len() {
+                break;
+            }
+            continue;
         }
-        if failures.is_empty() { Ok(()) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }
+        again = 0;
+        if let Err(error) = send(&path) {
+            let later = try_later(&error);
+            failures.push(error);
+            if later {
+                break;
+            }
+            refused.insert(path);
+        }
+        if !time_left() {
+            return Ok((failures, true));
+        }
+    }
+    Ok((failures, false))
+}
+
+#[cfg(test)]
+mod send_queued_tests {
+    use super::send_queued;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+
+    // A queue as the outbox's index gives it, in turn and round again. One
+    // pass with time for `sends`: what it tried, why each failed, and whether
+    // the time ended it
+    fn pass(queue: &RefCell<VecDeque<String>>, answer: &dyn Fn(&str) -> Result<(), &'static str>, sends: usize) -> (Vec<String>, Vec<String>, bool) {
+        let mut tried = Vec::new();
+        let count = Cell::new(0);
+        let (failures, more) = send_queued(
+            || {
+                let mut q = queue.borrow_mut();
+                let Some(name) = q.pop_front() else { return Ok(None) };
+                q.push_back(name.clone());
+                Ok(Some(PathBuf::from(name)))
+            },
+            |path| {
+                let name = path.to_str().unwrap();
+                tried.push(name.to_string());
+                count.set(count.get() + 1);
+                let said = answer(name);
+                if said.is_ok() {
+                    queue.borrow_mut().retain(|n| n != name);
+                }
+                said.map_err(String::from)
+            },
+            || count.get() < sends,
+        )
+        .unwrap();
+        (tried, failures, more)
+    }
+
+    fn queue(names: &[&str]) -> RefCell<VecDeque<String>> {
+        RefCell::new(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    const REFUSED: Result<(), &str> = Err("the users service refused (403): no");
+
+    #[test]
+    fn fifty_queued_go_in_as_many_passes_as_their_time_takes() {
+        let names: Vec<String> = (0..50).map(|n| format!("note {n:02}")).collect();
+        for (sends, passes) in [(100, 1), (28, 2), (1, 50)] {
+            let q = queue(&names.iter().map(String::as_str).collect::<Vec<_>>());
+            let mut n = 0;
+            while !q.borrow().is_empty() {
+                let (_, failures, more) = pass(&q, &|_| Ok(()), sends);
+                assert!(failures.is_empty());
+                n += 1;
+                assert!(more || q.borrow().is_empty(), "left behind with no further pass asked for");
+            }
+            assert_eq!(n, passes, "time for {sends} a pass");
+        }
+    }
+
+    #[test]
+    fn a_refused_one_is_passed_over_and_try_later_ends_the_pass() {
+        let q = queue(&["a", "b", "c"]);
+        let (tried, failures, more) = pass(&q, &|n| if n == "b" { REFUSED } else { Ok(()) }, 100);
+        assert_eq!((tried.join(""), failures.len(), more), ("abc".into(), 1, false));
+        let q = queue(&["a", "b"]);
+        assert_eq!(pass(&q, &|_| REFUSED, 100).0.join(""), "ab", "a turn of nothing but refused ones ends");
+        for later in ["the users service cannot be reached: x", "the users service refused (503): x", "locked"] {
+            let q = queue(&["a", "b", "c"]);
+            let (tried, failures, more) = pass(&q, &|n| if n == "b" { Err(later) } else { Ok(()) }, 100);
+            assert_eq!((tried.join(""), failures, more), ("ab".into(), vec![later.to_string()], false));
+        }
     }
 }
 

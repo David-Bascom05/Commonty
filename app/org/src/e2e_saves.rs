@@ -95,11 +95,8 @@ fn a_shared_save_on(kind: Kind) {
     assert_eq!(things.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["plan.txt"]);
 }
 
-// Two devices of one member and one shared space, doing only what the app does: a
-// save by one is what the other reads, also over it, and one made while locked
-// arrives after the unlock
-#[test]
-fn a_shared_file_saved_on_one_device_is_read_on_the_other() {
+// A laptop and a phone of one member, both in a shared space of three boxes
+fn with_two_devices(run: impl FnOnce(&std::path::Path, &Device, &Device, &str)) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -179,36 +176,68 @@ fn a_shared_file_saved_on_one_device_is_read_on_the_other() {
     let id = org(json!({ "do": "found", "name": "acme", "kind": "work" }))["id"].as_str().unwrap().to_string();
     phone.set_setting("space", &json!(id)).unwrap();
     ann.set_setting("space", &json!(id)).unwrap();
-    let reads = |d: &Device| d.view("plan.txt").map(|v| v.text.unwrap_or_default());
-    // what each app does by itself behind an unlock: the shared keys, and what
-    // waits to be sent
-    let turns = || {
-        for d in [&ann, &phone, &ann] {
-            d.after_unlock();
-        }
-    };
-    turns();
-
-    ann.save_locked("plan.txt", b"the plan").unwrap();
-    turns();
-    assert_eq!(reads(&phone).as_deref(), Ok("the plan"));
-
-    phone.save_locked("plan.txt", b"the phone's plan").unwrap();
-    turns();
-    assert_eq!(reads(&ann).as_deref(), Ok("the phone's plan"));
-
-    ann.lock(commonty_app_core::lock::Why::Asked);
-    ann.save_locked("plan.txt", b"saved while locked").unwrap();
-    ann.unlock(Some("654321")).unwrap();
-    turns();
-    // it cannot know what it replaces, so it is kept beside the file, and both
-    // devices have it
-    for (who, d) in [("the device that saved it", &ann), ("the other", &phone)] {
-        let names: Vec<String> = d.shared_things(&id).unwrap().into_iter().map(|t| t.name).collect();
-        let beside = names.iter().find(|n| n.starts_with("plan.txt.conflict-")).unwrap_or_else(|| panic!("{who} lists {names:?}"));
-        assert_eq!(d.view(beside).map(|v| v.text).ok().flatten().as_deref(), Some("saved while locked"), "{who}");
-        assert_eq!(reads(d).as_deref(), Ok("the phone's plan"), "{who}");
+    for d in [&ann, &phone, &ann] {
+        d.after_unlock();
     }
+    run(tmp.path(), &ann, &phone, &id);
+}
+
+// Two devices of one member and one shared space, doing only what the app
+// does: a save by one is what the other reads, also over it, and one made
+// while locked arrives after the unlock
+#[test]
+fn a_shared_file_saved_on_one_device_is_read_on_the_other() {
+    with_two_devices(|_, ann, phone, id| {
+        let reads = |d: &Device| d.view("plan.txt").map(|v| v.text.unwrap_or_default());
+        let turns = || {
+            for d in [ann, phone, ann] {
+                d.after_unlock();
+            }
+        };
+
+        ann.save_locked("plan.txt", b"the plan").unwrap();
+        turns();
+        assert_eq!(reads(phone).as_deref(), Ok("the plan"));
+
+        phone.save_locked("plan.txt", b"the phone's plan").unwrap();
+        turns();
+        assert_eq!(reads(ann).as_deref(), Ok("the phone's plan"));
+
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ann.save_locked("plan.txt", b"saved while locked").unwrap();
+        ann.unlock(Some("654321")).unwrap();
+        turns();
+        // it cannot know what it replaces, so it is kept beside the file, and both
+        // devices have it
+        for (who, d) in [("the device that saved it", ann), ("the other", phone)] {
+            let names: Vec<String> = d.shared_things(id).unwrap().into_iter().map(|t| t.name).collect();
+            let beside = names.iter().find(|n| n.starts_with("plan.txt.conflict-")).unwrap_or_else(|| panic!("{who} lists {names:?}"));
+            assert_eq!(d.view(beside).map(|v| v.text).ok().flatten().as_deref(), Some("saved while locked"), "{who}");
+            assert_eq!(reads(d).as_deref(), Ok("the phone's plan"), "{who}");
+        }
+    });
+}
+
+// Files saved into a shared space while locked: one upkeep sends them all,
+// also past one that cannot be sent
+#[test]
+fn what_was_queued_for_a_shared_space_goes_in_one_pass() {
+    with_two_devices(|tmp, ann, phone, id| {
+        ann.set_outbox_time(std::time::Duration::from_secs(600));
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        for n in 0..6 {
+            ann.save_locked(&format!("note {n:02}"), format!("note {n}").as_bytes()).unwrap();
+        }
+        // one whose kept bytes are spoilt: refused for itself at every turn
+        let data = tmp.join("laptop/shared/outbox-data");
+        let spoilt = std::fs::read_dir(&data).unwrap().flatten().find(|e| e.file_type().unwrap().is_dir()).unwrap().path();
+        std::fs::write(spoilt.join("0000000000000000.sealed"), b"spoilt").unwrap();
+        // the unlock's own upkeep, one pass
+        ann.unlock(Some("654321")).unwrap();
+        let names = |d: &Device| d.shared_things(id).unwrap().into_iter().map(|t| t.name).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names(ann).len(), 5, "{:?}", names(ann));
+        assert_eq!(names(phone), names(ann));
+    });
 }
 
 #[test]

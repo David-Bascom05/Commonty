@@ -121,6 +121,8 @@ pub struct Parts {
     queued: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
+    // how long one upkeep goes on sending queued shared saves (shared.rs)
+    pub(crate) outbox_ms: std::sync::atomic::AtomicU64,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
@@ -297,6 +299,7 @@ impl Device {
             queued: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
+            outbox_ms: std::sync::atomic::AtomicU64::new(20_000),
             homes_short: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
@@ -437,6 +440,13 @@ impl Device {
             self.sync_if_due(crate::net::network_now());
         }
         (offline, changed)
+    }
+
+    /// How long one upkeep sends queued shared saves, for a test that counts
+    /// passes on a machine of any speed
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_outbox_time(&self, most: std::time::Duration) {
+        self.outbox_ms.store(most.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Unlock and do everything an unlock does, the network included, before
@@ -601,7 +611,7 @@ impl Device {
             Err(e) => eprintln!("old boxes not sealed to yet: {e}"),
         }
         if crate::shared::ORGANISATIONS {
-            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            if let Err(error) = self.shared_upkeep() { eprintln!("shared sync: {error}"); }
         }
         // the services' own passes (hooks.rs): Photos' weekly freeing, its
         // watched folders, and the dates and pictures an earlier version left out
@@ -909,7 +919,7 @@ impl Device {
         // a removal of a vouched device asked without one: cancelled
         self.contest_after_sync();
         if crate::shared::ORGANISATIONS {
-            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            if let Err(error) = self.shared_upkeep() { eprintln!("shared sync: {error}"); }
         }
         true
     }
