@@ -191,8 +191,17 @@ impl State {
 /// kernel lists no supply, the battery says which way it goes
 pub fn on_battery(supplies: &Path) -> bool {
     let (mut battery, mut discharging, mut listed, mut online) = (false, false, false, false);
-    for at in std::fs::read_dir(supplies).into_iter().flatten().flatten() {
-        let say = |name: &str| std::fs::read_to_string(at.path().join(name)).unwrap_or_default().trim().to_string();
+    // the kernel's answers under /sys, not files kept: what is not there says
+    // nothing, and a kernel without the class has no battery
+    let entries = match std::fs::read_dir(supplies) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    for at in entries.flatten() {
+        let say = |name: &str| match std::fs::read_to_string(at.path().join(name)) {
+            Ok(said) => said.trim().to_string(),
+            Err(_) => String::new(),
+        };
         if say("scope") == "Device" {
             continue;
         }
