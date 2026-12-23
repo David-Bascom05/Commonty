@@ -34,7 +34,7 @@ STILL = {
     "core/git/remote/src/repo.rs": 2,
     "core/git/remote/src/runs.rs": 1,
     "core/loopback/src/kept.rs": 2,
-    "core/photos/store/src/cache.rs": 1,
+    "core/storage/store/src/cache.rs": 1,
     "core/storage/net/src/allowance.rs": 1,
     "core/storage/net/src/bin/commonty-storage.rs": 1,
     "core/storage/net/src/copies.rs": 1,

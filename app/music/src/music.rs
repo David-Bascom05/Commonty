@@ -349,22 +349,39 @@ fn is_audio(p: &Path) -> bool {
 /// The audio files under what the person picked (folders walked, at most
 /// `MOST_DEPTH` deep and `MOST_FILES` found, links not followed).
 #[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
-pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> { walk_audio(picked).0 }
+
+/// The same, and what could not be read on the way (a folder, an entry of one,
+/// a file's kind), each with why: Import says it, never skips it unsaid.
+#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+pub(crate) fn walk_audio(picked: &[PathBuf]) -> (Vec<PathBuf>, Vec<(String, String)>) {
+    fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec<(String, String)>) {
         if out.len() >= MOST_FILES { return; }
-        let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+        let meta = match std::fs::symlink_metadata(p) {
+            Ok(m) => m,
+            Err(e) => { unread.push((p.display().to_string(), e.to_string())); return; }
+        };
         if meta.is_dir() && depth < MOST_DEPTH {
-            let Ok(rd) = std::fs::read_dir(p) else { return };
-            let mut kids: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            let rd = match std::fs::read_dir(p) {
+                Ok(rd) => rd,
+                Err(e) => { unread.push((p.display().to_string(), e.to_string())); return; }
+            };
+            let mut kids: Vec<PathBuf> = Vec::new();
+            for e in rd {
+                match e {
+                    Ok(e) => kids.push(e.path()),
+                    Err(e) => unread.push((p.display().to_string(), e.to_string())),
+                }
+            }
             kids.sort();
-            for k in kids { walk(&k, depth + 1, out); }
+            for k in kids { walk(&k, depth + 1, out, unread); }
         } else if meta.is_file() && is_audio(p) {
             out.push(p.to_path_buf());
         }
     }
-    let mut out = Vec::new();
-    for p in picked { walk(p, 0, &mut out); }
-    out
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
+    for p in picked { walk(p, 0, &mut out, &mut unread); }
+    (out, unread)
 }
 
 /// What Import did: the tracks added and each file it could not take, with why.
@@ -770,7 +787,7 @@ impl MusicExt for Device {
     fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
-        let files = audio_files(&picked);
+        let (files, unread) = walk_audio(&picked);
         {
             let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
             let st = all.entry(self.dir.clone()).or_default();
@@ -786,7 +803,8 @@ impl MusicExt for Device {
             let progress = |i: usize| { if let Some(s) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { s.done = i; } };
             let done = import_files(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &store, &files, now() as i64, &progress);
             let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
-            all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed: done.failed });
+            let failed = unread.into_iter().chain(done.failed).collect();
+            all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed });
         });
         Ok(self.music_import_state())
     }
@@ -869,6 +887,9 @@ mod tests {
         assert_eq!(names, ["a/b/two.MP3", "a/one.flac", "three.opus"]);
         // a file picked by name that is not a song is not taken
         assert!(audio_files(&[d.path().join("a/notes.txt")]).is_empty());
+        // a folder that is not there is said, not skipped
+        let (none, said) = walk_audio(&[d.path().join("no/such/folder")]);
+        assert!(none.is_empty() && said.len() == 1 && said[0].0.ends_with("no/such/folder"), "{said:?}");
     }
 
     #[test]

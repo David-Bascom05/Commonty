@@ -1243,8 +1243,14 @@ impl Music {
     /// and opening goes, and the cache key with them, so a copy of a part
     /// taken before never opens again.
     pub fn drop_cache(&mut self) -> Result<(), String> {
-        if let Ok(rd) = std::fs::read_dir(&self.parts_dir) {
-            for e in rd.flatten() { let _ = std::fs::remove_file(e.path()); }
+        // no folder is nothing to remove; one that cannot be read is said, and nothing else is dropped
+        match std::fs::read_dir(&self.parts_dir) {
+            Ok(rd) => for e in rd {
+                let path = e.map_err(|e| e.to_string())?.path();
+                std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("the cache's parts cannot be listed: {e}")),
         }
         let fresh = commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?;
         self.cache_key = fresh;

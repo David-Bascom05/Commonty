@@ -123,9 +123,15 @@ pub(crate) fn start(app: tauri::AppHandle, lib: std::sync::Arc<RwLock<Music>>, r
     std::thread::spawn(move || {
         let device = app.state::<commonty_app_device::device::Device>();
         let store = crate::music::Store(&device);
-        let mut tried: BTreeSet<String> = if retry { BTreeSet::new() } else {
-            std::fs::read(tried_path(&dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        // what was tried before: no file is nothing, one that cannot be read stops the run (and is not written over)
+        let read = if retry { Ok(Some(BTreeSet::new())) } else {
+            commonty_storage::kept::read(&tried_path(&dir)).map(|b| b.map(|b| serde_json::from_slice(&b).unwrap_or_default()))
         };
+        let Ok(was) = read else {
+            looking().lock().unwrap_or_else(|e| e.into_inner()).insert(dir, Looking { running: false, ..Default::default() });
+            return;
+        };
+        let mut tried: BTreeSet<String> = was.unwrap_or_default();
         let rep = if device.unlocked_here().is_ok() {
             run(&lib, &store, &Http, &mut tried, &Instant::now, &std::thread::sleep)
         } else { Report::default() };
