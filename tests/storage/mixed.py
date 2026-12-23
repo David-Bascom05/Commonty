@@ -63,6 +63,8 @@ def leases():
     return {k[6:]: v for k, v in rows() if k.startswith("lease:")}
 
 
+# what every machine sent through the relay: frames by its address, and by
+# "<address> <what it asks> <the box asked> <the answer>"
 def relayed():
     return json.loads(cloud.succeed("curl -sf http://127.0.0.1:8787/test/relayed"))
 
@@ -275,8 +277,17 @@ def lost_in_turn(worker, kinds, which=None, synced=True):
     # (a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget)
     minutes = (time.time() - at) / 60
     for n, b in boxes.items():
-        sent = relayed().get(b["ip"], 0) - start.get(b["ip"], 0)
+        sent = relayed()["frames"].get(b["ip"], 0) - start["frames"].get(b["ip"], 0)
         print(f"{worker} Worker, {n} ({'0.46' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes, {minutes:.0f} hours of a box's rounds")
+    by_ip = {b["ip"]: n for n, b in boxes.items()}
+    asked: dict[tuple[str, str, str, str], int] = {}
+    for ask, count in relayed()["asks"].items():
+        ip, op, to, status = ask.split()
+        new = count - start["asks"].get(ask, 0)
+        if new:
+            asked[(by_ip.get(ip, "a device"), op, by_key.get(to, to[:8]), status)] = new
+    for (by, op, to, status), count in sorted(asked.items(), key=lambda x: -x[1])[:16]:
+        print(f"  {count} from {by}: op {op} to {to}, answered {status}")
 
 
 for m in [*named.values(), cloud, laptop]:

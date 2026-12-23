@@ -34,8 +34,11 @@ if (ROWS) {
     process.exit(0);
   });
 }
-// frames sent through the relay since the start, by the machine that sent them
+// frames sent through the relay since the start, by the machine that sent
+// them; and by it, what they ask (core/storage/net/src/wire.rs, Op), of whom
+// and what came back
 const relayed = {};
+const relayedFor = {};
 const MOST = 32 * 1024 * 1024;
 const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
@@ -141,7 +144,7 @@ const server = createServer(async (incoming, outgoing) => {
   }
   if (incoming.method === 'GET' && incoming.url === '/test/relayed') {
     outgoing.writeHead(200);
-    outgoing.end(JSON.stringify(relayed));
+    outgoing.end(JSON.stringify({ frames: relayed, asks: relayedFor }));
     return;
   }
   if (incoming.url.startsWith('/relay/send/')) {
@@ -152,10 +155,19 @@ const server = createServer(async (incoming, outgoing) => {
   const seen = FAKE_CF[incoming.socket.remoteAddress?.replace(/^::ffff:/, '')]?.address ?? incoming.socket.remoteAddress?.replace(/^::ffff:/, '');
   const request = new Request(`http://storage${incoming.url}`, {
     method: incoming.method,
-    headers: seen ? { 'cf-connecting-ip': seen } : {},
+    // what a box says of a relay frame goes on as sent (worker.js, URGENT_HEADER)
+    headers: {
+      ...(seen ? { 'cf-connecting-ip': seen } : {}),
+      ...(incoming.headers['x-commonty-urgent'] === undefined ? {} : { 'x-commonty-urgent': incoming.headers['x-commonty-urgent'] }),
+    },
     body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Buffer.concat(chunks),
   });
   const answer = await worker.fetch(request, env);
+  if (incoming.url.startsWith('/relay/send/')) {
+    const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    const ask = `${by} ${Buffer.concat(chunks)[12]} ${incoming.url.slice('/relay/send/'.length)} ${answer.status}`;
+    relayedFor[ask] = (relayedFor[ask] ?? 0) + 1;
+  }
   if (!incoming.url.startsWith('/relay/send/') || answer.status !== 200) console.log(incoming.method, incoming.url.slice(0, 60), answer.status);
   outgoing.writeHead(answer.status);
   outgoing.end(Buffer.from(await answer.arrayBuffer()));
