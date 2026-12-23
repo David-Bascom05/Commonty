@@ -18,6 +18,38 @@ pub struct World {
     pub username: String,
 }
 
+/// The users service's order of repositories' records, here in memory, for
+/// a test's own devices: the app writes nothing in the clear without one
+/// (commonty_git::order), and none of these accounts has a way to the
+/// service. Set again after every lock, which takes it away
+#[derive(Default)]
+pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool);
+
+impl commonty_git::order::Order for MemoryOrder {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> {
+        Ok((self.0.lock().unwrap_or_else(|e| e.into_inner()).get(repo).copied(), self.1.load(std::sync::atomic::Ordering::SeqCst)))
+    }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
+        let mut heads = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
+        heads.insert(*repo, next);
+        Ok(next)
+    }
+    fn migrated(&self) -> Result<(), String> {
+        self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+// the worlds' order, one for the process: every world's owner has it, put
+// back before each action, as a lock or a restart takes it away
+fn ordered(owner: &[u8; 32]) {
+    static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
+    if !commonty_git::order::is_set(owner) {
+        commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));
+    }
+}
+
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
@@ -91,6 +123,7 @@ impl World {
             eprintln!("walk: git {action:?} waited {waited} ms for the client");
         }
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
         // each box as far away as the walk says (`BOX_MS`)
         for b in c.cat.boxes.clone() {
             if let Some(s) = c.store(b.place).cloned() {
