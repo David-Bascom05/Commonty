@@ -1,19 +1,73 @@
-//! The translator's own library (native/translate.cpp), opened when it is
-//! needed: an app built without it still starts, and says it cannot translate.
+//! Our two libraries over the models' runtimes (native/), opened when they are
+//! needed: an app built without them still starts, and says it cannot translate.
 
 use crate::engine::Translator;
+use crate::listen::Recogniser;
 use crate::{Error, Lang};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 
-const LIBRARY: &CStr = c"libcommonty_translate.so";
 const RTLD_NOW: c_int = 2;
-/// The most a translation may say, in bytes; a line is at most 48 words
+/// The most a translation may say, or the listener write at once, in bytes; a
+/// line is at most 48 words
 const ROOM: usize = 16 * 1024;
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// A function of ours in one of them. It is never closed, so what it gives
+/// stays true.
+fn find(library: &CStr, name: &CStr) -> Result<*mut c_void, Error> {
+    // SAFETY: both names are C strings
+    let found = unsafe {
+        let library = dlopen(library.as_ptr(), RTLD_NOW);
+        if library.is_null() {
+            return Err(Error::Unsupported);
+        }
+        dlsym(library, name.as_ptr())
+    };
+    if found.is_null() {
+        Err(Error::Unsupported)
+    } else {
+        Ok(found)
+    }
+}
+
+fn path(p: &Path) -> Result<CString, Error> {
+    p.to_str()
+        .and_then(|p| CString::new(p).ok())
+        .ok_or(Error::Broke {
+            detail: "the folder's name cannot be passed on".into(),
+        })
+}
+
+fn why(said: &[u8]) -> String {
+    CStr::from_bytes_until_nul(said)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into()
+}
+
+fn opened(model: *mut c_void, said: &[u8]) -> Result<*mut c_void, Error> {
+    let detail = why(said);
+    match model.is_null() {
+        false => Ok(model),
+        true if detail.is_empty() => Err(Error::Unsupported),
+        true => Err(Error::Broke { detail }),
+    }
+}
+
+/// The text a call left in `out`, or its reason for not leaving one
+fn answer(n: c_int, mut out: Vec<u8>) -> Result<String, Error> {
+    let Ok(n) = usize::try_from(n) else {
+        return Err(Error::Broke { detail: why(&out) });
+    };
+    out.truncate(n);
+    String::from_utf8(out).map_err(|_| Error::Broke {
+        detail: "a model's answer is not text".into(),
+    })
 }
 
 type Open = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_char, usize) -> *mut c_void;
@@ -33,31 +87,43 @@ unsafe impl Send for Native {}
 impl Native {
     /// `cache`: a file it may write, so that later starts are quick
     pub fn open(model: &Path, cache: Option<&Path>) -> Result<Native, Error> {
-        let path = |p: &Path| p.to_str().and_then(|p| CString::new(p).ok());
-        let model = path(model).ok_or(Error::Broke { detail: "the folder's name cannot be passed on".into() })?;
-        let cache = cache.and_then(path).unwrap_or_default();
-        // SAFETY: the names are C strings; the types are those of native/translate.cpp,
-        // built from the same source. The library is never closed, so they stay true.
+        const LIBRARY: &CStr = c"libcommonty_translate.so";
+        let (model, cache) = (
+            path(model)?,
+            cache.map(path).transpose()?.unwrap_or_default(),
+        );
+        // SAFETY: the types are those of native/translate.cpp, built from the same source
         let (open, line, close) = unsafe {
-            let library = dlopen(LIBRARY.as_ptr(), RTLD_NOW);
-            if library.is_null() {
-                return Err(Error::Unsupported);
-            }
-            let find = |name: &CStr| Some(dlsym(library, name.as_ptr())).filter(|p| !p.is_null()).ok_or(Error::Unsupported);
             (
-                std::mem::transmute::<*mut c_void, Open>(find(c"commonty_translate_open")?),
-                std::mem::transmute::<*mut c_void, Line>(find(c"commonty_translate_line")?),
-                std::mem::transmute::<*mut c_void, Close>(find(c"commonty_translate_close")?),
+                std::mem::transmute::<*mut c_void, Open>(find(
+                    LIBRARY,
+                    c"commonty_translate_open",
+                )?),
+                std::mem::transmute::<*mut c_void, Line>(find(
+                    LIBRARY,
+                    c"commonty_translate_line",
+                )?),
+                std::mem::transmute::<*mut c_void, Close>(find(
+                    LIBRARY,
+                    c"commonty_translate_close",
+                )?),
             )
         };
-        let mut why = vec![0u8; 256];
-        // SAFETY: `why` has the room it is said to have, and it is ended with a zero
-        let model = unsafe { open(model.as_ptr(), cache.as_ptr(), why.as_mut_ptr().cast(), why.len()) };
-        if !model.is_null() {
-            return Ok(Native { model, line, close });
-        }
-        let why = CStr::from_bytes_until_nul(&why).unwrap_or_default().to_string_lossy();
-        Err(if why.is_empty() { Error::Unsupported } else { Error::Broke { detail: why.into() } })
+        let mut said = vec![0u8; 256];
+        // SAFETY: `said` has the room it is said to have, and it is ended with a zero
+        let model = unsafe {
+            open(
+                model.as_ptr(),
+                cache.as_ptr(),
+                said.as_mut_ptr().cast(),
+                said.len(),
+            )
+        };
+        Ok(Native {
+            model: opened(model, &said)?,
+            line,
+            close,
+        })
     }
 }
 
@@ -68,17 +134,108 @@ impl Translator for Native {
         let n = unsafe {
             (self.line)(self.model, source.as_ptr().cast(), source.len(), (to == Lang::En).into(), committed.as_ptr().cast(), committed.len(), last.into(), out.as_mut_ptr().cast(), out.len())
         };
-        match usize::try_from(n) {
-            Ok(n) => {
-                out.truncate(n);
-                String::from_utf8(out).map_err(|_| Error::Broke { detail: "the translation is not text".into() })
-            }
-            Err(_) => Err(Error::Broke { detail: CStr::from_bytes_until_nul(&out).unwrap_or_default().to_string_lossy().into() }),
-        }
+        answer(n, out)
     }
 }
 
 impl Drop for Native {
+    fn drop(&mut self) {
+        // SAFETY: opened by the same library, and closed once
+        unsafe { (self.close)(self.model) }
+    }
+}
+
+type OpenEars = unsafe extern "C" fn(
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_char,
+    usize,
+) -> *mut c_void;
+type Hear =
+    unsafe extern "C" fn(*mut c_void, *const i16, usize, c_int, *mut c_char, usize) -> c_int;
+
+/// The streaming recogniser (native/listen.cpp)
+pub struct Listener {
+    model: *mut c_void,
+    hear: Hear,
+    close: Close,
+}
+
+// SAFETY: as `Native`
+unsafe impl Send for Listener {}
+
+impl Listener {
+    /// The pack's four files for listening, in `folder`
+    pub fn open(folder: &Path) -> Result<Listener, Error> {
+        const LIBRARY: &CStr = c"libcommonty_listen.so";
+        let [encoder, decoder, joiner, tokens] = [
+            "listen-encoder.onnx",
+            "listen-decoder.onnx",
+            "listen-joiner.onnx",
+            "listen-tokens.txt",
+        ]
+        .map(|f| path(&folder.join(f)));
+        let (encoder, decoder, joiner, tokens) = (encoder?, decoder?, joiner?, tokens?);
+        // SAFETY: the types are those of native/listen.cpp, built from the same source
+        let (open, hear, close) = unsafe {
+            (
+                std::mem::transmute::<*mut c_void, OpenEars>(find(
+                    LIBRARY,
+                    c"commonty_listen_open",
+                )?),
+                std::mem::transmute::<*mut c_void, Hear>(find(LIBRARY, c"commonty_listen_hear")?),
+                std::mem::transmute::<*mut c_void, Close>(find(LIBRARY, c"commonty_listen_close")?),
+            )
+        };
+        let mut said = vec![0u8; 256];
+        // SAFETY: `said` has the room it is said to have, and it is ended with a zero
+        let model = unsafe {
+            open(
+                encoder.as_ptr(),
+                decoder.as_ptr(),
+                joiner.as_ptr(),
+                tokens.as_ptr(),
+                said.as_mut_ptr().cast(),
+                said.len(),
+            )
+        };
+        Ok(Listener {
+            model: opened(model, &said)?,
+            hear,
+            close,
+        })
+    }
+
+    fn step(&mut self, pcm: &[i16], end: bool) -> Result<String, Error> {
+        let mut out = vec![0u8; ROOM];
+        // SAFETY: each pointer goes with its length, and `model` is open until `drop`
+        let n = unsafe {
+            (self.hear)(
+                self.model,
+                pcm.as_ptr(),
+                pcm.len(),
+                end.into(),
+                out.as_mut_ptr().cast(),
+                out.len(),
+            )
+        };
+        answer(n, out)
+    }
+}
+
+impl Recogniser for Listener {
+    fn hear(&mut self, pcm: &[i16]) -> Result<String, Error> {
+        self.step(pcm, false)
+    }
+
+    fn finish(&mut self) -> Result<String, Error> {
+        self.step(&[], true)
+    }
+}
+
+impl Drop for Listener {
     fn drop(&mut self) {
         // SAFETY: opened by the same library, and closed once
         unsafe { (self.close)(self.model) }
@@ -90,8 +247,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn without_the_library_it_says_the_device_cannot() {
-        assert_eq!(Native::open(Path::new("/nowhere"), None).err(), Some(Error::Unsupported));
+    fn without_the_libraries_it_says_the_device_cannot() {
+        assert_eq!(
+            Native::open(Path::new("/nowhere"), None).err(),
+            Some(Error::Unsupported)
+        );
+        assert_eq!(
+            Listener::open(Path::new("/nowhere")).err(),
+            Some(Error::Unsupported)
+        );
     }
 
     /// With the library on LD_LIBRARY_PATH and COMMONTY_TRANSLATE_PACK the

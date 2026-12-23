@@ -19,14 +19,6 @@ pub trait Recogniser: Send {
     }
 }
 
-/// Tells voices apart
-pub trait Voices: Send {
-    fn hear(&mut self, pcm: &[i16]);
-    /// Whose line just ended, counted from 0 as they first speak; `None`: too
-    /// short to say
-    fn line(&mut self) -> Option<u32>;
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Phrase {
     pub line: u64,

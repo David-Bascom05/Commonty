@@ -14,5 +14,6 @@
     ./0002-cpu-q6k-batch-kernel.patch
     ./0003-cpu-q4k-batch-kernel.patch
     ./0004-vulkan-mali-weight-layout.patch
+    ./0005-android-no-debugger.patch
   ];
 }

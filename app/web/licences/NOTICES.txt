@@ -13,6 +13,10 @@ Public Sans (The Public Sans Project Authors) and IBM Plex Mono (IBM
   exported photo as the editor showed them. Sources:
   https://github.com/uswds/public-sans and https://github.com/IBM/plex
 
+The live translator on Android: ONNX Runtime, llama.cpp and what they are
+  built from, under MIT, BSD, Apache 2.0, Boost and Mozilla licences
+  (translator.txt).
+
 On Linux, playing videos goes through GStreamer and its plugins. The .deb
 and .rpm packages ask the system for them. The AppImage carries its own
 copies, dynamically linked, taken from Ubuntu's packages:

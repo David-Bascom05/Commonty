@@ -2,7 +2,7 @@
 //! a time runs on it, on threads of its own. Every method may be called from
 //! any thread, and nothing here writes sound or words anywhere.
 
-use crate::listen::{Recogniser, Voices};
+use crate::listen::Recogniser;
 use crate::talk::Running;
 use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
@@ -12,13 +12,6 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// Memory that stays free for the rest of the device
 const LEFT_MB: u64 = 300;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Options {
-    /// tell the people apart, with a model of its own
-    pub speakers: bool,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Talk {
@@ -40,9 +33,12 @@ pub enum Event {
     /// words heard, in the language spoken
     Heard { line: u64, lang: Lang, solid: String, open: String },
     /// their translation; `lang` is the language translated into
-    Translated { line: u64, lang: Lang, solid: String, open: String },
-    /// who said the line: 0, 1, ... in the order they first spoke
-    Speaker { line: u64, speaker: u32 },
+    Translated {
+        line: u64,
+        lang: Lang,
+        solid: String,
+        open: String,
+    },
     /// the line is over: all of it is solid, and no more events have its number
     Done { line: u64 },
     /// translations come this long after the words; 0: caught up again.
@@ -98,7 +94,6 @@ pub trait Translator: Send {
 pub(crate) struct Models {
     pub recogniser: Box<dyn Recogniser>,
     pub translator: Box<dyn Translator>,
-    pub voices: Option<Box<dyn Voices>>,
 }
 
 enum State {
@@ -119,15 +114,15 @@ pub struct Engine {
 impl Engine {
     /// Reads the models in `folder` (`pack`), which takes seconds. Refuses,
     /// before it reads any, if they are not all there or do not fit.
-    pub fn load(folder: &Path, options: Options) -> Result<Engine, Error> {
-        Self::load_with(folder, options, free_mb)
+    pub fn load(folder: &Path) -> Result<Engine, Error> {
+        Self::load_with(folder, free_mb)
     }
 
-    fn load_with(folder: &Path, options: Options, free_mb: fn() -> Option<u64>) -> Result<Engine, Error> {
+    fn load_with(folder: &Path, free_mb: fn() -> Option<u64>) -> Result<Engine, Error> {
         let pack = pack::pack();
-        pack.present(folder, options)?;
-        fits(free_mb, pack.memory_mb(options))?;
-        Ok(Engine::of(models(folder, options)?))
+        pack.present(folder)?;
+        fits(free_mb, pack.memory_mb())?;
+        Ok(Engine::of(models(folder)?))
     }
 
     pub(crate) fn of(models: Models) -> Engine {
@@ -213,22 +208,21 @@ impl Drop for Engine {
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-fn models(folder: &Path, options: Options) -> Result<Models, Error> {
-    // first, as it is quick to say no
-    let (recogniser, voices) = ears(folder, options)?;
+fn models(folder: &Path) -> Result<Models, Error> {
     // the device's own programs for its GPU, kept beside the models
-    let translator = crate::native::Native::open(&folder.join("translate.gguf"), Some(&folder.join("translate.cache")))?;
-    Ok(Models { recogniser, translator: Box::new(translator), voices })
+    let translator = crate::native::Native::open(
+        &folder.join("translate.gguf"),
+        Some(&folder.join("translate.cache")),
+    )?;
+    let recogniser = crate::native::Listener::open(folder)?;
+    Ok(Models {
+        recogniser: Box::new(recogniser),
+        translator: Box::new(translator),
+    })
 }
 
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
-fn models(_: &Path, _: Options) -> Result<Models, Error> {
-    Err(Error::Unsupported)
-}
-
-/// The listener's runtime waits for David's yes (docs/design/translator-live.md)
-#[cfg(any(target_os = "android", target_os = "linux"))]
-fn ears(_: &Path, _: Options) -> Result<crate::talk::Ears, Error> {
+fn models(_: &Path) -> Result<Models, Error> {
     Err(Error::Unsupported)
 }
 
@@ -258,16 +252,28 @@ mod tests {
         for f in &pack::pack().files {
             std::fs::File::create(dir.path().join(&f.name)).unwrap().set_len(f.size).unwrap();
         }
-        let need_mb = pack::pack().memory_mb(Options::default()) + LEFT_MB;
-        let refused = Engine::load_with(dir.path(), Options::default(), || Some(1000)).err();
-        assert_eq!(refused, Some(Error::Memory { need_mb, free_mb: 1000 }));
-        assert!(refused.unwrap().to_string().contains(&format!("needs {need_mb} MB and 1000 MB are free")));
+        let need_mb = pack::pack().memory_mb() + LEFT_MB;
+        let refused = Engine::load_with(dir.path(), || Some(1000)).err();
+        assert_eq!(
+            refused,
+            Some(Error::Memory {
+                need_mb,
+                free_mb: 1000
+            })
+        );
+        assert!(refused
+            .unwrap()
+            .to_string()
+            .contains(&format!("needs {need_mb} MB and 1000 MB are free")));
     }
 
     #[test]
     fn a_missing_file_is_named_first() {
         let dir = tempfile::tempdir().unwrap();
         let first = pack::pack().files[0].name.clone();
-        assert_eq!(Engine::load(dir.path(), Options::default()).err(), Some(Error::Models { file: first }));
+        assert_eq!(
+            Engine::load(dir.path()).err(),
+            Some(Error::Models { file: first })
+        );
     }
 }

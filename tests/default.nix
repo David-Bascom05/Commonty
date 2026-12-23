@@ -819,8 +819,10 @@ in
   # built for Arm and emulated
   translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
   translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
-  # and its library for phones
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
   translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };

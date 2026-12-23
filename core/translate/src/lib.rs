@@ -3,7 +3,7 @@
 //! it; words come out as `Event`s while the person is still talking.
 //!
 //! ```text
-//! let engine = Engine::load(&folder, Options::default())?;  // seconds: not on the screen's thread
+//! let engine = Engine::load(&folder)?;  // seconds: not on the screen's thread
 //! let events = engine.start(Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false })?;
 //! // the microphone's thread             // another thread
 //! engine.feed(&samples);                 for event in events { show(event) }
@@ -27,7 +27,7 @@ pub mod standin;
 mod talk;
 mod text;
 
-pub use engine::{Engine, Error, Event, Options, Talk};
+pub use engine::{Engine, Error, Event, Talk};
 
 use serde::{Deserialize, Serialize};
 

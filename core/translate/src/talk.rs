@@ -5,7 +5,7 @@
 use crate::audio::RATE;
 use crate::commit::Committer;
 use crate::engine::{Models, Translator};
-use crate::listen::{Follower, Phrase, Recogniser, Voices};
+use crate::listen::{Follower, Phrase, Recogniser};
 use crate::{Error, Event, Lang, Talk};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -100,7 +100,7 @@ impl Drop for Held {
 
 #[derive(Default)]
 struct Waiting {
-    phrases: VecDeque<(Phrase, Option<u32>, Instant)>,
+    phrases: VecDeque<(Phrase, Instant)>,
     lost: usize,
     over: Option<Result<(), Error>>,
 }
@@ -111,11 +111,9 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
     phrases.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub type Ears = (Box<dyn Recogniser>, Option<Box<dyn Voices>>);
-
 pub struct Running {
     pub sound: Arc<Sound>,
-    ears: JoinHandle<Result<Ears, Error>>,
+    ears: JoinHandle<Result<Box<dyn Recogniser>, Error>>,
     mouth: JoinHandle<Result<Box<dyn Translator>, Error>>,
 }
 
@@ -128,7 +126,7 @@ impl Running {
         let (events, receiver) = channel();
         let (s, p) = (sound.clone(), phrases.clone());
         let ears = std::thread::spawn(move || {
-            let heard = caught(|| listen(&s, &p, models.recogniser, models.voices));
+            let heard = caught(|| listen(&s, &p, models.recogniser));
             lock(&p).over = Some(heard.as_ref().map(|_| ()).map_err(Clone::clone));
             p.1.notify_one();
             heard
@@ -154,8 +152,13 @@ impl Running {
     pub fn finish(self) -> Option<Models> {
         self.sound.close();
         let (ears, mouth) = (self.ears.join(), self.mouth.join());
-        let (Ok(Ok((recogniser, voices))), Ok(Ok(translator))) = (ears, mouth) else { return None };
-        Some(Models { recogniser, translator, voices })
+        let (Ok(Ok(recogniser)), Ok(Ok(translator))) = (ears, mouth) else {
+            return None;
+        };
+        Some(Models {
+            recogniser,
+            translator,
+        })
     }
 }
 
@@ -168,7 +171,11 @@ fn caught<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     })
 }
 
-fn listen(sound: &Sound, phrases: &Phrases, recogniser: Box<dyn Recogniser>, mut voices: Option<Box<dyn Voices>>) -> Result<Ears, Error> {
+fn listen(
+    sound: &Sound,
+    phrases: &Phrases,
+    recogniser: Box<dyn Recogniser>,
+) -> Result<Box<dyn Recogniser>, Error> {
     let mut follower = Follower::new(recogniser);
     let mut pcm = Vec::with_capacity(STEP);
     loop {
@@ -176,22 +183,18 @@ fn listen(sound: &Sound, phrases: &Phrases, recogniser: Box<dyn Recogniser>, mut
         if lost > 0 {
             lock(phrases).lost += lost;
         }
-        if let Some(v) = &mut voices {
-            v.hear(&pcm);
-        }
         let phrase = follower.hear(&mut pcm, end);
         pcm.zeroize();
         if let Some(phrase) = phrase? {
-            let speaker = voices.as_mut().filter(|_| phrase.last).and_then(|v| v.line());
             let mut w = lock(phrases);
-            if w.phrases.back().is_some_and(|(p, _, _)| p.line == phrase.line) {
+            if w.phrases.back().is_some_and(|(p, _)| p.line == phrase.line) {
                 w.phrases.pop_back();
             }
-            w.phrases.push_back((phrase, speaker, fed));
+            w.phrases.push_back((phrase, fed));
             phrases.1.notify_one();
         }
         if end {
-            return Ok((follower.into_recogniser(), voices));
+            return Ok(follower.into_recogniser());
         }
     }
 }
@@ -204,7 +207,7 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
     let mut line = Line::default();
     let mut behind = false;
     loop {
-        let ((phrase, speaker, fed), lost) = {
+        let ((phrase, fed), lost) = {
             let mut w = lock(phrases);
             loop {
                 if let Some(next) = w.phrases.pop_front() {
@@ -236,9 +239,6 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
             line.lang = None; // nothing is written yet: the next words may still say otherwise
         }
         if phrase.last {
-            if let Some(speaker) = speaker {
-                send(Event::Speaker { line: n, speaker });
-            }
             send(Event::Done { line: n });
             line = Line::default();
         }

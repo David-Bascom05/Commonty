@@ -238,8 +238,10 @@ let
           '';
     };
 
-  # the live translator's own library (core/translate)
+  # the live translator's own libraries (core/translate): the GPU's half and
+  # the listener's
   translate = import ../core/translate/native/package.nix { inherit pkgs lib ndk; };
+  listen = import ../core/translate/native/listen.nix { inherit pkgs lib ndk; };
 
   gradle = apkgs.gradle;
   settings = pkgs.writeText "tauri.settings.gradle" (
@@ -307,7 +309,10 @@ let
         '') abis}
         ${
           # the translator runs on a phone's GPU; an emulator has none, and says so
-          lib.optionalString (lib.elem "arm64-v8a" abis) "cp -r ${translate}/arm64-v8a app/src/main/jniLibs/"
+          lib.optionalString (lib.elem "arm64-v8a" abis) ''
+            chmod -R u+w app/src/main/jniLibs
+            cp ${translate}/arm64-v8a/*.so ${listen}/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          ''
         }
         chmod -R u+w app
       '';
@@ -326,7 +331,7 @@ let
 in
 {
   inherit rust sdk emulatorSdk;
-  inherit rustLib translate;
+  inherit rustLib translate listen;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
   # what the emulator runs

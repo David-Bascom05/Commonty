@@ -3,7 +3,7 @@
 //! and a file from anywhere can be checked against it. Where the files are
 //! fetched from is the app's business.
 
-use crate::{Error, Options};
+use crate::Error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -36,8 +36,6 @@ pub struct File {
 pub enum Part {
     Listen,
     Translate,
-    /// only with `Options::speakers`
-    Speakers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +55,6 @@ pub struct Model {
 struct Memory {
     listen: u64,
     translate: u64,
-    speakers: u64,
 }
 
 pub fn pack() -> &'static Pack {
@@ -71,20 +68,16 @@ pub fn licence_text(licence: &str) -> Option<&'static str> {
 }
 
 impl Pack {
-    /// The files these options need
-    pub fn files(&self, options: Options) -> impl Iterator<Item = &File> {
-        self.files.iter().filter(move |f| f.part != Part::Speakers || options.speakers)
-    }
-
     /// Memory the loaded models take
-    pub fn memory_mb(&self, options: Options) -> u64 {
-        self.memory_mb.listen + self.memory_mb.translate + if options.speakers { self.memory_mb.speakers } else { 0 }
+    pub fn memory_mb(&self) -> u64 {
+        self.memory_mb.listen + self.memory_mb.translate
     }
 
     /// Are they all there, by name and size? Quick: `Engine::load` asks it.
-    pub fn present(&self, folder: &Path, options: Options) -> Result<(), Error> {
-        for f in self.files(options) {
-            let there = std::fs::metadata(folder.join(&f.name)).is_ok_and(|m| m.is_file() && m.len() == f.size);
+    pub fn present(&self, folder: &Path) -> Result<(), Error> {
+        for f in &self.files {
+            let there = std::fs::metadata(folder.join(&f.name))
+                .is_ok_and(|m| m.is_file() && m.len() == f.size);
             if !there {
                 return Err(Error::Models { file: f.name.clone() });
             }

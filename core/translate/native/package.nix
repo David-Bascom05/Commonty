@@ -40,15 +40,12 @@ pkgs.stdenv.mkDerivation {
     ninja -C $NIX_BUILD_TOP/out -j $NIX_BUILD_CORES commonty_translate
     runHook postBuild
   '';
-  # only its three functions, and only the phone's own libraries
+  # only its three functions, only the phone's own libraries, no network
   doCheck = true;
   checkPhase = ''
     tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
     $tc/llvm-strip -o libcommonty_translate.so $NIX_BUILD_TOP/out/libcommonty_translate.so
-    $tc/llvm-nm -D --defined-only libcommonty_translate.so | cut -d' ' -f3 | sort > found
-    printf 'commonty_translate_%s\n' close line open | diff - found
-    $tc/llvm-readelf -d libcommonty_translate.so | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort > needs
-    printf '%s.so\n' libc libdl libm libvulkan | diff - needs
+    bash ${./offline.sh} $tc libcommonty_translate.so 'commonty_translate_close commonty_translate_line commonty_translate_open' 'libc.so libdl.so libm.so libvulkan.so'
   '';
   installPhase = "install -D -m755 libcommonty_translate.so $out/${abi}/libcommonty_translate.so";
 }

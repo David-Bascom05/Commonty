@@ -3,7 +3,7 @@
 
 use commonty_translate::pack::{self, File, Part};
 use commonty_translate::standin::{Plan, SCRIPT};
-use commonty_translate::{Engine, Error, Event, Lang, Options, Talk};
+use commonty_translate::{Engine, Error, Event, Lang, Talk};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ const TALK: Talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false }
 const SECOND: usize = 16_000;
 
 fn engine() -> Engine {
-    Engine::stand_in(Options { speakers: true }, Plan::default()).unwrap()
+    Engine::stand_in(Plan::default()).unwrap()
 }
 
 /// A talk of so many seconds, fed as fast as it goes
@@ -41,8 +41,12 @@ fn whole(events: &[Event], heard: bool) -> BTreeMap<u64, (Lang, String)> {
 fn both_sides_are_heard_and_translated_line_by_line() {
     let events = talk(&engine(), TALK, 28);
     let (heard, translated) = (whole(&events, true), whole(&events, false));
-    for (i, (_, said, translation)) in SCRIPT.iter().enumerate() {
-        let (from, to) = if i % 2 == 0 { (Lang::Zh, Lang::En) } else { (Lang::En, Lang::Zh) };
+    for (i, (said, translation)) in SCRIPT.iter().enumerate() {
+        let (from, to) = if i % 2 == 0 {
+            (Lang::Zh, Lang::En)
+        } else {
+            (Lang::En, Lang::Zh)
+        };
         assert_eq!(heard[&(i as u64)], (from, said.to_string()));
         assert_eq!(translated[&(i as u64)], (to, translation.to_string()));
     }
@@ -67,16 +71,13 @@ fn solid_words_only_grow() {
 }
 
 #[test]
-fn a_line_ends_once_with_all_of_it_solid_and_its_speaker_told() {
+fn a_line_ends_once_with_all_of_it_solid() {
     let events = talk(&engine(), TALK, 20);
     let mut done = Vec::new();
-    let mut speakers = Vec::new();
     for e in &events {
         match e {
-            Event::Heard { line, .. } | Event::Translated { line, .. } => assert!(!done.contains(line)),
-            Event::Speaker { line, speaker } => {
-                assert!(!done.contains(line));
-                speakers.push(*speaker);
+            Event::Heard { line, .. } | Event::Translated { line, .. } => {
+                assert!(!done.contains(line))
             }
             Event::Done { line } => done.push(*line),
             other => panic!("{other:?}"),
@@ -84,7 +85,6 @@ fn a_line_ends_once_with_all_of_it_solid_and_its_speaker_told() {
     }
     assert_eq!(done, (0..done.len() as u64).collect::<Vec<_>>());
     assert!(done.len() >= 3);
-    assert_eq!(speakers[..3], [0, 1, 0]);
 }
 
 #[test]
@@ -96,7 +96,11 @@ fn listen_only_never_translates_my_own_words() {
 
 #[test]
 fn feeding_never_waits_and_never_grows_without_end() {
-    let engine = Engine::stand_in(Options::default(), Plan { slow: Duration::from_millis(300), ..Plan::default() }).unwrap();
+    let engine = Engine::stand_in(Plan {
+        slow: Duration::from_millis(300),
+        ..Plan::default()
+    })
+    .unwrap();
     let events = engine.start(TALK).unwrap();
     let from = Instant::now();
     for _ in 0..600 {
@@ -109,7 +113,13 @@ fn feeding_never_waits_and_never_grows_without_end() {
 
 #[test]
 fn feeding_does_not_wait_for_a_talk_that_is_ending() {
-    let engine = std::sync::Arc::new(Engine::stand_in(Options::default(), Plan { slow: Duration::from_millis(1500), ..Plan::default() }).unwrap());
+    let engine = std::sync::Arc::new(
+        Engine::stand_in(Plan {
+            slow: Duration::from_millis(1500),
+            ..Plan::default()
+        })
+        .unwrap(),
+    );
     let _events = engine.start(TALK).unwrap();
     engine.feed(&[0; SECOND]);
     let stopping = std::thread::spawn({
@@ -143,7 +153,11 @@ fn one_talk_at_a_time_and_another_after_it() {
     engine.stop();
     drop(first);
     let events = talk(&engine, TALK, 8);
-    assert_eq!(whole(&events, true)[&0].1, SCRIPT[0].1, "each talk starts afresh, its lines from 0");
+    assert_eq!(
+        whole(&events, true)[&0].1,
+        SCRIPT[0].0,
+        "each talk starts afresh, its lines from 0"
+    );
 }
 
 #[test]
@@ -153,7 +167,11 @@ fn two_languages_must_differ() {
 
 #[test]
 fn a_model_that_breaks_ends_the_talk_with_a_sentence() {
-    let engine = Engine::stand_in(Options::default(), Plan { break_after: Some(3), ..Plan::default() }).unwrap();
+    let engine = Engine::stand_in(Plan {
+        break_after: Some(3),
+        ..Plan::default()
+    })
+    .unwrap();
     let events: Vec<Event> = {
         let receiver: Receiver<Event> = engine.start(TALK).unwrap();
         for _ in 0..20 {
@@ -217,7 +235,6 @@ fn every_file_of_the_pack_has_a_hash_a_model_and_a_licence_with_its_words() {
         let model = pack.models.iter().find(|m| m.name == f.model).expect("its model is listed");
         assert!(pack::licence_text(&model.licence).is_some_and(|t| t.len() > 500));
     }
-    assert!(pack.files(Options::default()).all(|f| f.part != Part::Speakers));
 }
 
 #[test]

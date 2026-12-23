@@ -5,8 +5,8 @@
 
 use crate::audio::RATE;
 use crate::engine::{Models, Translator};
-use crate::listen::{Recogniser, Voices};
-use crate::{text, Engine, Error, Lang, Options};
+use crate::listen::Recogniser;
+use crate::{text, Engine, Error, Lang};
 use std::time::Duration;
 
 /// Which of the things that can happen, happens. The default: all is well.
@@ -20,24 +20,36 @@ pub struct Plan {
     pub slow: Duration,
 }
 
-/// Said over and over: the speaker, the words, their translation
-pub const SCRIPT: [(u32, &str, &str); 5] = [
-    (0, "你好，请问附近有没有地铁站？", "Hello, is there a subway station nearby?"),
-    (1, "Yes, go straight and turn left at the bank.", "有，直走，到银行左转。"),
-    (0, "大概要走多长时间？我的火车是下午三点的。", "About how long is the walk? My train is at three in the afternoon."),
-    (1, "Ten minutes, you have enough time.", "十分钟，你的时间够。"),
-    (0, "太好了，谢谢你！", "Great, thank you!"),
+/// Said over and over, by two people in turn: the words, their translation
+pub const SCRIPT: [(&str, &str); 5] = [
+    (
+        "你好，请问附近有没有地铁站？",
+        "Hello, is there a subway station nearby?",
+    ),
+    (
+        "Yes, go straight and turn left at the bank.",
+        "有，直走，到银行左转。",
+    ),
+    (
+        "大概要走多长时间？我的火车是下午三点的。",
+        "About how long is the walk? My train is at three in the afternoon.",
+    ),
+    ("Ten minutes, you have enough time.", "十分钟，你的时间够。"),
+    ("太好了，谢谢你！", "Great, thank you!"),
 ];
 
 impl Engine {
     /// `load` with scripted words; no files are read
-    pub fn stand_in(options: Options, plan: Plan) -> Result<Engine, Error> {
+    pub fn stand_in(plan: Plan) -> Result<Engine, Error> {
         match plan.refuse {
             Some(error) => Err(error),
             None => Ok(Engine::of(Models {
                 recogniser: Box::new(Script::default()),
-                translator: Box::new(Phrasebook { made: 0, break_after: plan.break_after, slow: plan.slow }),
-                voices: options.speakers.then(|| Box::new(Turns(0)) as Box<dyn Voices>),
+                translator: Box::new(Phrasebook {
+                    made: 0,
+                    break_after: plan.break_after,
+                    slow: plan.slow,
+                }),
             })),
         }
     }
@@ -62,7 +74,7 @@ impl Recogniser for Script {
             self.samples -= BLOCK;
             let mut at = self.blocks;
             self.blocks += 1;
-            for (_, said, _) in SCRIPT.iter().cycle() {
+            for (said, _) in SCRIPT.iter().cycle() {
                 let words = text::units(said);
                 let blocks = words.len().div_ceil(2);
                 if at < blocks {
@@ -101,7 +113,10 @@ impl Translator for Phrasebook {
         }
         self.made += 1;
         std::thread::sleep(self.slow);
-        let Some((_, said, translation)) = SCRIPT.iter().find(|(_, said, _)| said.starts_with(source)) else { return Ok(committed.to_string()) };
+        let Some((said, translation)) = SCRIPT.iter().find(|(said, _)| said.starts_with(source))
+        else {
+            return Ok(committed.to_string());
+        };
         let units = text::units(translation);
         let upto = if last { units.len() } else { units.len() * source.len() / said.len() };
         // the newest word is often another one until more is heard
@@ -110,14 +125,5 @@ impl Translator for Phrasebook {
             out += if to == Lang::En { " well" } else { "吧" };
         }
         Ok(if out.starts_with(committed) { out } else { committed.to_string() })
-    }
-}
-
-struct Turns(usize);
-impl Voices for Turns {
-    fn hear(&mut self, _: &[i16]) {}
-    fn line(&mut self) -> Option<u32> {
-        self.0 += 1;
-        Some(SCRIPT[(self.0 - 1) % SCRIPT.len()].0)
     }
 }

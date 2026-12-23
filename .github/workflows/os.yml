@@ -286,6 +286,7 @@ jobs:
               .#checks.x86_64-linux.translate-android
               .#checks.x86_64-linux.translate-kernels
               .#checks.x86_64-linux.translate-kernels-cpu
+              .#checks.x86_64-linux.translate-listen
               .#checks.x86_64-linux.updates
           - name: Monty
             checks: >-

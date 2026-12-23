@@ -35,16 +35,9 @@
       "sha256": "c2d949e88e520c4afa0f042659e87a34230a9d986a77333954f97e028b1410d5",
       "part": "translate",
       "model": "Hy-MT2-1.8B"
-    },
-    {
-      "name": "speakers.onnx",
-      "size": 28281165,
-      "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
-      "part": "speakers",
-      "model": "CAM++"
     }
   ],
-  "memory_mb": { "listen": 230, "translate": 1400, "speakers": 50 },
+  "memory_mb": { "listen": 230, "translate": 1400 },
   "models": [
     {
       "name": "X-ASR zh-en 480 ms",
@@ -58,12 +51,6 @@
       "licence": "Apache-2.0",
       "notice": "Tencent is pleased to support the open-source community by making Hy-MT2-1.8B available.\nCopyright (C) 2026 Tencent. All rights reserved.\nHy-MT2-1.8B is licensed under the Apache License, Version 2.0.",
       "changed": "Changed by Commonty: all weights in 4 bits."
-    },
-    {
-      "name": "CAM++",
-      "source": "https://github.com/modelscope/3D-Speaker",
-      "licence": "Apache-2.0",
-      "changed": "In ONNX form, as published for sherpa-onnx."
     }
   ]
 }
