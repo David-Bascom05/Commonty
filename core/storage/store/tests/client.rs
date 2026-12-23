@@ -2,6 +2,7 @@ use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::stripe::piece_name;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -304,6 +305,35 @@ fn offline_devices_keep_both_edits_and_agree() {
         phone.get("notes (conflict from laptop).txt").unwrap(),
         b"laptop edit"
     );
+}
+
+// Two copies from one device had one name: both listed, only the first could
+// be opened or deleted
+#[test]
+fn every_conflict_copy_has_a_name_of_its_own() {
+    let mut w = world(3);
+    let base = w.c.put("notes.txt", b"v1").unwrap();
+    for (i, text) in [&b"one"[..], b"two", b"three"].into_iter().enumerate() {
+        w.c.clock = Some(1_000_010 + i as u64);
+        w.c.put_on("notes.txt", text, Some(base)).unwrap();
+    }
+    // a file that has such a name already keeps it
+    w.c.put("notes (conflict from laptop).txt", b"a file").unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "laptop");
+    phone.sync().unwrap();
+    assert_eq!(w.c.list(), phone.list(), "every device gives the same names");
+    let opened = |c: &Client| -> BTreeMap<String, Vec<u8>> { c.list().into_iter().map(|l| (l.name.clone(), c.get(&l.name).unwrap())).collect() };
+    let files = opened(&w.c);
+    let mut texts: Vec<&[u8]> = files.values().map(Vec::as_slice).collect();
+    texts.sort();
+    assert_eq!(texts, [&b"a file"[..], b"one", b"three", b"two"], "{:?}", files.keys());
+    assert_eq!(files["notes.txt"], b"three");
+    assert_eq!(files["notes (conflict from laptop).txt"], b"a file");
+    // the one named goes, the others stay
+    let two = files.iter().find(|(_, b)| *b == b"two").unwrap().0;
+    w.c.delete(two).unwrap();
+    assert_eq!(opened(&w.c).into_values().collect::<BTreeSet<_>>(), [&b"a file"[..], b"one", b"three"].map(<[u8]>::to_vec).into());
 }
 
 #[test]
