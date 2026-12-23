@@ -2211,12 +2211,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         old_device(tmp.path());
         let d = device(tmp.path());
+        // unlocked once since set up, then locked: saves go into the inbox
+        d.unlock(Some("654321")).unwrap();
+        d.lock(commonty_app_core::lock::Why::Asked);
         assert_eq!(d.status().unread_saves, None);
         let inbox = d.storage_dir().join(commonty_storage::inbox::INBOX);
         std::fs::create_dir_all(&inbox).unwrap();
         std::fs::write(inbox.join(format!("{:016x}-{:016x}{:016x}-held", 1_700_000_000u64, 0, 7)), b"unreadable").unwrap();
         assert_eq!(d.status().unread_saves, None, "not read from the disk by status");
-        // locked: the save goes into the inbox
         d.save_locked("notes/a.txt", b"one").unwrap();
         let kept = d.status().unread_saves.expect("said at the next save, no sync between");
         assert_eq!((kept.count, kept.oldest), (1, 1_700_000_000));
