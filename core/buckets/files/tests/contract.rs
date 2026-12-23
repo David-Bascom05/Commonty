@@ -642,12 +642,15 @@ fn the_box_program_serves_from_other_boxes_over_the_network() {
     assert_eq!(send("other.example", &path, &sent), "HTTP/1.1 404");
     assert_eq!(send("docs.example", &path, &forged), "HTTP/1.1 404", "not the member's");
     assert_eq!(send("docs.example", &path, &old), "HTTP/1.1 404", "not what the path names");
-    // the box asks the Worker again within seconds
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
-    while send("docs.example", &path, &sent) != "HTTP/1.1 204" {
-        assert!(std::time::Instant::now() < until, "never taken");
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    // as the app sends it: the box asks the Worker again within seconds
+    let taken = commonty_buckets_files::publish::send(&next, 60, std::time::Duration::from_millis(200), |path, body| {
+        Ok(send("docs.example", path, body)[9..].parse().unwrap())
+    });
+    assert_eq!(taken, Ok(()));
+    let said = commonty_buckets_files::publish::send(&next, 2, std::time::Duration::ZERO, |path, body| {
+        Ok(send("other.example", path, body)[9..].parse().unwrap())
+    });
+    assert!(said.unwrap_err().contains("is the box set up"));
     let on_disk = std::fs::read(dir.join("lists/docs.example.list")).unwrap();
     assert!(on_disk == sent, "kept for a restart");
     assert_eq!(send("docs.example", &old_path, &old), "HTTP/1.1 404", "an old list is not taken back");
@@ -660,4 +663,16 @@ fn the_box_program_serves_from_other_boxes_over_the_network() {
     }
     rt.shutdown_background();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_publication_keeps_its_key_and_says_what_a_box_needs() {
+    use commonty_buckets_files::publish::Publication;
+    assert!(Publication::new("Not A Host", false, [1; 32], [2; 32]).is_none());
+    let mut p = Publication::new("docs.example", true, [1; 32], [2; 32]).unwrap();
+    let kept: Publication = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(kept.member().to_bytes(), p.member().to_bytes());
+    assert!(!p.serve_at("../x") && p.serve_at("films.example"));
+    let site = serde_json::to_string(&p.site(&[3; 32])).unwrap();
+    assert!(site.contains("films.example") && !site.contains(&hex::encode([1; 32])), "no secret in it: {site}");
 }

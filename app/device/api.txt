@@ -111,8 +111,10 @@ crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: 
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Make { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Publish { name: String, host: String, listing: bool }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Unpublish { name: String }
 crate::buckets: impl Device
 crate::buckets: impl Holds for Arc<Device>
 crate::buckets: impl<H: Holds> Keep for Kept<H>

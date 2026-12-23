@@ -52,7 +52,7 @@ pub struct Site {
 }
 
 /// A host name that is also a safe file name.
-fn host_ok(host: &str) -> bool {
+pub fn host_ok(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
         && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')

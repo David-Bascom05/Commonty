@@ -14,7 +14,7 @@ use commonty_buckets::http::public_router;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::keys::FileDeviceKey;
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ const ARRIVE: Duration = Duration::from_secs(60);
 /// Reader keys whose connections are kept; past it they are made again.
 const KEPT: usize = 256;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SiteConfig {
     pub host: String,

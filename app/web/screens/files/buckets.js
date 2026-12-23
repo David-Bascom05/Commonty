@@ -1,9 +1,10 @@
 // Buckets (docs/design/buckets.md): S3 storage for programs on this computer.
-// A bucket is private; a key is made for one bucket and one kind of use, and
+// A bucket is private until made public at a site; a key is made for one bucket and one kind of use, and
 // its secret is shown once
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, when } from "../../app.js";
 
 const ask = (action) => invoke("buckets", { action });
@@ -34,6 +35,36 @@ function secretCard(address, made) {
     line("Address", address), line("Access key", made.id), line("Secret, shown only now", made.secret));
 }
 
+// private: a site to make it public at. Public: where it is, what the box is
+// set up with, and sending changes or taking it back
+function publicCard(name, shown, done) {
+  const publish = async (host, listing) => {
+    try { done(await ask({ do: "publish", name, host, listing })); } catch (e) { fail(e); }
+  };
+  if (shown) {
+    const row = el("c-row", { icon: "globe", title: `https://${shown.host}`, action: "Make private", danger: true,
+      action2: "Send changes", confirm: "The site stops serving it. Copies already fetched stay.",
+      meta: shown.listing ? "Anyone can fetch every file and list the names" : "Anyone with a file's address can fetch it" });
+    row.onaction = async () => { try { done(await ask({ do: "unpublish", name })); } catch (e) { fail(e); } };
+    row.onaction2 = () => publish(shown.host, shown.listing);
+    return el("div", { className: "card-in" }, row,
+      el("div", { className: "bucket-line" }, el("span", { text: "The box's setting" }),
+        el("c-codebox", { value: JSON.stringify(shown.setup) })));
+  }
+  const host = el("c-field", { id: `site-${name}`, label: "Make public at", placeholder: "files.example.org", mono: true });
+  const names = el("c-choice", { cols: 2, value: "no", ariaLabel: "Whether names are listed",
+    options: [{ value: "no", label: "Names not listed" }, { value: "yes", label: "Names listed" }] });
+  let listing = false;
+  names.addEventListener("change", (e) => { listing = e.detail === "yes"; });
+  return el("form", { className: "card-in", onsubmit: (e) => {
+    e.preventDefault();
+    const at = host.value.trim();
+    confirmPopup({ title: `Make ${name} public?`, yes: "Make public",
+      text: `Anyone with the address can fetch every file in it, and copies may stay after it is private again. ${at} is sent the way to read them: check that it is yours.`,
+      onyes: () => publish(at, listing) });
+  } }, host, names, el("c-button", { label: "Make public", type: "submit", variant: "secondary", size: "small" }));
+}
+
 function keyForm(bucket, done) {
   const name = el("c-field", { id: `key-name-${bucket}`, label: "What it is for", placeholder: "Backups" });
   const use = el("c-choice", { cols: 2, value: "read", ariaLabel: "What it may do", options: MAY });
@@ -61,13 +92,16 @@ export const buckets = {
       } }, newName, el("c-button", { label: "Make bucket", type: "submit", size: "small" }));
       const sections = view.buckets.map((name) => {
         const keys = view.keys.filter((k) => k.bucket === name);
-        const forget = el("c-row", { icon: "folder", title: name, badge: "Private", action: "Remove", danger: true,
-          confirm: "Its keys stop. Its files are kept." });
+        const shown = view.public?.[name];
+        const forget = el("c-row", { icon: "folder", title: name, badge: shown ? "Public" : "Private", action: "Remove",
+          danger: true, confirm: "Its keys stop and it is no longer public. Its files are kept." });
         forget.onaction = async () => { try { draw(await ask({ do: "forget", name })); } catch (e) { fail(e); } };
         return el("section", { className: "sect" },
           el("div", { className: "card rows" }, forget, ...keys.map((k) => keyRow(k, draw))),
-          keyForm(name, draw));
+          keyForm(name, draw),
+          publicCard(name, shown, draw));
       });
+      if (view.not_sent) fail(`Published, but ${view.not_sent}. Press Send changes once the box is set up.`);
       page.replaceChildren(
         el("div", { className: "files-top" }, el("h1", {},
           el("button", { type: "button", className: "up", text: "Files", onclick: () => go("files") }),

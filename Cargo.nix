@@ -7016,6 +7016,11 @@ rec {
             packageId = "tokio";
             features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
         ];
         devDependencies = [
           {

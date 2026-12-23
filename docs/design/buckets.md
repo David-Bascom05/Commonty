@@ -164,6 +164,8 @@ MD5 for ETags needs David's word or our own.
 | A removed member's key | the access rules at every request |
 | Filling someone's storage | the key's byte limit, the account's allowance |
 | Harmful public files | report and signed takedown |
+| Publishing to a wrong address | the list opens every file and names them all: the screen says so and asks first; HTTPS only, no redirect followed |
+| A removed public bucket still served | removing it withdraws it first, and fails if it cannot |
 
 ## Build
 
@@ -211,7 +213,12 @@ Built:
   A device gives it a new list with `PUT /.commonty/list/<SHA-256>` on the
   site's own address: the box reads it only if the Worker's current order names
   that digest, and keeps it only if the site's member signed it.
-  No box's configuration starts it yet, and the app does not publish.
+  No box's configuration starts it yet.
+- Publishing from the app (Files → Buckets): make public at a site, send
+  changes, make private, and the box's setting to copy. The list's signing key
+  and the site are kept sealed on the device that published; another device
+  does not see them. Changes are sent when asked, not by themselves. Not tried
+  against a real box.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any

@@ -2,6 +2,8 @@
 //! made from the bucket's space. Each chunk carries an opener that reads it and
 //! nothing else, so the box holds no key of the space.
 
+use crate::boxserve::SiteConfig;
+use crate::serving::{host_ok, upload};
 use crate::{View, OWN};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_keys::content::{BoxStore, Content, Opener};
@@ -10,6 +12,8 @@ use commonty_buckets::public::{Chunk, Chunks, File, List, Order, Signed, FRESH};
 use commonty_buckets::store::Bucket;
 use sha2::{Digest, Sha256};
 use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -133,4 +137,74 @@ impl Asked {
         }
         last.map(|(_, order)| order)
     }
+}
+
+/// What a member's device keeps to publish one bucket: where it is served, the
+/// key that signs its lists and its id at the users Worker. Kept sealed.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Publication {
+    pub host: String,
+    seed: Zeroizing<[u8; 32]>,
+    pub id: [u8; 32],
+    pub listing: bool,
+    /// Whether the last thing ordered was public.
+    pub public: bool,
+}
+
+impl Publication {
+    /// `seed` and `id` are 32 random bytes each. None for a name that is not
+    /// a host's.
+    pub fn new(host: &str, listing: bool, seed: [u8; 32], id: [u8; 32]) -> Option<Publication> {
+        host_ok(host).then(|| Publication { host: host.into(), seed: Zeroizing::new(seed), id, listing, public: false })
+    }
+
+    /// Moves it to another site. False for a name that is not a host's.
+    pub fn serve_at(&mut self, host: &str) -> bool {
+        let ok = host_ok(host);
+        if ok {
+            self.host = host.into();
+        }
+        ok
+    }
+
+    pub fn member(&self) -> SigningKey {
+        SigningKey::from_bytes(&self.seed)
+    }
+
+    /// What the box's settings need for this site: nothing secret.
+    pub fn site(&self, account: &[u8; 32]) -> SiteConfig {
+        SiteConfig {
+            host: self.host.clone(),
+            member: hex::encode(self.member().verifying_key().to_bytes()),
+            account: hex::encode(account),
+            id: hex::encode(self.id),
+            cap: 0,
+        }
+    }
+}
+
+/// Gives a site its new list: `put` sends one request (path and body) and says
+/// the status. A box asks the Worker again within seconds, so a list it does
+/// not yet take is sent again. A site that cannot be reached is said at once.
+pub fn send(
+    signed: &Signed,
+    attempts: u32,
+    wait: Duration,
+    mut put: impl FnMut(&str, &[u8]) -> Result<u16, String>,
+) -> Result<(), String> {
+    let (path, body) = upload(signed);
+    let mut said = String::from("not sent");
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(wait);
+        }
+        said = match put(&path, &body) {
+            Ok(204) => return Ok(()),
+            Ok(404) => "the site does not take it: is the box set up for it?".into(),
+            Ok(429) => "the site is busy".into(),
+            Ok(status) => return Err(format!("the site answered {status}")),
+            Err(e) => return Err(e),
+        };
+    }
+    Err(said)
 }

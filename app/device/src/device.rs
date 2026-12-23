@@ -72,6 +72,8 @@ pub struct Device {
     pub users: Mutex<Option<Arc<Users>>>,
     // the S3 address on this computer (buckets.rs): gone with the lock
     pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
+    // one change to what is published at a time (buckets.rs)
+    pub(crate) publishing: Mutex<()>,
     pub pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -200,6 +202,7 @@ impl Device {
             cfg,
             users: Mutex::new(None),
             s3: Mutex::new(None),
+            publishing: Mutex::new(()),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             asking: Mutex::new(None),

@@ -3,6 +3,10 @@
 //! sealed to this device, which alone makes and checks them. What serves them
 //! is `commonty_buckets::local`; here is only where its state is kept and how
 //! a bucket's space is opened.
+//!
+//! A public bucket is served by a box, not from here. This device keeps what
+//! publishing it takes (`Publication`), sealed like the rest, and sends each
+//! new list to the site.
 
 use crate::device::Device;
 use commonty_accounts_core::access::Kind;
@@ -11,12 +15,16 @@ use commonty_accounts_limited::rules::DEFAULT_LIFE;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
 use commonty_buckets::local::{bucket_name_ok, Keep, Local, May, Running};
+use commonty_buckets::public::List;
 use commonty_buckets::store::{Bucket, Failed};
+use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
 use commonty_buckets_files::{Files, Spaces};
 use commonty_storage::keys::seal_to;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where the address is, unless the machine already uses that port.
 pub const PORT: u16 = 41731;
@@ -51,6 +59,9 @@ pub enum Action {
     Key { bucket: String, name: String, under: String, may: May },
     Replace { id: String },
     Stop { id: String },
+    /// Makes a bucket's files public at `host`, or sends what changed.
+    Publish { name: String, host: String, listing: bool },
+    Unpublish { name: String },
 }
 
 const LIMIT: u64 = 4 << 20;
@@ -61,31 +72,40 @@ fn state_name(device: &Device) -> Result<String, String> {
     Ok(format!("buckets-{}.sealed", hex::encode(device.own_record()?)))
 }
 
+/// A file sealed to this device, None if it was never written.
+fn load_sealed(device: &Device, name: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(device.dir.join(name)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut sealed = Vec::new();
+    file.take(LIMIT).read_to_end(&mut sealed).map_err(|e| e.to_string())?;
+    let key = device.with_client(|c| Ok(c.device_key()))?;
+    Ok(Some(key.unseal(&sealed).map_err(|e| e.to_string())?))
+}
+
+fn save_sealed(device: &Device, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let key = device.with_client(|c| Ok(c.device_key()))?;
+    let sealed = seal_to(&key.seal_public(), bytes).map_err(|e| e.to_string())?;
+    if sealed.len() as u64 >= LIMIT {
+        return Err("too much for this device to keep".into());
+    }
+    commonty_storage::boxes::atomic_write(&device.dir, name, &sealed, None).map_err(|e| e.to_string())
+}
+
 struct Kept<H>(H);
 
 impl<H: Holds> Keep for Kept<H> {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        use std::io::Read;
         let device = self.0.device();
-        let file = match std::fs::File::open(device.dir.join(state_name(device)?)) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-        };
-        let mut sealed = Vec::new();
-        file.take(LIMIT).read_to_end(&mut sealed).map_err(|e| e.to_string())?;
-        let key = device.with_client(|c| Ok(c.device_key()))?;
-        Ok(Some(key.unseal(&sealed).map_err(|e| e.to_string())?))
+        load_sealed(device, &state_name(device)?)
     }
 
     fn save(&self, state: &[u8]) -> Result<(), String> {
         let device = self.0.device();
-        let key = device.with_client(|c| Ok(c.device_key()))?;
-        let sealed = seal_to(&key.seal_public(), state).map_err(|e| e.to_string())?;
-        if sealed.len() as u64 >= LIMIT {
-            return Err("too many buckets and keys for this device".into());
-        }
-        commonty_storage::boxes::atomic_write(&device.dir, &state_name(device)?, &sealed, None).map_err(|e| e.to_string())
+        save_sealed(device, &state_name(device)?, state)
     }
 }
 
@@ -137,10 +157,18 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     // the one time a secret leaves: to the screen that asked for the key
     let mut made = None;
+    // why a site did not take what was just published
+    let mut not_sent = None;
     match action {
         Action::List {} => {}
         Action::Make { name } => device.bucket_make(&local, &name)?,
-        Action::Forget { name } => local.remove_bucket(&name, now)?,
+        // never left served with nothing on this device to stop it
+        Action::Forget { name } => {
+            device.bucket_unpublish(&name, true)?;
+            local.remove_bucket(&name, now)?
+        }
+        Action::Publish { name, host, listing } => not_sent = device.bucket_publish(&local, &name, host.trim(), listing)?,
+        Action::Unpublish { name } => device.bucket_unpublish(&name, false)?,
         Action::Key { bucket, name, under, may } => {
             made = Some(local.make_key(&name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
         }
@@ -153,6 +181,8 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         "buckets": buckets,
         "keys": local.keys(),
         "made": made,
+        "public": device.published()?,
+        "not_sent": not_sent,
     }))
 }
 
@@ -172,6 +202,93 @@ fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::Socke
 impl Device {
     fn own_record(&self) -> Result<[u8; 32], String> {
         Ok(record_id(&self.users()?.owner(), &self.account_key()?))
+    }
+
+    fn publications_name(&self) -> Result<String, String> {
+        Ok(format!("public-{}.sealed", hex::encode(self.own_record()?)))
+    }
+
+    fn publications(&self) -> Result<BTreeMap<String, Publication>, String> {
+        match load_sealed(self, &self.publications_name()?)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    fn keep_publications(&self, all: &BTreeMap<String, Publication>) -> Result<(), String> {
+        let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+        save_sealed(self, &self.publications_name()?, &bytes)
+    }
+
+    /// The buckets that are public, as the screen shows them: none of it secret.
+    fn published(&self) -> Result<Value, String> {
+        let account = self.account_key()?;
+        Ok(self
+            .publications()?
+            .into_iter()
+            .filter(|(_, p)| p.public)
+            .map(|(name, p)| (name, json!({ "host": p.host, "listing": p.listing, "setup": p.site(&account) })))
+            .collect::<serde_json::Map<_, _>>()
+            .into())
+    }
+
+    /// Makes `name`'s files public and gives the list to the site at `host`.
+    /// The answer says why the site did not take it, if it did not.
+    fn bucket_publish(&self, local: &Local, name: &str, host: &str, listing: bool) -> Result<Option<String>, String> {
+        let bucket = local.buckets().into_iter().find(|(n, _)| n == name).ok_or("no such bucket")?.1;
+        let _one = self.publishing.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.publications()?;
+        let mut publication = match all.get(name) {
+            Some(kept) => kept.clone(),
+            None => {
+                let (mut seed, mut id) = ([0; 32], [0; 32]);
+                getrandom::getrandom(&mut seed).and_then(|_| getrandom::getrandom(&mut id)).map_err(|e| e.to_string())?;
+                Publication::new(host, listing, seed, id).ok_or("that is not a site's name")?
+            }
+        };
+        if !publication.serve_at(host) {
+            return Err("that is not a site's name".into());
+        }
+        publication.listing = listing;
+
+        let record = self.own_record()?;
+        let last_name = format!("public-{}-{}.sealed", hex::encode(record), hex::encode(bucket));
+        // the hashes of what was published before: a file kept is not read again
+        let last: Option<List> = load_sealed(self, &last_name)?.and_then(|b| serde_json::from_slice(&b).ok());
+        let namespace = Namespace { record: hex::encode(record), service: "files".into(), thing: hex::encode(bucket) };
+        let made = self.with_shared(namespace, false, |content| list(content, &bucket, 0, listing, false, last.as_ref()))?;
+
+        // marked public before it is ordered: an order whose answer was lost
+        // can still be withdrawn
+        publication.public = true;
+        all.insert(name.into(), publication.clone());
+        self.keep_publications(&all)?;
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let way = crate::signin::Speak(device.as_ref());
+        let signed = publish(&users, &account, &way, &publication.id, &publication.member(), made)?;
+        // only a saving of work: a list too large to keep is made again
+        let _ = save_sealed(self, &last_name, &signed.bytes);
+        Ok(send(&signed, 15, Duration::from_secs(1), https_put(&publication.host)).err())
+    }
+
+    /// Private again, if it was ever published; `forget` drops its key too.
+    fn bucket_unpublish(&self, name: &str, forget: bool) -> Result<(), String> {
+        let _one = self.publishing.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.publications()?;
+        let Some(publication) = all.get_mut(name) else { return Ok(()) };
+        if publication.public {
+            let users = self.users()?;
+            let account = self.account_key()?;
+            let device = self.with_client(|c| Ok(c.device_key()))?;
+            withdraw(&users, &account, &crate::signin::Speak(device.as_ref()), &publication.id)?;
+            publication.public = false;
+        }
+        if forget {
+            all.remove(name);
+        }
+        self.keep_publications(&all)
     }
 
     /// Makes a new, empty, private bucket.
@@ -199,6 +316,22 @@ impl Device {
     }
 }
 
+/// One request to a site, over HTTPS only and without following anywhere.
+fn https_put(host: &str) -> impl FnMut(&str, &[u8]) -> Result<u16, String> {
+    let agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(120)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let site = format!("https://{host}");
+    move |path, body| {
+        agent.put(format!("{site}{path}")).send(body).map(|r| r.status().as_u16()).map_err(|e| format!("the site: {e}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +344,8 @@ mod tests {
         assert!(matches!(read(key), Ok(Action::Key { may: May::Add, .. })));
         assert!(read(r#"{"do":"list","extra":1}"#).is_err());
         assert!(read(r#"{"do":"secret","id":"x"}"#).is_err());
+        let public = r#"{"do":"publish","name":"docs","host":"docs.example","listing":false}"#;
+        assert!(matches!(read(public), Ok(Action::Publish { listing: false, .. })));
+        assert!(matches!(read(r#"{"do":"unpublish","name":"docs"}"#), Ok(Action::Unpublish { .. })));
     }
 }

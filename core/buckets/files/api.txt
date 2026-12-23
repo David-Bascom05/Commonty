@@ -20,20 +20,31 @@ crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub n
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub sites: Vec<SiteConfig>
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub takedown_keys: Vec<String>
 crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub account: String
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub cap: u64
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub host: String
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub id: String
-crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub member: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub account: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub cap: u64
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub host: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub id: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct SiteConfig :: pub member: String
 crate::boxserve: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
 crate::boxserve: pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String>
+crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication
+crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub host: String
+crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub id: [u8; 32]
+crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub listing: bool
+crate::publish: #[derive(Clone, Serialize, Deserialize)] pub struct Publication :: pub public: bool
 crate::publish: impl Asked
 crate::publish: impl Asked :: pub fn new(users: Arc<Users>, account: [u8; 32], id: [u8; 32]) -> Asked
 crate::publish: impl Asked :: pub fn order(&self) -> Option<Order>
 crate::publish: impl Chunks for FromBoxes
+crate::publish: impl Publication
+crate::publish: impl Publication :: pub fn member(&self) -> SigningKey
+crate::publish: impl Publication :: pub fn new(host: &str, listing: bool, seed: [u8; 32], id: [u8; 32]) -> Option<Publication>
+crate::publish: impl Publication :: pub fn serve_at(&mut self, host: &str) -> bool
+crate::publish: impl Publication :: pub fn site(&self, account: &[u8; 32]) -> SiteConfig
 crate::publish: pub fn list(content: &Content<'_>, bucket: &Bucket, number: u64, listing: bool, immutable: bool, last: Option<&List>) -> Result<List, String>
 crate::publish: pub fn publish(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32], member: &SigningKey, mut list: List) -> Result<Signed, String>
+crate::publish: pub fn send(signed: &Signed, attempts: u32, wait: Duration, mut put: impl FnMut(&str, &[u8]) -> Result<u16, String>) -> Result<(), String>
 crate::publish: pub fn withdraw(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32]) -> Result<(), String>
 crate::publish: pub struct Asked
 crate::publish: pub struct FromBoxes(pub Box<AsReader>)
@@ -51,6 +62,7 @@ crate::serving: impl Serving :: pub fn receive(&self, host: &str, body: Vec<u8>)
 crate::serving: impl Serving :: pub fn wants(&self, host: &str, digest: &[u8; 32]) -> bool
 crate::serving: pub const MOST: u64
 crate::serving: pub const UPLOAD: &str
+crate::serving: pub fn host_ok(host: &str) -> bool
 crate::serving: pub fn put_list(dir: &Path, host: &str, signed: &Signed) -> io::Result<()>
 crate::serving: pub fn upload(signed: &Signed) -> (String, Vec<u8>)
 crate::serving: pub struct Serving
