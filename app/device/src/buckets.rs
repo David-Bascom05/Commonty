@@ -53,8 +53,13 @@ pub enum Action {
     Stop { id: String },
 }
 
-const STATE: &str = "buckets.sealed";
 const LIMIT: u64 = 4 << 20;
+
+/// One sealed file an account: another account signed in here later starts
+/// with none of this one's buckets or keys.
+fn state_name(device: &Device) -> Result<String, String> {
+    Ok(format!("buckets-{}.sealed", hex::encode(device.own_record()?)))
+}
 
 struct Kept<H>(H);
 
@@ -62,7 +67,7 @@ impl<H: Holds> Keep for Kept<H> {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
         use std::io::Read;
         let device = self.0.device();
-        let file = match std::fs::File::open(device.dir.join(STATE)) {
+        let file = match std::fs::File::open(device.dir.join(state_name(device)?)) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
@@ -80,7 +85,7 @@ impl<H: Holds> Keep for Kept<H> {
         if sealed.len() as u64 >= LIMIT {
             return Err("too many buckets and keys for this device".into());
         }
-        commonty_storage::boxes::atomic_write(&device.dir, STATE, &sealed, None).map_err(|e| e.to_string())
+        commonty_storage::boxes::atomic_write(&device.dir, &state_name(device)?, &sealed, None).map_err(|e| e.to_string())
     }
 }
 
@@ -118,7 +123,7 @@ impl<H: Holds> Spaces for Own<H> {
 pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
     let device = held.device();
     device.unlocked_here()?;
-    if !device.dir.join(STATE).exists() {
+    if !device.dir.join(state_name(device)?).exists() {
         return Ok(());
     }
     address(held, port)?.0.keep_used()
