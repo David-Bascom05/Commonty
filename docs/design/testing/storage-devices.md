@@ -11,7 +11,8 @@ The three biggest holes:
 2. **No two-device test went only the app's way.** Tests called `flush()` and
    `sync()` themselves, so late uploads, names listed before their bytes and
    dropped signals did not show.
-3. **Shared spaces have no two-device test through the app, and a deleted
+3. **Shared spaces had no two-device test through the app (pull request #597
+   adds one, in `app/org`), and a deleted
    file cannot be got back through it at all:** neither the window nor the
    program commands call storage's `restore` (only `commonty-storage`'s own
    command line does).
@@ -66,8 +67,8 @@ sync from before the lock still runs (in pull request #593).
 | 11 | `reads_stay_instant_during_a_sync`, `..._an_upload` | |
 | 12 | speed checks in storage | on a second device through the app |
 
-Shared spaces and the Files drive (branch `files-drive-port`, not on main)
-have no two-device test through the app.
+The Files drive (branch `files-drive-port`, not on main) has no two-device
+test through the app.
 
 Why the faults were missed:
 
@@ -118,7 +119,7 @@ No published test account of iCloud sync was found.
 | # | What | Would have caught | Cost | Runs |
 |---|------|-------------------|------|------|
 | 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | late sends, names before bytes, inbox order, a sync during an upload | done | every queue run, about 15 s |
-| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Built too: the same between a sync's two steps. Left: both as steps of the walk | a sync beside an upload, without knowing to look | under a day left | every queue run, a few seconds |
+| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Built too: the same between a sync's two steps. The walk has the second as a step, a signal's sync with a save, a delete or an upload between its steps | a sync beside an upload, without knowing to look | under a day left | every queue run, a few seconds |
 | 3 | More stories. Built: quit and reopen, an upload cut off by a quit, a new device from the recovery key. Left: shared spaces (the setup is in `app/org`'s `e2e_org.rs`), the Files drive once merged, get back once the app can | unknown | a day each | every queue run |
 | 4 | The previous release's client beside today's on one box | this week's old-beside-new faults | several days (building the old release) | on demand |
 | 5 | Mutation testing of the sync and upload paths, to find asserts that are missing | missing asserts | a tool, see 5 below | on demand, hours |

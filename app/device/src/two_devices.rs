@@ -810,7 +810,7 @@ fn walk(seed: u64) -> Option<String> {
         Walker { app: phone, called: "phone", locked: None },
     ];
     // the contents both screens owe
-    let mut live: std::collections::BTreeSet<Vec<u8>> = Default::default();
+    let live: std::cell::RefCell<std::collections::BTreeSet<Vec<u8>>> = Default::default();
     let mut story = vec![format!("seed {seed}")];
     let mut rng = Rng(seed);
     let mut down = false;
@@ -819,7 +819,7 @@ fn walk(seed: u64) -> Option<String> {
         let n = rng.below(NAMES.len() as u64) as usize;
         let name = NAMES[n];
         let new = format!("{} step {step}", who.called).into_bytes();
-        let what = rng.below(13);
+        let what = rng.below(15);
         let did = match (what, &mut who.locked) {
             // the box, whoever's turn it is
             (11, _) => {
@@ -841,17 +841,17 @@ fn walk(seed: u64) -> Option<String> {
                 Shown::Unopened => continue,
                 was => {
                     if let Shown::Is(old) = was {
-                        live.remove(&old);
+                        live.borrow_mut().remove(&old);
                     }
                     who.app.put(name, &new);
-                    live.insert(new);
+                    live.borrow_mut().insert(new);
                     format!("saves {name}")
                 }
             },
             (3, None) => match shown(&who.app, name) {
                 Shown::Is(old) => {
                     who.app.delete(name);
-                    live.remove(&old);
+                    live.borrow_mut().remove(&old);
                     format!("deletes {name}")
                 }
                 _ => continue,
@@ -864,6 +864,43 @@ fn walk(seed: u64) -> Option<String> {
                 who.app.upload();
                 "uploads".into()
             }
+            // a signal's sync, with something done between its two steps (not
+            // at all while the box is away)
+            (13..=14, None) => {
+                let then = rng.below(3);
+                let did = std::cell::RefCell::new(None);
+                let told = crate::feed::Pending { gap: true, ..Default::default() };
+                who.app.d.sync_on_signal(&told, &|| {
+                    let was = shown(&who.app, name);
+                    *did.borrow_mut() = match (then, was) {
+                        (0, Shown::Nothing) => {
+                            who.app.put(name, &new);
+                            live.borrow_mut().insert(new.clone());
+                            Some(format!("saves {name}"))
+                        }
+                        (0, Shown::Is(old)) => {
+                            who.app.put(name, &new);
+                            live.borrow_mut().remove(&old);
+                            live.borrow_mut().insert(new.clone());
+                            Some(format!("saves over {name}"))
+                        }
+                        (1, Shown::Is(old)) => {
+                            who.app.delete(name);
+                            live.borrow_mut().remove(&old);
+                            Some(format!("deletes {name}"))
+                        }
+                        (2, _) => {
+                            who.app.upload();
+                            Some("uploads".into())
+                        }
+                        _ => None,
+                    };
+                });
+                match did.into_inner() {
+                    Some(did) => format!("syncs on a signal, and between its steps {did}"),
+                    None => "syncs on a signal".into(),
+                }
+            }
             (8, None) => {
                 who.locked = Some(NAMES.iter().map(|n| shown(&who.app, n)).collect());
                 who.app.lock();
@@ -875,11 +912,11 @@ fn walk(seed: u64) -> Option<String> {
                     continue;
                 }
                 if let Shown::Is(old) = &was[n] {
-                    live.remove(old);
+                    live.borrow_mut().remove(old);
                 }
                 was[n] = Shown::Is(new.clone());
                 who.app.capture(name, &new);
-                live.insert(new);
+                live.borrow_mut().insert(new);
                 format!("locked, captures {name}")
             }
             (_, Some(_)) => {
@@ -921,6 +958,7 @@ fn walk(seed: u64) -> Option<String> {
     }
     let got: std::collections::BTreeSet<Vec<u8>> = a.values().cloned().collect();
     let lines = |s: Vec<&Vec<u8>>| s.iter().map(|b| String::from_utf8_lossy(b).into_owned()).collect::<Vec<_>>();
+    let live = live.into_inner();
     if got != live {
         return fail(format!(
             "gone: {:?}\n  came back: {:?}\n  shown: {}",
