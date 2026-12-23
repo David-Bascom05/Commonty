@@ -13,6 +13,10 @@ pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
+#[path = "based.rs"]
+mod based;
+pub use based::safe_name;
+use based::Base;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -3202,7 +3206,10 @@ impl Client {
     // Saving
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+        self.put_at(clean_path(path)?, data, Base::Head)
+    }
+
+    fn put_at(&mut self, path: String, data: &[u8], base: Base) -> Result<VersionId, Error> {
         let cuts = pipeline::cut(data);
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
@@ -3212,14 +3219,17 @@ impl Client {
             pipeline::prepare(data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
-        let v = self.commit(&path, refs, data.len() as u64, false);
+        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
         self.unpin(&ids);
         v
     }
 
     // a reader is taken in segments, so a file larger than memory can be saved
-    pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+    pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
+        self.put_reader_at(clean_path(path)?, reader, Base::Head)
+    }
+
+    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
         let mut refs = Vec::new();
         let mut size = 0u64;
         let mut pinned = Vec::new();
@@ -3251,7 +3261,7 @@ impl Client {
                 break;
             }
         }
-        let v = self.commit(&path, refs, size, false);
+        let v = self.commit_on(&path, refs, size, false, base);
         self.unpin(&pinned);
         v
     }
@@ -3460,10 +3470,29 @@ impl Client {
         size: u64,
         deleted: bool,
     ) -> Result<VersionId, Error> {
+        self.commit_on(path, refs, size, deleted, Base::Head)
+    }
+
+    fn commit_on(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+        base: Base,
+    ) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
+        let parent = self.parent_for(path, base);
+        // the same bytes on the same base again (a save given again after a
+        // crash): the version already there
+        if let Some(v) = self.same_save(path, content, parent, base) {
+            if !self.pending.is_empty() {
+                self.commit_log()?;
+            }
+            return Ok(v);
+        }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
-        let parent = self.head_of(path).map(|v| v.id);
         let id = self.cat.next_id();
         let v = Version {
             id,
