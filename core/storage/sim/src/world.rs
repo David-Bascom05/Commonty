@@ -14,7 +14,7 @@ use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
 use commonty_drive::commit::{self, own_only, Kept};
-use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Staged, Target};
+use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Staged, Target, SETTLE_DELETE};
 use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
@@ -914,6 +914,7 @@ impl<'r> World<'r> {
         self.devices[d].trouble = Trouble::None;
         self.devices[d].stage = Stage::new();
         self.devices[d].open.clear();
+        let mut back = Vec::new();
         for k in keep {
             match k.at.root {
                 Root::Own => {
@@ -922,14 +923,32 @@ impl<'r> World<'r> {
                     // a name the store takes no save under keeps its staged file
                     devices[d].own.with_store(staged, &mut |store| drop(commit::land(&k, store)));
                 }
-                Root::Space(_) => {
-                    self.run.count("space_saves_taken_after_crash");
-                    self.through_space(d, &mut |store| drop(commit::land(&k, store)));
-                }
+                Root::Space(_) => back.push(k),
             }
         }
         self.publish(d, self.run.at() as u64);
         self.read(d);
+        // a space's go back in the drive and commit as any change does
+        for k in back {
+            self.run.count("space_saves_taken_after_crash");
+            let now = self.now;
+            let dev = &mut self.devices[d];
+            let path = &k.at.path;
+            for (i, _) in path.match_indices('/') {
+                let above = Spot { root: k.at.root.clone(), path: path[..i].to_string() };
+                let _ = dev.stage.record(&dev.tree, Event::Made { at: Target::Store(above) }, PROGRAM, now);
+            }
+            let at = k.at.clone();
+            match dev.stage.wrote_on(&dev.tree, k.at, k.stage, k.base, PROGRAM, now) {
+                Ok(_) if dev.stage.pending(&at) => {}
+                r => return Err(self.failure(Kind::Broken, format!("saved before the crash and not listed after it: {} ({r:?})", show(&at)))),
+            }
+        }
+        if !self.devices[d].stage.is_empty() {
+            self.now += SETTLE_DELETE + 1;
+            self.commit(d)?;
+            self.read(d);
+        }
         Ok(())
     }
 
