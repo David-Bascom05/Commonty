@@ -207,6 +207,8 @@ pub struct Follower<S> {
     noise: audio::Noise,
     /// silence since the last sound, in samples
     quiet: usize,
+    /// samples since the recogniser last wrote something
+    wordless: usize,
     text: String,
     segment: u64,
 }
@@ -214,18 +216,21 @@ pub struct Follower<S> {
 /// Words after which a segment ends at the next mark or breath, and at any word
 const LONG: usize = 24;
 const LONGEST: usize = 48;
+/// While words still come, nobody has paused, however quiet it sounds: a voice
+/// across the table can lie under the noise threshold.
+const WORDLESS_MS: usize = 480;
 
 impl<S: Streaming> Follower<S> {
     /// `settings.settle_ms`: the silence with which the recogniser has
     /// written all it heard; a pause is never shorter
     pub fn new(settings: &Settings, asr: S) -> Self {
-        Follower { asr, pause_ms: settings.pause_ms.max(settings.settle_ms), pcm: Vec::with_capacity(RATE), noise: audio::Noise::default(), quiet: 0, text: String::new(), segment: 0 }
+        Follower { asr, pause_ms: settings.pause_ms.max(settings.settle_ms), pcm: Vec::with_capacity(RATE), noise: audio::Noise::default(), quiet: 0, wordless: 0, text: String::new(), segment: 0 }
     }
 
     /// Where the words so far end a segment, in bytes, if they do
     fn cut(&self, end: bool) -> Option<usize> {
         let quiet = self.quiet * 1000 / RATE;
-        if end || quiet >= self.pause_ms {
+        if end || quiet >= self.pause_ms && self.wordless * 1000 / RATE >= WORDLESS_MS {
             return Some(self.text.len());
         }
         let units = text::units(&self.text);
@@ -258,8 +263,13 @@ impl<S: Streaming> Listen for Follower<S> {
                 None => self.quiet += self.pcm.len(),
             }
             let new = self.asr.hear(&self.pcm);
+            self.wordless += self.pcm.len();
             self.pcm.zeroize();
-            self.text += &new?;
+            let new = new?;
+            if !new.trim().is_empty() {
+                self.wordless = 0;
+            }
+            self.text += &new;
         }
         if end {
             self.text += &self.asr.finish()?;
@@ -535,6 +545,19 @@ pub(crate) mod tests {
         assert!(segments >= 2, "long talk is cut at a mark");
         assert!(f.hear(true).unwrap().is_none());
         assert!(f.pcm.is_empty());
+    }
+
+    #[test]
+    fn a_voice_under_the_noise_is_not_cut_word_by_word() {
+        let script = "这样的话我们可以安排到晚上吗";
+        let mut f = Follower::new(&Settings::default(), Writer(text::units(script), 0, 0));
+        let mut sound: Vec<i16> = tone(3_000).iter().map(|s| s.signum()).collect();
+        sound.extend(vec![0; RATE * 2]);
+        let done: Vec<String> = sound.chunks(RATE / 4).filter_map(|chunk| {
+            f.push(chunk);
+            f.hear(false).unwrap().filter(|p| p.last).map(|p| p.text)
+        }).collect();
+        assert_eq!(done, [script], "one breath, one segment, ended by the pause");
     }
 
     fn sinks(events: &[Event]) -> Vec<Sink> {
