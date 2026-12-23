@@ -950,7 +950,7 @@ mod tests {
     // erases anything; without it the space goes after the grace, once, and
     // nothing of another owner with it
     #[test]
-    fn a_removed_owners_space_goes_after_the_grace_unless_retention_holds_it() {
+    fn account_removal_and_local_grace_cannot_bypass_retention() {
         use commonty_storage::boxes::DirStore;
         let dir = tempfile::tempdir().unwrap();
         let disk = DirStore::create(dir.path()).unwrap();

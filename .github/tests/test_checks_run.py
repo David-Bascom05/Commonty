@@ -26,6 +26,7 @@ ELSEWHERE = {
     "boxes": ("os.yml", "nix eval --json .#nixosConfigurations"),
         "proofs-current": ("proofs.yml", "\n  current:\n"),
     "storage": ("storage.yml", "-p commonty-storage -p"),
+    "storage-with-protection": ("storage.yml", "--features commonty-storage/home-loss-protection"),
     "transport": ("storage.yml", "-p commonty-transport"),
     "app": ("app.yml", "./check-native-ui.sh"),  # and app-audit, app-mail-frame in os.yml
 }

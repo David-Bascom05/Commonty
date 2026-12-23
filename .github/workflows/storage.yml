@@ -16,10 +16,6 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
-      protection:
-        description: test with home-loss protection built in, which a release has not (core/storage/store/src/protection.rs)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -100,6 +96,12 @@ jobs:
     if: needs.changes.outputs.storage == 'true' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # as a release is built, and with home-loss protection, which it has not
+    # yet (core/storage/store/src/protection.rs)
+    strategy:
+      fail-fast: false
+      matrix:
+        protection: [false, true]
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_TERM_COLOR: always
@@ -123,7 +125,7 @@ jobs:
       # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
         env:
-          FEATURES: ${{ inputs.protection && '--features commonty-storage/home-loss-protection,commonty-storage-net/home-loss-protection' || '' }}
+          FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection,commonty-storage-net/home-loss-protection' || '' }}
         run: |
           # for the transport's path tests (core/transport/tests/paths.rs)
           command -v nft >/dev/null || { bash .github/apt-update.sh && sudo apt-get install -y -qq nftables; }
@@ -146,6 +148,7 @@ jobs:
           wait "$suite"
       # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
       - name: Storage scale tests
+        if: ${{ !matrix.protection }}
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
 
   # main's dependency cache for the tests above: looked up first, and built
