@@ -2039,6 +2039,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-drive-journal"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+]
+
+[[package]]
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [
