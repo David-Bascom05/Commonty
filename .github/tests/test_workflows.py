@@ -42,8 +42,7 @@ class Workflows(unittest.TestCase):
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows and main's are not starved: ten between the two
         self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
-        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' "
-                      "&& 10 || 6 }}", js["vm"])
+        self.assertIn("max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}", js["vm"])
         self.assertIn("max-parallel: 1", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.rest) }}", js["vm"])
@@ -75,8 +74,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows"))', js["list"])
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
-        # not on the nightly run either, which ends before the release window
-        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("early", "vm", "vm-windows"):
@@ -136,8 +134,8 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("skip", text.lower())
 
     # A VM test does not run on two grounds only (.github/vm-plan.py,
-    # test_vm_plan.py; .github/proven.py): main's last nightly run passed that
-    # very derivation, or main's own run of a tree the queue passed
+    # test_vm_plan.py; .github/proven.py): the derivation is the one at main's
+    # head, or main's own run of a tree the queue passed
     def test_what_may_leave_a_vm_test_out(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
         for name in ("early", "eval", "plan"):
@@ -146,8 +144,8 @@ class Workflows(unittest.TestCase):
                       '[ "$VM" = skipped ]; then', js["vm-required"])
         self.assertIn('if [ "$MAIN" = true ]; then\n            proven=$(python3 .github/proven.py "$tree" vm vm)',
                       js["changes"])
-        # only a queue run with main's own .github asks for a baseline
-        self.assertIn('elif [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
+        # only a queue run with main's own .github compares with main
+        self.assertIn('if [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
                       js["baseline"])
         self.assertIn("startsWith(github.ref, 'refs/heads/queue/')", js["baseline"])
 
@@ -168,30 +166,30 @@ class Workflows(unittest.TestCase):
         for name, job in js.items():
             self.assertNotRegex(job, r"persist-credentials: true", name)
 
-    def test_only_the_nightly_run_on_main_signs_and_it_runs_no_code_of_ours(self):
+    # nothing signs or stores what passed: no queue run reads anything a run
+    # wrote (the releases' own workflow apart)
+    def test_no_test_workflow_signs_anything(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             if path.name == "release.yml":
                 continue
             for name, job in jobs(path.read_text()).items():
-                self.assertEqual("id-token: write" in job, (path.name, name) == ("vm.yml", "sign"), (path.name, name))
-        sign = jobs((WORKFLOWS / "vm.yml").read_text())["sign"]
-        self.assertIn("github.event_name == 'schedule' && github.ref == 'refs/heads/main'", sign)
-        self.assertNotIn("actions/checkout", sign)
-        self.assertNotIn("python", sign)
-        self.assertNotIn("nix", sign.split("steps:")[1])
-        self.assertIn("DRVS: ${{ needs.plan.outputs.drvs }}", sign)
+                self.assertNotIn("id-token: write", job, (path.name, name))
+                self.assertNotIn("attestations: ", job, (path.name, name))
 
-    # over, even started an hour late and two hours long, before app.yml's
-    # daily run (01:30 UTC), and so before the release train (04:15): the two
-    # nightly runs never share the account's jobs
-    def test_the_nightly_run_stays_out_of_the_other_nightly_and_the_release_window(self):
+    # David, 2026-12-22: main runs no CI, and there is no nightly run
+    def test_the_vm_tests_run_on_dispatch_alone(self):
         text = (WORKFLOWS / "vm.yml").read_text()
-        minute, hour = re.search(r'schedule:\n    - cron: "(\d+) (\d+) \* \* \*"', text).groups()
-        before = (1 * 60 + 30 - int(hour) * 60 - int(minute)) % (24 * 60)
-        self.assertGreaterEqual(before, 60 + 120)
-        self.assertLessEqual(before, 6 * 60)
-        self.assertIn("nightly-failed", jobs(text))
-        self.assertIn("gh issue create", jobs(text)["nightly-failed"])
+        triggers = text[text.index("\non:\n"):text.index("\npermissions:")]
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", triggers), ["workflow_dispatch"])
+        self.assertNotIn("nightly-failed", jobs(text))
+
+    # needs.<job> of a job not named in needs is empty, silently
+    def test_every_job_names_the_jobs_it_reads(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for name, job in jobs(path.read_text()).items():
+                line = re.search(r"(?m)^    needs: *(.+)$", job)
+                named = set(re.findall(r"[\w-]+", line.group(1))) if line else set()
+                self.assertEqual(set(re.findall(r"needs\.([\w-]+)\.", job)) - named, set(), (path.name, name))
 
     def test_only_main_saves_a_cache(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -199,6 +197,91 @@ class Workflows(unittest.TestCase):
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
                 self.assertIn("github.ref == 'refs/heads/main'", match.group(2) or "", path.name)
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
+
+
+def triggers(text):
+    """The workflow's `on:` block"""
+    block = text.split("\non:\n", 1)[1]
+    return block[:re.search(r"\n[a-z]", block).start()]
+
+
+class MainRunsNoCI(unittest.TestCase):
+    """Main runs no CI, only CD (David, 2026-12-22): the merge queue tested
+    the tree main becomes, and main builds only the caches its runs read
+    (docs/design/ci.md)"""
+
+    def text(self, name):
+        return (WORKFLOWS / name).read_text()
+
+    def test_only_cache_builds_and_the_vm_session_run_on_a_push_to_main(self):
+        on_main = {p.name for p in WORKFLOWS.glob("*.yml")
+                   if re.search(r"push:\n\s+branches: \[main\]", triggers(p.read_text()))}
+        # vm.yml is another session's to change (docs/design/ci.md)
+        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml"})
+        for name in ("os.yml", "deps.yml"):
+            self.assertNotIn("push:", triggers(self.text(name)), name)
+
+    def test_the_queue_asks_main_for_its_cache_builds_only(self):
+        queue = (GITHUB / "queue.py").read_text()
+        caches = set(re.findall(r'"([a-z]+\.yml)"', re.search(r"^CACHES = \(([^)]*)\)", queue, re.M).group(1)))
+        self.assertEqual(caches, {"app.yml", "storage.yml", "proofs.yml"})
+        self.assertIn("self.dispatch(cur, BASE, start, CACHES)", queue)
+
+    def test_app_runs_no_test_on_main(self):
+        app = self.text("app.yml")
+        js = jobs(app)
+        for job in ("linux", "walk", "platforms"):
+            self.assertIn("MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}", js[job], job)
+        for job in ("linux", "platforms"):
+            self.assertIn("NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}", js[job], job)
+        # clippy builds for the cache on main, its findings fail only a queue run
+        for job in ("linux", "platforms", "android"):
+            self.assertIn("DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}", js[job], job)
+            self.assertNotIn("-- -D warnings", js[job], job)
+        self.assertIn('"$OFF_MAIN")"', js["changes"], "the walk on main")
+        self.assertIn("github.ref != 'refs/heads/main'", js["linux-clean"])
+        # a run on main proves nothing: it tested nothing
+        for step in re.findall(r"- name: proven [a-z]+\n\s+if: ([^\n]+)", js["app-required"]):
+            self.assertTrue(step.startswith("github.ref != 'refs/heads/main' && "), step)
+        self.assertEqual(len(re.findall(r"- name: proven ", js["app-required"])), 4)
+        for check in ("One of each Linux package", "The oldest macOS it runs on"):
+            step = js["bundle"][js["bundle"].index(check):][:300]
+            self.assertIn("github.ref != 'refs/heads/main'", step, check)
+
+    def test_storage_and_proofs_check_nothing_on_main(self):
+        storage, proofs = jobs(self.text("storage.yml")), jobs(self.text("proofs.yml"))
+        for job in ("coverage", "tests", "storage-required"):
+            self.assertIn("github.ref != 'refs/heads/main'", storage[job].split("\n", 3)[1] + storage[job].split("\n", 3)[2], job)
+        self.assertIn("github.ref != 'refs/heads/main'", proofs["current"])
+        self.assertIn("github.ref != 'refs/heads/main'", proofs["proofs-required"])
+        for job in ("models", "code"):
+            audit = proofs[job][proofs[job].index("- name: Axioms audit"):][:120]
+            self.assertIn("if: github.ref != 'refs/heads/main'", audit, job)
+
+    def test_main_builds_a_cache_only_when_its_key_is_new(self):
+        action = (GITHUB / "actions/cargo-cache/action.yml").read_text()
+        self.assertNotIn("GITHUB_SHA", action, "a cache keyed on the commit is saved on every merge")
+        self.assertIn("lookup-only: true", action)
+        self.assertIn("CARGO_CACHE_FRESH=true", action)
+        self.assertIn("env.CARGO_CACHE_FRESH != 'true'", action[action.rindex("- if:", 0, action.index("uses: actions/cache/save@")):action.index("uses: actions/cache/save@")])
+        js = jobs(self.text("app.yml"))
+        for job in ("linux", "platforms", "android"):
+            steps = js[job][js[job].index("uses: ./.github/actions/cargo-cache"):]
+            for step in re.split(r"\n(?=      - )", steps)[1:]:
+                if "./.github/actions/cargo-cache" in step:
+                    continue
+                self.assertIn("env.CARGO_CACHE_FRESH != 'true'", step, f"{job}: {step.splitlines()[0]}")
+        storage = jobs(self.text("storage.yml"))
+        self.assertIn("lookup-only: true", storage["cache-lookup"])
+        self.assertIn("needs.cache-lookup.outputs.hit != 'true'", storage["cache"])
+        self.assertIn("save-if: false", storage["tests"])
+
+    def test_the_release_restores_no_cache(self):
+        # what a release builds comes from its commit alone: never a cache a
+        # queue branch or anybody else could have written
+        release = self.text("release.yml")
+        for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "magic-nix-cache"):
+            self.assertNotIn(marker, release)
 
 
 class App(unittest.TestCase):

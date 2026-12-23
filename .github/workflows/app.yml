@@ -183,30 +183,30 @@ jobs:
         run: |
           both() { [ "$1" = true ] && [ "$2" = true ] && echo true || echo false; }
           # off main (a tag, a dispatch, the merge queue) a tree proven for a
-          # job skips it; main runs it, in cache mode
+          # job skips it; main runs no test, only builds what the caches hold
           unproven() { [ "$OFF_MAIN" = true ] && [ "$1" = true ] && echo false || echo true; }
           {
             # Linux's tests when a unit is to be tested, the walk when a
             # section is to be walked
             echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
-            echo "run_walk=$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")"
+            # the walk is a test: never on main, which only builds the caches
+            echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$OFF_MAIN")"
             echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
-            # Windows' lint: main, on a tree already proven for Windows,
-            # builds for the cache and lints nothing again
-            echo "run_lint=$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$([ "$OFF_MAIN" = false ] && [ "$PLATFORMS_PROVEN" = true ] && echo false || echo true)")"
+            # Windows' lint is a test: never on main
+            echo "run_lint=$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$OFF_MAIN")"
             echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
             # a change to the packaging bundles Linux's for linux-clean in the
             # queue's run of it, the one run a pull request gets
-            if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$QUEUE" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
+            if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { [ "$QUEUE" = true ] && [ "$PACKAGING" = true ]; }; then
               echo run_bundle=true
             else
               echo run_bundle=false
             fi
           } | tee -a "$GITHUB_OUTPUT"
 
-  # A skipped job passes only when the plan said it is not needed (never on
-  # main, where every job is needed). Failed, cancelled, or needed and
-  # skipped fails the run, on main as in the queue
+  # A skipped job passes only when the plan said it is not needed. Failed,
+  # cancelled, or needed and skipped fails the run. On main it reports the
+  # cache builds, no test (main runs no CI, docs/design/ci.md)
   app-required:
     if: always()
     needs: [changes, linux, walk, platforms, platforms-lint, android, bundle, linux-clean]
@@ -250,31 +250,32 @@ jobs:
           check "windows lint" "$LINT" "$RUN_LINT"
           check android "$ANDROID" "$RUN_ANDROID"
           check bundle "$BUNDLE" "$RUN_BUNDLE"
-          check linux-clean "$LINUX_CLEAN" "$RUN_BUNDLE"
+          check linux-clean "$LINUX_CLEAN" "$([ "$MAIN" = true ] && echo false || echo "$RUN_BUNDLE")"
           if [ "$MAIN" = true ]; then
             for need in "app:$NEED_APP" "platforms:$NEED_PLATFORMS" "android:$NEED_ANDROID" "packaging:$NEED_PACKAGING"; do
               if [ "${need#*:}" != true ]; then echo "::error::a push to main must run everything, and ${need%%:*} was left out"; fail=1; fi
             done
           fi
           if [ "$fail" = 1 ] && [ "$MAIN" = true ]; then
-            echo "::error title=main is red::app failed on main at $GITHUB_SHA: nothing from this commit can be released"
+            echo "::error title=main's caches::main's build of the caches failed at $GITHUB_SHA"
           fi
           exit "$fail"
-      # what this run tested and passed, for later runs of the same tree:
+      # what this run tested and passed, for later runs of the same tree (a
+      # queue run's; main's runs test nothing and prove nothing):
       # GitHub's record that the step ran is what .github/proven.py reads.
       # Only a run that tested every unit proves a tree: one that tested the
       # units a change touched proves nothing for the merge
       - name: proven linux
-        if: needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true' && needs.changes.outputs.full == 'true'
+        if: github.ref != 'refs/heads/main' && needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true' && needs.changes.outputs.full == 'true'
         run: echo "${{ needs.changes.outputs.tree }}"
       - name: proven walk
-        if: needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true' && needs.changes.outputs.full_walk == 'true'
+        if: github.ref != 'refs/heads/main' && needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true' && needs.changes.outputs.full_walk == 'true'
         run: echo "${{ needs.changes.outputs.tree }}"
       - name: proven platforms
-        if: needs.platforms.result == 'success' && needs.platforms-lint.result == 'success' && needs.changes.outputs.platforms_proven != 'true' && needs.changes.outputs.full == 'true'
+        if: github.ref != 'refs/heads/main' && needs.platforms.result == 'success' && needs.platforms-lint.result == 'success' && needs.changes.outputs.platforms_proven != 'true' && needs.changes.outputs.full == 'true'
         run: echo "${{ needs.changes.outputs.tree }}"
       - name: proven android
-        if: needs.android.result == 'success'
+        if: github.ref != 'refs/heads/main' && needs.android.result == 'success'
         run: echo "${{ needs.changes.outputs.tree }}"
 
   # Main's caches after a merge: each job's and system's newest kept, the
@@ -286,7 +287,7 @@ jobs:
   # rest. Main only, in jobs that run none of the repository's build: the only
   # ones that may delete caches
   caches-linux:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main'
     needs: [linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -303,7 +304,7 @@ jobs:
         run: python3 -B .github/actions/cargo-cache/cache.py tidy
 
   caches-android:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main'
     needs: [android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -320,7 +321,7 @@ jobs:
         run: python3 -B .github/actions/cargo-cache/cache.py tidy
 
   caches:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main'
     needs: [linux, walk, platforms, android, bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -362,8 +363,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_linux == 'true'
     env:
-      # cache mode builds what the tests build and runs nothing
-      MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.linux_proven == 'true') && 'cache' || 'test' }}
+      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      # cache mode builds what the tests build, the same commands, and runs nothing
+      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      # clippy's findings fail a queue run; on main it only builds for the cache
+      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -382,30 +386,35 @@ jobs:
         with:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the tests
+        if: env.CARGO_CACHE_FRESH != 'true'
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 60
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo clippy "${p[@]}" --all-targets -- -D warnings
+          # shellcheck disable=SC2086 # empty on main, two words elsewhere
+          cargo clippy "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands and the test agent, the very build
       # the walk makes, so this job's cache holds it (the git test pushes with
       # stock git, which finds git-remote-commonty on PATH, answered by the
       # test agent: keys in files, tests only)
       - name: The app and its commands
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 45
         shell: bash
         run: |
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: The tests, built
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 45
         shell: bash
         env:
@@ -432,7 +441,7 @@ jobs:
       # inbox and mail tests run the mail Worker under node; Developer
       # settings' tests (commonty-agent) refuse another user with sudo
       - name: Tests, the units tested
-        if: env.MODE == 'test'
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 90
         shell: bash
         env:
@@ -451,10 +460,10 @@ jobs:
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test "${p[@]}" -- --skip e2e_recovery; fi
-          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test -p commonty-app-keystore; fi
+          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test -p commonty-app-device e2e_recovery; fi
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-device e2e_recovery; fi
 
   # The window, loaded and driven (the walk), beside Linux's tests, its
   # sections over up to three machines at once (.github/walk-shards.py). It reads
@@ -469,7 +478,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.walk_shards) }}
     env:
-      MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.walk_proven == 'true') && 'cache' || 'test' }}
+      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -581,7 +590,10 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.run_platforms == 'true' && needs.mac-window.result != 'failure'
     env:
-      MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.platforms_proven == 'true') && 'cache' || 'test' }}
+      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      # clippy's findings fail a queue run; on main it only builds for the cache
+      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
     strategy:
       fail-fast: false
       matrix:
@@ -607,6 +619,7 @@ jobs:
       # the app's crates this change tests; every one when it tests none of
       # them (a change these systems need beyond the app's own crates)
       - name: The app's units
+        if: env.CARGO_CACHE_FRESH != 'true'
         id: app-units
         shell: bash
         env:
@@ -619,23 +632,26 @@ jobs:
       # share their code (no app crate has code for one Mac's processor,
       # test_units.py), so one lints it
       - name: Clippy, the app's units
-        if: matrix.os == 'macos-latest' && env.MODE == 'test'
+        if: matrix.os == 'macos-latest' && env.MODE == 'test' && env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 60
         shell: bash
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo clippy "${p[@]}" --all-targets -- -D warnings
+          # shellcheck disable=SC2086 # -D warnings: this step runs in test mode only
+          cargo clippy "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands, the test agent and (the Macs) the
       # admin's command for the sign-in test
       - name: The app and its commands
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 90
         shell: bash
         run: |
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: The tests, built
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 90
         shell: bash
         env:
@@ -651,14 +667,15 @@ jobs:
       # its ACL (Windows), the caller's identity from the kernel, another user
       # refused (sudo -u nobody, Mac), choosing the program
       - name: Tests
-        if: env.MODE == 'test'
+        if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 90
         shell: bash
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test "${p[@]}"
+          # shellcheck disable=SC2086 # empty off main, one word on it
+          cargo test $NORUN "${p[@]}"
 
   # Windows' clippy beside Windows' tests. It reads their cache (the
   # dependencies' build scripts and macros, the registry) and saves none
@@ -708,6 +725,11 @@ jobs:
     if: needs.changes.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # line tables are enough for a test's backtrace; full debug info only made
+    # the build, the link and the cache bigger
+    env:
+      # clippy's findings fail a queue run; on main it only builds for the cache
+      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
     defaults:
       run:
         working-directory: app
@@ -726,6 +748,7 @@ jobs:
       # movies_import_picked, 2026-12-19). The runner's own NDK compiles the
       # C the crates carry
       - name: The app, its key store and its logic, for Android
+        if: env.CARGO_CACHE_FRESH != 'true'
         run: |
           ndk=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
           tc=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
@@ -735,10 +758,11 @@ jobs:
           export WRY_ANDROID_PACKAGE=org.commonty.app TAURI_ANDROID_PACKAGE_UNESCAPED=org.commonty.app WRY_ANDROID_LIBRARY=commonty_app
           mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
+          # shellcheck disable=SC2086 # empty on main, two words elsewhere
           cargo clippy --no-deps --target aarch64-linux-android --lib \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- -D warnings
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
@@ -783,13 +807,13 @@ jobs:
       # Tauri's command, built once a version and system; a release (a tag)
       # builds its own and trusts no cache
       - id: tauri-cli
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: env.CARGO_CACHE_FRESH != 'true' && (!startsWith(github.ref, 'refs/tags/'))
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-tauri*
           key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_CLI }}
       - name: Linux libraries
-        if: runner.os == 'Linux'
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux')
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
@@ -797,11 +821,11 @@ jobs:
       # the oldest macOS the Apple-silicon build runs on, said rather than
       # left to the SDK: arm64's own floor, as the released 0.12 has
       # (.github/macos/minimum.py checks the bundle)
-      - if: matrix.platform == 'darwin-aarch64'
+      - if: env.CARGO_CACHE_FRESH != 'true' && (matrix.platform == 'darwin-aarch64')
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      - if: steps.tauri-cli.outputs.cache-hit != 'true'
+      - if: env.CARGO_CACHE_FRESH != 'true' && (steps.tauri-cli.outputs.cache-hit != 'true')
         run: cargo install --locked "tauri-cli@$TAURI_CLI"
-      - if: steps.tauri-cli.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - if: env.CARGO_CACHE_FRESH != 'true' && (steps.tauri-cli.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-tauri*
@@ -809,6 +833,7 @@ jobs:
       # the commands Developer settings puts on PATH, bundled beside the app
       # (Tauri's sidecars: named for the target here, plain in the bundle)
       - name: The commands
+        if: env.CARGO_CACHE_FRESH != 'true'
         run: |
           cargo build --profile "$PROFILE" -p commonty-agent -p commonty-git --bins
           triple=$(rustc -vV | sed -n 's/^host: //p')
@@ -818,6 +843,7 @@ jobs:
             cp "../target/$PROFILE/$c$ext" "tauri/binaries/$c-$triple$ext"
           done
       - name: Build, with a key made for this run only
+        if: env.CARGO_CACHE_FRESH != 'true'
         # Tauri will not make updater packages without a key to sign them;
         # these signatures are thrown away and the packages signed offline
         run: |
@@ -829,14 +855,14 @@ jobs:
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from
       - name: One of each Linux package
-        if: runner.os == 'Linux'
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux' && github.ref != 'refs/heads/main')
         working-directory: target/${{ env.PROFILE }}/bundle
         run: |
           for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
             n=$(compgen -G "$p" | wc -l)
             [ "$n" = 1 ] || { echo "$n of $p" >&2; exit 1; }
           done
-      - if: runner.os == 'Linux'
+      - if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-${{ matrix.platform }}
@@ -848,12 +874,12 @@ jobs:
       # Info.plist's 10.13 and no binary newer than the system's floor, as
       # 0.12 shipped: a newer SDK or runner image never raises it unseen
       - name: The oldest macOS it runs on
-        if: runner.os == 'macOS'
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'macOS' && github.ref != 'refs/heads/main')
         working-directory: target/${{ env.PROFILE }}/bundle/macos
         env:
           FLOOR: ${{ matrix.platform == 'darwin-aarch64' && '11.0' || '10.13' }}
         run: python3 -I "$GITHUB_WORKSPACE/.github/macos/minimum.py" Commonty.app 10.13 "$FLOOR"
-      - if: runner.os != 'Linux'
+      - if: env.CARGO_CACHE_FRESH != 'true' && (runner.os != 'Linux')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-${{ matrix.platform }}
@@ -867,7 +893,8 @@ jobs:
     needs: [bundle]
     # said, not left to the default: GitHub skips a job without a condition
     # when any job before it was skipped, however far back (mac-window)
-    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
+    # a test: never on main
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -202,7 +202,7 @@ class Files(unittest.TestCase):
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))
         # app.yml tests the units units.py names: every crate on main
-        if 'cargo test "${p[@]}" -- --skip e2e_recovery' in text(".github/workflows/app.yml"):
+        if 'cargo test $NORUN "${p[@]}"' in text(".github/workflows/app.yml"):
             ran |= set(units.graph()[0].values())
         for package, short in CHECKED.items():
             for s in short.split():

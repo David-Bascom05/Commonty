@@ -48,6 +48,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass + 1)); echo "ok - $*"; }
 # the gates each combination is judged by (GATES in queue.py)
 g=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('GATES = ',1)[1].split('}',1)[0]+'}')))" "$driver")
+# the cache builds main's run is asked for after a merge (CACHES in queue.py)
+caches=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('CACHES = ',1)[1].split(')',1)[0]+')')))" "$driver")
 [ "$g" = 6 ] || fail "expected 6 gates in queue.py, got $g"
 q() { (cd "$tmp/driver" && python3 "$driver" once 2>>"$tmp/driver.log"); }
 get() { fake get "$1"; }
@@ -99,9 +101,10 @@ landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
 [ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
 get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
 get statuses | jq -e '[.[] | select(.context == "queue-tested" and .state == "success" and (.target_url | test("/actions/runs/")))] | length == 3' >/dev/null || fail "no queue-tested status, linking the run, on the heads"
-get runs | jq -e --arg b "$base" --argjson g "$g" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's runs not dispatched once, against the old main"
+get runs | jq -e --arg b "$base" --argjson g "$caches" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's cache builds not dispatched once, against the old main"
+get runs | jq -e '[.[] | select(.head_branch == "main") | .path | split("/") | last] - ["app.yml", "storage.yml", "proofs.yml"] | length == 0' >/dev/null || fail "a test workflow dispatched on main"
 [ "$(labels 1)" = "" ] || fail "#1 keeps its label"
-ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
+ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's cache builds asked for once, no test"
 
 # 2. A failing pull request is taken out, and the ones behind it are tested
 # again without it; nothing retried
