@@ -85,32 +85,11 @@ pub fn device(dir: &Path) -> Device {
     Device::with_store(dir, Box::new(store))
 }
 
-/// The users service's order of repositories' records, here in memory: the
-/// device's account is a name alone, and without an order Git writes nothing
-#[derive(Default)]
-struct Ordered(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, AtomicBool);
-
-impl commonty_git::order::Order for Ordered {
-    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> {
-        Ok((self.0.lock().unwrap_or_else(|e| e.into_inner()).get(repo).copied(), self.1.load(Ordering::SeqCst)))
-    }
-    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
-        let mut heads = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
-        heads.insert(*repo, next);
-        Ok(next)
-    }
-    fn migrated(&self) -> Result<(), String> {
-        self.1.store(true, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 struct T {
     app: tauri::AppHandle,
     work: PathBuf,
     path: std::ffi::OsString,
-    ordered: std::sync::Arc<Ordered>,
+    ordered: std::sync::Arc<commonty_app_git::gitworld::MemoryOrder>,
 }
 
 impl T {

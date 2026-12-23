@@ -463,16 +463,15 @@ jobs:
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          p=(); keystore=; device=
+          p=(); keystore=
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
-              *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
+              *) p+=(-p "$u") ;;
             esac
           done
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
           if [ -n "$keystore" ]; then cargo test --no-run -p commonty-app-keystore; fi
-          if [ -n "$device" ]; then cargo test --no-run -p commonty-app-device; fi
       # everything is built: saved now, so a test that fails, or a run that is
       # cancelled while the tests run, still leaves main its cache
       - uses: ./.github/actions/cargo-cache
@@ -507,8 +506,11 @@ jobs:
           done
           if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
-          # getting back in with the device keys in software TPMs of its own
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-device e2e_recovery; fi
+          # getting back in with the device keys in software TPMs of its own:
+          # the same packages as above, so the same features and nothing built
+          # again (-p commonty-app-device alone rebuilt 186 third-party crates);
+          # the filter matches no other library's tests
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN "${p[@]}" --lib e2e_recovery; fi
 
   # The window, loaded and driven (the walk), beside Linux's tests, its
   # sections over up to three machines at once (.github/walk-shards.py). It reads

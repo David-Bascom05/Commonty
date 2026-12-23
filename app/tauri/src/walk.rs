@@ -450,7 +450,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        "git" => git(args["action"].clone(), args["space"].as_str()),
+        "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+            *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
+        }),
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -929,8 +931,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if name == "walk-step" {
+        // a step's: its name and whether it held; a layout's: a string
+        if let Some(held) = value["held"].as_bool() {
+            STEP_HELD.store(held, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
-        *seen = value.as_str().map(String::from);
+        *seen = value.as_str().or(value["step"].as_str()).map(String::from);
         STEP.1.notify_all();
         return Ok(json!({}));
     }
@@ -1041,6 +1047,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 const STEP_MOST: Duration = Duration::from_secs(30);
 // the step the page last reported, and a wakeup when it does
 static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
+// whether the step last reported held
+static STEP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+// the last error Git gave the walk's page, for a step that did not hold
+static GIT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+// steps in a row that did not hold, and the first of them: at FAILED_MOST
+// the walk stops, a broken section costing minutes, not the whole timeout
+const FAILED_MOST: usize = 5;
 
 fn step_seen(name: &str, most: Duration) -> bool {
     let start = std::time::Instant::now();
@@ -2058,11 +2071,13 @@ pub fn run(app: tauri::AppHandle) {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
+            let mut failed: Vec<&str> = Vec::new();
             for st in steps {
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(on_page(st.act));
                 }
@@ -2075,14 +2090,27 @@ pub fn run(app: tauri::AppHandle) {
                 // STEP_MOST has gone by, by the page's own clock; the page says
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
-                    "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : ''); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
                 ));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
+                    STEP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                if STEP_HELD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    failed.clear();
+                } else {
+                    if let Some(e) = GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        eprintln!("walk:   Git said: {e}");
+                    }
+                    failed.push(st.name);
+                    if failed.len() >= FAILED_MOST {
+                        eprintln!("walk: stopped: {} steps in a row did not hold, from {} on", failed.len(), failed[0]);
+                        crate::testexit::end(1);
+                    }
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
