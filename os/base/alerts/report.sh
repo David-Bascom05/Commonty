@@ -149,12 +149,21 @@ checks() {
     left+="${file##*/left-} "
   done
 
+  # why a data disk that came back is still out (os/base/disks/back.sh)
+  local held=
+  for file in /var/lib/commonty/disk-back/*.note; do
+    [ -e "$file" ] || continue
+    held+="$(cat "$file"); "
+  done
+
   local missing=
   for pool in $POOLS; do
     zpool list "$pool" >/dev/null 2>&1 || missing+="$pool "
   done
   if [ -n "$left" ]; then
     check disks false "not under the box's key: $left(not there when it enrolled; until the box has seen it, each opens with /boot/commonty/unlock/recovery-<pool>.age)"
+  elif [ -n "$held" ]; then
+    check disks false "$held"
   elif [ -n "$missing" ]; then
     check disks false "pool(s) not here, the disk failed or is gone: $missing(the box runs without them; storage repairs their pieces elsewhere)"
   elif [ "$(zpool status -x 2>&1)" = "all pools are healthy" ]; then

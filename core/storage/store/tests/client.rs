@@ -1022,9 +1022,46 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     b.len = old.len() as u64;
     b.chunks[0].len = old.len() as u64;
     w.c.save().unwrap();
-    w.c.flush().unwrap();
+    w.c.sync().unwrap();
     let gen = w.c.ring().current().1.data;
+    // as the app does it: its flushes only close bundles for upload. While
+    // the boxes take nothing the file is where it was
+    w.c.upload_elsewhere = true;
+    for s in &w.boxes {
+        s.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(w.c.shared_chunks("photo.jpg").is_err());
+    for s in &w.boxes {
+        s.fail_puts.store(false, Ordering::SeqCst);
+    }
+    w.c.sync().unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    // sent ahead of it with the client free between the steps
+    let (before, mut sent) = (w.c.cat.chunks[&id], Default::default());
+    let up = w.c.read_copy().own_keys("photo.jpg", &mut sent).unwrap().unwrap().prepare().unwrap();
+    assert!(w.c.start_upload(&up).unwrap());
+    w.c.put("meanwhile", b"saved").unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    up.send().unwrap();
+    w.c.finish_upload(up).unwrap();
+    assert!(w.c.own_keys("photo.jpg", &mut sent).unwrap().is_none());
+    // a merge brought another device's place back: not sent again and again
+    let moved = w.c.cat.chunks.insert(id, before).unwrap();
+    assert!(w.c.own_keys("photo.jpg", &mut sent).is_err());
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body);
+    w.c.cat.chunks.insert(id, moved);
     let shared = w.c.shared_chunks("photo.jpg").unwrap();
+    for b in &w.boxes {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body, "from this device");
+    for b in &w.boxes {
+        b.offline.store(false, Ordering::SeqCst);
+    }
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
     assert_eq!(shared.len(), 1);
     assert_ne!(shared[0].key, gen, "never a generation's key");
     let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();
