@@ -939,7 +939,7 @@ impl Device {
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
-        crate::again::begin(&self.dir, self.store.as_ref(), pin(p))?;
+        crate::again::begin(&self.dir, self.store.as_ref(), pin(p), old_key.as_ref())?;
         crate::again::finish(&self.dir, self.store.as_ref(), pin(p))?;
         self.again.store(false, Ordering::SeqCst);
         if let Err(e) = crate::trust::begin_again(&self.dir) {
@@ -952,6 +952,7 @@ impl Device {
         // asked at the users service (it waits as any device's does)
         let me = self.with_client(|c| Ok(c.device_key()))?;
         if let Some(old_key) = old_key.filter(|k| *k != me.public()) {
+            crate::again::cutting(&self.dir).map_err(|e| e.to_string())?;
             let cut = self.with_client_mut(|c| {
                 let id = c.account().devices().iter().find(|d| d.sign == old_key).map(|d| format!("{:x}", d.id));
                 match id {
