@@ -188,3 +188,67 @@ fn what_has_no_room_is_not_taken() {
     assert_eq!(other.get(&format!("{FOLDER}/much")).unwrap(), much);
     assert!(!w.index_of(&other, &w.far));
 }
+
+// Another device changes the account in the same moment, so the boxes are a
+// link ahead of the one that removes: they have the removal all the same
+#[test]
+fn a_box_a_link_ahead_has_the_removal() {
+    let (w, mut phone) = World::new();
+    let (mut other, mut third) = (w.client("other"), w.client("third"));
+    drop(w.client("fourth"));
+    edits(&mut phone);
+    // straight to the boxes, past the doors
+    third.attach(1, "r", "h", "near", w.near.inner.clone());
+    third.attach(2, "s", "i", "far", w.far.inner.clone());
+    w.near.after_account(move || drop(third.revoke("fourth").unwrap()));
+    other.revoke("phone").unwrap();
+    assert!(!w.index_of(&other, &w.near) && !w.index_of(&other, &w.far), "taken in and away at once");
+    for at in [0, 4000, 8000] {
+        other.clock = Some(T + at);
+        other.sync().unwrap();
+    }
+    for c in [&other, &w.client("later")] {
+        assert_eq!(names(c), ["changed", "kept", "new"], "each in its place, no folder");
+        assert_eq!(texts(c, "changed"), ["two"]);
+    }
+}
+
+// One large film does not keep the small texts out. What stays on the box is
+// looked at again, and what came once, deleted since or not, comes no more
+#[test]
+fn what_fits_is_taken_past_what_does_not() {
+    const DAY: u64 = 86_400;
+    let (w, mut phone) = World::new();
+    let mut other = w.client("other");
+    w.far.away(true);
+    other.revoke("phone").unwrap();
+    other.sync().unwrap();
+    w.near.away(true);
+    w.far.away(false);
+    let film: Vec<u8> = (0..1u32 << 20).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+    for (n, b) in [("a film", &film[..]), ("b", b"small"), ("c", b"small too")] {
+        phone.put(n, b).unwrap();
+        // each in a bundle of its own
+        phone.sync().unwrap();
+    }
+    w.near.away(false);
+    other.limit = Some(other.kept_bytes() + (1 << 20));
+    let later = |c: &mut Client, at: u64| {
+        c.clock = Some(T + at);
+        c.sync().unwrap();
+    };
+    later(&mut other, 0);
+    later(&mut other, 4000);
+    let small = [format!("{FOLDER}/b"), format!("{FOLDER}/c"), "changed".into(), "deleted".into(), "kept".into()];
+    assert_eq!(names(&other), small);
+    assert!(w.index_of(&other, &w.far), "the film is still to come");
+    other.delete(&small[1]).unwrap();
+    later(&mut other, DAY);
+    later(&mut other, 2 * DAY);
+    assert_eq!(names(&other), [0, 2, 3, 4].map(|i| small[i].clone()), "nothing twice, nothing back");
+    other.limit = None;
+    later(&mut other, 3 * DAY);
+    assert_eq!(other.get("From phone, removed Dec 26/a film").unwrap(), film);
+    assert_eq!(names(&other).len(), 5);
+    assert!(!w.index_of(&other, &w.far));
+}

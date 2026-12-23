@@ -3,23 +3,28 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub struct Door {
     pub inner: Arc<MemStore>,
     away: AtomicBool,
     slow: AtomicBool,
+    // done once, right after the next account got here
+    then: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Door {
     pub fn new(inner: Arc<MemStore>) -> Arc<Door> {
-        Arc::new(Door { inner, away: AtomicBool::new(false), slow: AtomicBool::new(false) })
+        Arc::new(Door { inner, away: AtomicBool::new(false), slow: AtomicBool::new(false), then: Mutex::new(None) })
     }
     pub fn away(&self, on: bool) {
         self.away.store(on, Ordering::SeqCst);
     }
     pub fn slow(&self, on: bool) {
         self.slow.store(on, Ordering::SeqCst);
+    }
+    pub fn after_account(&self, then: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some(Box::new(then));
     }
     fn there(&self) -> io::Result<&MemStore> {
         if self.away.load(Ordering::SeqCst) { Err(io::Error::other("away")) } else { Ok(&self.inner) }
@@ -32,7 +37,12 @@ impl PieceStore for Door {
         if self.slow.load(Ordering::SeqCst) && !small {
             return Err(io::Error::other("the link is slow"));
         }
-        self.there()?.put(name, bytes)
+        self.there()?.put(name, bytes)?;
+        let then = if name == "account" { self.then.lock().unwrap().take() } else { None };
+        if let Some(then) = then {
+            then();
+        }
+        Ok(())
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         self.there()?.get(name)
