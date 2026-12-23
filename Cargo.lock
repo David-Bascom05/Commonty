@@ -1459,6 +1459,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-ai",
+ "commonty-ai-agent",
  "commonty-app-authn",
  "commonty-app-computers",
  "commonty-app-core",

@@ -537,7 +537,7 @@ crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Models { task: Opt
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Provenance { answer: String }
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionEvents { session: String }
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionSend { session: String, message: String }
-crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStart { where_: Where, folder: Option<String>, repo: Option<String>, mode: Mode}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStart { where_: Where, folder: Option<String>, repo: Option<String>, route: Option<String>, mode: Mode}
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStop { session: String }
 crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: AnswersAreTheAppsOwn

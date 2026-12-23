@@ -76,6 +76,7 @@ commonty-git = { path = "../../core/git/remote" }
 commonty-agent = { path = "../agent" }
 # Commonty AI: chat, provider keys, the endpoint (docs/design/ai.md)
 commonty-ai = { path = "../../core/ai/core" }
+commonty-ai-agent = { path = "../../core/ai/agent" }
 # the OpenAI-compatible endpoint on the loopback (ai_endpoint.rs): untrusted HTTP parsed by hyper underneath
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 # the app's own connections to the boxes, straight or through the relay

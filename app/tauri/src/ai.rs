@@ -34,6 +34,9 @@ const MOST_TEXT: usize = 256 * 1024;
 #[derive(Default)]
 pub struct Ai {
     stopping: Mutex<HashSet<String>>,
+    /// the agent sessions of programs (docs/design/ai.md, Agent), and how far each program has read its events
+    pub(crate) sessions: commonty_ai_agent::host::Host,
+    cursors: Mutex<std::collections::HashMap<String, usize>>,
     pub(crate) endpoint: Mutex<Option<crate::ai_endpoint::Running>>,
 }
 
@@ -386,6 +389,18 @@ impl AiDevice for Device {
             }
             Some("endpoint") => crate::ai_endpoint::set(app, action["on"].as_bool().unwrap_or(false)),
             // hearing and speaking on the device come with Dictation's runtime
+            // asks of programs' agent sessions, answered here and nowhere else (docs/design/ai.md, Agent)
+            Some("asks") => Ok(json!({ "asks": app.state::<Ai>().sessions.waiting().into_iter().map(|(session, ask, summary)| json!({ "session": session, "ask": ask, "summary": summary })).collect::<Vec<_>>() })),
+            Some("answerAsk") => {
+                let (session, ask) = (action["session"].as_str().ok_or("which session")?, action["ask"].as_str().ok_or("which ask")?);
+                let answer = match action["allow"].as_bool() {
+                    Some(true) => commonty_ai_agent::Answer::Yes,
+                    Some(false) => commonty_ai_agent::Answer::No,
+                    None => commonty_ai_agent::Answer::Later,
+                };
+                app.state::<Ai>().sessions.answer(session, ask, answer).map_err(|e| format!("{e:?}"))?;
+                Ok(json!({ "ok": true }))
+            }
             Some("voice") => Err("Voice comes with Dictation on this device".into()),
             _ => Err("not an AI action".into()),
         }
@@ -397,11 +412,45 @@ impl AiDevice for Device {
         use commonty_ai::dispatch::{self, Host};
         use commonty_ai::runtime::backend::{Message, Tool};
         use commonty_ai::sdk::Request as Sdk;
-        struct Provider<'a>(&'a Device);
+        struct Provider<'a>(&'a Device, &'a AppHandle);
         impl Host for Provider<'_> {
             fn run(&mut self, r: &Sdk) -> Result<Value, String> {
                 let keys = self.0.ai_keys();
+                let ai = self.1.state::<Ai>();
                 match r {
+                    Sdk::SessionStart { where_, folder, route, mode, .. } => {
+                        use commonty_ai::rules::Mode;
+                        if *where_ != commonty_ai::sdk::Where::Local {
+                            return Err("cloud sessions are not available yet".into());
+                        }
+                        if *mode == Mode::Full {
+                            return Err("that mode is for cloud sessions".into());
+                        }
+                        let folder = commonty_ai_agent::folder::Folder::new(std::path::Path::new(folder.as_deref().ok_or("a session names its folder")?)).map_err(|_| "that folder is not there")?;
+                        let (key, model) = route.as_deref().and_then(|r| r.split_once(':')).filter(|(k, m)| !k.is_empty() && !m.is_empty() && keys.iter().any(|x| x.id == *k)).map(|(k, m)| (k.to_string(), m.to_string())).ok_or("name a model as route \"<key id>:<model>\"")?;
+                        let root = folder.root().to_path_buf();
+                        let tools = commonty_ai_agent::toolbox::Toolbox::default()
+                            .with(Box::new(commonty_ai_agent::filetools::FileTools { folder }))
+                            .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, path: "/usr/bin:/bin".into() } }));
+                        let made = commonty_ai_agent::host::Made { model: Box::new(ProviderModel { app: self.1.clone(), key, model }), tools: Box::new(tools), member: commonty_ai::rules::Rules::default(), program: None, mode: *mode, max_turns: 20 };
+                        let id = ai.sessions.start(made, now()).map_err(|e| format!("{e:?}"))?;
+                        Ok(json!({ "session": id }))
+                    }
+                    Sdk::SessionSend { session, message } => {
+                        ai.sessions.send(session, message).map_err(|e| format!("{e:?}"))?;
+                        Ok(json!({ "ok": true }))
+                    }
+                    Sdk::SessionEvents { session } => {
+                        let from = ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied().unwrap_or(0);
+                        let events = ai.sessions.events(session, from, 1000).map_err(|e| format!("{e:?}"))?;
+                        ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), from + events.len());
+                        Ok(json!({ "events": events }))
+                    }
+                    Sdk::SessionStop { session } => {
+                        ai.sessions.stop(session).map_err(|e| format!("{e:?}"))?;
+                        ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+                        Ok(json!({ "ok": true }))
+                    }
                     // what this device can offer today: the member's provider keys, by name
                     Sdk::Models { .. } => Ok(json!({ "models": keys.iter().map(|k| json!({ "route": format!("{}:", k.id), "provider": k.provider, "name": k.name })).collect::<Vec<_>>(), "note": "Models on devices and boxes are not available yet" })),
                     // judged and found allowed: the chat itself runs on a thread of its own, streaming
@@ -411,8 +460,11 @@ impl AiDevice for Device {
             }
         }
         let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
-        let mut host = Provider(self);
-        let done = match dispatch::handle(&mut host, &commonty_ai::rules::Rules::default(), None, &bytes) {
+        let mut host = Provider(self, app);
+        // the program has been allowed the AI service (the agent's own gate); sessions it starts, writes to and stops are its own,
+        // and what a session's tools may do is judged by the session's own rules and mode
+        let member = commonty_ai::rules::Rules::parse(r#"{"allow":["ai.sessionstart","ai.sessionsend","ai.sessionstop"]}"#).map(|(r, _)| r).unwrap_or_default();
+        let done = match dispatch::handle(&mut host, &member, None, &bytes) {
             dispatch::Reply::Done(v) => v,
             dispatch::Reply::Ask { name } => return Err(format!("{name} asks the member, in the app's own window; that is not available yet")),
             dispatch::Reply::Refused(why) => return Err(why),
@@ -539,6 +591,36 @@ impl AiDevice for Device {
             tell(&app2, &json!({ "chat": chat2, "id": aid, "done": r, "kept": kept.err() }));
         });
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
+    }
+}
+
+/// A session's model: a provider key's model, asked a turn at a time
+struct ProviderModel {
+    app: AppHandle,
+    key: String,
+    model: String,
+}
+
+impl commonty_ai_agent::Model for ProviderModel {
+    fn turn(&mut self, messages: &[commonty_ai::runtime::backend::Message], tools: &[commonty_ai::runtime::backend::Tool]) -> Result<commonty_ai_agent::Turn, String> {
+        let d = self.app.state::<Device>();
+        let keys = d.ai_keys();
+        let settings = d.ai_settings();
+        let limit = Limit { provider: Some(self.key.clone()), ..Default::default() };
+        let cands = candidates(&keys, &self.model);
+        let runner = AppRunner { keys: &keys, http: &Https };
+        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: messages.to_vec(), passages: vec![], tools: tools.to_vec(), limits: Limits::default() };
+        let (mut text, mut calls) = (String::new(), vec![]);
+        engine::answer(ask, &runner, &mut |e| {
+            match e {
+                Event::Text { text: t } => text.push_str(&t),
+                Event::ToolCall { call } => calls.push(call),
+                _ => {}
+            }
+            Flow::Go
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(commonty_ai_agent::Turn { text, calls })
     }
 }
 

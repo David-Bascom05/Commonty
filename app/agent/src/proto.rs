@@ -433,6 +433,8 @@ pub enum Request {
         folder: Option<String>,
         #[serde(default)]
         repo: Option<String>,
+        #[serde(default)]
+        route: Option<String>,
         mode: String,
     },
     #[serde(rename = "ai.session.send")]

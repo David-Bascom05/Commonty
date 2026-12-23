@@ -5540,6 +5540,10 @@ rec {
             packageId = "commonty-ai";
           }
           {
+            name = "commonty-ai-agent";
+            packageId = "commonty-ai-agent";
+          }
+          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }

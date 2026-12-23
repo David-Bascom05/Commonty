@@ -61,6 +61,9 @@ pub enum Request {
         folder: Option<String>,
         #[serde(default)]
         repo: Option<String>,
+        /// the model: a provider key and its model as "<key id>:<model>"
+        #[serde(default)]
+        route: Option<String>,
         mode: Mode,
     },
     #[serde(rename = "ai.session.send")]
@@ -127,8 +130,8 @@ pub fn parse(bytes: &[u8]) -> Result<Request, Refused> {
                 return Err(Refused::Bounds("services"));
             }
         }
-        Request::SessionStart { folder, repo, .. } => {
-            if folder.as_deref().is_some_and(|f| f.is_empty() || f.len() > 4096 || f.contains('\0')) || repo.as_deref().is_some_and(|r| r.len() > 200) {
+        Request::SessionStart { folder, repo, route, .. } => {
+            if folder.as_deref().is_some_and(|f| f.is_empty() || f.len() > 4096 || f.contains('\0')) || repo.as_deref().is_some_and(|r| r.len() > 200) || route.as_deref().is_some_and(|r| r.len() > 300) {
                 return Err(Refused::Bounds("session"));
             }
         }

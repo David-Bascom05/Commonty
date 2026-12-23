@@ -67,6 +67,7 @@ crate::folder: impl Folder
 crate::folder: impl Folder :: pub fn new(root: &Path) -> std::io::Result<Folder>
 crate::folder: impl Folder :: pub fn read(&self, p: &str) -> Result<String, Refused>
 crate::folder: impl Folder :: pub fn resolve(&self, p: &str) -> Result<PathBuf, Refused>
+crate::folder: impl Folder :: pub fn root(&self) -> &Path
 crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result<(), Refused>
 crate::folder: pub const MAX_READ: usize
 crate::folder: pub struct Folder
@@ -82,6 +83,7 @@ crate::host: impl Host :: pub fn events(&self, id: &str, from: usize, ms: u64) -
 crate::host: impl Host :: pub fn send(&self, id: &str, message: &str) -> Result<(), Refused>
 crate::host: impl Host :: pub fn start(&self, made: Made, now: u64) -> Result<String, Refused>
 crate::host: impl Host :: pub fn stop(&self, id: &str) -> Result<(), Refused>
+crate::host: impl Host :: pub fn waiting(&self) -> Vec<(String, String, String)>
 crate::host: impl Shared
 crate::host: pub const MOST_SESSIONS: usize
 crate::host: pub struct Made

@@ -196,6 +196,19 @@ impl Host {
         Ok(())
     }
 
+    /// Every ask waiting for the member, with its session: what the app's window shows
+    pub fn waiting(&self) -> Vec<(String, String, String)> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = vec![];
+        for (id, live) in sessions.iter() {
+            for w in live.asks.lock().unwrap_or_else(|e| e.into_inner()).list() {
+                out.push((id.clone(), w.id.clone(), w.summary.clone()));
+            }
+        }
+        out.sort();
+        out
+    }
+
     pub fn count(&self) -> usize {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
@@ -273,8 +286,10 @@ mod tests {
         assert!(!d.join("a.txt").exists(), "nothing ran before the answer");
         let ask = ev.iter().find(|e| e["type"] == "ask").unwrap()["ask"].as_str().unwrap().to_string();
         assert_eq!(h.answer(&id, "ask-guessed", Answer::Yes), Err(Refused::NoSuchAsk));
+        assert_eq!(h.waiting().len(), 1, "the window can list it");
         h.answer(&id, &ask, Answer::Yes).unwrap();
         let ev = until_type(&h, &id, "done");
+        assert!(h.waiting().is_empty());
         assert!(ev.iter().any(|e| e["type"] == "tool_result"));
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "x");
         assert_eq!(h.answer(&id, &ask, Answer::Yes), Err(Refused::NoSuchAsk), "answered once");
