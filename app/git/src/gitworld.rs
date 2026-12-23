@@ -158,6 +158,32 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+
+    /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
+    /// the right parents, the wrong tree
+    pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-B", "forged", "main"])?;
+        self.stock_git(&work, &["merge", "--quiet", "--no-ff", "--no-commit", branch])?;
+        std::fs::write(work.join(path), "nobody reviewed this\n").map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "Merge"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
+    }
+
+    /// A commit writing `path` on `branch`, pushed
+    pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", branch])?;
+        let to = work.join(path);
+        std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+        std::fs::write(to, text).map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", path])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
 }
 
 /// How long each request to one of the world's boxes takes, in ms (the
@@ -202,6 +228,63 @@ impl PieceStore for Far {
     }
     fn free(&self) -> std::io::Result<u64> {
         self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.0.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.0.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.0.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.0.takes_checkpoints()
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.0.retention_capability()
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        self.0.commit_recovery(name, bytes, deps)
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        self.0.commit_recovery_listed(name, bytes, list)
+    }
+    fn retention_protected(&self, ns: &str) -> std::io::Result<bool> {
+        self.0.retention_protected(ns)
+    }
+    fn latch_protection(&self, ns: &str) -> std::io::Result<()> {
+        self.0.latch_protection(ns)
+    }
+    fn protection_receipt(&self, ns: &str) -> std::io::Result<Vec<u8>> {
+        self.0.protection_receipt(ns)
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        self.0.authority_key()
+    }
+    fn shared_challenge(&self, ns: &str) -> std::io::Result<[u8; 32]> {
+        self.0.shared_challenge(ns)
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> std::io::Result<()> {
+        self.0.authorize_shared(ns, commit, auth)
+    }
+    fn retirement_proof(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.0.retirement_proof(name)
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> std::io::Result<Vec<u8>> {
+        self.0.recovery_receipt(name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.admit_recovery_certificate(name, bytes)
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> std::io::Result<u64> {
+        self.0.reserve_capacity(ns, desired)
+    }
+    fn capacity_grant(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.capacity_grant(ns)
+    }
+    fn charged_usage(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.charged_usage(ns)
     }
 }
 

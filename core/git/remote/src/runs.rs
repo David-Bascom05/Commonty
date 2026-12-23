@@ -13,7 +13,7 @@ use commonty_ci_workflow::graph::{Conclusion, Graph, JobState, OnFailure, Progre
 use commonty_ci_workflow::images;
 use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,9 @@ struct Run {
     /// the leg that failed by a step and still runs its clean-up
     #[serde(default)]
     failing: Option<String>,
+    /// legs, as their checks name them, that already passed on this commit
+    #[serde(default)]
+    proven: BTreeSet<String>,
 }
 
 /// What a finished job moved
@@ -217,18 +220,29 @@ impl Runs {
         let base = contexts(&first);
         let mut moved = Moved::default();
         let before: Vec<String> = run.progress.jobs.iter().filter(|(_, s)| **s == JobState::Stopped).map(|(j, _)| j.clone()).collect();
-        for ready in graph.advance(&mut run.progress, &base)? {
-            let mut spec = leg_spec(&run, key, &ready, now)?;
-            // a job after others may download what they uploaded; which
-            // commit holds it is the sender's to say
-            if let Some(r) = spec.resolved.as_mut().filter(|r| !r.needs.is_empty()) {
-                if self.artifacts(key)?.is_dir() {
-                    r.artifacts = Some(String::new());
+        loop {
+            let mut passed = false;
+            for ready in graph.advance(&mut run.progress, &base)? {
+                if run.proven.contains(&ready.name) && !graph.needed(&ready.job) {
+                    run.progress.report(&ready.job, ready.leg, Conclusion::Success, BTreeMap::new())?;
+                    passed = true;
+                    continue;
                 }
+                let mut spec = leg_spec(&run, key, &ready, now)?;
+                // a job after others may download what they uploaded; which
+                // commit holds it is the sender's to say
+                if let Some(r) = spec.resolved.as_mut().filter(|r| !r.needs.is_empty()) {
+                    if self.artifacts(key)?.is_dir() {
+                        r.artifacts = Some(String::new());
+                    }
+                }
+                queue.put(&spec)?;
+                run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
+                moved.queued.push(spec);
             }
-            queue.put(&spec)?;
-            run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
-            moved.queued.push(spec);
+            if !passed {
+                break;
+            }
         }
         // said once, the moment it is so
         if let Some(job) = run.progress.failed.clone() {
@@ -279,8 +293,30 @@ impl Runs {
             out: BTreeMap::new(),
             failed_name: None,
             failing: None,
+            proven: BTreeSet::new(),
         };
         self.advance(&key, &graph, run, queue, now)
+    }
+
+    /// The legs of `spec`'s run that already passed on its commit, by the
+    /// name of their checks (what a merge queue proved, its base does not
+    /// repeat): they count as passed, now or once they may start. A job that
+    /// others need still runs, for its outputs and artifacts
+    pub fn prove(&self, spec: &JobSpec, names: BTreeSet<String>, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
+        let graph = Graph::parse(run.source.as_bytes())?;
+        for queued in queue.list() {
+            let named = queued.name.as_ref().unwrap_or(&queued.job_name);
+            let Some((job, leg)) = run.out.get(&queued.job).cloned() else { continue };
+            if names.contains(named) && !graph.needed(&job) {
+                queue.take(&queued.job)?;
+                run.out.remove(&queued.job);
+                run.progress.report(&job, leg, Conclusion::Success, BTreeMap::new())?;
+            }
+        }
+        run.proven = names;
+        self.advance(key, &graph, run, queue, now)
     }
 
     /// A queued job is done: what may start now is queued. A job of no run
@@ -606,6 +642,38 @@ jobs:
             assert_eq!(moved.cancel.len(), if fail_fast { 3 } else { 1 }, "{fail_fast}");
             assert_eq!(live(&queue), "failed, 3 still running t (1)", "{fail_fast}");
         }
+    }
+
+    #[test]
+    fn what_already_passed_on_the_commit_does_not_run_again() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), FIVE);
+        let passed = ["a", "e", "c"].map(String::from).into();
+        let moved = queue.runs().prove(job(&first, "a"), passed, &queue, 20).unwrap();
+        assert!(moved.queued.is_empty());
+        // e needs c, so c runs again for it; a is needed by report too
+        let mut waiting: Vec<String> = queue.list().into_iter().map(|s| s.job_name).collect();
+        waiting.sort();
+        assert_eq!(waiting, ["a", "b", "c", "lint"]);
+        for n in ["a", "b", "lint"] {
+            done(&queue, job(&first, n), Conclusion::Success, &[]);
+        }
+        // e passed already: it is counted the moment it may start
+        let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
+        assert_eq!(names(&after.queued), ["report"]);
+        let end = done(&queue, &after.queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Success));
+
+        // a leg of a matrix by its own check's name, and a run all proven ends
+        let tmp = tempfile::TempDir::new().unwrap();
+        let matrix = "on: push\njobs:\n  t:\n    runs-on: nixos\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: t}]\n";
+        let (queue, first) = of(tmp.path(), matrix);
+        queue.runs().prove(&first[0], ["t (2)".to_string()].into(), &queue, 20).unwrap();
+        assert_eq!(names(&queue.list()), ["t (1)"]);
+        let (queue, first) = of(tempfile::TempDir::new().unwrap().path(), matrix);
+        let end = queue.runs().prove(&first[0], ["t (1)", "t (2)"].map(String::from).into(), &queue, 20).unwrap();
+        assert_eq!(end.finished, Some(Conclusion::Success));
+        assert!(queue.list().is_empty() && queue.runs().live("tool").is_empty());
     }
 
     #[test]

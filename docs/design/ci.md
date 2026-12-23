@@ -3,8 +3,8 @@
 For the checks and release gate of Commonty itself, see
 [Repository CI](repository-ci.md).
 
-Status: designed 2026-12-05 (David, in conversation). Parts are built; Built
-and not yet, near the end, says which. Open questions are listed there too.
+Status: designed 2026-12-05 (David, in conversation) and partly built (Built
+and not yet, at the end). Open questions are listed near the end.
 
 This page covers running members' workflows for their repositories on
 Commonty Git (git.md): builds, tests, releases, packages and deploys, like
@@ -405,14 +405,17 @@ branch_protection_rule        a protection rule changed
 deployment / deployment_status   environments' deployments
 registry_package              a package published (Packages)
 member                        someone given or losing access (accounts.md, Access)
-gollum, discussion, discussion_comment, merge_group, page_build
-                              when wikis, discussions, the merge queue and hosting exist
+merge_group                   a merge queue candidate (git.md, Merge queue)
+gollum, discussion, discussion_comment, page_build
+                              when wikis, discussions and hosting exist
 ```
 
 - Workflows come from the event's commit: a push's and a pull request's
   own, everything else the default branch's, as on GitHub. A pull request
   runs its head commit (`refs/pull/<n>/head`): merging happens on a device,
-  so there is no merge commit to test.
+  so there is no merge commit to test. The merge queue is the exception: its
+  candidate is the merge itself, raised as `merge_group` (git.md, Merge
+  queue).
 - GitHub's filter rules: `branches`, `tags`, `paths` and their `-ignore`
   forms, `!` patterns, the last match deciding; a workflow with only branch
   filters skips tags and the other way round; paths are not read for tags,
@@ -795,6 +798,28 @@ Threats, and the test for each:
   path offline; `ci-vm-ubuntu-full` runs the VM test's job in it through
   the executor (the laptop, its store on the data disk). The slim image
   keeps the `ubuntu-slim` label.
+- The full image's test need not build GitHub's stages each time. Every
+  stage but ours, flattened into one disk, may be published once as release
+  assets in parts and pinned in `core/ci/images/ubuntu-full/stored.json`;
+  the test then downloads it, checks each part and the whole against those
+  hashes, and builds only our stage over it. It is used only while GitHub's
+  last stage is the very derivation the disk was made from, so a change to
+  the recipe, the lock, the replay or nixpkgs builds from the recipe again.
+  A box never reads it: `ci-image-ubuntu-full` builds every stage.
+  `core/ci/images/ubuntu-full/stored.sh make <dir>` (on a machine with KVM)
+  writes the parts and `stored.json` and prints the command that publishes
+  them; `stored.sh check` builds the recipe and compares. The build is not
+  expected to be the same bytes twice (a booted VM writes times and random
+  seeds into the disk), so what it holds them to is the software report
+  GitHub's stages write. Nothing is published yet, so the test builds every
+  stage.
+  Threats, each with its test (`vm-builds`, `.github/tests`):
+  - a changed or swapped asset: a fixed-output fetch and the whole disk's
+    hash, both from the reviewed commit;
+  - a disk that no longer matches the recipe: not used (stale pin);
+  - a stored disk reaching a box: the box's image never reads it;
+  - a box offered an image whose test never passed: `.github/full-image.py`
+    fails `os-required`.
 - The full image, tried with real workflows (`tests/ci/ubuntu-full-workflows.sh`,
   2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
   (`lic-headers`: docker run), google/gson (setup-java, Maven, JDK 11 to 25)

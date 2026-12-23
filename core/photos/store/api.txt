@@ -155,6 +155,7 @@ crate::library: impl Photos :: pub fn settle(&self)
 crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
+crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
 crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>
@@ -205,6 +206,7 @@ crate::library: pub trait Blobs: Sync :: fn put(&self, name: &str, bytes: &[u8])
 crate::library: pub trait Blobs: Sync :: fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String>
 crate::library: pub trait Blobs: Sync :: fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String>
 crate::library: pub trait Blobs: Sync :: fn sources_done(&self) -> Result<(), String>
+crate::library: pub trait Blobs: Sync :: fn update(&self, name: &str, _join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression

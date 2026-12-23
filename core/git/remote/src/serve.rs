@@ -81,6 +81,10 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Ok(())
     });
     match req {
+        Request::GitTalk { action } => {
+            let action: crate::app::Action = serde_json::from_value(action).map_err(|e| format!("not an action: {e}"))?;
+            run(with, |c| local.run(c, action.clone())).map(Reply::Json)
+        }
         Request::GitRepos => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
@@ -386,55 +390,26 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 
 // The jobs a push's refs raise, into the device's CI queue
 fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    use commonty_ci_workflow::event::{Repo, ZERO};
+    use commonty_ci_workflow::event::ZERO;
     if done.is_empty() {
         return Ok(());
     }
-    let bare = local.bare(repo);
-    let meta = run(with, |c| Ok(crate::repo::locate(c, repo).0.map(|(_, m)| m)))?.ok_or("no such repository")?;
-    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
-    let git = Git::at(&bare);
-    let mut updated = Vec::new();
-    for dst in done {
-        let after = git
-            .cmd()
-            .args(["rev-parse", "--verify", "-q", &format!("{dst}^{{commit}}")])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_else(|| ZERO.to_string());
-        let before = listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string());
-        updated.push((dst.clone(), before, after));
-    }
-    let on_failure = run(with, |c| Ok(crate::secrets::on_failure(c, repo)))?;
-    let settings = commonty_ci_workflow::Settings { on_failure, ..Default::default() };
-    let queue = crate::dispatch::Queue::at(&local.dir);
-    for event in crate::dispatch::push_events(&r, &updated, &bare, &local.username) {
-        let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
-        // every action the workflows use pinned, imported on first use; a
-        // workflow whose actions cannot be is listed with why, as invalid
-        let (lock, failed) = run(with, |c| {
-            let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
-            Ok((crate::actions::signed_for_job(c, &lock), failed))
-        })?;
-        let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
-        let d = crate::dispatch::Dispatch {
-            pull: None,
-            repo: &r,
-            settings: &settings,
-            account_mode: commonty_ci_core::trigger::SecretMode::Broker,
-            who: commonty_ci_workflow::Who { writer: true, approved: false },
-            allowance_left: crate::dispatch::allowance_left(&local.dir, crate::repo::now()),
-            now: crate::repo::now(),
-            actions: Some(&lock),
-        };
-        let (_, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
-        for (path, why) in failed.into_iter().chain(invalid) {
-            eprintln!("git: {repo}: {path}: {why}");
-        }
-    }
-    Ok(())
+    let git = Git::at(&local.bare(repo));
+    let updated: Vec<(String, String, String)> = done
+        .iter()
+        .map(|dst| {
+            let after = git
+                .cmd()
+                .args(["rev-parse", "--verify", "-q", &format!("{dst}^{{commit}}")])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|| ZERO.to_string());
+            (dst.clone(), listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string()), after)
+        })
+        .collect();
+    run(with, |c| crate::queue::raise(c, local, repo, &updated, &[]))
 }
 
 // A push: the command's pack taken into the app's copy, the forced updates
