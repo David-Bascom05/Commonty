@@ -679,6 +679,22 @@ in
     commontyGit = pkgs.callPackage ../core/git/package.nix { testing = true; };
   };
 
+  # hostile HTML in the window's mail frame (part of `app`, and alone here:
+  # the walk runs in app.yml, this did not)
+  app-mail-frame = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.mail-frame;
+  # no window command reads a member's files unlisted (part of `app` too)
+  app-audit = self.checks.${pkgs.stdenv.hostPlatform.system}.app.entries.audit;
+
+  # the update replay rules' tests
+  updates =
+    let
+      rust = import ../core/rust.nix {
+        inherit pkgs;
+        lib = pkgs.lib;
+      };
+    in
+    (rust.tested (rust.workspace { }).workspaceMembers.commonty-updates-core).test;
+
   # the app for Android, as phones install it (unsigned; app/android.nix)
   android-apk = android.release;
   # installed and started on an Android 13 emulator, then walked through

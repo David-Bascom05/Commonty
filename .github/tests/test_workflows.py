@@ -76,7 +76,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # not on the nightly run either, which ends before the release window
-        self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("early", "vm", "vm-windows"):
