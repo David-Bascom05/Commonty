@@ -46,14 +46,16 @@ impl Client {
         Ok(())
     }
 
-    // The places that refuse `device` by now: the account they hold is on
-    // one line with this device's, a link behind or ahead of it alike (another
-    // device may have changed it since), and does not list `device`
+    // The places that refuse `device` from now on: the account they hold has
+    // the link that took it off. It is this device's account, or goes on from
+    // it (another device may have changed it since), or ends before it but
+    // past that link. One that only does not list `device` may be from before
+    // it was added: whoever brings the links in between is taken there
     pub(super) fn places_without(&self, device: u64) -> Vec<u64> {
         let without = |s: &Arc<dyn PieceStore>| {
             let Ok(a) = s.get(ACCOUNT).map_err(Error::from).and_then(|b| Account::decode(&b)) else { return false };
-            a.devices().iter().all(|m| m.id != device)
-                && (self.account.extends(&a) || (a.extends(&self.account) && a.valid()))
+            let past = || self.account.dropped_at(device).is_some_and(|n| a.len() >= n) && self.account.extends(&a);
+            a.devices().iter().all(|m| m.id != device) && ((a.extends(&self.account) && a.valid()) || past())
         };
         self.stores.iter().filter(|(_, s)| without(s)).map(|(p, _)| *p).collect()
     }
