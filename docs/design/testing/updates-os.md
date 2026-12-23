@@ -45,10 +45,9 @@ Lost data and lost keys first.
   test turns redistributable firmware and microcode off and no VM has the
   hardware. Only real hardware finds a new one; what was learned can be held
   by evaluating the box's settings (built: `early-boot`).
-- **Three broken app updates, 2026-12-11.** I found no record of them in the
-  repository, so this page does not say what broke. No test installs the
-  version before and updates it, so any fault between download and first
-  start would pass.
+- **Three app updates, 2026-12-11, broke accounts on upgrade**: new code on
+  data an older release wrote. No test opens an older release's data folder
+  with the new app (item 6).
 - **A box handed the index from before a release** (fixed in 1dd68951): VM
   tests serve files from one local server, which has no cache.
 
@@ -119,7 +118,8 @@ Ranked by faults caught for the work and the seconds. Times are from a
 | 3 | Signed files as deployed boxes read them: no new field in the index or a rollback order | A release that stops every box updating for good | queue, under 1 s | built |
 | 4 | The boot settings real hardware needed, asserted by evaluation | The AMD boot failures coming back | queue, seconds | built |
 | 5 | Old agent, then new, a power cut at every step (`sim.py --from`) | Versions side by side over one state | on demand, 12 s after building the old agent | built |
-| 6 | The app of the last release updates itself to the new build and starts, per system | The 2026-12-11 class | the app's bundle jobs, minutes | not built: needs macOS and Windows runners |
+| 6 | Data folders the last three releases wrote, opened by the new app: the account is there, unlocks, and reads what it held | The 2026-12-11 class | queue, seconds | to build |
+| 7 | An installed app updates itself to the new build and starts, per system | An update that does not install or start | the app's bundle jobs, minutes | not built: needs macOS and Windows runners |
 
 The first two run in `os.yml`, not as a Nix check: they need mounts of their
 own, which a Nix build may not make.
@@ -137,8 +137,36 @@ testing across the Nix and shell. Nothing here should be deleted yet: the
 `core/updates/core` unit tests and contract tests overlap, but cost
 milliseconds.
 
-**For David.** The app has no way back from a version that does not start: the
-box does, the app does not. That is a product change, not a test.
+## For David: going back from a version that does not start
+
+The box does this; the app does not. **Proposal:** keep the last version that
+started, and go back to it by itself after two failed starts.
+
+"Started" means the window is up and the account's data opened. A small file
+in the data folder names the running version and counts its starts; it is
+cleared on "started". At the third start of a version that never cleared it,
+the kept one is put back and the bad one is not installed again.
+
+| System | How it goes back | Cost |
+|---|---|---|
+| Linux AppImage | Keep a copy before the updater replaces it, rename it back | About 180 MB of disk; the least work |
+| macOS | Keep the old `.app` beside the new one, swap them | About 25 MB; a signed bundle must be moved whole |
+| Windows | Keep the old setup program, run it again | About 20 MB; an installer window shows |
+| Linux deb, rpm | Keep the old package, install it again | About 30 MB; asks for the password, so not by itself |
+| Android | Not possible: the system refuses an older package, and removing the app erases its data | The fix is a newer release |
+
+- **A version that dies before its own code runs** (a missing library) cannot
+  count itself. That needs a small starter beside the app that updates never
+  replace: one more program per system, to sign and to get right. Without it,
+  only a crash after the program has begun is caught.
+- **Data.** Going back is safe only if the old version reads what the new one
+  wrote before it failed. Every release would have to keep that, as boxes do
+  (promise 3), and be tested for it: item 6 run the other way round.
+- **A person can be held on an old version** by whatever makes the new one
+  fail for them alone, until the next release.
+
+Roughly: AppImage, macOS and Windows without the starter are a few days with
+their tests; the starter and deb/rpm are as much again.
 
 ## New libraries
 
