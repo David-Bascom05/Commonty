@@ -67,7 +67,7 @@ crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet
-crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Wallet
+crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Result<Wallet, String>
 crate::tokens: impl Wallet :: pub fn left(&self) -> usize
 crate::tokens: impl Wallet :: pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String>
 crate::tokens: impl Wallet :: pub fn refill_with(&self, t: u64, issue: &mut dyn FnMut(&Pending) -> Result<Vec<Token>, String>) -> Result<usize, String>

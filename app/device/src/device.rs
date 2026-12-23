@@ -206,6 +206,26 @@ fn update_ready() -> Option<String> {
     None
 }
 
+const SETTINGS: &str = "settings.json";
+
+// the settings on the disk, those before kept beside. Over ones that cannot
+// be read now nothing is written; damaged past help, they are set aside
+fn keep_settings(dir: &Path, next: &Settings) -> Result<(), String> {
+    use commonty_storage::kept;
+    let path = dir.join(SETTINGS);
+    match kept::read_or_last(&path, Settings::read) {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            if let Some(b) = kept::read(&path).map_err(|e| e.to_string())? {
+                kept::set_aside(&path, &b).map_err(|e| e.to_string())?;
+            }
+        }
+        Err(e) => return Err(format!("this device's settings cannot be read now, so nothing was changed: {e}")),
+        Ok(_) => {}
+    }
+    let bytes = serde_json::to_vec_pretty(next).map_err(|e| e.to_string())?;
+    kept::write_keeping_last(&path, &bytes).map_err(|e| e.to_string())
+}
+
 impl Device {
     pub fn open(dir: &Path) -> Device {
         Device::with_store(dir, keystore::open(dir))
@@ -229,9 +249,13 @@ impl Device {
         passkey: Option<Box<dyn Authenticator>>,
     ) -> Device {
         move_storage(dir);
-        let settings = fs::read(dir.join("settings.json"))
-            .map(|b| Settings::parse(&b))
-            .unwrap_or_default();
+        // the ones before stand in for damaged ones; ones that cannot be
+        // read now are not written over (`keep_settings`)
+        let settings = commonty_storage::kept::read_or_last(&dir.join(SETTINGS), Settings::read);
+        if let Err(e) = &settings {
+            eprintln!("settings: the defaults for now: {e}");
+        }
+        let settings = settings.ok().flatten().map_or_else(Settings::default, |s| s.0);
         let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
         let settings_copy = settings.clone();
         Device(Arc::new(Parts {
@@ -1418,9 +1442,7 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1434,9 +1456,7 @@ impl Device {
         }
         let mut next = inner.settings.clone();
         next.apps = apps;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1450,9 +1470,7 @@ impl Device {
         }
         let mut next = inner.settings.clone();
         next.home_order = order;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1462,9 +1480,7 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         next.set(name, value)?;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.lock.set_idle_minutes(next.idle_minutes);
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
@@ -1545,6 +1561,39 @@ fn keep_missing(after: &Client) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // What the person chose outlives a damaged file and is never written
+    // over by the defaults
+    #[test]
+    fn settings_that_do_not_read_are_not_the_defaults_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS);
+        let mut s = Settings { idle_minutes: 7, ..Settings::default() };
+        keep_settings(dir.path(), &s).unwrap();
+        s.previews.insert("mail".into(), false);
+        keep_settings(dir.path(), &s).unwrap();
+        let open = || commonty_storage::kept::read_or_last(&path, Settings::read);
+        // cut short: the ones before stand in
+        std::fs::write(&path, b"{\"idle").unwrap();
+        assert_eq!(open().unwrap().unwrap().0.idle_minutes, 7);
+        // not to be read now: nothing is written
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(open().is_err() && keep_settings(dir.path(), &Settings::default()).is_err() && path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        // both damaged: set aside, and the next choice is kept
+        for f in ["settings.json", "settings.json.last"] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        assert!(open().is_err());
+        keep_settings(dir.path(), &s).unwrap();
+        assert_eq!(open().unwrap().unwrap().0, s);
+        // each damaged one is still there, the one cut short first
+        for (n, was) in [(1, &b"{\"idle"[..]), (2, b"x")] {
+            assert_eq!(std::fs::read(dir.path().join(format!("settings.json.unreadable-{n}"))).unwrap(), was);
+        }
+    }
+
     use commonty_app_keystore::FileStore;
     use commonty_storage::keys::Keys;
 

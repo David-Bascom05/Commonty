@@ -176,7 +176,7 @@ impl PhotosAlbumsExt for Device {
     fn shared_cache_get(&self, name: &str) -> Option<Value> {
         let p = crate::photos::library_of(self).ok()?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        lib.local(&format!("shared/{name}")).and_then(|b| serde_json::from_slice(&b).ok())
+        lib.local(&format!("shared/{name}")).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok())
     }
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
