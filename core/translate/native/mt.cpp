@@ -128,6 +128,8 @@ int main(int argc, char ** argv) {
     ggml_backend_load_all();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = gpu;
+    // the GPU has its own copy: the file is not to stay in memory beside it
+    if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_DIRECT_IO;
     llama_model * model = argc > 1 ? llama_model_load_from_file(argv[1], mp) : nullptr;
     if (!model) { fprintf(stderr, "mt: no model\n"); return 1; }
     auto cp = llama_context_default_params();
@@ -145,7 +147,7 @@ int main(int argc, char ** argv) {
     // batch of a new size first needs them.
     {
         const tokens word = cut(e.vocab, "你好。", false);
-        for (int n : {1, 2, 4, 8, 16, 33, BATCH}) {
+        for (int n : {1, 2, 4, 8, 16, 24, 32, BATCH}) {
             tokens all;
             while ((int) all.size() < n) all.push_back(word[all.size() % word.size()]);
             for (size_t first : {(size_t) 0, all.size() - 1}) {

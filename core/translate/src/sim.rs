@@ -103,7 +103,7 @@ pub fn run<R: Recogniser, T: Translator>(
                         all.push_str(part.trim());
                     }
                 }
-                Event::Heard { .. } => {}
+                Event::Heard { .. } | Event::Draft { .. } => {}
             }
         }
     }

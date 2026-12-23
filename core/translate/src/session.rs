@@ -2,7 +2,7 @@
 //! earbuds and the phone's speaker out, while the speaker is still talking.
 
 use crate::audio::{self, RATE};
-use crate::engines::{Recogniser, Translator};
+use crate::engines::{Heard, Recogniser, Translator};
 use crate::policy::{Committer, Policy};
 use crate::{text, Lang};
 use zeroize::Zeroize;
@@ -33,15 +33,20 @@ pub struct Settings {
     /// the newest source units not yet given to the translator, as the
     /// recogniser often changes them
     pub source_hold: usize,
+    /// but not where they were heard the same in two steps
+    pub steady: bool,
     /// a pause this long ends a segment
     pub pause_ms: usize,
     /// a segment this long is ended anyway, so a pass stays quick
     pub most_ms: usize,
+    /// silence after the last sound with which the recogniser has heard it
+    /// for good; until then it is asked again
+    pub settle_ms: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mine: Lang::En, mode: Mode::Conversation, voice: true, screen: true, policy: Policy::Agree, source_hold: 1, pause_ms: 600, most_ms: 10_000 }
+        Settings { mine: Lang::En, mode: Mode::Conversation, voice: true, screen: true, policy: Policy::Agree, source_hold: 1, steady: false, pause_ms: 600, most_ms: 10_000, settle_ms: 200 }
     }
 }
 
@@ -51,6 +56,8 @@ pub enum Event {
     Heard { lang: Lang, text: String, last: bool },
     /// newly committed translation, for the screen
     Show { lang: Lang, new: String },
+    /// what may follow it, still open: shown grey, and replaced by the next
+    Draft { lang: Lang, text: String },
     /// a phrase to say
     Say { sink: Sink, lang: Lang, text: String },
     /// the segment's translation, whole
@@ -76,6 +83,7 @@ pub struct Ears<R> {
     pub asr: R,
     pause_ms: usize,
     most_ms: usize,
+    settle_ms: usize,
     pcm: Vec<i16>,
     segment: u64,
     /// speech has begun: from here the segment's audio only grows, as an
@@ -84,6 +92,9 @@ pub struct Ears<R> {
     /// our own voice is coming out of the phone's speaker
     speaking: bool,
     noise: audio::Noise,
+    /// the last answer, and where the speech in it ended, while nothing more
+    /// has been said
+    heard: Option<(Heard, usize)>,
 }
 
 impl<R: Recogniser> Ears<R> {
@@ -91,7 +102,7 @@ impl<R: Recogniser> Ears<R> {
         // room for the longest segment up front, so audio is never left
         // behind in a smaller buffer that growing gave back
         let room = (settings.most_ms + 5_000) * RATE / 1000;
-        Ears { asr, pause_ms: settings.pause_ms, most_ms: settings.most_ms, pcm: Vec::with_capacity(room), segment: 0, open: false, speaking: false, noise: audio::Noise::default() }
+        Ears { asr, pause_ms: settings.pause_ms, most_ms: settings.most_ms, settle_ms: settings.settle_ms, pcm: Vec::with_capacity(room), segment: 0, open: false, speaking: false, noise: audio::Noise::default(), heard: None }
     }
 
     /// Audio as captured. What does not fit before the next step is dropped.
@@ -108,23 +119,41 @@ impl<R: Recogniser> Ears<R> {
     pub fn hear(&mut self, end: bool) -> Result<Option<Phrase>, String> {
         let threshold = self.noise.threshold();
         if !self.open {
-            let start = audio::speech_start(&self.pcm, threshold);
-            self.forget(start.unwrap_or(self.pcm.len()).saturating_sub(LEAD));
-            if start.is_none() {
+            if !self.forget_silence(threshold) {
                 return Ok(None);
             }
             self.open = true;
         }
-        let last = end || audio::trailing_silence_ms(&self.pcm, threshold) >= self.pause_ms || self.pcm.len() * 1000 / RATE >= self.most_ms;
-        let heard = self.asr.recognise(self.segment, &self.pcm)?;
+        // what comes after a pause is another segment's, also where so much
+        // came at once that the next words are already here
+        let pause = audio::pause(&self.pcm, threshold, self.pause_ms);
+        let upto = pause.unwrap_or(self.pcm.len());
+        let last = pause.is_some() || end || self.pcm.len() * 1000 / RATE >= self.most_ms;
+        // silence since the last words changes none of them
+        let spoken = audio::speech_end(&self.pcm[..upto], threshold).unwrap_or(0);
+        let heard = match self.heard.take() {
+            Some((heard, at)) if spoken <= at => heard,
+            _ => self.asr.recognise(self.segment, &self.pcm[..upto])?,
+        };
         let from = heard.lang.unwrap_or_else(|| text::detect(&heard.text));
-        let phrase = Phrase { segment: self.segment, from, text: heard.text, last };
+        let phrase = Phrase { segment: self.segment, from, text: heard.text.clone(), last };
         if last {
-            self.forget(self.pcm.len());
+            self.forget(upto);
+            self.forget_silence(threshold);
             self.segment += 1;
             self.open = false;
+        } else {
+            // the last sounds of a word need a little silence after them
+            self.heard = (upto >= spoken + self.settle_ms * RATE / 1000).then_some((heard, spoken));
         }
         Ok(Some(phrase))
+    }
+
+    /// Lets go of what lies before the next speech; false where there is none
+    fn forget_silence(&mut self, threshold: f32) -> bool {
+        let start = audio::speech_start(&self.pcm, threshold);
+        self.forget(start.unwrap_or(self.pcm.len()).saturating_sub(LEAD));
+        start.is_some()
     }
 
     fn forget(&mut self, n: usize) {
@@ -145,11 +174,13 @@ pub struct Interpreter<T> {
     committer: Committer,
     translated: String,
     unsaid: String,
+    /// the last words heard, as they were
+    heard: String,
 }
 
 impl<T: Translator> Interpreter<T> {
     pub fn new(settings: Settings, mt: T) -> Self {
-        Interpreter { settings, mt, committer: Committer::default(), translated: String::new(), unsaid: String::new() }
+        Interpreter { settings, mt, committer: Committer::default(), translated: String::new(), unsaid: String::new(), heard: String::new() }
     }
 
     /// The phrases of a segment in order; some may be left out, the last never
@@ -166,6 +197,7 @@ impl<T: Translator> Interpreter<T> {
             self.committer = Committer::default();
             self.translated.clear();
             self.unsaid.clear();
+            self.heard.clear();
         }
         Ok(events)
     }
@@ -176,9 +208,13 @@ impl<T: Translator> Interpreter<T> {
             Lang::Zh => Lang::En,
         };
         let units = text::units(heard);
-        let keep = if last { units.len() } else { units.len().saturating_sub(self.settings.source_hold) };
+        // a word heard the same twice has ended
+        let steady = self.heard == heard;
+        let keep = if last || (steady && self.settings.steady) { units.len() } else { units.len().saturating_sub(self.settings.source_hold) };
+        self.heard = heard.to_string();
         let source = units[..keep].concat();
         let mut new = String::new();
+        let mut draft = None;
         // offline says nothing before the pause, so nothing is made before it
         let wanted = last || (source != self.translated && self.settings.policy != Policy::Offline);
         if !source.is_empty() && wanted {
@@ -186,11 +222,15 @@ impl<T: Translator> Interpreter<T> {
             let made = self.mt.translate(from, to, &source, &committed, last)?;
             let sure = text::units(made.text.get(..made.sure).unwrap_or_default()).len();
             new = self.committer.offer(self.settings.policy, &made.text, keep, sure, last);
+            draft = made.text.strip_prefix(&self.committer.committed()).map(str::to_string);
             self.translated = source;
         }
         let mine = from == self.settings.mine;
         if !new.is_empty() && self.settings.screen {
             events.push(Event::Show { lang: to, new: new.clone() });
+        }
+        if let (true, Some(text)) = (self.settings.screen, draft) {
+            events.push(Event::Draft { lang: to, text });
         }
         if self.settings.voice {
             self.unsaid += &new;
@@ -246,7 +286,7 @@ impl<R: Recogniser, T: Translator> Session<R, T> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::engines::{Heard, Translation};
+    use crate::engines::Translation;
 
     /// Hears one word of a script for every 200 ms of audio
     pub struct Script(pub &'static str);
@@ -290,6 +330,39 @@ pub(crate) mod tests {
         events
     }
 
+    #[test]
+    fn silence_is_heard_once() {
+        struct Counting(usize);
+        impl Recogniser for Counting {
+            fn recognise(&mut self, _: u64, _: &[i16]) -> Result<Heard, String> {
+                self.0 += 1;
+                Ok(Heard { text: "hello".into(), lang: Some(Lang::En) })
+            }
+        }
+        let mut s = Session::new(Settings { mine: Lang::Zh, pause_ms: 1000, ..Settings::default() }, Counting(0), Echo);
+        s.push(&tone(400));
+        s.step(false).unwrap();
+        for _ in 0..4 {
+            s.push(&vec![0; RATE / 4]);
+            s.step(false).unwrap();
+        }
+        assert!(s.held().len() <= LEAD, "the pause ended it");
+        assert_eq!(s.ears.asr.0, 2, "once while speaking and once with silence after");
+    }
+
+    #[test]
+    fn a_pause_inside_what_came_ends_the_segment_there() {
+        let mut s = Session::new(Settings::default(), Script("我们明天早上九点见面好吗"), Echo);
+        let mut all = tone(1000);
+        all.extend(vec![0; RATE]);
+        all.extend(tone(1000));
+        s.push(&all);
+        let done = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Done { .. }));
+        assert!(done(&s.step(false).unwrap()));
+        assert!(!s.held().is_empty(), "the next words are kept");
+        assert!(done(&s.step(true).unwrap()));
+    }
+
     fn sinks(events: &[Event]) -> Vec<Sink> {
         events.iter().filter_map(|e| match e { Event::Say { sink, .. } => Some(*sink), _ => None }).collect()
     }
@@ -320,7 +393,7 @@ pub(crate) mod tests {
         assert!(sinks(&events).is_empty() && events.iter().any(|e| matches!(e, Event::Show { .. })));
         let voice_only = Settings { screen: false, ..Settings::default() };
         let events = run(voice_only, "我们明天见面好吗");
-        assert!(!sinks(&events).is_empty() && !events.iter().any(|e| matches!(e, Event::Show { .. })));
+        assert!(!sinks(&events).is_empty() && !events.iter().any(|e| matches!(e, Event::Show { .. } | Event::Draft { .. })));
     }
 
     #[test]

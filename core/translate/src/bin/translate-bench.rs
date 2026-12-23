@@ -17,8 +17,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
-  [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1]
-  [--limit N] [--out report.json]
+  [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600]
+  [--limit N] [--out report.json] [--free]
   [--live SECONDS [--gap-ms 800]]: in real time, listening and translating at once; 0 for once through
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
 --asr oracle: the reference's words at an even rate, to time translation alone";
@@ -123,7 +123,7 @@ impl<E: Recogniser> Recogniser for Timed<E> {
     }
 }
 
-struct Boxed(Box<dyn Translator>);
+struct Borrowed<'a>(&'a mut dyn Translator);
 
 impl<E: Translator> Translator for Timed<E> {
     fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String> {
@@ -131,7 +131,7 @@ impl<E: Translator> Translator for Timed<E> {
     }
 }
 
-impl Translator for Boxed {
+impl Translator for Borrowed<'_> {
     fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<Translation, String> {
         self.0.translate(from, to, source, committed, last)
     }
@@ -178,6 +178,8 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
     let units = |s: &live::Said| text::units(&items[s.item].reference).len();
     let delays: Vec<f64> = l.said.iter().flat_map(|s| s.delays(units(s))).collect();
     let first: Vec<f64> = l.said.iter().filter_map(live::Said::first).collect();
+    let seen: Vec<f64> = l.said.iter().flat_map(|s| s.seen(units(s))).collect();
+    let first_seen: Vec<f64> = l.said.iter().filter_map(|s| s.seen.first().map(|at| at - s.start)).collect();
     let mut minutes: Vec<Vec<f64>> = Vec::new();
     for s in &l.said {
         let m = (s.start / 60_000.0) as usize;
@@ -190,6 +192,8 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
     let report = json!({
         "sentences": l.said.len(),
         "delay_median_ms": round(live::quantile(&delays, 0.5)), "delay_p90_ms": round(live::quantile(&delays, 0.9)),
+        "seen_median_ms": round(live::quantile(&seen, 0.5)), "seen_p90_ms": round(live::quantile(&seen, 0.9)),
+        "first_seen_median_ms": round(live::quantile(&first_seen, 0.5)), "open_words": l.open, "open_changed": l.changed,
         "first_text_median_ms": round(live::quantile(&first, 0.5)), "first_text_p90_ms": round(live::quantile(&first, 0.9)),
         "delay_by_minute_ms": minutes.iter().map(|m| round(live::quantile(m, 0.5))).collect::<Vec<_>>(),
         "recognise": times(&l.recognise), "translate": times(&l.translate), "skipped": l.skipped, "taken_back": l.taken_back,
@@ -212,7 +216,7 @@ fn bench(args: &[String]) -> Result<(), String> {
     let policy = Policy::parse(&value("--policy").unwrap_or_else(|| "agree".into())).ok_or(HELP)?;
     let chunk_ms = number("--chunk-ms", 500)?;
     let limit = number("--limit", usize::MAX)?;
-    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, ..Settings::default() };
+    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, settle_ms: number("--settle-ms", 200)?, steady: args.iter().any(|a| a == "--steady"), pause_ms: number("--pause-ms", 600)?, ..Settings::default() };
     let lines = std::fs::read_to_string(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     if let Some(seconds) = value("--live") {
@@ -225,9 +229,13 @@ fn bench(args: &[String]) -> Result<(), String> {
     };
     let dir = data.parent().map(PathBuf::from).unwrap_or_default();
     let started = Instant::now();
-    let clock = || started.elapsed().as_secs_f64() * 1000.0;
+    // --free: as if computing took no time, to see what the policy alone waits
+    let free = args.iter().any(|a| a == "--free");
+    let clock = || if free { 0.0 } else { started.elapsed().as_secs_f64() * 1000.0 };
     let mut runs = Vec::new();
     let (asr_time, mt_time) = (Rc::new(Cell::new((0.0, 0))), Rc::new(Cell::new((0.0, 0))));
+    // one translator for all of them: each sentence ends with its last words, which clear it
+    let mut engine = translator(&mt)?;
     for item in &items {
         let pcm = samples(&std::fs::read(dir.join(&item.audio)).map_err(|e| format!("{}: {e}", item.id))?)?;
         let recogniser = match asr.as_str() {
@@ -239,7 +247,7 @@ fn bench(args: &[String]) -> Result<(), String> {
         };
         // both directions are measured: "mine" is whichever this is not
         let settings = Settings { mine: item.to, ..settings };
-        let mut session = Session::new(settings, Timed(recogniser, asr_time.clone()), Timed(Boxed(translator(&mt)?), mt_time.clone()));
+        let mut session = Session::new(settings, Timed(recogniser, asr_time.clone()), Timed(Borrowed(engine.as_mut()), mt_time.clone()));
         let run = sim::run(&mut session, voice.as_mut(), &pcm, chunk_ms, &clock).map_err(|e| format!("{}: {e}", item.id))?;
         eprintln!("{} first audio {:?} ms: {}", item.id, run.first_audio_ms.map(f64::round), run.translation);
         runs.push(run);

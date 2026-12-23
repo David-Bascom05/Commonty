@@ -16,19 +16,32 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Default)]
 pub struct Said {
     pub item: usize,
+    /// where its recording begins; the room is heard before the speech
+    pub from: f64,
     pub start: f64,
     pub end: f64,
     pub heard: String,
     pub translation: String,
     /// when each translated unit stood on the screen
     pub at: Vec<f64>,
+    /// and when a unit was first seen in its place, though it may have changed
+    pub seen: Vec<f64>,
 }
 
 impl Said {
     /// How long after its place in the speech each unit came
     pub fn delays(&self, reference_units: usize) -> Vec<f64> {
-        let each = (self.end - self.start) / self.at.len().max(reference_units).max(1) as f64;
-        self.at.iter().enumerate().map(|(i, at)| at - self.start - i as f64 * each).collect()
+        self.after(&self.at, reference_units)
+    }
+
+    /// The same for when each was first seen
+    pub fn seen(&self, reference_units: usize) -> Vec<f64> {
+        self.after(&self.seen, reference_units)
+    }
+
+    fn after(&self, times: &[f64], reference_units: usize) -> Vec<f64> {
+        let each = (self.end - self.start) / times.len().max(reference_units).max(1) as f64;
+        times.iter().enumerate().map(|(i, at)| at - self.start - i as f64 * each).collect()
     }
 
     pub fn first(&self) -> Option<f64> {
@@ -46,6 +59,9 @@ pub struct Live {
     pub skipped: usize,
     /// segments whose words on screen are not the translation at its end
     pub taken_back: usize,
+    /// words shown while still open, and how many of those were then changed
+    pub open: usize,
+    pub changed: usize,
 }
 
 struct Waiting {
@@ -77,9 +93,11 @@ pub fn run<R: Recogniser, T: Translator + Send>(
         let pcm = &sentences[item];
         let threshold = audio::Noise::of(pcm);
         let at = |n: Option<usize>, or: usize| ms(stream.len() + n.unwrap_or(or));
-        said.push(Said { item, start: at(audio::speech_start(pcm, threshold), 0), end: at(audio::speech_end(pcm, threshold), pcm.len()), ..Said::default() });
+        said.push(Said { item, from: ms(stream.len()), start: at(audio::speech_start(pcm, threshold), 0), end: at(audio::speech_end(pcm, threshold), pcm.len()), ..Said::default() });
         stream.extend_from_slice(pcm);
-        stream.resize(stream.len() + gap_ms * RATE / 1000, 0);
+        // the room goes on between two people's sentences
+        let quietest = pcm.chunks_exact(RATE / 50).min_by_key(|f| f.iter().map(|&x| i64::from(x).pow(2)).sum::<i64>()).unwrap_or(&[0]);
+        stream.extend(quietest.iter().chain(quietest.iter().rev()).cycle().take(gap_ms * RATE / 1000));
     }
     let waiting = Mutex::new(Waiting { phrases: VecDeque::new(), skipped: 0, over: false });
     let more = Condvar::new();
@@ -88,10 +106,13 @@ pub fn run<R: Recogniser, T: Translator + Send>(
     let mut out = Live::default();
     let poisoned = "a thread of the session failed";
     std::thread::scope(|scope| -> Result<(), String> {
-        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize), String> {
+        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, usize, usize), String> {
             let mut interpreter = Interpreter::new(Settings { voice: false, ..settings }, mt);
             let (mut times, mut taken_back) = (Vec::new(), 0);
             let (mut segment, mut place, mut shown) = (u64::MAX, 0, String::new());
+            // the segment's units in sight, solid and open, and the times each place was first filled
+            let (mut sight, mut first): (Vec<String>, Vec<f64>) = Default::default();
+            let (mut open, mut changed) = (0, 0);
             loop {
                 let (phrase, upto) = {
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
@@ -100,7 +121,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             break next;
                         }
                         if w.over {
-                            return Ok((said, times, taken_back));
+                            return Ok((said, times, taken_back, open, changed));
                         }
                         w = more.wait(w).map_err(|_| poisoned)?;
                     }
@@ -108,8 +129,10 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                 if phrase.segment != segment {
                     // the sentence whose sound it began in
                     segment = phrase.segment;
-                    place = said.iter().rposition(|s| s.start <= ms(upto)).unwrap_or(0);
+                    place = said.iter().rposition(|s| s.from <= ms(upto)).unwrap_or(0);
                     shown.clear();
+                    sight.clear();
+                    first.clear();
                 }
                 let from = now();
                 let events = interpreter.take(&phrase)?;
@@ -121,7 +144,16 @@ pub fn run<R: Recogniser, T: Translator + Send>(
                             shown += &new;
                             said[place].at.extend(text::units(&new).iter().map(|_| at));
                         }
+                        Event::Draft { text, .. } => {
+                            let now_in_sight = text::units(&format!("{shown}{text}"));
+                            changed += sight.iter().enumerate().filter(|(i, u)| now_in_sight.get(*i).map(|n| text::key(n)) != Some(text::key(u))).count();
+                            open += now_in_sight.len().saturating_sub(sight.len());
+                            first.resize(first.len().max(now_in_sight.len()), at);
+                            sight = now_in_sight;
+                        }
                         Event::Done { source, translation, .. } => {
+                            first.truncate(text::units(&translation).len());
+                            said[place].seen.append(&mut first);
                             taken_back += usize::from(shown != translation);
                             let s = &mut said[place];
                             for (all, part) in [(&mut s.heard, source), (&mut s.translation, translation)] {
@@ -166,7 +198,7 @@ pub fn run<R: Recogniser, T: Translator + Send>(
         more.notify_one();
         let done = translating.join().map_err(|_| poisoned)??;
         heard?;
-        (out.said, out.translate, out.taken_back) = done;
+        (out.said, out.translate, out.taken_back, out.open, out.changed) = done;
         Ok(())
     })?;
     out.skipped = waiting.into_inner().map_err(|_| poisoned)?.skipped;

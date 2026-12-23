@@ -3,6 +3,7 @@ Rows are interleaved so that a subgroup reads one run of memory; Q4_K, Q6_K
 and Q8_0. A type of buffer beside the usual one converts them at loading.
 
 diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
+diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
 index d8fa6ef..32599f4 100644
 --- a/ggml/src/ggml-vulkan/CMakeLists.txt
 +++ b/ggml/src/ggml-vulkan/CMakeLists.txt
@@ -32,10 +33,10 @@ index ea3b3b4..95e5721 100644
  enum ggml_status ggml_backend_vk_buffer_init_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor);
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
 new file mode 100644
-index 0000000..f3bd243
+index 0000000..6f6a7b6
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,182 @@
 +// Commonty: weights in a layout of our own for Mali (vulkan-shaders/
 +// commonty_wide.glsl says which), as a type of buffer beside the usual one.
 +// The numbers are the file's: only where they lie changes, and each scale is
@@ -188,9 +189,11 @@ index 0000000..f3bd243
 +
 +void ggml_vk_commonty_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
 +    const uint32_t m = (uint32_t) src0->ne[1], k = (uint32_t) src0->ne[0], n = (uint32_t) (src1->ne[1] * src1->ne[2] * src1->ne[3]);
-+    auto & all = ctx->device->pipeline_commonty_wide[src0->type == GGML_TYPE_Q4_K ? 0 : 1];
-+    // one column of few rows has too few threads to hide the memory's delay: split K
-+    vk_pipeline product = n > 1 ? all[0] : m <= 2048 && k >= 128 ? all[2] : all[1];
++    // few rows and columns make too few threads to hide the memory's delay: K is split until there are enough
++    uint32_t parts = 0;
++    const uint32_t threads = (m + 63) / 64 * 16 * (n > 1 ? (n + 3) / 4 : 1);
++    while (parts < 3 && (threads << parts) < ctx->device->commonty_threads && (k / 32) >> (parts + 2)) parts++;
++    vk_pipeline product = ctx->device->pipeline_commonty_wide[src0->type == GGML_TYPE_Q4_K ? 0 : 1][n > 1 ? 0 : 1][parts];
 +    vk_pipeline to_int8 = ctx->device->pipeline_commonty_wide_y;
 +
 +    const size_t y_size = (size_t) ((n + 3) / 4 * 4 / 2) * (k / 32) * 5 * 16;
@@ -217,23 +220,24 @@ index 0000000..f3bd243
 +    ctx->prealloc_y_need_sync = true;
 +}
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-index eb253bf..a33b4aa 100644
+index eb253bf..664296e 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
-@@ -776,6 +776,11 @@ struct vk_device_struct {
+@@ -776,6 +776,12 @@ struct vk_device_struct {
      // matrices (the default on Arm), 2 and our Q4_K and Q6_K kernels
      uint32_t commonty {};
      bool commonty_kernels {};
 +    // 3: weights kept in our own layout, in this type of buffer
-+    // (ggml-vulkan-commonty.cpp). [bits 4, 8] and [a batch, one column, one column in 4 parts]
-+    vk_pipeline pipeline_commonty_wide[2][3];
++    // (ggml-vulkan-commonty.cpp). [bits 4, 8], [a batch, one column] and K in [1, 2, 4, 8] parts
++    vk_pipeline pipeline_commonty_wide[2][2][4];
 +    vk_pipeline pipeline_commonty_wide_y;
++    uint32_t commonty_threads {}; // to have in flight, at least
 +    ggml_backend_buffer_type commonty_buffer_type;
      bool integer_dot_unsigned {};
      // 0: default, 1: force mmvq, -1: disable mmvq
      int32_t mmvq_mode;
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index c765f97..90fa77d 100644
+index c765f97..2dc9e67 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -2477,7 +2477,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
@@ -245,26 +249,31 @@ index c765f97..90fa77d 100644
                                    device->integer_dot_product && device->integer_dot_signed;
  #else
      const bool commonty_kernels = false;
-@@ -3198,6 +3198,18 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+@@ -3198,6 +3198,23 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
  #undef FOR_EACH_LUT_TYPE_NONFP4
  #undef FOR_EACH_LUT_FP4_TYPE
  #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
 +    if (device->commonty >= 3 && device->integer_dot_product) {
++        const char * threads = getenv("GGML_VK_COMMONTY_THREADS");
++        device->commonty_threads = threads ? (uint32_t) atoi(threads) : 2048;
 +        for (uint32_t bits = 0; bits < 2; bits++) {
 +            const size_t len = bits ? commonty_wide_8_len : commonty_wide_4_len;
 +            const void * data = bits ? (const void *) commonty_wide_8_data : (const void *) commonty_wide_4_data;
-+            auto & p = device->pipeline_commonty_wide[bits];
-+            // { threads by columns, pairs of columns a thread, one column, parts of K }
-+            ggml_vk_create_pipeline(device, p[0], "commonty_wide", len, data, "main", 3, 5 * sizeof(uint32_t), { 64, 16, 1 }, { 0, 4, 2, 0, 1 }, 1);
-+            ggml_vk_create_pipeline(device, p[1], "commonty_wide_one", len, data, "main", 3, 5 * sizeof(uint32_t), { 64, 1, 1 }, { 0, 1, 1, 1, 1 }, 1);
-+            ggml_vk_create_pipeline(device, p[2], "commonty_wide_parts", len, data, "main", 3, 5 * sizeof(uint32_t), { 64, 1, 1 }, { 0, 4, 1, 1, 4 }, 1);
++            for (uint32_t one = 0; one < 2; one++) {
++                for (uint32_t i = 0; i < 4; i++) {
++                    // { _, threads of a group beyond its 16 of rows, pairs of columns a thread, one column, parts of K }
++                    const uint32_t ks = 1u << i, pairs = one ? 1 : 2, across = i == 0 && !one ? 4 : 1;
++                    ggml_vk_create_pipeline(device, device->pipeline_commonty_wide[bits][one][i], "commonty_wide", len, data, "main", 3, 5 * sizeof(uint32_t),
++                                            { 64, one ? 1 : across * pairs * 2, 1 }, { 0, ks * across, pairs, one, ks }, 1);
++                }
++            }
 +        }
 +        ggml_vk_create_pipeline(device, device->pipeline_commonty_wide_y, "commonty_wide_y", commonty_wide_y_len, commonty_wide_y_data, "main", 2, 4 * sizeof(uint32_t), { 1024, 2, 1 }, {}, 1);
 +    }
      // Commonty: Q4_K and Q6_K batches without shared memory
      if (commonty_kernels) {
          // each invocation multiplies tm rows by tn columns;
-@@ -4917,7 +4929,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -4917,7 +4934,7 @@ vk_device ggml_vk_get_device(size_t idx) {
          {
              const char * set = getenv("GGML_VK_COMMONTY");
              const uint32_t arm = 0x13b5;
@@ -273,7 +282,7 @@ index c765f97..90fa77d 100644
                                     : (device->vendor_id == arm ? 1u : 0u);
              // asked for by name: use the dot product even where the driver
              // does not call it accelerated (a software driver, to test)
-@@ -5641,6 +5653,12 @@ vk_device ggml_vk_get_device(size_t idx) {
+@@ -5641,6 +5658,12 @@ vk_device ggml_vk_get_device(size_t idx) {
              /* .context  = */ new ggml_backend_vk_buffer_type_context{ device->name, device },
          };
  
@@ -286,7 +295,7 @@ index c765f97..90fa77d 100644
          device->idx = idx;
  
          device->serialize_submissions = getenv("GGML_VK_SERIALIZE_SUBMISSIONS") != nullptr;
-@@ -8267,6 +8285,10 @@ void ggml_vk_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const st
+@@ -8267,6 +8290,10 @@ void ggml_vk_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const st
      ggml_tensor * src0 = dst->src[0];
      ggml_tensor * src1 = dst->src[1];
      VK_LOG_DEBUG("ggml_vk_mul_mat(" << src0 << ", " << src1 << ", " << dst << ")");
@@ -297,7 +306,7 @@ index c765f97..90fa77d 100644
  
      // Handle huge A matrix by splitting the M dimensions. This works well for convolution use cases
      // where the M dimension is very large.
-@@ -14822,6 +14844,10 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
+@@ -14822,6 +14849,10 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
          return false;
      }
  
@@ -308,7 +317,7 @@ index c765f97..90fa77d 100644
      if ((ops.size() == 2 || ops.size() == 3 || ops.size() == 4) &&
          ops.begin()[0] == GGML_OP_RMS_NORM && ops.begin()[1] == GGML_OP_MUL) {
          // additional constraints specific to this fusion
-@@ -16698,6 +16724,11 @@ static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const
+@@ -16698,6 +16729,11 @@ static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const
  static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
      ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
      const vk_device& device = ggml_vk_get_device(ctx->device);
@@ -320,7 +329,7 @@ index c765f97..90fa77d 100644
  
      const bool uses_bda = (op->op == GGML_OP_IM2COL || op->op == GGML_OP_IM2COL_3D) &&
                            device->shader_int64 && device->buffer_device_address;
-@@ -17548,6 +17579,14 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+@@ -17548,6 +17584,14 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
      return devices[device];
  }
  
@@ -335,7 +344,7 @@ index c765f97..90fa77d 100644
  static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
      UNUSED(reg);
  #if !defined(_WIN32)
-@@ -17561,6 +17600,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
+@@ -17561,6 +17605,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
          return (void *) ggml_backend_vk_comm_allreduce_tensor;
      }
  #endif
@@ -347,18 +356,18 @@ index c765f97..90fa77d 100644
      }
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp
 new file mode 100644
-index 0000000..8a61259
+index 0000000..bc61c0c
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +#version 450
 +// Commonty: a matrix kept in our own layout (ggml-vulkan-commonty.cpp) times
 +// int8 activations.
 +#extension GL_GOOGLE_include_directive : require
 +#include "commonty_wide.glsl"
-+layout(constant_id = 4) const uint KS = 1; // K in this many parts, for one column of a matrix with few rows
++layout(constant_id = 4) const uint KS = 1; // K in this many parts: threads enough to hide the memory's delay where rows and columns are few
 +layout(push_constant) uniform parameter { uint M, K, N, stride, offset; } p;
-+shared vec4 parts[16 * KS];
++shared vec4 parts[KS > 1 ? 16 * KS * TP * 2 : 1];
 +void main() {
 +    const uint g = gl_GlobalInvocationID.x;
 +    const uint h = (KS > 1 ? gl_WorkGroupID.y : gl_GlobalInvocationID.y) * TP;
@@ -366,16 +375,17 @@ index 0000000..8a61259
 +    const bool mine = g * 4 < p.M && h * 2 < p.N;
 +    if (KS > 1) {
 +        const uint part = gl_LocalInvocationID.y, each = (B + KS - 1) / KS;
-+        vec4 one = vec4(0);
-+        if (mine && part * each < B) {
-+            product(g, h, B, part * each, min(B, (part + 1) * each));
-+            one = s[0];
-+        }
-+        parts[gl_LocalInvocationIndex] = one;
++        if (mine) product(g, h, B, min(B, part * each), min(B, (part + 1) * each));
++        [[unroll]] for (uint c = 0; c < TP * 2; c++) if ((c & 1) < CP) parts[gl_LocalInvocationIndex * TP * 2 + c] = s[c];
 +        barrier();
-+        if (!mine || part != 0) return;
-+        [[unroll]] for (uint i = 1; i < KS; i++) one += parts[gl_LocalInvocationID.x + 16 * i];
-+        [[unroll]] for (uint e = 0; e < 4; e++) if (g * 4 + e < p.M) o[p.offset + g * 4 + e + p.stride * h * 2] = one[e];
++        // the parts' threads share the columns between them
++        if (!mine || part >= TP * 2) return;
++        for (uint c = part; c < TP * 2; c += KS) {
++            if ((c & 1) >= CP || h * 2 + c >= p.N) continue;
++            vec4 sum = vec4(0);
++            [[unroll]] for (uint i = 0; i < KS; i++) sum += parts[(gl_LocalInvocationID.x + 16 * i) * TP * 2 + c];
++            [[unroll]] for (uint e = 0; e < 4; e++) if (g * 4 + e < p.M) o[p.offset + g * 4 + e + p.stride * (h * 2 + c)] = sum[e];
++        }
 +        return;
 +    }
 +    if (!mine) return;

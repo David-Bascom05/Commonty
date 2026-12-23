@@ -57,8 +57,9 @@ using json = nlohmann::json;
 using tokens = std::vector<llama_token>;
 using floats = std::vector<float>;
 
-static constexpr int BATCH = 512;
-static constexpr int CONTEXT = 2048;
+// a batch's choices take 0.6 MB a position of the GPU's memory
+static constexpr int BATCH = 128;
+static constexpr int CONTEXT = 768;
 static constexpr int RATE = 16000;
 // the session cuts a segment long before this
 static constexpr size_t MOST_SAMPLES = 30 * RATE;
@@ -129,6 +130,16 @@ struct Encoder {
             large.push_back(t);
             size += GGML_PAD(ggml_backend_buft_get_alloc_size(all[0], t), align);
         }
+        // the front end's two large convolutions and its projection, as
+        // matrices: a row for each channel that comes out
+        for (const char * name : {"a.conv2d.2.weight", "a.conv2d.3.weight", "a.conv_out.weight"}) {
+            const ggml_tensor * t = w(name);
+            const int64_t out = t->ne[ggml_n_dims(t) - 1];
+            ggml_tensor * flat = ggml_new_tensor_2d(weights, GGML_TYPE_Q8_0, ggml_nelements(t) / out, out);
+            ggml_set_name(flat, (std::string("wide.") + name).c_str());
+            large.push_back(flat);
+            size += GGML_PAD(ggml_backend_buft_get_alloc_size(all[0], flat), align);
+        }
         if (large.empty() || !(wide = ggml_backend_buft_alloc_buffer(all[0], size))) return;
         ggml_backend_buffer_set_usage(wide, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
         ggml_tallocr places = ggml_tallocr_new(wide);
@@ -165,7 +176,7 @@ struct Encoder {
         if (use_gpu && !gpu) gpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU, nullptr);
         if (use_gpu && !gpu) throw std::runtime_error("no GPU");
 
-        weights = ggml_init({ggml_tensor_overhead() * (size_t) (gguf_get_n_tensors(file) + 1), nullptr, true});
+        weights = ggml_init({ggml_tensor_overhead() * (size_t) (gguf_get_n_tensors(file) + 8), nullptr, true});
         for (ggml_tensor * t = ggml_get_first_tensor(found); t; t = ggml_get_next_tensor(found, t))
             ggml_set_name(ggml_dup_tensor(weights, t), ggml_get_name(t));
         if (gpu) keep_wide();
@@ -180,6 +191,14 @@ struct Encoder {
             if (fseek(f, at, SEEK_SET) != 0 || fread(bytes.data(), 1, bytes.size(), f) != bytes.size())
                 throw std::runtime_error("the audio encoder is cut short");
             ggml_backend_tensor_set(t, bytes.data(), 0, bytes.size());
+            if (ggml_tensor * flat = ggml_get_tensor(weights, (std::string("wide.") + t->name).c_str())) {
+                if (t->type != GGML_TYPE_F16) throw std::runtime_error("the front end is not in 16 bits");
+                floats f((size_t) ggml_nelements(t));
+                ggml_fp16_to_fp32_row((const ggml_fp16_t *) bytes.data(), f.data(), (int64_t) f.size());
+                std::vector<char> q(ggml_nbytes(flat));
+                ggml_quantize_chunk(flat->type, f.data(), q.data(), 0, flat->ne[1], flat->ne[0], nullptr);
+                ggml_backend_tensor_set(flat, q.data(), 0, q.size());
+            }
         }
         if (!f) throw std::runtime_error("no audio encoder");
         fclose(f);
@@ -240,13 +259,22 @@ struct Encoder {
             x = ggml_reshape_4d(ctx, x, CHUNK, MELS, 1, 1);
             for (int i = 1; i <= 3; i++) {
                 const std::string c = "a.conv2d." + std::to_string(i);
-                x = ggml_conv_2d(ctx, w(c + ".weight"), x, 2, 2, 1, 1, 1, 1);
+                if (ggml_tensor * flat = ggml_get_tensor(weights, ("wide." + c + ".weight").c_str())) {
+                    // each place's 3 x 3 x channels, times the matrix
+                    ggml_tensor * at = ggml_im2col(ctx, w(c + ".weight"), x, 2, 2, 1, 1, 1, 1, true, GGML_TYPE_F32);
+                    const int64_t nx = at->ne[1], ny = at->ne[2];
+                    x = ggml_mul_mat(ctx, flat, ggml_reshape_2d(ctx, at, at->ne[0], nx * ny));
+                    x = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_3d(ctx, x, x->ne[0], nx, ny), 2, 0, 1, 3));
+                } else {
+                    x = ggml_conv_2d(ctx, w(c + ".weight"), x, 2, 2, 1, 1, 1, 1);
+                }
                 x = ggml_add(ctx, x, ggml_reshape_4d(ctx, w(c + ".bias"), 1, 1, x->ne[2], 1));
                 x = ggml_gelu_erf(ctx, x);
             }
             x = ggml_cont(ctx, ggml_permute(ctx, x, 2, 0, 1, 3));
             x = ggml_reshape_2d(ctx, x, x->ne[0] * x->ne[1], x->ne[2] * x->ne[3]);
-            x = ggml_mul_mat(ctx, w("a.conv_out.weight"), x);
+            ggml_tensor * flat = ggml_get_tensor(weights, "wide.a.conv_out.weight");
+            x = ggml_mul_mat(ctx, flat ? flat : w("a.conv_out.weight"), x);
             ggml_tensor * p = w("a.position_embd.weight");
             return ggml_add(ctx, x, ggml_view_2d(ctx, p, p->ne[0], CHUNK_TOKENS, p->nb[1], 0));
         });
@@ -334,8 +362,45 @@ struct Kept {
     floats in, out;
 };
 
+// The decoder's own rows for words, read from its file: words given as rows
+// can share a batch with the audio
+struct Words {
+    FILE * file = nullptr;
+    int64_t at = 0, width = 0, count = 0;
+    ggml_type type = GGML_TYPE_COUNT;
+
+    void open(const char * path) {
+        ggml_context * found = nullptr;
+        gguf_init_params ip = {true, &found};
+        gguf_context * g = gguf_init_from_file(path, ip);
+        const int64_t i = g ? gguf_find_tensor(g, "token_embd.weight") : -1;
+        if (i < 0) throw std::runtime_error("the model has no words");
+        const ggml_tensor * t = ggml_get_tensor(found, "token_embd.weight");
+        width = t->ne[0], count = t->ne[1], type = t->type;
+        at = (int64_t) (gguf_get_data_offset(g) + gguf_get_tensor_offset(g, i));
+        gguf_free(g);
+        ggml_free(found);
+        file = fopen(path, "rb");
+        const auto to_float = ggml_get_type_traits(type)->to_float;
+        if (!file || (!to_float && type != GGML_TYPE_F32)) throw std::runtime_error("the model's words cannot be read");
+    }
+
+    floats row(llama_token t) const {
+        std::vector<char> bytes(ggml_row_size(type, width));
+        floats out((size_t) width);
+        if (t < 0 || t >= count || fseeko(file, (off_t) (at + t * (int64_t) bytes.size()), SEEK_SET) != 0 || fread(bytes.data(), 1, bytes.size(), file) != bytes.size())
+            throw std::runtime_error("a word is not in the model");
+        if (type == GGML_TYPE_F32) memcpy(out.data(), bytes.data(), bytes.size());
+        else ggml_get_type_traits(type)->to_float(bytes.data(), out.data(), width);
+        return out;
+    }
+
+    ~Words() { if (file) fclose(file); }
+};
+
 struct Engine {
     llama_model * model = nullptr;
+    Words words;
     llama_context * ctx = nullptr;
     mtmd_context * mtmd = nullptr;
     const llama_vocab * vocab = nullptr;
@@ -487,13 +552,23 @@ struct Engine {
         tokens choices;
         size_t at = keep;
         while (at < all.size()) {
+            // in one batch where some of it is audio; as a full re-run has it,
+            // audio and words apart
+            bool mixed = false;
+            const size_t end = std::min(all.size(), at + BATCH);
+            for (size_t i = at; i < end; i++) mixed = mixed || !all[i].row.empty();
+            if (full) mixed = false;
             const bool audio = !all[at].row.empty();
             llama_batch_ext_clear(batch);
+            std::vector<floats> spelt;
+            spelt.reserve(end - at);
             int n = 0;
-            for (; at + n < all.size() && n < BATCH && !all[at + n].row.empty() == audio; n++) {
+            for (; at + n < end && (mixed || !all[at + n].row.empty() == audio); n++) {
                 const Slot & slot = all[at + n];
-                const int32_t i = audio
-                    ? llama_batch_ext_add_embd(batch, 0, {slot.row.data(), 1, slot.row.size()})
+                const floats * row = slot.row.empty() ? nullptr : &slot.row;
+                if (mixed && !row) row = &spelt.emplace_back(words.row(slot.token));
+                const int32_t i = row
+                    ? llama_batch_ext_add_embd(batch, 0, {row->data(), 1, row->size()})
                     : llama_batch_ext_add_token(batch, 0, slot.token);
                 // the model reads four places for a row of audio, all the same;
                 // unset, they are whatever memory held and words are lost
@@ -649,6 +724,8 @@ int main(int argc, char ** argv) {
     try {
         auto mp = llama_model_default_params();
         mp.n_gpu_layers = gpu;
+        // the GPU has its own copy: the file is not to stay in memory beside it
+        if (gpu > 0) mp.load_mode = LLAMA_LOAD_MODE_DIRECT_IO;
         e.model = llama_model_load_from_file(argv[1], mp);
         if (!e.model) throw std::runtime_error("no model");
         auto cp = llama_context_default_params();
@@ -666,6 +743,7 @@ int main(int argc, char ** argv) {
         e.mtmd = mtmd_init_from_file(argv[2], e.model, ap);
         if (!e.ctx || !e.mtmd) throw std::runtime_error("no model");
         e.enc.load(argv[2], threads, gpu > 0);
+        e.words.open(argv[1]);
         e.vocab = llama_model_get_vocab(e.model);
         e.n_vocab = llama_vocab_n_tokens(e.vocab);
         if (e.enc.n_out != llama_model_n_embd_inp(e.model)) throw std::runtime_error("the encoder is another model's");
@@ -698,8 +776,17 @@ int main(int argc, char ** argv) {
         mtmd_input_chunks_free(chunks);
         mtmd_bitmap_free(bitmap);
         if (!heard) mtmd_free(e.mtmd), e.mtmd = nullptr;
-        // so the first requests are not slower
-        for (int seconds : {1, 5}) {
+        // So the first requests are not slower: a GPU compiles its programs
+        // when a batch of a new size first needs them.
+        for (int n : {1, 2, 4, 8, 16, 24, 32, 64, BATCH}) {
+            for (int first : {0, n - 1}) {
+                std::vector<Slot> all((size_t) n, Slot{e.before_audio.at(0), {}});
+                for (int i = 0; i < n / 2; i++) all[(size_t) i].row = e.words.row(e.before_audio.at(0));
+                e.eval(all, (size_t) first);
+                e.forget();
+            }
+        }
+        for (int seconds : {1, 3, 5}) {
             e.recognise(floats(seconds * RATE, 0.0f));
             e.forget();
         }

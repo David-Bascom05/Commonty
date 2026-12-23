@@ -61,10 +61,21 @@ pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize> {
     Some(((last + 1) * FRAME).min(pcm.len()))
 }
 
-/// Silence at the end of `pcm`, in milliseconds
-pub fn trailing_silence_ms(pcm: &[i16], threshold: f32) -> usize {
-    let end = speech_end(pcm, threshold).unwrap_or(0);
-    (pcm.len() - end) * 1000 / RATE
+/// Where the first pause of `ms` after speech is over, if there is one
+pub fn pause(pcm: &[i16], threshold: f32, ms: usize) -> Option<usize> {
+    let most = (ms * RATE / 1000).div_ceil(FRAME).max(1);
+    let (mut quiet, mut spoken) = (0, false);
+    for (i, f) in pcm.chunks(FRAME).enumerate() {
+        if rms(f) > threshold {
+            (quiet, spoken) = (0, true);
+        } else {
+            quiet += 1;
+            if spoken && quiet >= most {
+                return Some(((i + 1) * FRAME).min(pcm.len()));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -80,7 +91,8 @@ mod tests {
             let threshold = Noise::of(&pcm);
             assert_eq!(speech_start(&pcm, threshold), Some(RATE));
             assert_eq!(speech_end(&pcm, threshold), Some(RATE + RATE / 2));
-            assert_eq!(trailing_silence_ms(&pcm, threshold), 1000);
+            assert_eq!(pause(&pcm, threshold, 600), Some(RATE + RATE / 2 + 600 * RATE / 1000));
+            assert_eq!(pause(&pcm, threshold, 1100), None);
             assert_eq!(speech_start(&pcm[..RATE], threshold), None);
         }
     }
