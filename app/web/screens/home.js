@@ -75,7 +75,8 @@ export const home = {
       : null;
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
-    const unstored = el("c-notice", { tone: "warn", text: "Not stored on your boxes yet: your files are only on this device. Commonty keeps trying.", hidden: !status.uploads?.unstored });
+    const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
+      el("c-notice", { tone: "warn", text: "Not stored on your boxes yet: your files are only on this device. Commonty keeps trying." }));
     const look = () => setTimeout(() => {
       if (!unstored.isConnected) return;
       invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
