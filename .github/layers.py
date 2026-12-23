@@ -158,7 +158,7 @@ def statics(text):
 # every way a file is written, by std or by storage's helpers for a file of
 # the caller's own choosing
 FILES = re.compile(r"\bfs::(?:write|copy|rename|hard_link)\b|\bFile::(?:create|create_new|options)\b|\bOpenOptions\b"
-                   r"|\batomic_write\w*\(|\bwrite_twice\(|\bNamedTempFile\b"
+                   r"|\batomic_write\w*\(|\bwrite_twice\(|\bkept::write\(|\bNamedTempFile\b"
                    r"|\buse (?:std|tokio)::fs::(?:write|copy|rename|hard_link|\{[^}]*\b(?:write|copy|rename|hard_link)\b)")
 # every way an app gets the account's storage to write to, or writes past the
 # device's saves

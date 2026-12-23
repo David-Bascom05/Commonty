@@ -392,14 +392,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn typing_waits_for_no_sync() {
-        use commonty_app_device::testing::{alone, PIN};
+        use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
+        register();
         let tmp = tempfile::TempDir::new().unwrap();
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
-        let (away, back) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
-        let page = std::thread::scope(|s| {
-            s.spawn(|| d.with_client_away(|_| { away.wait(); back.wait(); }).unwrap());
-            away.wait();
+        let page = with_a_sync_out(&d, || {
             let began = std::time::Instant::now();
             let page = id(&d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap());
             let blk = id(&d.pages(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]);
@@ -409,11 +407,10 @@ mod tests {
             d.pages(&json!({ "do": "prefs", "resume": false })).unwrap();
             let took = began.elapsed();
             let kept = d.saves("pages").waiting().len();
-            back.wait();
             assert!(took < std::time::Duration::from_secs(2), "{took:?}");
             assert!(kept >= 3, "the page, the list of pages and the setting: {kept}");
             page
-        });
+        }).0;
         d.with_client_mut(|c| { saves(c).give(c, true); Ok(()) }).unwrap();
         // read as another device would: from storage alone
         d.with_client(|c| {

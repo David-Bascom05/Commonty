@@ -199,7 +199,7 @@ WRITES = {
     "app/tauri/src/agent.rs": (1, 4, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
     "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
     # storage or a box has it, and it is asked for again
-    "app/pages/src/pages_boxes.rs": (3, 0, "no: this device's copy of the documents, to open from; every edit is in core's saves"),
+    "app/pages/src/pages_boxes.rs": (1, 0, "no: this device's copy of the documents, to open from; every edit is in core's saves"),
     "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
     "app/games/src/games_worlds.rs": (2, 0, "no: a backup on its way, and a world saved where the person picked"),
     "app/git/src/git.rs": (0, 1, "no: git and the window keep what they push until it is answered"),
@@ -236,7 +236,7 @@ class Writes(unittest.TestCase):
     def test_every_way_to_write_is_seen(self):
         for line in ("std::fs::write(p, b)", "fs::rename(a, b)", "tokio::fs::copy(a, b)", "use std::fs::write;", "use std::fs::{read, write};",
                      "File::create(p)", "std::fs::File::options().append(true)", "std::fs::OpenOptions::new()", "tempfile::NamedTempFile::new()",
-                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)"):
+                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)"):
             self.assertEqual(len(layers.FILES.findall(line)), 1, line)
         for line in ("d.with_client_mut(|c| x)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
                      "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):

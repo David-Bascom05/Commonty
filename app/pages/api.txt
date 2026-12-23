@@ -94,7 +94,7 @@ crate::pages_boxes: impl<'a> Boxes<'a>
 crate::pages_boxes: impl<'a> Boxes<'a> :: pub fn new(client: &'a Client, saves: &Arc<Folder>, dir: &'a Path) -> Boxes<'a>
 crate::pages_boxes: pub fn aside(dir: &Path, name: &str) -> Result<String, String>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::pages_boxes: pub fn read_retrying(path: &Path, total: std::time::Duration) -> Result<Option<Vec<u8>>, KeptError>
+crate::pages_boxes: pub fn kept_file(dir: &Path, name: &str, unseal: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Option<Vec<u8>>, KeptError>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path

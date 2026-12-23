@@ -7,6 +7,7 @@
 use crate::pages::{Chain, KeptError, Objects};
 use commonty_app_device::saves::{Folder, NotSaved, Outcome, Stamp};
 use commonty_storage::keys::{seal_to, Key};
+use commonty_storage::kept;
 use commonty_storage::Client;
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,48 +15,31 @@ use std::sync::Arc;
 
 const APP: &str = "pages";
 
-/// A file of this device's own, sealed to its key, on disk (and synced) before this returns
+/// A file of this device's own, sealed to its key, on disk (and synced) before this returns: whole or
+/// not at all, by core's way of keeping a file (`commonty_storage::kept`)
 pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
     let sealed = seal_to(seal, bytes).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
+    kept::write(&dir.join(name), &sealed).map_err(|e| e.to_string())
 }
 
-/// How long a read that fails is tried again before it is given up as not passing
-const READ_FOR: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// A file read; None when it is not there. Any other error (too many open files, a scanner holding the
-/// file on Windows, a disk that answers late) may pass: the read is tried again for `total`, then it is
-/// `Passing`, and the file is not touched. Only a file whose bytes were read can be damaged
-pub fn read_retrying(path: &Path, total: std::time::Duration) -> Result<Option<Vec<u8>>, KeptError> {
-    let began = std::time::Instant::now();
-    loop {
-        match std::fs::read(path) {
-            Ok(b) => return Ok(Some(b)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) if began.elapsed() >= total => return Err(KeptError::Passing(e.to_string())),
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
-    }
+/// What a kept file holds, opened by `unseal`. None only when there is no such file. A read that fails
+/// (core's `kept::read` waits out the errors that pass by themselves) is `Passing`: the file is not
+/// touched. Only a file whose bytes were read and do not open is `Damaged`
+pub fn kept_file(dir: &Path, name: &str, unseal: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Option<Vec<u8>>, KeptError> {
+    let Some(sealed) = kept::read(&dir.join(name)).map_err(|e| KeptError::Passing(e.to_string()))? else { return Ok(None) };
+    unseal(&sealed).map(Some).ok_or_else(|| KeptError::Damaged("it does not open with this device's key".to_string()))
 }
 
-/// A kept file moved to a name of its own (`<name>.unreadable-<n>`, the first not taken), never
-/// written over, and the name it has now
+/// A kept file that cannot be read, kept beside itself by core (`kept::set_aside`, as
+/// `<name>.unreadable-<n>`) and then taken from its name, so nothing new is written over it and
+/// the next start does not meet it again; the name it has now
 pub fn aside(dir: &Path, name: &str) -> Result<String, String> {
-    let from = dir.join(name);
-    for n in 1..1000 {
-        let to = format!("{name}.unreadable-{n}");
-        if dir.join(&to).exists() {
-            continue;
-        }
-        std::fs::rename(&from, dir.join(&to)).map_err(|e| e.to_string())?;
-        return Ok(to);
-    }
-    Err("too many unreadable files are already set aside".into())
+    let path = dir.join(name);
+    let bytes = kept::read(&path).map_err(|e| e.to_string())?.ok_or("nothing to set aside")?;
+    let to = kept::set_aside(&path, &bytes).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    Ok(to.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string())
 }
 
 // one that stays is read again at the next opening, and changes nothing
@@ -116,9 +100,8 @@ impl Objects for Boxes<'_> {
         keep_file(self.dir, &self.client.device_key().seal_public(), name, bytes)
     }
     fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> {
-        let Some(sealed) = read_retrying(&self.dir.join(name), READ_FOR)? else { return Ok(None) };
         // its bytes were read and do not open with this device's key: damaged, never "nothing kept"
-        self.client.device_key().unseal(&sealed).map(Some).map_err(|_| KeptError::Damaged("it does not open with this device's key".to_string()))
+        kept_file(self.dir, name, |sealed| self.client.device_key().unseal(sealed).ok())
     }
     fn set_aside(&mut self, name: &str) -> Result<String, String> {
         aside(self.dir, name)
@@ -174,26 +157,46 @@ impl Objects for Disk<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
-    #[test]
-    fn a_read_is_none_when_absent_and_bytes_when_there() {
-        let d = tempfile::TempDir::new().unwrap();
-        assert_eq!(read_retrying(&d.path().join("none"), Duration::from_millis(500)), Ok(None));
-        std::fs::write(d.path().join("f"), b"bytes").unwrap();
-        assert_eq!(read_retrying(&d.path().join("f"), Duration::from_millis(500)), Ok(Some(b"bytes".to_vec())));
+    fn open(b: &[u8]) -> Option<Vec<u8>> {
+        b.strip_prefix(b"ok:").map(<[u8]>::to_vec)
     }
 
     #[test]
-    fn a_read_that_keeps_failing_is_tried_for_a_moment_then_passing_and_the_file_stays() {
-        // a directory where the file should be: every read of it fails
+    fn no_file_is_nothing_kept_and_a_file_that_opens_is_what_it_holds() {
         let d = tempfile::TempDir::new().unwrap();
-        let path = d.path().join("state");
-        std::fs::create_dir(&path).unwrap();
-        let t = Instant::now();
-        let r = read_retrying(&path, Duration::from_millis(300));
-        assert!(matches!(r, Err(KeptError::Passing(_))), "{r:?}");
-        assert!(t.elapsed() >= Duration::from_millis(300), "tried again for the time asked");
-        assert!(path.is_dir(), "left exactly where it was");
+        assert_eq!(kept_file(d.path(), "state", open), Ok(None));
+        std::fs::write(d.path().join("state"), b"ok:bytes").unwrap();
+        assert_eq!(kept_file(d.path(), "state", open), Ok(Some(b"bytes".to_vec())));
+    }
+
+    #[test]
+    fn a_file_whose_bytes_were_read_and_do_not_open_is_damaged() {
+        let d = tempfile::TempDir::new().unwrap();
+        std::fs::write(d.path().join("state"), b"junk").unwrap();
+        assert!(matches!(kept_file(d.path(), "state", open), Err(KeptError::Damaged(_))));
+    }
+
+    #[test]
+    fn a_read_that_fails_is_not_damage_and_the_file_stays_where_it_is() {
+        // a directory where the file should be: no bytes were read
+        let d = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(d.path().join("state")).unwrap();
+        assert!(matches!(kept_file(d.path(), "state", open), Err(KeptError::Passing(_))));
+        assert!(d.path().join("state").is_dir());
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_itself_and_taken_from_its_name() {
+        let d = tempfile::TempDir::new().unwrap();
+        std::fs::write(d.path().join("journal"), b"junk").unwrap();
+        let to = aside(d.path(), "journal").unwrap();
+        assert_eq!(to, "journal.unreadable-1");
+        assert_eq!(std::fs::read(d.path().join(&to)).unwrap(), b"junk");
+        assert!(!d.path().join("journal").exists());
+        // a second one never takes the first's name
+        std::fs::write(d.path().join("journal"), b"other").unwrap();
+        assert_eq!(aside(d.path(), "journal").unwrap(), "journal.unreadable-2");
+        assert_eq!(std::fs::read(d.path().join("journal.unreadable-1")).unwrap(), b"junk");
     }
 }
