@@ -6219,7 +6219,7 @@ pub fn finish_join_in(
     })?;
     let boxes = mailbox
         .get(&format!("{jname}.boxes"))
-        .map_err(|_| Error::Tampered("the approval came without the boxes"))?;
+        .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?;
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
@@ -6282,17 +6282,38 @@ pub fn finish_join_in(
         .into_iter()
         .filter_map(|b| connect(&b, access.clone()).map(|s| (b, s)))
         .collect();
+    // a box behind, or one not knowing this device yet, is waited for (the
+    // caller asks again on Refused); a record that does not check out is
+    // tampering, and said only when no box has a good one
+    let mut wrong = false;
     let account = reached
         .iter()
-        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        // only a chain that opens to the keys the approving device sealed
-        // (anyone can list this device in a chain of a root of their own)
-        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
+        .filter_map(|(_, s)| {
+            let bytes = s.get(ACCOUNT).ok()?;
+            let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == owner && a.valid()) else {
+                wrong = true;
+                return None;
+            };
+            a.member(&key.public())?;
+            // only a chain that opens to the keys the approving device sealed
+            // (anyone can list this device in a chain of a root of their own)
+            match a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) {
+                Some(k) if *k == keys => Some(a),
+                Some(_) => {
+                    wrong = true;
+                    None
+                }
+                None => None,
+            }
+        })
         .max_by_key(|a| a.len())
-        .ok_or(Error::Tampered(
-            "no box reached has an account of that owner listing this device",
-        ))?;
+        .ok_or_else(|| {
+            if wrong {
+                Error::Tampered("the account record a box gave does not check out: refused")
+            } else {
+                Error::Refused("your boxes do not have this device's account yet: trying again".into())
+            }
+        })?;
     let dev = key.clone();
     let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
     if ring.gens.get(&gen) != Some(&keys) {
