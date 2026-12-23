@@ -21,3 +21,5 @@ with subtest("the box shuts down within a minute all the same"):
     box.shutdown()
     took = time.monotonic() - started
     assert took < 60, f"shutdown took {took:.0f} s"
+
+# scratch: another derivation
