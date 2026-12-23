@@ -5382,7 +5382,7 @@ impl Client {
         // may hold more than another (last_word.rs)
         let (mut last, mut left) = (Vec::new(), Vec::new());
         for (place, names) in &listed {
-            let Some(s) = self.stores.get(place) else { continue };
+            let Some(s) = self.stores.get(place).cloned() else { continue };
             // a device's marks; more than one (an old one not yet taken
             // away) says nothing, and its catalog is read
             let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
