@@ -102,7 +102,9 @@ impl Client {
             let had = refs.iter().filter(|r| !self.has_chunk(&r.id)).all(|r| {
                 let b = c.chunks.get(&r.id).and_then(|l| c.bundles.get(&l.bundle));
                 let b = b.filter(|b| b.state == BundleState::Stored && !self.cat.gone.contains(&b.id) && !self.cat.condemned.contains_key(&b.id));
-                b.inspect(|b| drop(bundles.insert(b.id, b))).is_some()
+                let Some(b) = b else { return false };
+                bundles.insert(b.id, b);
+                true
             });
             // the same file is here already, at its place or in the folder
             let to = format!("{folder}/{path}");
