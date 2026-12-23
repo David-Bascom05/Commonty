@@ -1,6 +1,7 @@
 //! Where a save writes in its bundle's file, and when a bundle goes.
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -39,33 +40,47 @@ fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
         blake3::Hasher::new().update(&[seed]).finalize_xof().fill(&mut v);
         v
     };
-    let tmp = TempDir::new().unwrap();
-    let boxes = Arc::new(MemStore::new(1 << 30));
-    let (mut c, key) = Client::init(&tmp.path().join("phone"), "phone").unwrap();
-    c.attach(1, "r", "h", "b", boxes.clone());
-    c.put("kept", &body(1, 200_000)).unwrap();
-    c.put("large", &body(2, 1_600_000)).unwrap();
-    c.sync().unwrap();
-    let (old, chunk) = (*c.cat.bundles.keys().next().unwrap(), c.cat.manifests[&c.heads_of("kept")[0].content][0].id);
-    let until = c.now() + 1000;
-    c.cat.pins.insert(chunk, until);
-    c.purge("large", "large").unwrap();
-    // flushes only close bundles for upload
-    c.upload_elsewhere = true;
-    let pieces = || boxes.list("pieces/").unwrap();
-    let before = pieces();
-    for _ in 0..3 {
-        c.gc().unwrap();
-        assert_ne!(c.cat.chunks[&chunk].bundle, old, "moved");
-        assert!(c.cat.condemned.is_empty() && before.iter().all(|p| pieces().contains(p)));
+    // a flush only closes the new bundle for upload, or the box refuses it
+    for refused in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let boxes = Arc::new(MemStore::new(1 << 30));
+        let (mut c, key) = Client::init(&tmp.path().join("phone"), "phone").unwrap();
+        c.attach(1, "r", "h", "b", boxes.clone());
+        let other = |name: &str| {
+            let mut d = Client::recover(&tmp.path().join(name), name, &key).unwrap();
+            d.attach(1, "r", "h", "b", boxes.clone());
+            d.sync().unwrap();
+            assert!(d.get("kept").unwrap() == body(1, 200_000), "{name}, refused: {refused}");
+            d
+        };
+        c.put("kept", &body(1, 200_000)).unwrap();
+        c.put("large", &body(2, 1_600_000)).unwrap();
+        c.sync().unwrap();
+        let (old, chunk) = (*c.cat.bundles.keys().next().unwrap(), c.cat.manifests[&c.heads_of("kept")[0].content][0].id);
+        let until = c.now() + 1000;
+        c.cat.pins.insert(chunk, until);
+        c.purge("large", "large").unwrap();
+        c.upload_elsewhere = !refused;
+        boxes.fail_puts.store(refused, Ordering::SeqCst);
+        let pieces = || boxes.list("pieces/").unwrap();
+        let before = pieces();
+        for _ in 0..3 {
+            assert!(c.gc().is_ok() || refused);
+            assert_ne!(c.cat.chunks[&chunk].bundle, old, "moved");
+            assert!(c.cat.condemned.is_empty() && before.iter().all(|p| pieces().contains(p)), "refused: {refused}");
+        }
+        assert_eq!(c.cat.pins.get(&chunk), Some(&until));
+        boxes.fail_puts.store(false, Ordering::SeqCst);
+        let mut second = refused.then(|| other("second"));
+        c.upload_elsewhere = false;
+        for _ in 0..3 {
+            c.sync().unwrap();
+            c.gc().unwrap();
+            if let Some(d) = &mut second {
+                d.sync().unwrap();
+            }
+        }
+        assert!(!c.cat.bundles.contains_key(&old) && !before.iter().any(|p| pieces().contains(p)));
+        other("third");
     }
-    assert_eq!(c.cat.pins.get(&chunk), Some(&until));
-    c.upload_elsewhere = false;
-    c.sync().unwrap();
-    c.gc().unwrap();
-    assert!(!c.cat.bundles.contains_key(&old) && !before.iter().any(|p| pieces().contains(p)));
-    let mut d = Client::recover(&tmp.path().join("second"), "laptop", &key).unwrap();
-    d.attach(1, "r", "h", "b", boxes.clone());
-    d.sync().unwrap();
-    assert!(d.get("kept").unwrap() == body(1, 200_000));
 }
