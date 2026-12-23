@@ -266,6 +266,8 @@ fn io_answer(e: io::Error) -> Answer {
     match e.kind() {
         io::ErrorKind::NotFound => Answer::status(Status::NotFound, "no such blob"),
         io::ErrorKind::InvalidInput => Answer::status(Status::Bad, &e.to_string()),
+        // the store's own no; the system's is a disk that is not as it should be
+        io::ErrorKind::PermissionDenied if e.raw_os_error().is_none() => Answer::status(Status::Refused, &e.to_string()),
         _ => Answer::status(Status::Failed, &e.to_string()),
     }
 }
@@ -776,7 +778,7 @@ impl PieceServer {
             return Answer::status(Status::Bad, "not a usable name");
         }
         // a box's notes to itself (commonty_storage::repair::deliver)
-        let own_note = req.op == Op::Put && inner.starts_with(commonty_storage::repair::NOTES);
+        let own_note = req.op == Op::Put && top(inner) == top(commonty_storage::repair::NOTES);
         if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }

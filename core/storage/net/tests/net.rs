@@ -4036,6 +4036,20 @@ fn a_disk_that_failed_once_leaves_no_member_refused() {
 fn a_boxs_notes_to_itself_are_written_by_no_other() {
     let w = World::new(1);
     let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
-    assert!(owner.put("unsent/1/x", b"1").is_err());
-    assert!(w.boxes[0].store.list("unsent/").unwrap().is_empty());
+    for name in ["unsent", "unsent/x", "unsent/1/x"] {
+        assert!(owner.put(name, b"1").is_err(), "{name}");
+        assert!(!w.boxes[0].store.exists(name).unwrap(), "{name}");
+    }
+    // nor in the way of the folder
+    w.boxes[0].store.put("unsent/1/x", b"1").unwrap();
+}
+
+// The store's own no reaches the asker as one, not as a disk that failed: a
+// recovery commitment is not deleted
+#[test]
+fn what_a_boxs_store_refuses_is_refused() {
+    let w = World::new(1);
+    let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
+    let why = owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::PermissionDenied, "{why}");
 }

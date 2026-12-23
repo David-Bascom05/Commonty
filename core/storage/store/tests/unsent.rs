@@ -22,6 +22,7 @@ impl Box_ {
         match self.mood.load(SeqCst) {
             2 => Err(unasked("relay budget".into())),
             3 => Err(io::Error::new(io::ErrorKind::TimedOut, "no answer")),
+            4 => Err(io::Error::other("the disk failed")),
             _ => Ok(&self.mem),
         }
     }
@@ -214,4 +215,50 @@ fn a_note_of_a_box_that_is_gone_goes_and_one_of_a_place_not_known_now_stays() {
     w.deliver(T0, 0);
     let left = w.mine.list("unsent/").unwrap();
     assert!(left.len() == 1 && left[0].starts_with("unsent/8/"), "{left:?}");
+}
+
+// a round over several members' spaces, as service.rs goes over them, with one
+// memory of the box; how many questions it cost
+fn round(worlds: &mut [World], again: &mut Again, now: u64) -> usize {
+    worlds.sort_by_key(|w| w.keys.owner());
+    let owners: Vec<_> = worlds.iter().map(|w| w.keys.owner()).collect();
+    let (first, n) = (again.first(&owners), owners.len());
+    (0..n).map(|i| {
+        let w = &mut worlds[(first + i) % n];
+        std::mem::swap(&mut w.again, again);
+        w.deliver(now, 0);
+        std::mem::swap(&mut w.again, again);
+        w.other.asked.load(SeqCst)
+    }).sum()
+}
+
+#[test]
+fn a_box_that_fails_with_some_members_records_takes_the_others() {
+    for bad in 1..=6 {
+        let mut worlds: Vec<World> = (0..10).map(|_| world(2)).collect();
+        for w in &worlds[..bad] {
+            w.other.mood.store(4, SeqCst);
+        }
+        let mut again = Again::default();
+        round(&mut worlds, &mut again, T0);
+        let left = |worlds: &[World]| worlds.iter().filter(|w| w.other.mood.load(SeqCst) == 0).map(World::notes).sum::<usize>();
+        if bad < 3 {
+            assert_eq!(left(&worlds), 0, "{bad} bad, in the same round");
+        }
+        for r in 1..4 {
+            round(&mut worlds, &mut again, T0 + r * 900);
+        }
+        assert_eq!(left(&worlds), 0, "{bad} bad, within the hour");
+    }
+}
+
+#[test]
+fn a_box_that_fails_for_every_member_is_asked_little() {
+    let mut worlds: Vec<World> = (0..100).map(|_| world(20)).collect();
+    for w in &worlds {
+        w.other.mood.store(4, SeqCst);
+    }
+    let mut again = Again::default();
+    let asked: usize = (0..96).map(|r| round(&mut worlds, &mut again, T0 + r * 900)).sum();
+    assert!(asked <= 80, "{asked} questions a day");
 }

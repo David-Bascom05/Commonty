@@ -941,7 +941,7 @@ impl Repairer {
         let before = frames(None);
         let gone = self.gone();
         let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
-        let first = again.at.as_ref().map_or(0, |(o, _)| owners.partition_point(|x| x < o));
+        let first = again.first(&owners);
         for owner in owners[first..].iter().chain(&owners[..first]) {
             // with no account to go by, no record can be judged: the notes stay
             let read = signers_read(&Scoped::new(self.stores[0].clone(), owner), owner);

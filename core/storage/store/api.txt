@@ -1597,6 +1597,8 @@ crate::repair: #[derive(Default)] pub struct Missing
 crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub pieces: usize
+crate::repair: impl Again
+crate::repair: impl Again :: pub fn first(&mut self, owners: &[Hash]) -> usize
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
 crate::repair: impl Default for Quiet

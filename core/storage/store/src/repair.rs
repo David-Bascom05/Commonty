@@ -1497,20 +1497,43 @@ fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
 // wait, doubled up to a day
 type Wait = (u64, u64);
 const AGAIN: Wait = (900, 86_400);
-fn longer(was: Option<Wait>, now: u64) -> Wait {
-    let wait = was.map_or(AGAIN.0, |(_, w)| (w * 2).min(AGAIN.1));
+// so many members' records failing in a row at one box: likely the box's own
+// fault, as a broken disk. It is left alone too, but not for as long
+const IN_A_ROW: u32 = 3;
+const FAULTY_MOST: u64 = 3 * 3600;
+fn longer(was: Option<Wait>, now: u64, most: u64) -> Wait {
+    let wait = was.map_or(AGAIN.0, |(_, w)| (w * 2).min(most));
     (now + wait, wait)
+}
+
+// Whether the box itself answered, and with no: that is about the record or
+// its owner. No answer (a timeout, no way there, one that is not the box's) is
+// about the box
+fn said_no(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{InvalidInput, NotFound, Other, PermissionDenied, Unsupported};
+    !crate::round::is_away(e) && !crate::round::is_over(e) && matches!(e.kind(), PermissionDenied | InvalidInput | NotFound | Unsupported | Other)
 }
 
 #[derive(Default)]
 pub struct Again {
-    // boxes that did not answer
+    // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
-    // boxes that refused a record of this owner: the others' are given to
+    in_a_row: BTreeMap<u64, u32>,
+    // the last of those members: the next round begins with the one after
+    tried: Option<Hash>,
+    // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
     refused: BTreeMap<(Hash, u64), (Wait, String)>,
     // the owner and the note a round was over at: the next goes on after it
     pub at: Option<(Hash, String)>,
+}
+impl Again {
+    // which of the owners, in order, a round begins with
+    pub fn first(&mut self, owners: &[Hash]) -> usize {
+        let tried = self.tried.take().map(|t| owners.partition_point(|o| *o <= t));
+        let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
+        at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
+    }
 }
 // the frames one record takes: the account, the record, a look at a newer one
 const NOTE_FRAMES: u32 = 3;
@@ -1550,6 +1573,7 @@ pub fn deliver(
             }
             if silence(place) >= URGENT_AFTER {
                 again.boxes.remove(&place);
+                again.in_a_row.remove(&place);
                 again.refused.remove(&(owner.owner, place));
                 continue;
             }
@@ -1585,6 +1609,7 @@ pub fn deliver(
                 Ok(()) => {
                     let _ = mine.delete(&note);
                     again.boxes.remove(&place);
+                    again.in_a_row.remove(&place);
                     again.refused.remove(&of);
                     report.records_sent += 1;
                 }
@@ -1594,12 +1619,18 @@ pub fn deliver(
                     if unasked {
                         report.put_off += 1;
                     } else {
-                        if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            let wait = longer(refused.map(|r| r.0), now);
+                        let was = again.boxes.get(&place).copied();
+                        if said_no(&e) {
+                            let wait = longer(refused.map(|r| r.0), now, AGAIN.1);
                             again.refused.insert(of, (wait, note));
-                        } else {
-                            let wait = longer(again.boxes.get(&place).copied(), now);
-                            again.boxes.insert(place, wait);
+                            let n = again.in_a_row.entry(place).or_default();
+                            *n += 1;
+                            if (*n).is_multiple_of(IN_A_ROW) {
+                                again.boxes.insert(place, longer(was, now, FAULTY_MOST));
+                                again.tried = Some(owner.owner);
+                            }
+                        } else if !crate::round::is_over(&e) {
+                            again.boxes.insert(place, longer(was, now, AGAIN.1));
                         }
                         report.waiting += 1;
                     }
