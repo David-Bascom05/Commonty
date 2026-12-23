@@ -517,9 +517,8 @@ impl Keeper {
     fn join_marks(&self, (marks, invites): KeptMarks) {
         let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
         let named = marks.into_iter().filter_map(|(k, n)| k.split_once('/').map(|(o, name)| ((o.to_string(), name.to_string()), n)));
-        // what ran out is remembered past MOST_PLACEMENTS, as it was
-        h.marks.join(named, usize::MAX);
-        h.invite_marks.join(invites, MOST_PLACEMENTS);
+        h.marks.join(named);
+        h.invite_marks.join(invites);
         let Held { marks, invite_marks, placements, invites, .. } = &mut *h;
         placements.retain(|k, (p, _)| !marks.outdates(k, p.seq));
         invites.retain(|t, (list, _)| !invite_marks.outdates(t, list.version));
@@ -695,7 +694,7 @@ impl Keeper {
         if !h.invite_marks.passes(&list.thing, list.version, h.invites.get(&list.thing).map(|(l, _)| (l.version, false))) {
             return Err(Refused::Stale);
         }
-        if !h.invite_marks.has(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
+        if !h.invite_marks.room(&list.thing, MOST_PLACEMENTS) {
             return Err(Refused::Stale);
         }
         match h.invites.get(&list.thing) {
@@ -911,7 +910,7 @@ impl Keeper {
                 if !h.marks.passes(&k, p.seq, h.placements.get(&k).map(|(held, _)| (held.seq, held.until < p.until))) {
                     return Err(Refused::Stale);
                 }
-                if !h.marks.has(&k) && h.marks.len() >= MOST_PLACEMENTS {
+                if !h.marks.room(&k, MOST_PLACEMENTS) {
                     return Err(Refused::Stale);
                 }
                 h.marks.raise(k.clone(), p.seq);
