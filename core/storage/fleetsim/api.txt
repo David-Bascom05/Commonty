@@ -1,0 +1,155 @@
+# commonty-storage-fleetsim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub at: u64
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub calls: u32
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub from: usize
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub how: How
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub to: usize
+crate: #[derive(Clone, Copy, Debug)] pub struct Fault :: pub until: u64
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub bad_pieces: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub doubles: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub held: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub no_room: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub rebuilt: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub removed: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub stuck: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub unhoused: usize
+crate: #[derive(Clone, Copy, Debug, Default)] pub struct Said :: pub waiting: usize
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Busy
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Late(u64)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Refused
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Silent
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Stale
+crate: #[derive(Clone, Debug)] pub struct Config
+crate: #[derive(Clone, Debug)] pub struct Config :: pub boxes: usize
+crate: #[derive(Clone, Debug)] pub struct Config :: pub capped_worker: bool
+crate: #[derive(Clone, Debug)] pub struct Config :: pub every: u64
+crate: #[derive(Clone, Debug)] pub struct Config :: pub home: Vec<usize>
+crate: #[derive(Clone, Debug)] pub struct Config :: pub latency: u64
+crate: #[derive(Clone, Debug)] pub struct Config :: pub old: Vec<Option<u64>>
+crate: #[derive(Clone, Debug)] pub struct Config :: pub piece: usize
+crate: #[derive(Clone, Debug)] pub struct Config :: pub relay: bool
+crate: #[derive(Clone, Debug)] pub struct Config :: pub stripes: usize
+crate: #[derive(Clone, Debug)] pub struct Config :: pub transfer_ms: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Violation
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Violation :: FalseRebuild { at: u64, by: usize, old: bool, holder: usize, stripe: usize, piece: u32, unheard: u64, in_vain: u64, asked_in_vain: u32}
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Violation :: LastCopy { at: u64, by: usize, on: usize, stripe: usize, piece: u32 }
+crate: #[derive(Default, Clone, Debug)] pub struct Requests
+crate: #[derive(Default, Clone, Debug)] pub struct Requests :: pub peers: u64
+crate: #[derive(Default, Clone, Debug)] pub struct Requests :: pub relayed: u64
+crate: #[derive(Default, Clone, Debug)] pub struct Requests :: pub worker: u64
+crate: impl Budgeted
+crate: impl Config
+crate: impl Config :: pub fn new(boxes: usize, stripes: usize) -> Config
+crate: impl Fleet
+crate: impl Fleet :: pub fn bad_doubles(&self) -> usize
+crate: impl Fleet :: pub fn doubles(&self) -> usize
+crate: impl Fleet :: pub fn down(&self, b: usize, at: u64, until: u64)
+crate: impl Fleet :: pub fn exposed(&self) -> (usize, usize, usize)
+crate: impl Fleet :: pub fn fault(&self, mut f: Fault)
+crate: impl Fleet :: pub fn lose(&mut self, b: usize) -> usize
+crate: impl Fleet :: pub fn new(seed: u64, cfg: Config) -> Fleet
+crate: impl Fleet :: pub fn now(&self) -> u64
+crate: impl Fleet :: pub fn owner_syncs(&mut self) -> bool
+crate: impl Fleet :: pub fn requests(&self) -> Vec<Requests>
+crate: impl Fleet :: pub fn run(&mut self, until: u64)
+crate: impl Fleet :: pub fn safety(&self) -> (Vec<u64>, usize)
+crate: impl Fleet :: pub fn said(&self, b: usize) -> Said
+crate: impl Fleet :: pub fn saved_by_the_client(seed: u64, cfg: Config) -> Fleet
+crate: impl Fleet :: pub fn violations(&self) -> Vec<Violation>
+crate: impl Fleet :: pub fn waiting(&self) -> usize
+crate: impl Link
+crate: impl NoUrgent for Repairer
+crate: impl PieceStore for Budgeted
+crate: impl State
+crate: impl commonty_storage::repair::Arbiter for Leases
+crate: impl old::Arbiter for OldLeases
+crate: pub const ROUND: u64
+crate: pub const SCALE: u64
+crate: pub const WAITING: u64
+crate: pub mod old
+crate: pub struct Fleet
+crate: pub struct Fleet :: pub mails: Vec<(u64, usize)>
+crate: pub struct Fleet :: pub net: Arc<Net>
+crate: pub struct Fleet :: pub rebuilt_urgently: usize
+crate: pub struct Fleet :: pub rounds: u64
+crate: pub struct Fleet :: pub said_doubles: usize
+crate: pub struct Net
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub every: u64
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct FullCheck :: pub since: u64
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt :: pub by: [u8; 32]
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt :: pub gen: u64
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt :: pub lease: Lease
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt :: pub place: u64
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Receipt :: pub sig: [u8; 64]
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub bundle: Hash
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub k: u32
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub m: u32
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub owner: Hash
+crate::old: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub piece: u64
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub bad_pieces: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub lease_refused: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub missing_pieces: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub no_room: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub rebuilt: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub records_sent: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub removed: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub short_stripes: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub stripes: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub stuck: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub throttled: usize
+crate::old: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub waiting: usize
+crate::old: impl Arbiter for LocalArbiter
+crate::old: impl Arbiter for NoArbiter
+crate::old: impl Fleet
+crate::old: impl FullCheck
+crate::old: impl FullCheck :: pub const ALWAYS: FullCheck
+crate::old: impl FullCheck :: pub fn due(&self, bundle: &Hash, piece: u32, now: u64) -> bool
+crate::old: impl LocalArbiter
+crate::old: impl LocalArbiter :: pub fn from_seed(seed: [u8; 32]) -> LocalArbiter
+crate::old: impl LocalArbiter :: pub fn key(&self) -> [u8; 32]
+crate::old: impl LocalArbiter :: pub fn new() -> Result<LocalArbiter, Error>
+crate::old: impl Receipt
+crate::old: impl Receipt :: pub fn decode(bytes: &[u8]) -> Result<Receipt, Error>
+crate::old: impl Receipt :: pub fn encode(&self) -> Vec<u8>
+crate::old: impl Receipt :: pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8>
+crate::old: impl Receipt :: pub fn signed_by(&self, key: &[u8; 32]) -> bool
+crate::old: impl Report
+crate::old: impl Report :: pub fn add(&mut self, o: &Report)
+crate::old: impl Report :: pub fn changed(&self) -> bool
+crate::old: impl Throttle
+crate::old: impl Throttle :: pub fn abandon(&self, rebuild: &Lease)
+crate::old: impl Throttle :: pub fn forget_unasked(&self, now: u64)
+crate::old: impl Throttle :: pub fn new(rate: u64) -> Throttle
+crate::old: impl Throttle :: pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool
+crate::old: impl Throttle :: pub fn waiting(&self) -> usize
+crate::old: pub const LEASE_FOR: u64
+crate::old: pub const STALE_AFTER: u64
+crate::old: pub const WEEK: u64
+crate::old: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
+crate::old: pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String
+crate::old: pub fn run_box(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers) -> Report
+crate::old: pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool
+crate::old: pub struct Fleet
+crate::old: pub struct Fleet :: pub places: Vec<Place>
+crate::old: pub struct Fleet :: pub stores: Vec<Option<Arc<dyn PieceStore>>>
+crate::old: pub struct Helpers<'a>
+crate::old: pub struct Helpers<'a> :: pub arbiter: &'a dyn Arbiter
+crate::old: pub struct Helpers<'a> :: pub full: FullCheck
+crate::old: pub struct Helpers<'a> :: pub now: u64
+crate::old: pub struct Helpers<'a> :: pub throttle: &'a Throttle
+crate::old: pub struct LocalArbiter
+crate::old: pub struct NoArbiter
+crate::old: pub struct Throttle
+crate::old: pub struct Throttle :: pub burst: u64
+crate::old: pub struct Throttle :: pub rate: u64
+crate::old: pub trait Arbiter: Send + Sync
+crate::old: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool
+crate::old: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>
+crate::old: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool

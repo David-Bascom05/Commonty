@@ -1,0 +1,10 @@
+[package]
+name = "commonty-sim"
+description = "The simulated world: randomness, time, network, disks, shrinking, reports and speed, for deterministic simulators (docs/design/sim.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

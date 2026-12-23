@@ -15,7 +15,7 @@ members = [
     "core/control/agent",
     "core/storage/core",
     "core/storage/store",
-    "core/storage/net",
+    "core/storage/net","core/sim","core/storage/fleetsim",
     "core/transport",
     "core/transport/testing",
     "core/feed",
