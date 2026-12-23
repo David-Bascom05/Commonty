@@ -118,6 +118,8 @@ let
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
+    # the translator's list of model files, compiled in (core/translate pack.rs)
+    ../core/translate/pack
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 

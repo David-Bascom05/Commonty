@@ -388,7 +388,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 }
 
 /* popup (popup.js): the page below the header dimmed and blurred */
-.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
+.i-translate { --i: url(icons/translate.svg); } .i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
 .c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
 .c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;

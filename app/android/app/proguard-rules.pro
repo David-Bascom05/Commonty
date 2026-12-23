@@ -3,3 +3,6 @@
 -keep class org.commonty.app.Phone { public static *; }
 -keep class org.commonty.app.MainActivity { *; }
 -keep class org.commonty.app.PushServiceImpl { *; }
+# its natives are found by name (app/translate, mic.rs)
+-keep class org.commonty.app.TranslateService { *; }
+-keep class org.commonty.app.TranslateVoice { *; }

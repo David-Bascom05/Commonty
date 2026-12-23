@@ -94,6 +94,8 @@ let
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
+    # the translator's list of model files, compiled in (core/translate pack.rs)
+    ../core/translate/pack
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
   ];
@@ -140,6 +142,8 @@ let
       "commonty-app-passwords"
       "-p"
       "commonty-app-games"
+      "-p"
+      "commonty-app-translate"
       "-p"
       "commonty-app-updater"
     ];

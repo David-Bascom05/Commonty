@@ -358,6 +358,74 @@ object Phone {
         }
     }
 
+    // The translator's microphone (TranslateService.kt): opened only with the
+    // app in front, the permission asked the first time; the screen kept on
+    // while it runs
+    @JvmStatic
+    fun translateMic(context: Context, mode: String): String {
+        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        if (mode == "off") {
+            context.stopService(service)
+            return ok()
+        }
+        if (!front) return failure("Open Commonty to start translating.")
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+            if (!granted) return failure("Allow the microphone to translate.")
+        }
+        askNotifications(context)
+        return try {
+            ContextCompat.startForegroundService(context, service)
+            MainActivity.activity()?.let { a -> a.runOnUiThread { awake(a, true) } }
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // the translator's voice (TranslateVoice.kt)
+    @JvmStatic
+    fun voiceState(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = TranslateVoice.state(context).toString()
+
+    @JvmStatic
+    fun voiceSay(context: Context, utterance: String): String {
+        val u = JSONObject(utterance)
+        TranslateVoice.say(context, u.getLong("id"), u.getString("text"), u.getString("lang"), u.getString("out"))
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceHush(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        TranslateVoice.hush()
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        try {
+            TranslateVoice.settings(context)
+            ok()
+        } catch (e: Exception) {
+            failure("This phone has no voice settings to open.")
+        }
+
+    fun awake(activity: android.app.Activity, on: Boolean) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+    }
+
+    @JvmStatic
+    fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val info = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
+        return JSONObject().put("total", info.totalMem).toString()
+    }
+
+    // on a network that counts what it carries (mobile data, a hotspot)
+    @JvmStatic
+    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("metered", context.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered).toString()
+
     // The update Rust checked against the release key, waiting to be put in
     // front of the person: the system's installer asks them to confirm, once
     // the app is in front; once a check, not again until the next

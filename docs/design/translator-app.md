@@ -1,0 +1,78 @@
+# The translator in the app
+
+The screen and the phone's side of the live translator, first version. The
+engine is `core/translate` (translator.md, translator-live.md); this is what
+`app/translate` puts around it. Android first.
+
+## The screen
+
+Its own tile on Home, until Dictation is built and it becomes one of its
+modes.
+
+- **Before a talk.** Your language and theirs, with one button to swap them;
+  Listen only; Speak; Start. The choices are remembered. The first time, a
+  line says to tell the other person.
+- **Talking.** Two panes, theirs turned to face them. Committed words are
+  solid, what is still being heard or drafted is grey, a tap shows the
+  original. Listen only has one pane. Stop, text size, Speak; once stopped,
+  Save and Close.
+- **Save** writes the text, never sound, to `Translations/<time>.txt` in the
+  person's own files, only when pressed.
+- **The files.** Before the first download the screen says how much it is. A
+  phone with under 7 GB of memory is told before it. Wi-Fi only unless mobile
+  data is chosen; a cut download goes on from where it stopped; each file is
+  checked against the pack's sha256 before it is used. Settings, Translate,
+  deletes them. The address is one constant, `models::ADDRESS`, still empty.
+
+Pictures, from the walk with scripted words and two small made-up files (so
+the size shown is not the real one, about 1.2 GB): [before a talk](translate/main.png),
+[talking](translate/talking.png), [listen only](translate/listen-only.png),
+[download](translate/download.png).
+
+## On the phone
+
+A foreground service of the microphone type, with its notification and Stop.
+The permission is asked at the first Start; the service starts only while the
+app is in front; the screen stays awake. A lock closes the microphone, drops
+the engine and wipes every word.
+
+## Speaking
+
+Android's own text to speech, behind one interface (`voice::Voice`) so that
+our own voice can take its place. Off until the person turns Speak on.
+
+- Only voices that work without a network. A language with none is named,
+  with a button to Android's voice settings.
+- Committed words only, in the pieces the engine gives, queued, none twice.
+- Your language goes to your earbuds, theirs to the phone's speaker. Without
+  earbuds, yours is text only unless you allow the speaker. Listen only never
+  uses the speaker.
+- Earbuds gone: their voice stops and does not move to the speaker.
+- Falling behind: text only, and the screen says so.
+- While the phone's speaker talks the engine does not listen, and the
+  microphone runs with Android's echo canceller.
+
+## Threats
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
+| Words outlive a lock | The device's lock stops the microphone, drops the engine and wipes the talk; work behind the window is the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
+| Work of an old unlock ending late wipes a new talk, or writes into it | The talk knows the sitting it began in | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
+| A swapped or damaged model file | HTTPS only; size and sha256 before the file takes its name | `models` tests |
+| A locked app is asked to translate or save | The command refuses | `doortest` |
+| The phone listens without the person seeing | A foreground service with its notification; started only from the front | The emulator walk |
+| The voice sends words to a server | Only voices that need no network are used | On a phone; not yet tested |
+| The voice is translated back, in a loop | The engine is muted while the speaker talks; the echo canceller | On a phone; not yet tested |
+
+The words that are spoken are handed to the phone's text-to-speech app, which
+is another app. It is asked for offline voices, but what it does with the text
+is its own.
+
+## Not settled
+
+- Where the files are downloaded from.
+- A talk with no touch for 15 minutes is ended by the idle lock, like anything
+  else in the app.
+- The engine cannot yet be told to drop what it has heard: at a lock it still
+  translates up to 30 seconds of it, and the words are thrown away.

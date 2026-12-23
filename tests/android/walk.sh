@@ -172,6 +172,40 @@ $adb shell am start -W -n $pkg/.MainActivity >&2
 most=30 until_ok "back in recents once locked" not_secure
 say "off the screen: unlocked and out of recents, new mail said, locked with the phone and when idle"
 
+# The translator's microphone service (app/translate/src/selftest.rs): the
+# real service with the engine's scripted words. It runs as the microphone's
+# foreground service with its notification, Stop there stops it, the phone
+# locking ends it and leaves no word, and nothing heard is on disk
+mic_service() { $adb shell dumpsys activity services $pkg | grep -A20 TranslateService | grep -q "isForeground=true"; }
+mic_stopped() { ! $adb shell dumpsys activity services $pkg | grep -q "ServiceRecord.*TranslateService"; }
+translating() { $adb shell dumpsys notification --noredact | grep -q "android.title=String (Translating)"; }
+$adb shell am force-stop $pkg
+$adb shell pm grant $pkg android.permission.RECORD_AUDIO
+$adb shell run-as $pkg touch files/translate-test files/translate-run
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=90 until_ok "words from the microphone's sound" seen "translate test: heard"
+most=15 until_ok "the microphone service" mic_service
+# 0x80: the microphone type
+$adb shell dumpsys activity services $pkg | grep -A20 TranslateService | grep -qE "types=(0x)?0*80\b"
+most=15 until_ok "the notification" translating
+$adb shell su 0 am startservice -n $pkg/.TranslateService -a org.commonty.app.STOP_TRANSLATING >&2
+most=60 until_ok "words again, started after Stop" seen "translate test: heard again"
+most=15 until_ok "the microphone service again" mic_service
+$adb shell input keyevent KEYCODE_SLEEP
+most=30 until_ok "the lock ending it" seen "translate test: locked, running false words false"
+most=30 until_ok "the service stopping" mic_stopped
+# the scripted words' own, anywhere the app keeps things
+if $adb shell "run-as $pkg grep -rlE 'subway station|地铁站' ." | grep -q .; then
+  say "heard words were written to the phone"
+  exit 1
+fi
+$adb shell run-as $pkg rm files/translate-test
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell wm dismiss-keyguard
+most=30 until_ok "the emulator awake" awake
+say "translate: the microphone service ran, stopped from its notification and with the phone's lock, nothing kept"
+
 # The notify-only key (docs/design/feed.md, Notify-only key): the app keeps
 # its store as it does unlocked, for a made-up device following one album,
 # and prints the key and a preview of that album as a member's app seals it

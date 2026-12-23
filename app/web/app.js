@@ -32,6 +32,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as translateScreens from "./screens/translate/translate.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -73,6 +74,7 @@ const screens = {
   ...moviesScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...translateScreens.screens,
 };
 
 let current = null;

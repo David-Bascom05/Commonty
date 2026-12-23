@@ -35,6 +35,9 @@ commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+commonty-app-translate = { path = "../translate" }
+# the walk runs the engine with scripted words (walk_translate.rs)
+commonty-translate = { path = "../../core/translate", features = ["stand-in"] }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }

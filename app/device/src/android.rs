@@ -249,6 +249,43 @@ pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
     call("offerUpdate", &apk.to_string_lossy()).map(|_| ())
 }
 
+/// The translator's microphone service: "off", "on", or "echo" (on, taking
+/// the phone's own voice out of what it hears). Turning it on asks for the
+/// permission the first time, and only with the app in front
+pub fn translate_mic(mode: &str) -> Result<(), String> {
+    call("translateMic", mode).map(|_| ())
+}
+
+/// The translator's voice: {"earbuds", "missing": languages with no voice
+/// that works without the network}
+pub fn voice_state() -> Result<Value, String> {
+    call("voiceState", "")
+}
+
+/// {"id", "text", "lang", "out"}: said on the earbuds or the speaker
+pub fn voice_say(utterance: &Value) -> Result<(), String> {
+    call("voiceSay", &utterance.to_string()).map(|_| ())
+}
+
+pub fn voice_hush() {
+    let _ = call("voiceHush", "");
+}
+
+/// The system's text-to-speech settings, to install a voice
+pub fn voice_settings() -> Result<(), String> {
+    call("voiceSettings", "").map(|_| ())
+}
+
+/// All the phone's memory, in bytes
+pub fn memory() -> Option<u64> {
+    call("memory", "").ok()?["total"].as_u64()
+}
+
+/// On a network that counts what it carries
+pub fn metered() -> bool {
+    call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)
+}
+
 /// This build is debuggable (the emulator test's, never a release)
 pub fn debuggable() -> bool {
     with_phone(|env, _, context| {

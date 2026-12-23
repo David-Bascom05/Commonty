@@ -97,6 +97,7 @@ crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Dev
 crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
 crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
+crate::commands: pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
 crate::doortest: pub fn calls() -> Vec<(&'static str, Value)>
@@ -196,5 +197,9 @@ crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) 
 crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
+crate::walk_translate: impl Host for Phone
+crate::walk_translate: impl Voice for Phone
+crate::walk_translate: pub fn locked()
+crate::walk_translate: pub fn translate(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

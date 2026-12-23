@@ -1417,6 +1417,7 @@ dependencies = [
  "commonty-app-pages",
  "commonty-app-passwords",
  "commonty-app-photos",
+ "commonty-app-translate",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -1438,6 +1439,7 @@ dependencies = [
  "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-translate",
  "commonty-transport",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1811,6 +1813,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-translate"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-device",
+ "commonty-translate",
+ "jni 0.21.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
  "zeroize",
 ]
 

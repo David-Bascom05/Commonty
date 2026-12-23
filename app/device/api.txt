@@ -98,6 +98,8 @@ crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
+crate::android: pub fn memory() -> Option<u64>
+crate::android: pub fn metered() -> bool
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -112,7 +114,12 @@ crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
 crate::android: pub fn testing() -> bool
+crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
 crate::android: pub fn unlocked(now: bool)
+crate::android: pub fn voice_hush()
+crate::android: pub fn voice_say(utterance: &Value) -> Result<(), String>
+crate::android: pub fn voice_settings() -> Result<(), String>
+crate::android: pub fn voice_state() -> Result<Value, String>
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
 crate::apps: impl Device

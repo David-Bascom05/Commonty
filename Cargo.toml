@@ -84,6 +84,7 @@ members = [
     "app/computers",
     "app/passwords",
     "app/games",
+    "app/translate",
     "app/updater",
     "app/tauri",
     "app/agent",

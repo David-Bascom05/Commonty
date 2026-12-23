@@ -1,0 +1,559 @@
+//! The app's live translator (docs/design/translator.md, The screen): the
+//! window's `translate` command on this device. Sound goes from the
+//! microphone to the engine (core/translate) and nowhere else; the words are
+//! kept in memory for the screen, spoken if the person asked, gone on a lock,
+//! and written only when the person saves them
+#[cfg(target_os = "android")]
+mod mic;
+#[cfg(target_os = "android")]
+mod selftest;
+pub mod models;
+pub mod talk;
+pub mod voice;
+
+use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
+use commonty_translate::{Engine, Error, Event, Lang, Talk};
+use models::{Fetch, Manifest, Stopped};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+use voice::{Out, Voice};
+use zeroize::Zeroize;
+
+/// The least memory a phone needs: the models take about 2 GB beside
+/// everything else, so one sold as 8 GB
+pub const MEMORY: u64 = 7_000_000_000;
+
+/// What the phone does for the translator
+pub trait Host: Send + Sync {
+    /// All the device's memory, if it says
+    fn memory(&self) -> Option<u64>;
+    /// On a network that counts what it carries
+    fn metered(&self) -> bool;
+    /// The microphone opened, asking for it the first time; its sound then
+    /// goes to `Translate::hear`. `echo`: the phone will speak, so its own
+    /// voice is to be taken out of what it hears. Opened already, it is only
+    /// set to that
+    fn mic_start(&self, echo: bool) -> Result<(), String>;
+    fn mic_stop(&self);
+    fn voice(&self) -> &dyn Voice;
+    /// Work behind the window, begun only while unlocked (the device's
+    /// `behind`). Whether it began
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool;
+    /// The number of the sitting now, later ones greater
+    fn sitting(&self) -> u64;
+}
+
+/// Reads the models in a folder, which takes seconds
+pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>;
+
+/// What the person chose, kept on this device
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Choices {
+    pub yours: Lang,
+    pub listen_only: bool,
+    pub text_size: u8,
+    pub mobile_data: bool,
+    /// the first-run line was seen
+    pub told: bool,
+    /// translations are spoken too
+    pub speak: bool,
+    /// without earbuds, theirs may be spoken on the phone's speaker
+    pub own_speaker: bool,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Choices { yours: Lang::En, listen_only: false, text_size: 1, mobile_data: false, told: false, speak: false, own_speaker: false }
+    }
+}
+
+/// Text sizes on offer, smallest first
+pub const TEXT_SIZES: u8 = 4;
+
+#[derive(Default)]
+struct Download {
+    running: AtomicBool,
+    cancel: AtomicBool,
+    got: AtomicU64,
+    problem: Mutex<Option<String>>,
+}
+
+pub struct Translate {
+    dir: PathBuf,
+    manifest: Manifest,
+    host: Box<dyn Host>,
+    load: Load,
+    /// kept after a stop, so the next start does not wait; given back when
+    /// the screen is left, and on a lock
+    engine: Mutex<Option<Arc<Engine>>>,
+    /// ends when the running talk's events are all in `talk`
+    drained: Mutex<Option<Receiver<()>>>,
+    /// the sitting the last talk began in
+    began: AtomicU64,
+    /// one start at a time
+    starting: Mutex<()>,
+    talk: Mutex<talk::Talk>,
+    speech: Mutex<voice::Queue>,
+    running: AtomicBool,
+    /// moved on by every stop: a start overtaken by one gives up
+    epoch: AtomicU64,
+    download: Arc<Download>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Translate {
+    /// `dir` holds the choices and, in `models`, the model files
+    pub fn new(dir: PathBuf, manifest: Manifest, load: Load, host: Box<dyn Host>) -> Translate {
+        Translate {
+            dir,
+            manifest,
+            host,
+            load,
+            engine: Mutex::default(),
+            drained: Mutex::default(),
+            began: AtomicU64::new(0),
+            starting: Mutex::default(),
+            talk: Mutex::default(),
+            speech: Mutex::default(),
+            running: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
+            download: Arc::default(),
+        }
+    }
+
+    fn models(&self) -> PathBuf {
+        self.dir.join("models")
+    }
+
+    pub fn choices(&self) -> Choices {
+        std::fs::read(self.dir.join("choices.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn keep(&self, c: &Choices) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::write(self.dir.join("choices.json"), serde_json::to_vec(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
+    fn enough_memory(&self) -> bool {
+        self.host.memory().is_none_or(|m| m >= MEMORY)
+    }
+
+    pub fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    fn engine(&self) -> Option<Arc<Engine>> {
+        lock(&self.engine).clone()
+    }
+
+    /// The microphone's sound, 16 kHz mono
+    pub fn hear(&self, sound: &[i16]) {
+        if !self.running() {
+            return;
+        }
+        if let Some(engine) = self.engine() {
+            engine.feed(sound);
+        }
+    }
+
+    pub fn start(self: &Arc<Self>) -> Result<(), String> {
+        if !self.enough_memory() {
+            return Err("This phone has too little memory to translate.".into());
+        }
+        if !self.manifest.ready(&self.models()) {
+            return Err("Download the translation files first.".into());
+        }
+        let _one = lock(&self.starting);
+        if self.running() {
+            return Ok(());
+        }
+        let mine = self.epoch.load(Ordering::SeqCst);
+        let c = self.choices();
+        let engine = match self.engine() {
+            Some(e) => e,
+            None => Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?),
+        };
+        let talk = Talk { theirs: other(c.yours), mine: c.yours, listen_only: c.listen_only };
+        let events = engine.start(talk).map_err(|e| e.to_string())?;
+        self.host.mic_start(c.speak)?;
+        let id = {
+            let mut talk = lock(&self.talk);
+            // a stop or a lock while the models loaded or the person was
+            // asked: this engine is dropped with its talk
+            if self.epoch.load(Ordering::SeqCst) != mine {
+                drop(talk);
+                self.host.mic_stop();
+                return Ok(());
+            }
+            talk.clear(Some(c.yours));
+            lock(&self.speech).clear();
+            *lock(&self.engine) = Some(engine);
+            self.running.store(true, Ordering::SeqCst);
+            talk.id
+        };
+        self.began.store(self.host.sitting(), Ordering::SeqCst);
+        let (done, drained) = std::sync::mpsc::channel();
+        *lock(&self.drained) = Some(drained);
+        if !self.aside(move |me| {
+            me.drain(&events, id);
+            drop(done);
+        }) {
+            self.forget();
+            return Err("locked".into());
+        }
+        Ok(())
+    }
+
+    /// `f` on a thread of its own, while unlocked
+    pub(crate) fn aside(self: &Arc<Self>, f: impl FnOnce(&Arc<Self>) + Send + 'static) -> bool {
+        let me = self.clone();
+        self.host.behind(Box::new(move || f(&me)))
+    }
+
+    // the engine's events, put in conversation `id` and spoken
+    fn drain(&self, events: &Receiver<Event>, id: u64) {
+        for event in events {
+            let failed = matches!(event, Event::Failed { .. });
+            {
+                let mut talk = lock(&self.talk);
+                // cleared: these words are nobody's any more
+                if talk.id != id {
+                    continue;
+                }
+                if let Event::Translated { line, lang, ref solid, .. } = event {
+                    self.queue(line, lang, solid, talk.behind);
+                }
+                talk.take(event);
+            }
+            if failed {
+                // it took the models with it
+                if self.halt() {
+                    self.host.mic_stop();
+                }
+                *lock(&self.engine) = None;
+                self.hush();
+            }
+            self.speak();
+        }
+    }
+
+    // committed words of a translation into `lang`, for whoever reads it
+    fn queue(&self, line: u64, lang: Lang, solid: &str, behind: bool) {
+        let mut speech = lock(&self.speech);
+        // taken whether it is said or not: switching the voice on reads
+        // nothing back
+        let Some(mut text) = speech.piece(line, solid) else { return };
+        let c = self.choices();
+        if let Some(out) = self.out(&c, lang).filter(|_| c.speak && !behind && self.running()) {
+            speech.add(out, text, lang, Instant::now());
+        } else {
+            text.zeroize();
+        }
+    }
+
+    // where a translation into `lang` may be heard. The person's own language
+    // goes to their earbuds, the other person's to the speaker; without
+    // earbuds the person's is text unless they allowed the speaker, and
+    // listening only never uses it
+    fn out(&self, c: &Choices, lang: Lang) -> Option<Out> {
+        if self.host.voice().missing(lang) {
+            None
+        } else if lang != c.yours {
+            (!c.listen_only).then_some(Out::Speaker)
+        } else if self.host.voice().earbuds() {
+            Some(Out::Earbuds)
+        } else {
+            (c.own_speaker && !c.listen_only).then_some(Out::Speaker)
+        }
+    }
+
+    // what waits is handed to the phone's voice
+    fn speak(&self) {
+        let ready = lock(&self.speech).ready(Instant::now());
+        for mut u in ready {
+            if self.running() {
+                self.host.voice().say(&u);
+            }
+            u.text.zeroize();
+        }
+    }
+
+    fn hush(&self) {
+        lock(&self.speech).clear();
+        self.host.voice().hush();
+        self.playing(Out::Speaker, false);
+    }
+
+    /// The voice starts or stops being heard. What the phone's own speaker
+    /// says is not listened to
+    pub fn playing(&self, out: Out, on: bool) {
+        if out == Out::Speaker {
+            if let Some(engine) = self.engine() {
+                engine.mute(on);
+            }
+        }
+    }
+
+    /// Utterance `id` is over, said or not
+    pub fn said(&self, id: u64) {
+        lock(&self.speech).done(id);
+        self.speak();
+    }
+
+    /// The earbuds are gone: their voice stops, and nothing of it moves to
+    /// the speaker
+    pub fn earbuds_gone(&self) {
+        lock(&self.speech).hush(Out::Earbuds);
+    }
+
+    // one more stop, and whether it was running: under the talk's lock, so a
+    // start cannot come in between
+    fn halt(&self) -> bool {
+        let _talk = lock(&self.talk);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.running.swap(false, Ordering::SeqCst)
+    }
+
+    /// The microphone closed; what it heard is still translated, and waited for
+    pub fn stop(&self) {
+        if !self.halt() {
+            return;
+        }
+        self.host.mic_stop();
+        self.hush();
+        if let Some(engine) = self.engine() {
+            engine.stop();
+        }
+        if let Some(drained) = lock(&self.drained).take() {
+            // nothing is sent: it returns when the draining is over
+            let _ = drained.recv();
+        }
+    }
+
+    // the models' memory given back, without keeping anyone waiting
+    fn unload(&self) {
+        if let Some(engine) = lock(&self.engine).take() {
+            std::thread::spawn(move || drop(engine));
+        }
+    }
+
+    /// Locked: the microphone closed and every word gone, at once. An engine
+    /// still loading is dropped by its start, which sees the lock
+    pub fn forget(&self) {
+        if self.halt() {
+            self.host.mic_stop();
+        }
+        self.hush();
+        lock(&self.talk).clear(None);
+        self.unload();
+    }
+
+    /// The device's word that sitting `ended` is over. Work of an old
+    /// sitting that finishes late says it again, which leaves a later
+    /// sitting's talk alone
+    pub fn ended(&self, ended: u64) {
+        if self.began.load(Ordering::SeqCst) <= ended {
+            self.forget();
+        }
+    }
+
+    /// The conversation as text, to save; None when there is none
+    pub fn text(&self) -> Option<String> {
+        let talk = lock(&self.talk);
+        (!talk.lines.is_empty()).then(|| talk.text())
+    }
+
+    /// The conversation saved as text through `write`, named for `when`
+    /// ("2026-12-23 14.05", the person's own clock); only on the person's press
+    pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String> {
+        if when.is_empty() || when.len() > 20 || !when.bytes().all(|b| b.is_ascii_digit() || b" .-".contains(&b)) {
+            return Err("not a time".into());
+        }
+        let mut text = self.text().ok_or("Nothing to save.")?;
+        let name = format!("Translations/{when}.txt");
+        let written = write(&name, text.as_bytes());
+        text.zeroize();
+        written.map(|()| json!({ "saved": name }))
+    }
+
+    fn download(self: &Arc<Self>) -> Result<(), String> {
+        if !self.enough_memory() {
+            return Err("This phone has too little memory to translate.".into());
+        }
+        if !self.manifest.published() {
+            return Err("The translation files are not available yet.".into());
+        }
+        if self.download.running.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.download.cancel.store(false, Ordering::SeqCst);
+        self.download.got.store(self.manifest.here(&self.models()), Ordering::SeqCst);
+        *lock(&self.download.problem) = None;
+        let began = self.aside(|me| {
+            let metered = || !me.choices().mobile_data && me.host.metered();
+            let dir = me.models();
+            let fetch = Fetch { manifest: &me.manifest, dir: &dir, cancel: &me.download.cancel, got: &me.download.got, metered: &metered };
+            let ended = fetch.run();
+            *lock(&me.download.problem) = ended.err().as_ref().and_then(Stopped::words);
+            me.download.running.store(false, Ordering::SeqCst);
+        });
+        if !began {
+            self.download.running.store(false, Ordering::SeqCst);
+            return Err("locked".into());
+        }
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        if self.running() || self.download.running.load(Ordering::SeqCst) {
+            return Err("Stop first.".into());
+        }
+        match std::fs::remove_dir_all(self.models()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+
+    // the screen's view: the lines changed since what it has
+    fn state(&self, has_talk: u64, has_rev: u64) -> Value {
+        let c = self.choices();
+        let dir = self.models();
+        let downloading = self.download.running.load(Ordering::SeqCst);
+        let here = if downloading { self.download.got.load(Ordering::SeqCst) } else { self.manifest.here(&dir) };
+        let models = json!({
+            "published": self.manifest.published(),
+            "size": self.manifest.size(),
+            "here": here,
+            "ready": self.manifest.ready(&dir),
+            "downloading": downloading,
+            "problem": *lock(&self.download.problem),
+            "enoughMemory": self.enough_memory(),
+        });
+        // a voice whose answers were late is looked at again while the screen asks
+        self.speak();
+        let voice = self.host.voice();
+        let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(l)).collect() } else { Vec::new() };
+        let late = lock(&self.speech).late.is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+        let talk = lock(&self.talk);
+        let from = if has_talk == talk.id { has_rev } else { 0 };
+        json!({
+            "choices": c,
+            "models": models,
+            "running": self.running(),
+            "talk": talk.id,
+            "rev": talk.rev,
+            "lines": talk.since(from),
+            "behind": talk.behind,
+            "lost": talk.lost,
+            "error": talk.error,
+            "voice": { "can": voice.can(), "missing": missing, "textOnly": c.speak && self.running() && (talk.behind || late), "earbuds": c.speak && voice.earbuds() },
+        })
+    }
+
+    /// The window's `translate` command. Saving is the app's own
+    /// (`text`): it goes into the person's files
+    pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String> {
+        let number = |k: &str| action[k].as_u64().unwrap_or(0);
+        match action["do"].as_str().unwrap_or_default() {
+            "state" => {}
+            "set" => {
+                let mut c = self.choices();
+                if let Ok(l) = serde_json::from_value(action["yours"].clone()) {
+                    c.yours = l;
+                }
+                if let Some(b) = action["listenOnly"].as_bool() {
+                    c.listen_only = b;
+                }
+                if let Some(n) = action["textSize"].as_u64() {
+                    c.text_size = n.min(u64::from(TEXT_SIZES - 1)) as u8;
+                }
+                if let Some(b) = action["mobileData"].as_bool() {
+                    c.mobile_data = b;
+                }
+                if let Some(b) = action["told"].as_bool() {
+                    c.told = b;
+                }
+                if let Some(b) = action["speak"].as_bool() {
+                    c.speak = b;
+                }
+                if let Some(b) = action["ownSpeaker"].as_bool() {
+                    c.own_speaker = b;
+                }
+                self.keep(&c)?;
+                if action.get("speak").is_some() || action.get("ownSpeaker").is_some() {
+                    self.hush();
+                    if self.running() {
+                        self.host.mic_start(c.speak)?;
+                    }
+                }
+            }
+            "start" => self.start()?,
+            "stop" => self.stop(),
+            // the screen closed on a finished talk: its words go
+            "clear" if !self.running() => {
+                lock(&self.talk).clear(None);
+                self.unload();
+            }
+            // the screen was left: a talk goes on, an idle engine does not
+            "leave" => {
+                if !self.running() {
+                    self.unload();
+                }
+            }
+            "voiceSettings" => self.host.voice().settings(),
+            "download" => self.download()?,
+            "cancel" => self.download.cancel.store(true, Ordering::SeqCst),
+            "delete" => self.delete()?,
+            _ => return Err("not a translate action".into()),
+        }
+        Ok(self.state(number("talk"), number("rev")))
+    }
+}
+
+fn other(lang: Lang) -> Lang {
+    match lang {
+        Lang::En => Lang::Zh,
+        Lang::Zh => Lang::En,
+    }
+}
+
+/// The phone's own translator, once the window first asks for it
+static LIVE: OnceLock<Arc<Translate>> = OnceLock::new();
+
+pub fn live(make: impl FnOnce() -> Translate) -> &'static Arc<Translate> {
+    LIVE.get_or_init(|| Arc::new(make()))
+}
+
+struct Translator;
+
+impl Service for Translator {
+    fn forget(&self, _: &Device, sitting: u64) {
+        if let Some(t) = LIVE.get() {
+            t.ended(sitting);
+        }
+    }
+}
+
+/// The translator, told when the device locks (commonty_app_device::hooks)
+pub fn register() {
+    hooks::register("translate", &Translator);
+}
+
+#[cfg(target_os = "android")]
+pub use selftest::run as phone_test;
+
+/// The translator as this phone runs it
+#[cfg(target_os = "android")]
+pub fn phone(dir: PathBuf, device: &Device) -> &'static Arc<Translate> {
+    live(|| mic::translator(dir, device.clone()))
+}

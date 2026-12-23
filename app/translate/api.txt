@@ -1,0 +1,129 @@
+# commonty-app-translate: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> &'static Arc<Translate>
+crate: #[cfg(target_os = "android")] pub use selftest::run as phone_test
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub listen_only: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub mobile_data: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub own_speaker: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub speak: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub text_size: u8
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub told: bool
+crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub yours: Lang
+crate: impl Default for Choices
+crate: impl Service for Translator
+crate: impl Translate
+crate: impl Translate :: pub fn choices(&self) -> Choices
+crate: impl Translate :: pub fn earbuds_gone(&self)
+crate: impl Translate :: pub fn ended(&self, ended: u64)
+crate: impl Translate :: pub fn forget(&self)
+crate: impl Translate :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
+crate: impl Translate :: pub fn hear(&self, sound: &[i16])
+crate: impl Translate :: pub fn new(dir: PathBuf, manifest: Manifest, load: Load, host: Box<dyn Host>) -> Translate
+crate: impl Translate :: pub fn playing(&self, out: Out, on: bool)
+crate: impl Translate :: pub fn running(&self) -> bool
+crate: impl Translate :: pub fn said(&self, id: u64)
+crate: impl Translate :: pub fn save(&self, when: &str, write: impl FnOnce(&str, &[u8]) -> Result<(), String>) -> Result<Value, String>
+crate: impl Translate :: pub fn start(self: &Arc<Self>) -> Result<(), String>
+crate: impl Translate :: pub fn stop(&self)
+crate: impl Translate :: pub fn text(&self) -> Option<String>
+crate: pub const MEMORY: u64
+crate: pub const TEXT_SIZES: u8
+crate: pub fn live(make: impl FnOnce() -> Translate) -> &'static Arc<Translate>
+crate: pub fn register()
+crate: pub mod models
+crate: pub mod talk
+crate: pub mod voice
+crate: pub struct Translate
+crate: pub trait Host: Send + Sync
+crate: pub trait Host: Send + Sync :: fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool
+crate: pub trait Host: Send + Sync :: fn memory(&self) -> Option<u64>
+crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
+crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool) -> Result<(), String>
+crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
+crate: pub trait Host: Send + Sync :: fn sitting(&self) -> u64
+crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
+crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
+crate::mic: impl Host for Phone
+crate::mic: impl Voice for Phone
+crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>)
+crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint)
+crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
+crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
+crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
+crate::mic: pub fn translator(dir: PathBuf, device: Device) -> Translate
+crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest
+crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub address: String
+crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub files: Vec<File>
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Asked
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Failed(String)
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Metered
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Wrong
+crate::models: impl Fetch<'_>
+crate::models: impl Fetch<'_> :: pub fn run(&self) -> Result<(), Stopped>
+crate::models: impl Manifest
+crate::models: impl Manifest :: pub fn here(&self, dir: &Path) -> u64
+crate::models: impl Manifest :: pub fn published(&self) -> bool
+crate::models: impl Manifest :: pub fn ready(&self, dir: &Path) -> bool
+crate::models: impl Manifest :: pub fn size(&self) -> u64
+crate::models: impl Stopped
+crate::models: impl Stopped :: pub fn words(&self) -> Option<String>
+crate::models: pub const ADDRESS: &str
+crate::models: pub const OPTIONS: Options
+crate::models: pub fn shipped() -> Manifest
+crate::models: pub struct Fetch<'a>
+crate::models: pub struct Fetch<'a> :: pub cancel: &'a AtomicBool
+crate::models: pub struct Fetch<'a> :: pub dir: &'a Path
+crate::models: pub struct Fetch<'a> :: pub got: &'a AtomicU64
+crate::models: pub struct Fetch<'a> :: pub manifest: &'a Manifest
+crate::models: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
+crate::selftest: pub fn run(dir: PathBuf)
+crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side
+crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side :: Theirs
+crate::talk: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Side :: Yours
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub draft: String
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub heard: String
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub hearing: String
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub line: u64
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub rev: u64
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub said: String
+crate::talk: #[derive(Clone, Debug, Default, Serialize)] pub struct Line :: pub side: Option<Side>
+crate::talk: #[derive(Default)] pub struct Talk
+crate::talk: #[derive(Default)] pub struct Talk :: pub behind: bool
+crate::talk: #[derive(Default)] pub struct Talk :: pub error: Option<String>
+crate::talk: #[derive(Default)] pub struct Talk :: pub id: u64
+crate::talk: #[derive(Default)] pub struct Talk :: pub lines: Vec<Line>
+crate::talk: #[derive(Default)] pub struct Talk :: pub lost: bool
+crate::talk: #[derive(Default)] pub struct Talk :: pub rev: u64
+crate::talk: impl Talk
+crate::talk: impl Talk :: pub fn clear(&mut self, mine: Option<Lang>)
+crate::talk: impl Talk :: pub fn since(&self, rev: u64) -> Vec<&Line>
+crate::talk: impl Talk :: pub fn take(&mut self, event: Event)
+crate::talk: impl Talk :: pub fn text(&self) -> String
+crate::talk: pub const MOST: usize
+crate::voice: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Out
+crate::voice: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Out :: Earbuds
+crate::voice: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Out :: Speaker
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub id: u64
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub lang: Lang
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub out: Out
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub text: String
+crate::voice: #[derive(Default)] pub struct Queue
+crate::voice: #[derive(Default)] pub struct Queue :: pub late: Option<Instant>
+crate::voice: impl Queue
+crate::voice: impl Queue :: pub fn add(&mut self, out: Out, text: String, lang: Lang, now: Instant)
+crate::voice: impl Queue :: pub fn clear(&mut self)
+crate::voice: impl Queue :: pub fn done(&mut self, id: u64)
+crate::voice: impl Queue :: pub fn hush(&mut self, out: Out)
+crate::voice: impl Queue :: pub fn piece(&mut self, line: u64, solid: &str) -> Option<String>
+crate::voice: impl Queue :: pub fn ready(&mut self, now: Instant) -> Vec<Utterance>
+crate::voice: pub const LATE: Duration
+crate::voice: pub trait Voice: Send + Sync
+crate::voice: pub trait Voice: Send + Sync :: fn can(&self) -> bool
+crate::voice: pub trait Voice: Send + Sync :: fn earbuds(&self) -> bool
+crate::voice: pub trait Voice: Send + Sync :: fn hush(&self)
+crate::voice: pub trait Voice: Send + Sync :: fn missing(&self, lang: Lang) -> bool
+crate::voice: pub trait Voice: Send + Sync :: fn say(&self, utterance: &Utterance)
+crate::voice: pub trait Voice: Send + Sync :: fn settings(&self)

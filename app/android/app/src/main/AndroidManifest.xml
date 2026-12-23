@@ -9,11 +9,22 @@
     <!-- unlocked off the screen: the app keeps running until the idle lock (UnlockedService.kt) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- the translator's microphone, only while it runs (TranslateService.kt) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- "new mail" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- the phone's text-to-speech, for the translator's voice -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -57,6 +68,10 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".TranslateService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- "you have mail" from the push distributor (Push.kt) -->
         <service android:name=".PushServiceImpl" android:exported="false">
             <intent-filter>

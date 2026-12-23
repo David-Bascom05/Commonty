@@ -30,6 +30,8 @@ export const catalog = [
     about: "Websites served from your boxes" },
   { key: "passwords", name: "Passwords", icon: "password", tile: "passwords", screen: "passwords", service: "Passwords",
     about: "Your passwords, filled in by the Bitwarden apps" },
+  { key: "translate", name: "Translate", icon: "translate", tile: "translate", screen: "translate", service: "Translate",
+    about: "Two people, two languages, on this phone" },
 ];
 
 export const byKey = (key) => catalog.find((a) => a.key === key);

@@ -133,6 +133,9 @@ THREADS = {
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     "core/movies/convert/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
+    # it only gives the models' memory back, which takes a while
+    "app/translate/src/lib.rs": (1, "no: it drops the engine the lock took"),
+    "core/translate/src/talk.rs": (2, "yes: the engine, told to stop, still translates what it had heard, and its words are dropped"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/photos/src/photos.rs": (1, "it may finish, and what it made is dropped: the keys are kept only if no lock came since"),

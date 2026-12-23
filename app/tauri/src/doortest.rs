@@ -271,6 +271,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
             "list", "trash", "restore", "rename", "still",
         ]),
+        ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "download", "cancel", "delete", "save"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {

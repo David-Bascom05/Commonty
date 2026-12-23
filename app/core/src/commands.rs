@@ -43,6 +43,7 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "crash",
     "passwords",
+    "translate",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
