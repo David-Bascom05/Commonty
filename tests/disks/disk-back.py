@@ -40,6 +40,8 @@ with subtest("what happens without the mend: the pool stays suspended with its d
         "printf '[Unit]\\nConditionPathExists=/run/mend\\n' > /run/systemd/system/commonty-disk-back.service.d/held.conf",
         "systemctl daemon-reload",
     )
+    # nor a run that began before
+    box.wait_until_succeeds("! systemctl is-active commonty-disk-back.service | grep -qx activating")
     unplug(0)
     poke()
     plug(1)

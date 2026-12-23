@@ -149,9 +149,11 @@ back() {
     return 0
   }
   rm -f "$STATE/$pool.note"
-  # every block read against its checksum, in the background: what a write cut
-  # off by the unplug left behind is found, and ZFS drops the errors it has mended
-  zpool scrub "$pool" || true
+  # every block read against its checksum: what a write cut off by the unplug
+  # left behind is found, and ZFS drops the errors it has mended. Apart, and not
+  # waited for: pulled again here, the disk would hold this run for ever
+  systemd-run --quiet --collect --no-block --unit "commonty-disk-scrub-$pool" \
+    -p TimeoutStopSec=5s zpool scrub "$pool" || true
   echo "$pool: back"
   restart=1
 }

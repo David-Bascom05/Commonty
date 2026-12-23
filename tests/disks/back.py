@@ -32,6 +32,7 @@ esac
 if [ "$name" = systemd-run ]; then
   case "$*" in
     *"zpool clear"*) [ -e "$w/clear-fails" ] || echo ONLINE >"$w/kstat/${@: -1}/state" ;;
+    *"zpool scrub"*) ;;
     # the write that shows a disk answers; the last word is its mark
     *) [ -e "$w/dead" ] || : >"${@: -1}" ;;
   esac
@@ -107,7 +108,8 @@ for state in ("SUSPENDED", None):
 box = Box("SUSPENDED")
 calls = box.run()
 assert "zpool clear data0" in calls and "zpool import" not in calls and RESTARTED in calls, calls
-assert "zpool scrub data0" in calls, calls
+# apart: nothing waits for a scrub of a disk that may be pulled again
+assert any(c.startswith("systemd-run") and "--no-block" in c and "zpool scrub data0" in c for c in calls.splitlines()), calls
 
 # ZFS will not let go: said, and nothing restarted
 box = Box("SUSPENDED")
