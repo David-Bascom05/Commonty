@@ -152,7 +152,10 @@ mod linux {
                 json!(list["entries"].as_array().map(|a| a.iter().map(|e| e["subject"].clone()).collect::<Vec<_>>()).unwrap_or_default())
             }
             // whether the app holds these files safe against losing a home
-            "homeSafe" => json!(device.with_client(|c| Ok(c.protection_established()))?),
+            "homeSafe" => json!(device.with_client(|c| {
+                let s = c.protection_status();
+                Ok(s.current_protected && s.on_their_way == 0)
+            })?),
             "invite" => device.admin(&Admin::Invite { email: field("email")?.into() })?,
             "org" => device.org(&serde_json::from_value(asked["action"].clone()).map_err(|e| e.to_string())?)?,
             "sharedSave" => json!(device.shared_save_file(field("record")?, field("name")?, field("text")?.as_bytes())?),

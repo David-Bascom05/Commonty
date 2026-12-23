@@ -305,22 +305,22 @@ impl World {
             (v["boxes"].as_array()?.len() == 3).then_some(())
         });
 
-        // a fleet that has been up a while: the storage service keeps what it
-        // read of the boxes for 2 s before it reads again for one it missed,
-        // and the boxes' first sends came before all three were bound
-        std::thread::sleep(Duration::from_secs(3));
         self.boxes = boxes;
         self._services.push(storage_node);
     }
 
-    /// Whether the storage service has taken an account, as its log says
-    pub fn storage_took_an_account(&self) -> bool {
-        fs::read_to_string(self.dir.join("storage.log")).unwrap_or_default().contains("POST /storage/account 200")
+    /// A way to the storage service of one device's own, to break
+    pub fn another_storage_door(&self) -> Door {
+        Door::to(format!("{}:{}", self.host, 21000 + u16::from(self.number)))
     }
 
-    /// A device with a folder of its own, not yet started
-    pub fn device(&self, name: &str) -> Person {
-        let dir = self.dir.join(name);
+    /// `user`'s device, with a folder of its own, not yet signed in
+    pub fn device(&self, user: &str, name: &str) -> Person {
+        self.device_through(user, name, &self.storage_door)
+    }
+
+    pub fn device_through(&self, user: &str, name: &str, storage: &Door) -> Person {
+        let dir = self.dir.join(format!("{user}-{name}"));
         fs::create_dir_all(&dir).unwrap();
         let config = json!({
             "dir": dir.display().to_string(),
@@ -330,10 +330,10 @@ impl World {
             "mail": self.mail_url,
             "mailKey": self.mail_key,
             "namesKey": self.names_key,
-            "storage": self.storage_door.url,
+            "storage": storage.url,
             "storageKey": self.storage_key,
         });
-        Person::new(name, config, self.dir.join(format!("{name}.log")))
+        Person::new(name, config, self.dir.join(format!("{user}-{name}.log")))
     }
 
     /// The code in the newest invite mailed to `email`, once the person has
@@ -353,7 +353,8 @@ impl World {
     }
 
     /// Mail from outside, as Cloudflare's Email Routing hands it over
-    pub fn mail_from_outside(&self, to: &str, subject: &str) {
+    /// False: bounced, the address unknown to the mail service
+    pub fn mail_from_outside(&self, to: &str, subject: &str) -> bool {
         let raw = format!("From: Shop <shop@example.net>\r\nTo: {to}\r\nSubject: {subject}\r\n\r\nhello\r\n");
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
         let mut r = agent
@@ -362,8 +363,7 @@ impl World {
             .header("x-to", to)
             .send(raw.as_bytes())
             .expect("the mail service takes mail");
-        let answer = r.body_mut().read_to_string().unwrap_or_default();
-        assert!(answer.contains("\"rejected\":null"), "mail to {to} bounced: {answer}");
+        r.body_mut().read_to_string().unwrap_or_default().contains("\"rejected\":null")
     }
 
     /// A box's network cable pulled
