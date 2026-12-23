@@ -19,7 +19,7 @@
 .bk .dev.on .n { color: var(--navy); font-weight: 700; }
 .bk .dev .s { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); white-space: nowrap; }
 .bk .dot { width: 8px; height: 8px; border-radius: 4px; flex-shrink: 0; background: var(--ink-off); }
-.bk .dot.ok { background: var(--green); } .dot.run { background: var(--navy-2); } .dot.bad { background: var(--danger); } .dot.wait { background: var(--amber); }
+.bk .dot.ok { background: var(--green); } .bk .dot.run { background: var(--navy-2); } .bk .dot.bad { background: var(--danger); } .bk .dot.wait { background: var(--amber); }
 .bk .dev .n .here { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--green); }
 .bk .dev.small { min-height: 44px; }
 .bk .dev .count { font: 600 13px var(--mono); color: var(--ink-3); }
