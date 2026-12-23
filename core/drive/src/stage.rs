@@ -530,6 +530,10 @@ impl Overlay {
         let from = Spot { root: dir.root.clone(), path: format!("{}/", dir.path) };
         self.spots.range((Bound::Included(from), Bound::Unbounded)).take_while(|(k, _)| k.inside(dir)).any(|(_, n)| self.carry.contains_key(n))
     }
+    // whether the person moved file `n` to another place than `s`
+    fn moved_to(&self, n: FileNo, s: &Spot) -> bool {
+        self.carry.get(&n).into_iter().flatten().any(|x| x != s && matches!(self.at.get(x).map(|e| &e.local), Some(Local::File { moved: true, .. })))
+    }
     // the entries that carry the file stored at `o`
     fn carriers(&self, o: &Spot) -> Vec<Spot> {
         self.file_at(o).and_then(|n| self.carry.get(&n)).into_iter().flatten().cloned().collect()
@@ -692,6 +696,19 @@ impl Stage {
         self.overlay.let_go();
     }
 
+    // a change on a place is dropped: where the file stored there was moved
+    // away and that is not committed, it is still not there
+    fn drop_change(&mut self, s: &Spot) {
+        let Some(p) = self.overlay.get(s).cloned() else { return };
+        self.overlay.remove(s);
+        let Some(&n) = self.overlay.spots.get(s) else { return };
+        if matches!(p.local, Local::File { .. }) && self.overlay.moved_to(n, s) {
+            let over = self.overlay.files[&n].version;
+            self.seq += 1;
+            self.overlay.insert(s.clone(), Pending { local: Local::Gone { folder: false, file: Some(n) }, refused: None, seq: self.seq, del: None, over, writing: None, ..p });
+        }
+    }
+
     /// The versions the stage holds. With each new listing the platform
     /// layer asks storage what became of them (`tell`), before it is
     /// handed in (`listed`)
@@ -771,7 +788,7 @@ impl Stage {
         let about: Vec<Spot> = self.overlay.iter().filter(|(_, e)| matches!(e.local, Local::File { file: Some(x), .. } | Local::Gone { file: Some(x), .. } if x == n)).map(|(s, _)| s.clone()).collect();
         for s in about {
             match self.overlay.get(&s).map(|e| &e.local) {
-                Some(Local::File { stage: None, .. } | Local::Gone { .. }) => self.overlay.remove(&s),
+                Some(Local::File { stage: None, .. } | Local::Gone { .. }) => self.drop_change(&s),
                 // written where it was: saved on the version they were made on
                 Some(Local::File { moved: false, .. }) => self.overlay.set(&s, |l| {
                     if let Local::File { file, .. } = l {
@@ -1026,7 +1043,9 @@ impl Stage {
 
     fn bytes_at(&self, s: &Spot, p: &Pending) -> Option<(StageId, Option<VersionId>)> {
         match &p.local {
-            Local::File { stage: Some(id), file: Some(_), base, moved: false } => Some((*id, *base)),
+            // not where the file was moved from: with the move forgotten at
+            // a quit it is still there, and these are kept beside it
+            Local::File { stage: Some(id), file: Some(n), base, moved: false } => Some((*id, base.filter(|_| !self.overlay.moved_to(*n, s)))),
             Local::File { stage: Some(id), .. } => Some((*id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
             _ => None,
         }

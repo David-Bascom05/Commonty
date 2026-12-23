@@ -411,6 +411,9 @@ impl<'r> World<'r> {
             Root::Space(_) => self.space.files.get(&to.path).map(|f| f.0),
         };
         self.devices[d].showed.extend(held.map(|c| (to.clone(), c)));
+        // and a conflict copy of the name takes it once that one leaves
+        let copies: Vec<(Spot, Content)> = self.devices[d].view.files.iter().filter(|(v, _)| unconflicted(v).as_ref() == Some(to)).map(|(_, f)| (to.clone(), f.0)).collect();
+        self.devices[d].showed.extend(copies);
         let dev = &mut self.devices[d];
         for s in [from, to] {
             dev.showed.extend(dev.view.files.get(s).map(|f| (s.clone(), f.0)));
