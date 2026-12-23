@@ -95,3 +95,9 @@
   .ai-conn { flex-wrap: wrap; }
   .ai-conn .ai-pick { order: 3; flex: 1 0 100%; max-width: none; }
 }
+
+/* what a program's agent session asks: Allow or Deny, shown only when it asks */
+.ai-asks { margin: 12px auto 0; width: min(720px, calc(100% - 32px)); background: #fff; border: 1px solid #E3E0D8; border-radius: var(--r-lg); overflow: hidden; }
+.ai-askrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
+.ai-askrow + .ai-askrow { border-top: 1px solid #EFEDE7; }
+.ai-ask-summary { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
