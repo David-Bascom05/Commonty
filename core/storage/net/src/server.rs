@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 // how far a request's clock may be from the box's, and how long its nonce is kept
 pub const SKEW: u64 = 120;
@@ -160,6 +161,9 @@ pub struct PieceServer {
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
     staged_limit: u64,
+    // since when each piece in `incoming/` has waited: when it was seen
+    // first, and how old it was then
+    staged: Mutex<HashMap<String, (Instant, Duration)>>,
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
@@ -303,6 +307,7 @@ impl PieceServer {
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
+            staged: Mutex::new(HashMap::new()),
             arbiter: None,
             binding: None,
             disk: 0,
@@ -1264,7 +1269,10 @@ impl PieceServer {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
-                    self.store.put(&staged_name(name), body)
+                    let staged = staged_name(name);
+                    // before it is written, so no round takes it for an old one
+                    self.staged.lock().unwrap_or_else(|e| e.into_inner()).insert(staged.clone(), (Instant::now(), Duration::ZERO));
+                    self.store.put(&staged, body)
                 }
             };
             return match r {
@@ -1415,11 +1423,33 @@ impl PieceServer {
         self.public.as_ref().map_or(Ok(0), |g| g.sweep_checked(&self.store, crate::wire::now()))
     }
 
-    // pieces that waited a day for a record that never came
+    // Pieces that waited a day for a record that never came stop counting
+    // against the limit; whoever rebuilt one sends it again. Their bytes are
+    // kept as long as any removed bytes are (retention).
     pub fn expire_staged(&self) -> usize {
-        // Staging also passes through retention. A local mtime is not expiry
-        // authorization; successful promotion removes only its live alias.
-        0
+        self.expire_staged_after(Duration::from_secs(STAGED_FOR))
+    }
+
+    fn expire_staged_after(&self, wait: Duration) -> usize {
+        let mut since = self.staged.lock().unwrap_or_else(|e| e.into_inner());
+        let names = self.store.list(STAGED).unwrap_or_default();
+        let listed: HashSet<&str> = names.iter().map(String::as_str).collect();
+        since.retain(|name, _| listed.contains(name.as_str()));
+        let mut gone = 0;
+        for name in &names {
+            // one from before this server started is as old as its file; a
+            // file that cannot be asked starts its day now
+            let (seen, already) = *since.entry(name.clone()).or_insert_with(|| {
+                let written = std::fs::metadata(self.store.root().join(name)).and_then(|m| m.modified());
+                let already = written.ok().and_then(|at| at.elapsed().ok()).unwrap_or_default();
+                (Instant::now(), already)
+            });
+            if already + seen.elapsed() >= wait && self.store.delete(name).is_ok() {
+                since.remove(name);
+                gone += 1;
+            }
+        }
+        gone
     }
 
     fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
@@ -1575,6 +1605,61 @@ pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result
     Ok(moved)
 }
 
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+
+    // rebuilt piece `i` of one stripe, sent to `s` by another box before its record
+    fn send(s: &PieceServer, i: u32) -> Status {
+        let owner = [3; 32];
+        let (body, _) = piece::make(&[7; 32], i, 2, 1, &vec![i as u8; 4096]);
+        let inner = piece_name(&[7; 32], 2, 1, i);
+        s.put_from_box(Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
+    }
+    fn server(dir: &std::path::Path) -> PieceServer {
+        let store = Arc::new(DirStore::create_local(dir).unwrap());
+        // room for one such piece, not two
+        PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[], &[], &[], 6000)
+    }
+    fn waiting(s: &PieceServer) -> Vec<String> {
+        s.store.list(STAGED).unwrap()
+    }
+    fn written_days_ago(dir: &std::path::Path, name: &str, days: u64) {
+        let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    }
+
+    // Stale pieces stayed for good (the clean-up did nothing), and once they
+    // added up to the limit the box refused every later one.
+    #[test]
+    fn a_piece_whose_record_never_came_makes_room_after_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = server(dir.path());
+        assert_eq!(send(&s, 0), Status::Ok);
+        assert_eq!(send(&s, 1), Status::Refused);
+        assert_eq!(s.expire_staged(), 0, "not yet a day");
+        assert_eq!(s.expire_staged_after(Duration::ZERO), 1);
+        assert!(waiting(&s).is_empty());
+        assert_eq!(send(&s, 1), Status::Ok);
+    }
+
+    // after a restart its age is the file's; one sent again counts from then,
+    // though the bytes the box kept from before are older
+    #[test]
+    fn a_waiting_piece_is_timed_across_a_restart_and_from_when_it_was_last_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(send(&server(dir.path()), 0), Status::Ok);
+        let restarted = server(dir.path());
+        assert_eq!(restarted.expire_staged(), 0);
+        let name = waiting(&restarted).remove(0);
+        written_days_ago(dir.path(), &name, 2);
+        assert_eq!(server(dir.path()).expire_staged(), 1);
+        let s = server(dir.path());
+        assert_eq!(send(&s, 0), Status::Ok);
+        written_days_ago(dir.path(), &name, 2);
+        assert_eq!(s.expire_staged(), 0, "it has just arrived");
+    }
+}
 #[cfg(test)]
 mod replay_resource_tests {
     use super::*;
