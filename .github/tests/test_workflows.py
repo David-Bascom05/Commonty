@@ -40,11 +40,11 @@ class Workflows(unittest.TestCase):
         self.assertIn("timeout-minutes: 150", job)
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows are not starved
-        self.assertIn("max-parallel: 10\n", job)
+        self.assertIn("max-parallel: 16\n", job)
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "times", "vm", "vm-required", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
@@ -148,6 +148,9 @@ class Workflows(unittest.TestCase):
 
     def test_the_changes_code_holds_no_token(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
+        # the times job holds one, reads GitHub and checks nothing out
+        self.assertNotIn("checkout", js["times"])
+        self.assertNotRegex(js["times"], r": write\b")
         for name in ("changes", "vm", "vm-windows"):
             self.assertNotIn("GH_TOKEN", js[name], name)
             self.assertNotIn("github.token", js[name], name)
