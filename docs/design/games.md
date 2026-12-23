@@ -229,7 +229,12 @@ its config like any other setting.
   every backup a version of `.commonty/games/<server id>/world.zip`, changed
   chunks only, beside `worlds.json`, which says which backup each version
   is. It counts against the owner's storage limit. The app does it whenever
-  it runs, on any of the owner's devices; each backup is taken once.
+  it runs, on any of the owner's devices; each backup is taken once. A
+  `worlds.json` that does not read is not an empty one: the list is made
+  again from the versions of `world.zip` storage holds, and the file is kept
+  beside it (`worlds.unread-<n>.json`) before the new list is written. A
+  deleted server's worlds are then listed only if the file still says their
+  game.
 - Backups run periodically, at an interval set per server (15 minutes by
   default), and on "Back up now" on the server page: the runner asks the
   game to save first (its save command through the console or RCON),

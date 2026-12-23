@@ -487,6 +487,10 @@ mod fleet {
             v.reverse();
             Ok(v)
         }
+        fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+            let size = |v: &str| std::fs::metadata(self.file(&format!("{path}.versions/{v}"))).map_or(0, |m| m.len());
+            Ok(self.store_versions(path)?.into_iter().map(|v| (v.clone(), v.parse().unwrap_or(0), size(&v))).collect())
+        }
         fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
             let all = std::fs::read(self.file(&format!("{path}.versions/{version}"))).map_err(|e| e.to_string())?;
             let from = (offset as usize).min(all.len());
