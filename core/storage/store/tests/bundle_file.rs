@@ -63,17 +63,28 @@ fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
         c.purge("large", "large").unwrap();
         c.upload_elsewhere = closes_only;
         let pieces = || boxes.list("pieces/").unwrap();
+        let here = |c: &Client| {
+            boxes.offline.store(true, Ordering::SeqCst);
+            assert!(c.get("kept").unwrap() == body(1, 200_000), "without a box");
+            boxes.offline.store(false, Ordering::SeqCst);
+            for f in std::fs::read_dir(tmp.path().join("phone/cache")).unwrap() {
+                let name = f.unwrap().file_name().into_string().unwrap();
+                assert!(c.cat.bundles.keys().any(|b| commonty_storage::stripe::hex(b) == name), "{name} has no record");
+            }
+        };
         let before = pieces();
         boxes.fail_puts.store(true, Ordering::SeqCst);
         for _ in 0..3 {
             let _ = c.gc();
             assert_eq!(c.cat.chunks[&chunk].bundle, old);
             assert!(c.cat.condemned.is_empty() && before.iter().all(|p| pieces().contains(p)));
+            here(&c);
         }
         boxes.fail_puts.store(false, Ordering::SeqCst);
         let mut second = joins("second");
         c.gc().unwrap();
         assert_ne!(c.cat.chunks[&chunk].bundle, old, "moved");
+        here(&c);
         let mut third = joins("third");
         for _ in 0..3 {
             c.sync().unwrap();
@@ -81,6 +92,7 @@ fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
             second.sync().unwrap();
             third.sync().unwrap();
         }
+        here(&c);
         assert_eq!(c.cat.pins.get(&chunk), Some(&until));
         assert!(!c.cat.bundles.contains_key(&old) && !before.iter().any(|p| pieces().contains(p)));
         joins("last");

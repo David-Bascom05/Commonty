@@ -193,6 +193,8 @@ pub struct Upload {
     // a bundle sent straight from its source: its chunks, recorded only
     // once it is Stored (direct.rs)
     pub(super) direct: Option<Vec<(Hash, ChunkLoc)>>,
+    // the device's folder, when its cache keeps the bundle too
+    pub(super) keep: Option<PathBuf>,
 }
 
 // The bundles whose pieces are on their way, in this process: from
@@ -240,6 +242,20 @@ pub struct Prepared {
     signers: Signers,
     warnings: Vec<String>,
     direct: Option<Vec<(Hash, ChunkLoc)>>,
+    keep: Option<(PathBuf, Arc<Vec<u8>>)>,
+    kept: std::sync::OnceLock<Kept>,
+}
+
+// The cache's copy of a bundle on its way: gone with the upload, unless the
+// catalog names the bundle by then
+struct Kept(Option<PathBuf>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 impl Client {
@@ -311,6 +327,7 @@ impl Client {
             large: self.own_home.is_some() && self.holds_large_file(&rec),
             source: Source::Cache(self.cache_path(&rec.id)),
             direct: None,
+            keep: None,
             target,
             rec,
             device: self.device.clone(),
@@ -338,17 +355,21 @@ impl Client {
 
     /// The pieces are where they belong: the stripe recorded, the bundle
     /// stored. Its warnings, as a flush gives them.
-    pub fn finish_upload(&mut self, p: Prepared) -> Result<Vec<String>, Error> {
+    pub fn finish_upload(&mut self, mut p: Prepared) -> Result<Vec<String>, Error> {
         if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(Vec::new());
         }
         let id = p.rec.id;
+        let kept = p.kept.take();
         // a note gone since `start_upload` is a piece deleted since: nothing
         // is recorded as stored then, and the bundle goes up again
         if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
             return Err(Error::Refused("the pieces of an upload were cleaned up before it was done: it is sent again".into()));
         }
         self.cat.strays.retain(|x| !p.wrote(x));
+        if let Some(mut kept) = kept {
+            kept.0 = None;
+        }
         match p.direct {
             // sent straight from its source: its chunks are known from now on,
             // where they are on the boxes and nowhere else
@@ -426,7 +447,7 @@ impl Upload {
             Source::Memory(_) => return Err(Error::Corrupt("a bundle shorter than said")),
         };
         let (plen, files) = pipeline::pieces(&rec.id, &bytes[..rec.len as usize], k as usize, m as usize)?;
-        drop(bytes);
+        let keep = self.keep.map(|dir| (dir, bytes));
         let mut st = Stripe {
             bundle: rec.id,
             k: k as u32,
@@ -455,7 +476,7 @@ impl Upload {
             return Err(Error::Refused("protected upload is pending capacity in independent homes".into()));
         }
         warnings.extend(spread_warnings(&places, &chosen, m));
-        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
+        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct, keep, kept: Default::default() })
     }
 }
 
@@ -482,6 +503,11 @@ impl Prepared {
             })?;
         put_stripe_records(&self.stores, &self.st)?;
         put_keep(&self.stores, self.device.as_ref(), &self.signers, &self.st, &self.st.holders, 1, vec![0; self.st.n() as usize]);
+        if let Some((dir, bytes)) = &self.keep {
+            let name = format!("cache/{}", hex(&self.rec.id));
+            atomic_write(dir, &name, bytes, None)?;
+            let _ = self.kept.set(Kept(Some(dir.join(name))));
+        }
         Ok(())
     }
 

@@ -1,0 +1,187 @@
+//! A photo stored before chunk keys, put into an album through the app's own
+//! path: a users service, two boxes, the person's devices and another member's.
+use crate::prelude::*;
+use commonty_accounts::codes::{invite_code, invite_key, new_secret};
+use commonty_accounts::transport::Http;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_core::commands::SignIn;
+use commonty_app_core::org::Org;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Config;
+use commonty_app_device::testing::*;
+use commonty_app_keystore::FileStore;
+use commonty_app_org::prelude::*;
+use commonty_storage::{catalog::BoxRec, client::Client, crypto, stripe::hex};
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+// every chunk sealed under the generation's key, as it was before chunk keys
+fn before_chunk_keys(c: &mut Client, cache: &Path) {
+    let gen = c.ring().current().1.data;
+    let naming = *c.ring().naming();
+    for (b, rec) in c.cat.bundles.clone() {
+        let (old, mut new) = (std::fs::read(cache.join(hex(&b))).unwrap(), Vec::new());
+        for (n, r) in rec.chunks.iter().enumerate() {
+            let mut loc = c.cat.chunks[&r.id];
+            let mut sealed = old[loc.offset as usize..][..loc.sealed as usize].to_vec();
+            let mut plain = vec![0; loc.plain as usize];
+            crypto::open_chunk(&loc.key.unwrap(), &naming, &r.id, &mut sealed, &mut plain).unwrap();
+            let sealed = crypto::seal_chunk(&gen, &r.id, &plain).unwrap();
+            (loc.key, loc.offset, loc.sealed) = (None, new.len() as u64, sealed.len() as u32);
+            new.extend_from_slice(&sealed);
+            c.cat.chunks.insert(r.id, loc);
+            c.cat.bundles.get_mut(&b).unwrap().chunks[n].len = sealed.len() as u64;
+        }
+        std::fs::write(cache.join(hex(&b)), &new).unwrap();
+        c.cat.bundles.get_mut(&b).unwrap().len = new.len() as u64;
+    }
+    c.save().unwrap();
+}
+
+// whether the boxes take pieces; everything else they take
+fn takes_pieces(dir: &Path, yes: bool) {
+    for e in std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().is_dir()) {
+        let p = e.path();
+        if p.components().any(|c| c.as_os_str() == "pieces") {
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(if yes { 0o755 } else { 0o555 })).unwrap();
+        }
+        takes_pieces(&p, yes);
+    }
+}
+
+#[test]
+fn a_photo_from_before_chunk_keys_goes_into_an_album() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let device = |name: &str, boxes: &[BoxRec]| {
+        let dir = tmp.path().join(name);
+        Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
+            transport: Arc::new(Http::new(&url)),
+            owner: Some(owner_key),
+            admins: vec![admin_public.clone()],
+            boxes: boxes.to_vec(),
+            mail_url: None,
+            mail_keys: vec![],
+            names_key: Some(names_key),
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        }, None, None)
+    };
+    let signed_up = |name: &str| {
+        let d = device(name, &[]);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        let recovery = d.test_sign_up(pin()).unwrap().recovery.unwrap();
+        (d, recovery)
+    };
+    let (ann, recovery) = signed_up("ann");
+    let (ravi, _) = signed_up("ravi");
+
+    // the photo, before a box is known: nothing of it has gone up yet
+    let img = image::RgbImage::from_fn(640, 480, |x, y| image::Rgb([x as u8, y as u8, (x * y) as u8]));
+    let mut photo = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut photo).encode_image(&img).unwrap();
+    let id = ann.photos_add(vec![("lake.jpg".into(), photo.clone(), 1_700_000_000)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let cache = tmp.path().join("ann").join(commonty_app_device::device::STORAGE).join("cache");
+    ann.with_client_mut(|c| { before_chunk_keys(c, &cache); Ok(()) }).unwrap();
+
+    // two boxes of ann's; ravi's device knows them as the album names them
+    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for d in [&ann, &ravi] {
+        d.with_client_mut(|c| {
+            for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            d.net.connect(c);
+            Ok(())
+        }).unwrap();
+    }
+    let sync = |d: &Device| d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string()));
+    sync(&ann).unwrap();
+    let on_boxes = |yes| for n in 1..=2 { takes_pieces(&tmp.path().join(format!("box{n}")), yes) };
+    // as stored (an original is kept packed)
+    let read = |d: &Device| d.with_client(|c| {
+        let name = c.list().into_iter().map(|f| f.path).find(|p| p.starts_with("photos/o/")).ok_or("not listed")?;
+        c.get(&name).map_err(|e| e.to_string())
+    });
+    let stored = read(&ann).unwrap();
+    let reads = |d: &Device| read(d).map(|b| b == stored);
+    let another = |name: &str| {
+        let d = device(name, &boxes);
+        d.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
+        d
+    };
+
+    let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
+    let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    assert_eq!(people["people"].as_array().unwrap().len(), 2);
+    let add = |d: &Device| d.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id] }));
+
+    // ravi's first look: from it on he can be given the album's keys
+    assert!(ravi.photos(&json!({ "do": "sharedSync", "album": album })).is_err());
+
+    // the boxes take no pieces: not in the album, and where it was
+    on_boxes(false);
+    assert!(add(&ann).is_err());
+    let _ = sync(&ann);
+    assert_eq!(reads(&another("tablet")), Ok(true));
+    // the app stopped there and started again
+    drop(ann);
+    let ann = device("ann", &boxes);
+    ann.unlock(Some(PIN)).unwrap();
+    on_boxes(true);
+    let shown = add(&ann).unwrap();
+    assert_eq!(shown["entries"].as_array().unwrap().len(), 1);
+    ann.with_client(|c| {
+        let name = c.list().into_iter().map(|f| f.path).find(|p| p.starts_with("photos/o/")).unwrap();
+        assert!(c.own_keys(&name).unwrap().is_none());
+        Ok(())
+    }).unwrap();
+    drop(ann);
+
+    // without that device: its person's other one, and the album's member
+    assert_eq!(reads(&another("phone")), Ok(true));
+    let seen = ravi.photos(&json!({ "do": "sharedSync", "album": album })).unwrap();
+    assert_eq!(seen["entries"][0]["id"], id);
+    let token = ravi.photos(&json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    assert!(ravi.photo_bytes(&format!("/{token}/a/{album}/o/{id}")).unwrap().0 == photo);
+
+    // and that device with no box in reach
+    rt.shutdown_background();
+    let ann = device("ann", &boxes);
+    ann.unlock(Some(PIN)).unwrap();
+    assert_eq!(reads(&ann), Ok(true));
+}

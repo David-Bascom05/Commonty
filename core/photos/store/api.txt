@@ -27,6 +27,7 @@ crate::album: impl Video
 crate::album: impl Video :: pub fn range(&self, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String>
 crate::album: pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String>
 crate::album: pub fn entries(space: &dyn Space) -> Vec<Shared>
+crate::album: pub fn files(item: &Item) -> [String; 3]
 crate::album: pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32])
 crate::album: pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String>
 crate::album: pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String>
@@ -178,7 +179,6 @@ crate::library: pub const MOST_READ: u64
 crate::library: pub const OPENING_MS: u64
 crate::library: pub const RECENT: u64
 crate::library: pub const WEEK: i64
-crate::library: pub fn half_name(id: &[u8; 32]) -> String
 crate::library: pub fn head_len(total: u64, duration_ms: u64) -> u64
 crate::library: pub fn import_pool() -> &'static rayon::ThreadPool
 crate::library: pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static>

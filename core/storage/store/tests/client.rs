@@ -1047,6 +1047,13 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     w.c.finish_upload(up).unwrap();
     assert!(w.c.own_keys("photo.jpg").unwrap().is_none());
     let shared = w.c.shared_chunks("photo.jpg").unwrap();
+    for b in &w.boxes {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body, "from this device");
+    for b in &w.boxes {
+        b.offline.store(false, Ordering::SeqCst);
+    }
     let (_d, r) = fresh_reader(&mut w);
     assert_eq!(r.get("photo.jpg").unwrap(), body);
     assert_eq!(shared.len(), 1);

@@ -383,8 +383,7 @@ impl PhotosAlbumsExt for Device {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         for i in &items {
-            use commonty_photos_store::library::{half_name, original_name, screen_name};
-            for n in [original_name(&i.content), screen_name(&i.id), half_name(&i.id)] {
+            for n in album::files(i) {
                 let next = || self.with_client(|c| match c.own_keys(&n) {
                     Err(commonty_storage::Error::NotFound(_)) => Ok(None),
                     up => up.map_err(|e| e.to_string()),

@@ -7,7 +7,8 @@
 //!
 //! Chunks moved out of a bundle (cleanup, re-encryption, a file shared from
 //! before chunk keys) go the same way: each is where it was until the bundle
-//! it moves to is Stored.
+//! it moves to is Stored. The cache keeps that bundle like any other this
+//! device uploaded.
 //!
 //! And the other way: a bundle Stored on the boxes leaves this device's
 //! cache once its pieces are checked there (`Cached`), so the cache holds
@@ -154,7 +155,8 @@ impl Client {
         let bundle: Hash = random_bytes()?;
         let chunks = m.chunks.into_iter().map(|(id, l)| (id, ChunkLoc { bundle, ..l })).collect();
         let target = m.target.unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
-        Ok(self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large))
+        let up = self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large);
+        Ok(Upload { keep: Some(self.dir.clone()), ..up })
     }
 
     /// Whether files can go straight to the boxes: this device is in the
@@ -276,6 +278,7 @@ impl Client {
             signers: self.signers(),
             view: self.place_view(),
             direct: Some(chunks),
+            keep: None,
         }
     }
 

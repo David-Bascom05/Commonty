@@ -569,7 +569,10 @@ fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
     }
     assert!(a.reencrypt().unwrap() >= 1);
     assert!(!a.cat.condemned.is_empty());
-    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+    for b in &bs {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60), "from this device");
 }
 
 // A device that wrote under the old generation before it heard of a revoke:

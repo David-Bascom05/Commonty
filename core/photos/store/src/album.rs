@@ -179,6 +179,12 @@ fn mine(space: &dyn Space, library: Library, shared_of: SharedOf, leaving: &BTre
     Ok(all.into_iter().collect())
 }
 
+/// The stored files an album's entry for `item` points at; a photo kept
+/// before halves were made has no last one
+pub fn files(item: &Item) -> [String; 3] {
+    [original_name(&item.content), screen_name(&item.id), half_name(&item.id)]
+}
+
 // an entry for `item`, its files as this account's storage hands them out
 fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: SharedOf) -> Result<Shared, String> {
     let file = |f: SharedFile| hex::encode(shared::encode(&f));
