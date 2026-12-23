@@ -4191,3 +4191,30 @@ fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
         assert!(w.boxes[0].disk.get(&name).unwrap() == bodies[taken[0]], "round {round}: what was taken is what is held");
     }
 }
+
+// Repair may put a lost piece on a box that holds another of the stripe, and
+// a device may move one there: a box takes it, from another box and from the
+// owner, keeps what it had, and refuses only other bytes under a name it has
+#[test]
+fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    c.put("f", &[5u8; 400_000]).unwrap();
+    c.sync().unwrap();
+    for (i, by_owner) in [(0usize, false), (1, true)] {
+        let from = (i + 1) % 3;
+        let had = w.boxes[i].store.list("pieces/").unwrap();
+        let more = w.boxes[from].store.list("pieces/").unwrap();
+        assert!(!had.is_empty() && more.iter().any(|n| !had.contains(n)));
+        let signer: Arc<dyn KeySigner> = if by_owner { Arc::new(owner_signer(&w.keys)) } else { Arc::new(w.boxes[from].key.clone()) };
+        let door = w.space(i, signer);
+        for name in more.iter().filter(|n| !had.contains(n)) {
+            let bytes = w.boxes[from].store.get(name).unwrap();
+            door.put(name, &bytes).unwrap();
+            door.put(name, &bytes).unwrap();
+            assert!(w.boxes[i].store.get(name).unwrap() == bytes, "{name} by the owner {by_owner}");
+        }
+        assert!(had.iter().all(|n| w.boxes[i].store.exists(n).unwrap()));
+    }
+}
