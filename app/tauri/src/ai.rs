@@ -144,6 +144,8 @@ pub(crate) trait AiDevice {
     fn ai_meta(&self, id: &str) -> Meta;
     fn ai(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
     fn ai_send(&self, app: &AppHandle, action: &Value) -> Result<Value, String>;
+    /// A request from a program over the agent socket (docs/design/ai.md, Commonty SDK)
+    fn ai_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
 }
 
 impl AiDevice for Device {
@@ -390,6 +392,56 @@ impl AiDevice for Device {
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
+    fn ai_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String> {
+        use commonty_agent::server::Reply;
+        use commonty_ai::dispatch::{self, Host};
+        use commonty_ai::sdk::Request as Sdk;
+        struct Provider<'a>(&'a Device);
+        impl Host for Provider<'_> {
+            fn run(&mut self, r: &Sdk) -> Result<Value, String> {
+                let keys = self.0.ai_keys();
+                match r {
+                    // what this device can offer today: the member's provider keys, by name
+                    Sdk::Models { .. } => Ok(json!({ "models": keys.iter().map(|k| json!({ "route": format!("{}:", k.id), "provider": k.provider, "name": k.name })).collect::<Vec<_>>(), "note": "Models on devices and boxes are not available yet" })),
+                    Sdk::Chat { messages, route, tools, .. } => {
+                        // a provider key and its model, named by the program as "<key id>:<model>": no routing without models
+                        let (key, model) = route.as_deref().and_then(|r| r.split_once(':')).filter(|(k, m)| !k.is_empty() && !m.is_empty() && keys.iter().any(|x| x.id == *k)).ok_or("name a model as route \"<key id>:<model>\"; models on devices and boxes are not available yet")?;
+                        let settings = self.0.ai_settings();
+                        let limit = Limit { provider: Some(key.to_string()), ..Default::default() };
+                        let cands = candidates(&keys, model);
+                        let runner = AppRunner { keys: &keys, http: &Https };
+                        let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: messages.clone(), passages: vec![], tools: tools.clone(), limits: Limits::default() };
+                        let mut events = String::new();
+                        let a = engine::answer(ask, &runner, &mut |e| {
+                            match &e {
+                                Event::Text { text } => events.push_str(&format!("{}\n", json!({ "type": "text", "text": text }))),
+                                Event::ToolCall { call } => events.push_str(&format!("{}\n", json!({ "type": "tool_call", "call": call }))),
+                                _ => {}
+                            }
+                            Flow::Go
+                        })
+                        .map_err(|e| e.to_string())?;
+                        events.push_str(&format!("{}\n", json!({ "type": "provenance", "provenance": a.provenance })));
+                        events.push_str(&format!("{}\n", json!({ "type": "done" })));
+                        Ok(json!({ "events": events }))
+                    }
+                    _ => Err("this call is not available yet".into()),
+                }
+            }
+        }
+        let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+        let mut host = Provider(self);
+        match dispatch::handle(&mut host, &commonty_ai::rules::Rules::default(), None, &bytes) {
+            dispatch::Reply::Done(v) => match v.get("events").and_then(Value::as_str) {
+                // a chat: the events follow as one stream of lines
+                Some(lines) => Ok(Reply::Then(json!({ "ok": true, "stream": "events" }), vec![Box::new(std::io::Cursor::new(lines.as_bytes().to_vec()))])),
+                None => Ok(Reply::Json(v)),
+            },
+            dispatch::Reply::Ask { name } => Err(format!("{name} asks the member, in the app's own window; that is not available yet")),
+            dispatch::Reply::Refused(why) => Err(why),
+        }
+    }
+
     fn ai_send(&self, app: &AppHandle, action: &Value) -> Result<Value, String> {
         let text = action["text"].as_str().unwrap_or("");
         if text.len() > MOST_TEXT {
@@ -472,4 +524,31 @@ impl AiDevice for Device {
 
 fn app_view(k: &AppKey) -> Value {
     json!({ "id": k.id, "name": k.name, "limit": k.limit, "dailyCap": k.daily_cap, "made": k.made, "lastUsed": k.last_used, "lastProgram": k.last_program })
+}
+
+#[cfg(test)]
+mod tests {
+    /// The agent's AI requests (app/agent, the device's core, which does not know the AI app) and the
+    /// AI app's own set (commonty_ai::sdk) must agree on every call, or a call parses on one side only
+    #[test]
+    fn the_agent_s_ai_requests_are_the_ai_apps_requests() {
+        use commonty_agent::proto::{parse, Request, Service};
+        let calls = [
+            serde_json::json!({ "do": "ai.models" }),
+            serde_json::json!({ "do": "ai.chat", "messages": [{ "role": "user", "parts": [{ "type": "text", "text": "hi" }] }], "route": "k1:m", "stream": true }),
+            serde_json::json!({ "do": "ai.embed", "texts": ["a"] }),
+            serde_json::json!({ "do": "ai.context.search", "query": "q", "services": ["mail"], "limit": 5 }),
+            serde_json::json!({ "do": "ai.session.start", "where": "local", "folder": "/x", "mode": "ask" }),
+            serde_json::json!({ "do": "ai.session.send", "session": "s1", "message": "go" }),
+            serde_json::json!({ "do": "ai.session.events", "session": "s1" }),
+            serde_json::json!({ "do": "ai.session.stop", "session": "s1" }),
+            serde_json::json!({ "do": "ai.provenance", "answer": "a1" }),
+        ];
+        for c in calls {
+            let req: Request = parse(c.to_string().as_bytes()).unwrap_or_else(|e| panic!("{c}: {e}"));
+            assert_eq!(req.service(), Service::Ai);
+            let again = serde_json::to_vec(&req).unwrap();
+            assert!(commonty_ai::sdk::parse(&again).is_ok(), "{c}");
+        }
+    }
 }

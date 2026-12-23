@@ -23,6 +23,7 @@ pub enum Service {
     Mail,
     Photos,
     Computers,
+    Ai,
 }
 
 impl Service {
@@ -33,6 +34,7 @@ impl Service {
             Service::Mail => "Mail",
             Service::Photos => "Photos",
             Service::Computers => "Computers",
+            Service::Ai => "AI",
         }
     }
 }
@@ -402,6 +404,45 @@ pub enum Request {
     /// request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
+    /// Commonty AI (docs/design/ai.md, Commonty SDK). The requests are carried
+    /// whole and checked by the AI app itself, which owns their shape: this
+    /// crate is the device's core and does not know the AI app
+    #[serde(rename = "ai.models")]
+    AiModels { #[serde(default)] task: Option<String> },
+    #[serde(rename = "ai.chat")]
+    AiChat {
+        messages: Vec<serde_json::Value>,
+        #[serde(default)]
+        task: Option<String>,
+        #[serde(default)]
+        route: Option<String>,
+        #[serde(default)]
+        tools: Vec<serde_json::Value>,
+        #[serde(default)]
+        stream: bool,
+    },
+    #[serde(rename = "ai.embed")]
+    AiEmbed { texts: Vec<String> },
+    #[serde(rename = "ai.context.search")]
+    AiContextSearch { query: String, #[serde(default)] services: Vec<String>, #[serde(default)] limit: Option<usize> },
+    #[serde(rename = "ai.session.start")]
+    AiSessionStart {
+        #[serde(rename = "where")]
+        where_: String,
+        #[serde(default)]
+        folder: Option<String>,
+        #[serde(default)]
+        repo: Option<String>,
+        mode: String,
+    },
+    #[serde(rename = "ai.session.send")]
+    AiSessionSend { session: String, message: String },
+    #[serde(rename = "ai.session.events")]
+    AiSessionEvents { session: String },
+    #[serde(rename = "ai.session.stop")]
+    AiSessionStop { session: String },
+    #[serde(rename = "ai.provenance")]
+    AiProvenance { answer: String },
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -716,6 +757,8 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            AiModels { .. } | AiChat { .. } | AiEmbed { .. } | AiContextSearch { .. } | AiSessionStart { .. } | AiSessionSend { .. }
+            | AiSessionEvents { .. } | AiSessionStop { .. } | AiProvenance { .. } => Service::Ai,
         }
     }
 
@@ -731,14 +774,15 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey => false,
+            | ComputersKey | AiModels { .. } | AiChat { .. } | AiEmbed { .. } | AiContextSearch { .. } | AiSessionEvents { .. }
+            | AiProvenance { .. } => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | AiSessionStart { .. } | AiSessionSend { .. } | AiSessionStop { .. } => true,
         }
     }
 
@@ -800,6 +844,15 @@ impl Request {
             ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
+            AiModels { .. } => "ai.models",
+            AiChat { .. } => "ai.chat",
+            AiEmbed { .. } => "ai.embed",
+            AiContextSearch { .. } => "ai.context.search",
+            AiSessionStart { .. } => "ai.session.start",
+            AiSessionSend { .. } => "ai.session.send",
+            AiSessionEvents { .. } => "ai.session.events",
+            AiSessionStop { .. } => "ai.session.stop",
+            AiProvenance { .. } => "ai.provenance",
         }
     }
 
@@ -1122,6 +1175,16 @@ impl Request {
             }
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey => Ok(()),
+            // the AI app checks the rest (its own set of bounds); here only what keeps the
+            // request small and its names plain, so nothing odd reaches it
+            AiModels { .. } | AiChat { .. } | AiEmbed { .. } | AiContextSearch { .. } | AiSessionStart { .. } => Ok(()),
+            AiSessionSend { session, .. } | AiSessionEvents { session } | AiSessionStop { session } | AiProvenance { answer: session } => {
+                let ok = !session.is_empty() && session.len() <= 64 && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                if !ok {
+                    return Err("an id: letters, digits, - and _, at most 64".into());
+                }
+                Ok(())
+            }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
@@ -1304,6 +1367,13 @@ mod tests {
     // only hex to sign, of a login's size
     #[test]
     fn computers_requests_are_checked() {
+        // the AI service: carried whole for the AI app to check; answering a session's ask is not a request at all
+        let chat = p(json!({ "do": "ai.chat", "messages": [{ "role": "user" }], "stream": true })).unwrap();
+        assert_eq!((chat.service(), chat.writes(), chat.name()), (Service::Ai, false, "ai.chat"));
+        assert!(p(json!({ "do": "ai.session.start", "where": "local", "mode": "ask" })).unwrap().writes());
+        assert!(p(json!({ "do": "ai.session.answer", "session": "s1", "ask": "a", "allow": true })).is_err());
+        assert!(p(json!({ "do": "ai.session.stop", "session": "../x" })).is_err(), "a request is checked as it is parsed");
+        assert!(p(json!({ "do": "ai.models", "extra": 1 })).is_err());
         assert_eq!(p(json!({ "do": "computers.list" })).unwrap().service(), Service::Computers);
         assert!(p(json!({ "do": "computers.key" })).is_ok());
         assert!(p(json!({ "do": "computers.reach", "name": "dev-1" })).is_ok());

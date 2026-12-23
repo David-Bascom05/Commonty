@@ -291,6 +291,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
+            Service::Ai => crate::ai::AiDevice::ai_agent(&*device, req),
         }
     }
 
@@ -351,11 +352,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Mail => "mail",
         Service::Photos => "photos",
         Service::Computers => "computers",
+        Service::Ai => "ai",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Ai].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
