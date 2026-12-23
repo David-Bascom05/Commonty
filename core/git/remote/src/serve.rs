@@ -179,10 +179,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             }
             let runs = crate::ci::runs(c, &repo)?;
             // first the runs still going: one is failed as soon as a job is
-            let live = crate::dispatch::Queue::at(&local.dir).runs().live(&repo);
-            let going = live.iter().map(|l| json!({
-                "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true,
-            }));
+            let going = crate::runs::cards(&local.dir, &repo).into_iter();
             Ok(Reply::Json(Value::Array(
                 going.chain(runs.values().filter(|r| !r.deleted).map(run_card)).collect(),
             )))

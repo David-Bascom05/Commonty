@@ -644,8 +644,12 @@ cannot write outside it (`what_a_job_uploaded_goes_to_the_jobs_after_it_until_th
 A run also shows `summary.md` beside its log and artifacts: the log's
 annotations (GitHub's `::error`, `::warning`, `::notice`, at most 50), the
 job's outputs and its step summary. Read it with `commonty git run-output
-<repo> <run> summary.md`, or save it from the run in the app; the app does
-not yet draw it inline.
+<repo> <run> summary.md`. In the app, a run of the member's own repository
+shows it under **Summary**, drawn by the README's renderer, which never reads
+markup, with links left as text (a job writes it, a stranger's too); at most
+256 KiB. Runs still going are listed first, failed as soon as a job is. The
+repository's settings set and delete its secrets and choose what a failed job
+does to the others. A shared repository's are its owner's alone.
 
 ### Repository secrets on queued jobs
 

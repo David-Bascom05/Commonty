@@ -73,6 +73,16 @@ impl Live {
     }
 }
 
+/// The runs still going, as entries of a repository's run list
+pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
+    crate::dispatch::Queue::at(dir)
+        .runs()
+        .live(repo)
+        .iter()
+        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
+        .collect()
+}
+
 /// A run that failed, kept for the notification
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {

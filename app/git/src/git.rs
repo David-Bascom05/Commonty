@@ -100,6 +100,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Paths { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
+        | Action::RunSummary { .. }
+        | Action::Secrets { .. }
+        | Action::SecretSet { .. }
+        | Action::SecretDelete { .. }
+        | Action::OnFailure { .. }
         | Action::Releases { .. }
         | Action::ReleaseSave { .. }
         | Action::Caches { .. }

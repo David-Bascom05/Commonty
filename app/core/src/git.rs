@@ -101,6 +101,24 @@ pub enum Git {
     Runs { repo: String },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
+    RunSummary { repo: String, run: String },
+    /// the repository's CI secrets and what a failed job does to the others
+    Secrets { repo: String },
+    SecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    SecretDelete { repo: String, name: String },
+    OnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -449,7 +467,20 @@ impl Git {
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
             ),
-            Git::RunDelete { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::Secrets { repo: r } => repo(r),
+            Git::SecretDelete { repo: r, name } => repo(r).and(secret_name(name)),
+            Git::SecretSet { repo: r, name, value, branches, workflows } => repo(r).and(secret_name(name)).and(
+                if value.is_empty() || value.len() > 48 << 10 || branches.len() > 32 || workflows.len() > 32 || branches.iter().chain(workflows).any(|p| p.is_empty() || p.len() > 1024 || p.chars().any(char::is_control)) {
+                    Err("a secret is a name, a value of at most 48 KiB, and at most 32 branches and workflows".into())
+                } else {
+                    Ok(())
+                },
+            ),
+            Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
+                None | Some("finish" | "stop" | "default") => Ok(()),
+                _ => Err("finish, stop or default".into()),
+            }),
             Git::RunSave { repo: r, run, name } => repo(r).and(run_ok(run)).and(if path_ok(name) { Ok(()) } else { Err("not an output name".into()) }),
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
@@ -532,6 +563,15 @@ fn number_ok(n: u64) -> Result<(), String> {
     }
 }
 
+// a CI secret's name, as the command line takes it
+fn secret_name(s: &str) -> Result<(), String> {
+    if (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        Ok(())
+    } else {
+        Err("a secret's name is letters, digits and _".into())
+    }
+}
+
 // a CI run's id: 1 to 64 of a-z, 0-9 and '-'
 fn run_ok(s: &str) -> Result<(), String> {
     if (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -544,6 +584,21 @@ fn run_ok(s: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ci_settings_are_bounded_as_the_command_lines_are() {
+        let ok = |json: &str| serde_json::from_str::<Git>(json).unwrap().check().is_ok();
+        assert!(ok(r#"{"do":"secretSet","repo":"a","name":"A_1","value":"v","branches":["main"],"workflows":[]}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A B","value":"v"}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":""}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","branches":["a\nb"]}"#));
+        assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
+        assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
+        assert!(ok(r#"{"do":"onFailure","repo":"a"}"#));
+        assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
+        assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
+        assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
+    }
 
     #[test]
     fn actions_parse_as_the_page_sends_them() {

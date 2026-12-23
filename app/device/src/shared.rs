@@ -190,6 +190,9 @@ impl Device {
             | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
+        if matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. }) {
+            return Err("a shared repository's CI settings are its owner's".into());
+        }
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
             return Err("a shared repository's actions are pinned by its pushes".into());
         }
