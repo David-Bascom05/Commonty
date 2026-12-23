@@ -20,11 +20,9 @@ impl Service for Computers {
     fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
         computers::keep_key(dir, client, epoch);
     }
-    fn forget_keys(&self, dir: &Path) {
-        computers::forget_key(dir);
-    }
-    fn forget(&self, device: &commonty_app_device::device::Device) {
-        computers::forget_key(&device.dir);
+    fn forget(&self, device: &commonty_app_device::device::Device, ended: u64) {
+        computers::forget(&device.dir, ended);
+        images::forget(ended);
     }
 }
 

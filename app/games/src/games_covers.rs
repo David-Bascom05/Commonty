@@ -1,7 +1,7 @@
 //! Games' covers (games.md, The Games screen): each game's Steam library
 //! cover, fetched here when the page first shows it, never by the page, and
-//! kept on this device within the space for recent things (recent.rs)
-//! with the drive's, Photos', Movies', the map's and Git's, least recently used first.
+//! kept on this device within the recently viewed budget (Settings, cacheMb)
+//! with Photos', Movies', the map's and Git's, least recently used first.
 //! Served to the page through `photo:` as `games/gc/<store id>`.
 use commonty_app_device::device::Device;
 use std::collections::HashMap;
@@ -25,12 +25,13 @@ pub fn held(device: &Device) -> u64 {
     std::fs::read_dir(dir(device)).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
-// one budget for recent things (recent.rs): what the others hold is the covers' less
+// the budget less what the others hold
 fn cap(device: &Device) -> u64 {
-    commonty_app_device::recent::share(device, "games")
+    device.settings().cache_mb.saturating_mul(1 << 20)
+        .saturating_sub(commonty_app_device::hooks::held_except(device, &["games"]))
 }
 
-/// "Space for recent things" changed: the covers kept follow.
+/// "Keep recently viewed" changed: the covers kept follow.
 pub fn recap(device: &Device) {
     commonty_storage::public::trim(&dir(device), cap(device));
 }

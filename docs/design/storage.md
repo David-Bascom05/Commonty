@@ -177,6 +177,9 @@ independent expiry evidence.
   saves locally, and syncs when it can. A phone does not hold every file.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- One program at a time works on a device's folder: whoever opens it to write
+  holds the system's file lock in it, which goes with the process, and a
+  command that finds it held says which program has it (`folder.rs`).
 
 ## Keys
 
@@ -823,17 +826,6 @@ Existing history behavior (subject to the retention requirement above):
   chunk before it relies on one already stored.
 - An alert says when history takes a lot of room: 1 GB or more, and half of
   everything the owner stores or more.
-- A rename or move is one change: the new name points at the same chunks
-  and the old name is deleted in the same log record, so a crash leaves one
-  name or the other. The file's history follows it: the new name's history
-  reaches back through the old one. A rename onto an existing file is a new
-  version of that file (an editor's save by rename), so its history
-  continues; the renamed file's earlier versions stay under the old name. A
-  folder's rename or deletion is one record for everything in it.
-- A save may name the version it was based on (files-drive.md): if the name
-  moved on since, the new bytes are kept beside it as a conflict.
-- An empty folder is an entry of its own (its path with a slash after it),
-  so it exists on every device after a sync and merges like any version.
 
 ## Placement
 
@@ -1093,10 +1085,29 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   The nonces a box took go with a restart, so it takes nothing signed at or
   before the second it started; it says that second in its refusal, signed,
   and a sender whose clock is behind signs again just after it, once.
+  The room to remember them is shared out: the members' and the fleet's own
+  boxes' are apart, and within each nobody holds more than is still free, nor
+  ever finds less than 1/128 of it (`server.rs`, `REQUEST_ROOM`). A member's
+  devices count as one, so no member locks out another, nor repair.
+  A device several accounts list is refused only when all of them are full, so
+  listing somebody else's device cuts nobody off.
 - A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. When it returns, one of the two copies
-  of each rebuilt piece is removed, after the owner's next sync. Which one
-  stays is decided by box number, not age.
+  10 minutes, others after about a day. When it returns, each rebuilt piece is
+  there twice. The older copy's box stays the kept one while its copy is
+  whole; a rebuilt copy on a box with a lower number goes after the owner's
+  next sync, one with a higher number stays as a double.
+- A box that holds only doubles of a stripe counts as one that holds nothing:
+  when no other has room, it takes the next lost piece, and its doubles stay.
+  Boxes of 0.46 find no room there; a newer one does it for them after twice
+  the wait.
+- A round ends whatever the other boxes do. One that stops answering while it
+  runs, or costs it a minute in vain, is not asked again in it: each piece of
+  it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,
+  never a whole piece that did not get through a slow line. After 10
+  minutes, time lost in vain aside, nobody is asked, and the next round goes
+  on at the stripe where this one stopped; those left say `waiting`. For four
+  boxes the worst is 43 minutes, all others hanging in the middle of it: the
+  first asks 6, the round 10, 7 for each of the three, a last late answer 6.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises
@@ -1414,9 +1425,8 @@ public data the service itself ships, today the map's planet file
 - Readers take the newest record any box holds. Chunks are read from the
   two data pieces, the parity piece only when one fails, and kept in a cache
   on the device sealed with a key of its own and named by a keyed hash. The
-  cache is the device's recent cache: within the person's space for recent
-  things (Settings, This device; 5 GB or a tenth of the disk unless
-  changed), the least
+  cache is the device's recently viewed cache: within the person's cap
+  (Settings, Keep recently viewed, 200 MB unless changed), the least
   recently used chunks going first. A device never downloads or keeps the
   whole file.
 
@@ -1455,12 +1465,6 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   and deletions that sync. Retained recovery commitments remain subject to
   the non-overridable minimum recovery period.
 - Sync with conflicts kept, offline first; saving while locked.
-- What the Files drive needs (files-drive.md, Build plan 1): renames and
-  moves as one change with history following (`Client::rename`,
-  `rename_folder`), saves on a known version (`put_on`, `rename_on`),
-  empty folders (`make_folder`, `folders`, `delete_folder`), names that
-  climb out refused (`safe_name`), and big saves staged sealed while the
-  client is out, taken in on their base (`staging.rs`, `take_staged`).
 - Cleanup with the write barrier, and repacking.
 - Repair with leases, the owner's signed keep records, a repair budget.
 - Range reads from the nearest pieces, decoded from parity when nearer.

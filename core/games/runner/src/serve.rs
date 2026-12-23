@@ -47,14 +47,6 @@ impl Runner {
         }
     }
 
-    /// The VM going off (systemd's SIGTERM): the game is stopped with its
-    /// world backed up, not killed
-    pub fn shut_down(&self) {
-        if let Some(c) = self.control() {
-            c.back_up_and_stop();
-        }
-    }
-
     pub fn control(&self) -> Option<&Arc<Control>> {
         self.control.get()
     }

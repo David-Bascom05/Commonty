@@ -214,6 +214,9 @@ boxes, itself or the owner's devices, whose frames the mailbox counts.
 - Background work (a box's repair, a device's sync) never goes through the
   relay while the fleet is quiet; what a person waits on, and a box's or
   device's first ask for the reach book, is urgent.
+- A box that does not answer for the reach book, or whose record is missing,
+  is asked again with growing pauses (addresses.md): at most ten frames the
+  first day and four a day after, for each box that is off, of the 200.
 - A refusal about this node (its caps at the Worker, the fleet quiet) or a
   Worker failure stops every relay frame of that node; one about a single
   box (`x-commonty-spent`, or the box not connected: 502, 504) stops only

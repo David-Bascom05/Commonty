@@ -472,22 +472,48 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
                 // one Worker request a round (an hour) for the list of keys;
                 // where boxes answer and their relays come from the boxes
-                // themselves, in the reach book (reach.rs)
-                std::thread::spawn(move || loop {
-                    let heard = asker.boxes_signed_text(&wk).or_else(|e| {
-                        eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
-                        commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
-                    });
-                    match heard {
-                        Ok((text, list)) => {
-                            listed.heard(&text, list.clone());
-                            // what this box saw of the others, signed, then the
-                            // book from two others (statements and records)
-                            let signing = signing.clone();
-                            listed.take_statements(observer.statements(commonty_storage_net::wire::now(), &|m| ed25519_dalek::Signer::sign(&signing, m).to_bytes()), vec![]);
-                            if let Some(f) = first.as_ref() {
-                                f.pull_book();
+                // themselves, in the reach book (reach.rs), those that did
+                // not answer asked again sooner (book_asks.rs). A list not
+                // heard (the box is up before the home's router) is asked for
+                // again sooner too, and meanwhile the one kept on disk counts
+                std::thread::spawn(move || {
+                    let unheard = commonty_storage_net::backoff::Backoff::new();
+                    // when the list is asked for next, and a round of the book
+                    let (mut next, mut book) = (0, 0);
+                    let checking = Arc::new(tokio::sync::Mutex::new(()));
+                    loop {
+                        let t = commonty_storage_net::wire::now();
+                        let mut news = false;
+                        if t >= next {
+                            next = t + every.as_secs();
+                            let heard = asker.boxes_signed_text(&wk).or_else(|e| {
+                                eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
+                                commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
+                            });
+                            match heard {
+                                Ok((text, list)) => {
+                                    listed.heard(&text, list);
+                                    unheard.ok();
+                                    news = true;
+                                }
+                                Err(e) => {
+                                    eprintln!("transport: the fleet's boxes, not heard: {e}");
+                                    next = next.min(t + unheard.failed(t, None));
+                                }
                             }
+                        }
+                        let round = news || t >= book;
+                        if round {
+                            book = t + every.as_secs();
+                            // what this box saw of the others, signed, before
+                            // the book from two others (statements and records)
+                            let signing = signing.clone();
+                            listed.take_statements(observer.statements(t, &|m| ed25519_dalek::Signer::sign(&signing, m).to_bytes()), vec![]);
+                        }
+                        if let Some(f) = first.as_ref() {
+                            news |= f.pull_book_at(t, round) > 0;
+                        }
+                        if news {
                             // the list with where each box answers, from the book
                             let list = listed.boxes();
                             let mut all = named.clone();
@@ -512,16 +538,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                                         Some((k, first.as_ref().and_then(|f| f.home_of(&b.key)), r.spec.clone()))
                                     })
                                     .collect();
-                                let (t, relays) = (t.clone(), relays.clone());
-                                rt.block_on(async move {
+                                // beside this loop, one at a time: a box that does
+                                // not answer takes a minute, and the asking for the
+                                // book goes on after seconds
+                                let (t, relays, checking) = (t.clone(), relays.clone(), checking.clone());
+                                rt.spawn(async move {
+                                    let _one = checking.lock().await;
                                     relays.listed(&t, listed).await;
                                     commonty_storage_net::relay_check::check_others(t, &relays, secret, mine, others).await;
                                 });
                             }
                         }
-                        Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
+                        let again = first.as_ref().and_then(|f| f.book_next()).map_or(next, |b| b.min(next));
+                        listed.wait(Duration::from_secs(again.saturating_sub(commonty_storage_net::wire::now()).max(1)));
                     }
-                    std::thread::sleep(every);
                 });
             }
             // every relay server this box runs, for the gate's kicks

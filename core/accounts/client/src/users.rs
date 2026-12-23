@@ -105,6 +105,9 @@ pub struct Users {
     pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
 }
 
+// a 200 that is not JSON
+const GARBLED: &str = "the users service answered something else";
+
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
     let text = String::from_utf8_lossy(&r.body).into_owned();
     if r.status != 200 {
@@ -114,7 +117,7 @@ fn answer(r: crate::transport::Answer) -> Result<Value, String> {
             .unwrap_or(text);
         return Err(format!("the users service refused ({}): {why}", r.status));
     }
-    serde_json::from_str(&text).map_err(|_| "the users service answered something else".into())
+    serde_json::from_str(&text).map_err(|_| GARBLED.into())
 }
 
 // an open invite as the users service shows it to admins
@@ -338,7 +341,14 @@ impl Users {
                 .t
                 .call("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
                 .map_err(|e| format!("{UNREACHABLE}: {e}"))?;
-            let v = answer(r)?;
+            // the server or its edge failing says nothing about the log: no
+            // answer, so the log held stands as when it is out of reach
+            if r.status >= 500 {
+                return Err(format!("{UNREACHABLE}: it failed ({})", r.status));
+            }
+            // an answer cut off, or someone else's page (a network's sign-in),
+            // is no answer either
+            let v = answer(r).map_err(|e| if e == GARBLED { format!("{UNREACHABLE}: {e}") } else { e })?;
             let page: Vec<Record> = serde_json::from_value(v["entries"].clone())
                 .map_err(|_| "the users service's log is not a log")?;
             let count = v["count"].as_u64().unwrap_or(0);

@@ -56,7 +56,8 @@ pub fn set(app: &AppHandle, on: bool) -> Result<Value, String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let handle = app.clone();
-    std::thread::spawn(move || {
+    // begun for this sitting: never while locked (the device's `behind`); each request asks the device again
+    let begun = app.state::<Device>().behind("ai", move |_| {
         let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return };
         rt.block_on(async move {
             let Ok(l) = tokio::net::TcpListener::from_std(listener) else { return };
@@ -65,6 +66,9 @@ pub fn set(app: &AppHandle, on: bool) -> Result<Value, String> {
             let _ = axum::serve(l, svc).with_graceful_shutdown(async { let _ = rx.await; }).await;
         });
     });
+    if !begun {
+        return Err("Commonty is locked".into());
+    }
     *ep = Some(Running { port, stop: Some(tx) });
     Ok(json!({ "port": port }))
 }
@@ -148,6 +152,17 @@ fn same_user(_: SocketAddr, _: u16) -> bool {
     false
 }
 
+/// Work for this sitting on a thread of its own (the device's `behind`), its answer awaited: it is not
+/// begun while locked, so a request then finds nothing
+async fn behind<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&Device) -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let d = app.state::<Device>();
+    if !d.behind("ai", move |s| drop(tx.send(f(s.device())))) {
+        return None;
+    }
+    rx.await.ok()
+}
+
 async fn serve(State((app, port)): State<(AppHandle, u16)>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
     if !openai::host_ok(h("host").unwrap_or(""), port) || openai::from_a_page(h("origin"), h("sec-fetch-site")) {
@@ -158,22 +173,19 @@ async fn serve(State((app, port)): State<(AppHandle, u16)>, ConnectInfo(peer): C
     }
     let presented = h("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("").trim().to_string();
     let path = uri.path().to_string();
-    let app2 = app.clone();
-    let found = tokio::task::spawn_blocking(move || {
-        let d = app2.state::<Device>();
+    let found = behind(&app, move |d| {
         d.session()?;
         let keys = d.ai_apps();
         openai::find(&keys, &presented).cloned()
     })
     .await
-    .ok()
     .flatten();
     let Some(key) = found else { return err(401, "a Commonty app key is needed (Settings, AI, Apps), or Commonty is locked") };
     match (method.as_str(), path.as_str()) {
         ("GET", "/v1/models") => {
             let app2 = app.clone();
             let limit = key.limit.clone();
-            let ids = tokio::task::spawn_blocking(move || models_for(&app2, &limit)).await.unwrap_or_default();
+            let ids = behind(&app, move |_| models_for(&app2, &limit)).await.unwrap_or_default();
             reply(200, openai::models(&ids))
         }
         ("POST", "/v1/chat/completions") => chat(app, key, &body).await,
@@ -211,8 +223,8 @@ async fn chat(app: AppHandle, key: openai::AppKey, body: &[u8]) -> Response {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<String, String>>(64);
     let stream = req.stream;
     let (id2, model2) = (id.clone(), model.clone());
-    tokio::task::spawn_blocking(move || {
-        let d = app.state::<Device>();
+    let started = app.state::<Device>().behind("ai", move |s| {
+        let d = s.device();
         let keys = d.ai_keys();
         let settings = d.ai_settings();
         let cands = candidates(&keys, &model2);
@@ -257,6 +269,9 @@ async fn chat(app: AppHandle, key: openai::AppKey, body: &[u8]) -> Response {
         }
         let _ = d.ai_keep_apps(&apps);
     });
+    if !started {
+        return err(401, "Commonty is locked");
+    }
     if !stream {
         return match rx.recv().await {
             Some(Ok(body)) => Response::builder().status(200).header("content-type", "application/json").header("commonty-ran-on", "provider").body(Body::from(body)).unwrap_or_default(),

@@ -39,7 +39,6 @@
     "allow-computers",
     "allow-ai",
     "allow-crash",
-    "allow-drive",
     "allow-passwords"
   ]
 }

@@ -46,6 +46,7 @@ def booted(timeout=600):
 start_all()
 for m in (lan, internet):
     m.wait_for_unit("web80.service")
+    m.wait_for_open_port(80)
 internet.wait_for_open_port(25)
 internet.wait_for_open_port(3333)
 box.wait_for_unit("commonty-compute.service")

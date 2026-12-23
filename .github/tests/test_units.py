@@ -124,5 +124,21 @@ class Units(unittest.TestCase):
         self.assertEqual(line, "pub const SECTIONS: &[&str] = &[" + ", ".join(f'"{s}"' for s in units.SECTIONS) + "];")
 
 
+
+class Lint(unittest.TestCase):
+    def test_the_two_macs_share_their_code(self):
+        # app.yml lints the Apple-silicon Mac's alone: code for one Mac's
+        # processor in a crate the Macs test would go unlinted
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for top in ("app", "core/loopback"):
+            for d, dirs, files in os.walk(os.path.join(root, top)):
+                dirs[:] = [x for x in dirs if x != "target"]
+                for n in files:
+                    if n.endswith((".rs", "Cargo.toml")):
+                        with open(os.path.join(d, n), errors="replace") as f:
+                            self.assertNotRegex(f.read(), r'target_arch\s*=\s*"(x86_64|aarch64)"',
+                                                f"{os.path.join(d, n)}: lint macos-15-intel too (app.yml)")
+
+
 if __name__ == "__main__":
     unittest.main()
