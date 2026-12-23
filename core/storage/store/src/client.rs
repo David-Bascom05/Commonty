@@ -19,6 +19,7 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "based.rs"]
 mod based;
+#[path = "last_word.rs"]
 mod last_word;
 pub use based::safe_name;
 use based::Base;
