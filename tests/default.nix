@@ -21,6 +21,7 @@ let
     "install/install" = "install";
     "install/enrolled" = "the releases tests' installed box";
     "updates/releases-switch" = "releases, as boxes take them";
+    "updates/releases-undone" = "releases, as boxes take them";
     "updates/releases-restart" = "releases, as boxes take them";
     "updates/releases-now" = "releases, as boxes take them";
     # one storage test (memory peaks measured too) and one CI test
@@ -1255,6 +1256,7 @@ in
   watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
+  releases-undone = fromEnrolled "updates" "releases-undone" [ ./updates/releases.py ];
   # six restarts through the watchdog and the early boot: about 1,100 s on an
   # idle laptop, so 1,200 s left no room for a loaded one
   releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [ ./updates/releases.py ];

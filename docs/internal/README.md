@@ -100,7 +100,8 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `unlock`           | Opening the disks, and refusing to            |
 | `secrets`          | A box opens its own secrets and no other      |
 | `worker`           | The unlock, alerts, storage and mail services' tests |
-| `releases-switch`  | Signed releases, and undoing bad ones         |
+| `releases-switch`  | Signed releases, as a box takes them          |
+| `releases-undone`  | Bad releases found and undone                 |
 | `releases-restart` | The same, where a restart is needed           |
 | `whole`            | One command, from a stick to a proven box     |
 | `sha1`             | A box on a TPM with only SHA-1                |

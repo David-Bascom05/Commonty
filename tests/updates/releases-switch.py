@@ -69,40 +69,6 @@ with subtest("a boot entry that cannot be written: not said to be kept until it 
     publish("good")
     assert update() == 0 and running() == RELEASES["good"]
 
-for name, why in [
-    ("broken", "commonty-disk-check.service is not running"),
-    ("no-updater", "commonty-update.timer is not running"),
-    ("no-ssh", "sshd.service is not running"),
-    ("no-network", "no release can be fetched any more"),
-]:
-    with subtest(f"{name}: switched to, found unhealthy, undone"):
-        n = publish(name)
-        assert update() != 0
-        said(why)
-        assert running() == RELEASES["good"], running()
-        is_default("good")
-        assert n in state()["failed"], state()
-        box.succeed("systemctl reset-failed")
-        assert update() == 0
-        said(f"release {n} failed here before")
-
-
-with subtest("hangs once switched to: the watchdog restarts it into the one before"):
-    n = publish("hangs")
-    before = boot_id()
-    box.execute("systemctl start --no-block commonty-update.service")
-    next_boot()
-    settled()
-    assert boot_id() != before
-    assert running() == RELEASES["good"], running()
-    is_default("good")
-    box.succeed("grep -q '^watchdog ' /var/lib/commonty/watchdog/last")
-    said(f"release {n} did not stay: this is another system")
-    assert n in state()["failed"], state()
-    assert update() == 0
-    said(f"release {n} failed here before")
-
-
 def public_already(system):
     """a stand-in for the public cache, which has everything in `system`"""
     worker.succeed(
