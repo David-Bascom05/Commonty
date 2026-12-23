@@ -66,7 +66,38 @@ pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error> {
 // sort in the order they were saved, so a later save of a path wins: by the
 // second, then by a number counted up within it. The clock set back changes
 // no order: a save is never named before one already waiting.
+// KEEP_FREE of the disk stays free: a save past that is refused, and those
+// waiting stay.
 pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error> {
+    fits(crate::boxes::disk_space(dir)?.0, data.len())?;
+    seal_item(dir, path, data, now)
+}
+
+/// The free space saves waiting on this device leave on its disk
+pub const KEEP_FREE: u64 = 256 << 20;
+
+fn fits(free: u64, len: usize) -> Result<(), Error> {
+    match free.checked_sub(len as u64) {
+        Some(left) if left >= KEEP_FREE => Ok(()),
+        _ => Err(Error::Refused("this device's disk is nearly full: free some space to save".into())),
+    }
+}
+
+/// A small file saved again and again while the client is out: it goes in the
+/// place of `before`, the item the last save of this path made, so one waits.
+/// One taken in or held meanwhile is left as it is
+pub fn save_over(dir: &Path, path: &str, data: &[u8], now: u64, before: Option<&str>) -> Result<String, Error> {
+    let name = seal_item(dir, path, data, now)?;
+    if let Some(b) = before {
+        match fs::remove_file(dir.join(INBOX).join(b)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("an older save still waits: {e}"),
+            _ => {}
+        }
+    }
+    Ok(name)
+}
+
+fn seal_item(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error> {
     let (gen, public) = locked_key(dir)?;
     let mut plain = Writer::default();
     plain.str(path);
@@ -191,4 +222,17 @@ pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error>
         return Err(Error::Corrupt("inbox item"));
     }
     Ok((path, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_leaves_256_mib_of_the_disk_free() {
+        assert!(fits(KEEP_FREE + 10, 10).is_ok());
+        assert!(fits(KEEP_FREE + 10, 11).is_err());
+        assert!(fits(KEEP_FREE - 1, 0).is_err());
+        assert!(fits(0, 1).is_err());
+    }
 }

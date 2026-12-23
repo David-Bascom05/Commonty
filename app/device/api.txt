@@ -519,8 +519,9 @@ crate::reads: impl Views :: pub fn changed(&self, c: &Client, epoch: u64)
 crate::reads: impl Views :: pub fn forget(&self)
 crate::reads: impl Views :: pub fn take(&self, epoch: u64) -> Option<Arc<Client>>
 crate::reads: impl Views :: pub fn taken_in(&self)
+crate::reads: impl Views :: pub fn waits_in(&self, name: &str) -> Option<String>
 crate::reads: impl Views :: pub fn written(&self, name: &str) -> Option<Arc<Vec<u8>>>
-crate::reads: impl Views :: pub fn wrote(&self, name: &str, bytes: Vec<u8>)
+crate::reads: impl Views :: pub fn wrote(&self, name: &str, item: String, bytes: Vec<u8>)
 crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str

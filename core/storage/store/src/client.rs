@@ -1045,7 +1045,11 @@ impl Client {
             match taken {
                 Ok(_) => {
                     self.save()?;
-                    fs::remove_file(&at)?;
+                    match fs::remove_file(&at) {
+                        // a later save of the path took its place meanwhile
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        r => r?,
+                    }
                     self.held_saves.remove(&name);
                     n += 1;
                 }

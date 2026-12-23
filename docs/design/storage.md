@@ -180,6 +180,8 @@ independent expiry evidence.
   takes at most 1024 chunks, and 192 once that many wait to be sent, which
   keeps that short), and a locked save that could not be
   taken in waits outside the inbox (`inbox-held/`).
+- Saves made while locked leave 256 MiB of the disk free: past that one is
+  refused, saying so, and those waiting stay.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - One program at a time works on a device's folder: whoever opens it to write
@@ -1198,7 +1200,8 @@ sync). Three rules, each a test:
    and never waits for the client to come back. A plain file saved while the
    client is out goes into the device's inbox (as saving while locked does,
    sealed to the account), is read back from memory at once, and is taken in
-   when the client is back. Only plain screen state goes that way (the apps
+   when the client is back. One waits a name, the last saved, of at most
+   1 MiB: a larger one waits for the client. Only plain screen state goes that way (the apps
    shown and their order, Photos' and Movies' preferences): a key, a counter,
    a grant or a record of who may do what goes into the catalog on the disk
    before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s

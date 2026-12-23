@@ -63,8 +63,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
     }
 }
 
-/// The largest file `Device::save_file` takes for a service's store while a
-/// sync has the client (it is held in memory until taken in)
+/// The largest file `Device::save_file` leaves in the inbox while a sync has
+/// the client (it is held in memory until taken in): a larger one waits for
+/// the client, as a change does
 pub const SAVE_FILE_MAX: usize = 1 << 20;
 
 /// The most a read the window asked for waits on the boxes
@@ -81,8 +82,9 @@ pub struct Views {
 struct State {
     // the newest read copy, and the sitting it was made in
     view: Option<(u64, Arc<Client>)>,
-    // files saved into the inbox while the client was out, by name
-    written: HashMap<String, Arc<Vec<u8>>>,
+    // files saved into the inbox while the client was out, by name: the item
+    // each waits in, and its bytes
+    written: HashMap<String, (String, Arc<Vec<u8>>)>,
     // the sitting's revocation, shared by every copy made in it: set at the
     // lock, so a copy still held by a read under way or the refresh opens
     // nothing more (storage's `Client::revoked`)
@@ -118,12 +120,17 @@ impl Views {
     }
 
     /// A file saved into the inbox while the client is out: read back from here
-    pub fn wrote(&self, name: &str, bytes: Vec<u8>) {
-        guard(&self.inner).written.insert(name.to_string(), Arc::new(bytes));
+    pub fn wrote(&self, name: &str, item: String, bytes: Vec<u8>) {
+        guard(&self.inner).written.insert(name.to_string(), (item, Arc::new(bytes)));
+    }
+
+    /// The inbox item `name` waits in, saved while the client is out
+    pub fn waits_in(&self, name: &str) -> Option<String> {
+        guard(&self.inner).written.get(name).map(|(i, _)| i.clone())
     }
 
     pub fn written(&self, name: &str) -> Option<Arc<Vec<u8>>> {
-        guard(&self.inner).written.get(name).cloned()
+        guard(&self.inner).written.get(name).map(|(_, b)| b.clone())
     }
 
     pub fn any_written(&self) -> bool {

@@ -1349,18 +1349,19 @@ impl Device {
         }
         // only plain screen state waits in the inbox: anything else (keys,
         // counters, grants, records of who may do what) goes straight into
-        // the client, waited for one step at most
-        if !crate::reads::deferrable(name) {
+        // the client, waited for one step at most; so does a large file
+        if !crate::reads::deferrable(name) || bytes.len() > crate::reads::SAVE_FILE_MAX {
             drop(inner);
             return self.with_client_mut(|c| {
                 c.put(name, bytes).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             });
         }
-        let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
+        // in the place of the last one still waiting: one a name
+        let before = self.views.waits_in(name);
+        let saved = inbox::save_over(&self.storage_dir(), name, bytes, now(), before.as_deref()).map_err(|e| e.to_string());
         self.note_unread();
-        saved?;
-        self.views.wrote(name, bytes.to_vec());
+        self.views.wrote(name, saved?, bytes.to_vec());
         Ok(())
     }
 
@@ -2756,6 +2757,34 @@ mod tests {
         assert!(!d.views.any_written());
         assert_eq!(d.with_client_home(|c| c.get(".commonty/apps").map_err(|e| e.to_string())).unwrap(), b"photos");
         assert_eq!(d.get_file(".commonty/apps").unwrap(), b"photos", "never older after");
+    }
+
+    // One item waits a name, whatever is saved meanwhile, and the last save
+    // is the one taken in; a large file never waits there
+    #[test]
+    fn a_later_save_during_a_sync_replaces_the_waiting_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (sync, back) = away_until(&d);
+        for i in 0..20 {
+            d.save_file("photos/settings", format!("{i}").as_bytes()).unwrap();
+        }
+        d.save_file("movies/prefs", b"kept").unwrap();
+        assert_eq!(inbox::items(&d.storage_dir()).unwrap().len(), 2, "one a name");
+        assert_eq!(d.get_file("photos/settings").unwrap(), b"19");
+        let large = vec![1; crate::reads::SAVE_FILE_MAX + 1];
+        assert_eq!(d.save_file("photos/settings", &large), Err(BUSY.into()));
+        assert_eq!(inbox::items(&d.storage_dir()).unwrap().len(), 2);
+        back.wait();
+        sync.join().unwrap();
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "taken in");
+        assert_eq!(d.get_file("photos/settings").unwrap(), b"19");
+        assert_eq!(d.get_file("movies/prefs").unwrap(), b"kept");
+        d.save_file("photos/settings", &large).unwrap();
+        assert_eq!(d.get_file("photos/settings").unwrap().len(), large.len());
     }
 
     // A save into the inbox survives the app quitting before the client
