@@ -53,10 +53,11 @@ impl Asks {
     }
 
     /// What the list and the book say now: a box gone from the list is asked
-    /// no more, one whose record is `missing` gets a time
+    /// no more, one of it whose record is `missing` gets a time (a peer only
+    /// the settings name is not asked, and would wake the asker for nothing)
     pub fn know(&mut self, boxes: &[Key], missing: &[Key], t: u64) {
         self.waits.retain(|k, _| boxes.contains(k));
-        for k in missing {
+        for k in missing.iter().filter(|k| boxes.contains(k)) {
             self.waits.entry(*k).or_insert_with(|| Wait { pause: 1, at: t + stretched(PAUSES[0]), called: None });
         }
         for k in std::mem::take(&mut self.called) {
@@ -142,6 +143,15 @@ mod tests {
         assert_eq!(a.due(5 * DAY), vec![k]);
         a.answered(&k);
         assert_eq!(a.next(), None);
+    }
+
+    #[test]
+    fn a_box_not_on_the_list_gets_no_time() {
+        let mut a = Asks::default();
+        a.know(&[[1; 32]], &[[1; 32], [2; 32]], 0);
+        a.failed([1; 32], 0);
+        a.know(&[[1; 32]], &[[1; 32], [2; 32]], 10);
+        assert_eq!(a.waits.keys().collect::<Vec<_>>(), [&[1; 32]]);
     }
 
     // one that asks every second and never answers itself

@@ -3577,7 +3577,7 @@ fn boxes_started_together_find_each_other_within_a_minute() {
             let (l, at) = (Listed::new(list.clone()), now());
             let sig = KeySigner::sign(&b.key, commonty_storage_net::arbiter::addrs_message(k, at, &[]).as_bytes());
             if !mute || *k != keys[3] {
-                l.take_own(Record { key: *k, addrs: vec![], addrs_at: at, addrs_sig: Some(sig), relay: None });
+                l.take_own(Record { key: *k, addrs: vec![], addrs_at: at, addrs_sig: Some(sig), relay: None, room: None });
             }
             Arc::new(l)
         }).collect();
