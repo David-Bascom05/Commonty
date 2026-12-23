@@ -1,0 +1,884 @@
+// A small world of accounts, driven by sequences of what people do
+// (docs/design/testing/accounts.md): the users Worker's own logic, stored and
+// started cold as the Durable Object does it, and the client the app uses,
+// its log kept on disk. Nothing here picks which steps are allowed: any may
+// be refused. After every step the promises are checked from outside:
+//
+// - who may get in can: each live account's recovery key, and each listed
+//   device nothing is asked against, can still add a device;
+// - who may not, cannot: a device once removed, a recovery key once
+//   replaced, an invite key once used and every key of a removed member are
+//   refused, for good; a device whose removal is waiting adds nothing;
+// - storage is told of members only: no guest in the roots table, a removed
+//   member's root zero and listed as removed;
+// - a cold start changes nothing, and the client's log, a fresh check of it
+//   and the Worker agree.
+//
+// - nothing sent before is taken again, altered or not, and what is refused
+//   leaves nothing behind;
+// - what the Worker refuses, the client refuses too when the Worker puts it
+//   in the log all the same.
+//
+// The sequences are the same on every run (proptest's fixed generator), so a
+// failure is one to debug, never to run again. More of them, on demand:
+// ACCOUNTS_WORLD_CASES=5000 cargo test -p commonty-accounts --test world
+
+use commonty_accounts::transport::{Answer, Transport};
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_accounts_core::signin::{self, Change, Step, Way};
+use commonty_accounts_worker::mailside::MailSide;
+use commonty_accounts_worker::service::{check_log, check_more, record_key, Service};
+use commonty_accounts_worker::wire::{chain, signed_bytes, to_entry, Act, Kind, Record, Signed, SSH_NAMESPACE};
+use ed25519_dalek::SigningKey;
+use proptest::prelude::*;
+use proptest::test_runner::{Config, TestCaseError, TestRunner};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+// ---- the Worker as the Durable Object runs it ----
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+fn admins() -> Vec<String> {
+    vec![admin().public_key().to_openssh().unwrap()]
+}
+
+// keys are numbered, so a failure names the same key on every run
+fn key(n: u32) -> SigningKey {
+    let mut b = [7; 32];
+    b[..4].copy_from_slice(&n.to_le_bytes());
+    SigningKey::from_bytes(&b)
+}
+
+fn public(n: u32) -> Key {
+    Speaker::public(&key(n))
+}
+
+const FLEET: u32 = 0;
+
+fn mail() -> MailSide {
+    MailSide {
+        names: SigningKey::from_bytes(&[91; 32]),
+        users: SigningKey::from_bytes(&[92; 32]),
+        link_origin: "https://commonty.org".into(),
+    }
+}
+
+struct Object {
+    // None: asleep, started again from storage at the next request
+    service: Option<Service>,
+    stored: BTreeMap<String, String>,
+    now: u64,
+    // the next request is taken, and its answer lost on the way back
+    lose_answer: bool,
+    // every batch ever sent, for someone to send again or alter
+    sent: Vec<Vec<u8>>,
+    // refused records the client's replay would have taken, and why the
+    // Worker refused each
+    taken_anyway: Vec<String>,
+}
+
+// glue.rs `load`: everything but the access records' changes ("~a:")
+fn cold_start(stored: &BTreeMap<String, String>) -> Service {
+    let rows = stored.range(..String::from("~")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut s = Service::restore(public(FLEET), admins(), rows)
+        .unwrap_or_else(|f| panic!("the Worker cannot start from what it stored: {}", f.message()));
+    s.set_mail(Some(mail()));
+    // as a fleet with the step switched on (wrangler.toml ROOT_ASK)
+    s.set_root_ask(true);
+    s
+}
+
+// glue.rs `fetch`: what an answer needs read is handed over and it is asked
+// again; its writes are stored before it goes out
+fn handle(s: &mut Service, stored: &mut BTreeMap<String, String>, method: &str, path: &str, body: &[u8], now: u64) -> Answer {
+    let (path, query) = match path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path, None),
+    };
+    let expired = s.expire_due(now);
+    for k in &expired.delete {
+        stored.remove(k);
+    }
+    stored.extend(expired.put);
+    let mut reply = s.handle(method, path, query, body, now, &mut rand_core::OsRng);
+    for _ in 0..commonty_accounts_worker::service::MOST_ASKS {
+        if reply.need.is_empty() && reply.list.is_none() {
+            break;
+        }
+        for k in std::mem::take(&mut reply.need) {
+            s.supply(&k, stored.get(&k).cloned());
+        }
+        if let Some(prefix) = reply.list.take() {
+            let under = stored.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix));
+            if prefix == commonty_accounts_worker::guestbook::ROWS {
+                s.guestbook_rows(under.map(|(k, v)| (k.clone(), v.clone())).collect());
+            } else {
+                s.supply_list(&prefix, under.map(|(k, _)| k.clone()).collect());
+            }
+        }
+        reply = s.handle(method, path, query, body, now, &mut rand_core::OsRng);
+    }
+    assert!(reply.need.is_empty() && reply.list.is_none(), "{path}: never had what it asked to read");
+    for k in &reply.writes.delete {
+        stored.remove(k);
+    }
+    stored.extend(std::mem::take(&mut reply.writes.put));
+    Answer { status: reply.status, body: reply.body.into_bytes() }
+}
+
+#[derive(Clone)]
+struct Net(Arc<Mutex<Object>>);
+
+impl Transport for Net {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        let o = &mut *self.0.lock().unwrap();
+        let s = o.service.get_or_insert_with(|| cold_start(&o.stored));
+        let answer = handle(s, &mut o.stored, method, path, body, o.now);
+        if path == "/v1/batch" {
+            o.sent.push(body.to_vec());
+            if answer.status != 200 {
+                if let Some(taken) = forced_in(s, &o.stored, body, o.now) {
+                    o.taken_anyway.push(format!("{taken}: {}", String::from_utf8_lossy(&answer.body)));
+                }
+            }
+        }
+        if method == "POST" && std::mem::take(&mut o.lose_answer) {
+            return Err("the connection dropped".into());
+        }
+        Ok(answer)
+    }
+}
+
+// What a lying Worker could do with a record it refused: put it in the log,
+// hashed as it should be. The one record, if the client's replay takes it.
+// Stamped with the time it was sent, as the Worker stamps it (NOTES.md,
+// Names log)
+fn forced_in(s: &Service, stored: &BTreeMap<String, String>, body: &[u8], now: u64) -> Option<String> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let [entry] = v["entries"].as_array()?.as_slice() else {
+        return None;
+    };
+    let signed: Signed = serde_json::from_value(entry.clone()).ok()?;
+    let last: Record = serde_json::from_str(stored.get(&record_key(s.len().checked_sub(1)?))?).unwrap();
+    let kind = Kind::from_path(&signed.action)?;
+    let at = now.max(last.at);
+    let p = to_entry(&public(FLEET), kind, &signed, at).ok()?;
+    let mut head = [0; 32];
+    hex::decode_to_slice(&last.hash, &mut head).unwrap();
+    let hash = chain(&head, s.len(), at, &signed_bytes(&public(FLEET), &p.act, &p.by), &p.sig.bytes());
+    let record = Record { index: s.len(), at, signed, hash: hex::encode(hash) };
+    let mut st = s.state().clone();
+    check_more(public(FLEET), &admins(), &mut st, &mut head, s.len(), &[record])
+        .is_ok()
+        .then(|| entry.to_string())
+}
+
+// ---- what people do ----
+
+const PEOPLE: u8 = 4;
+
+#[derive(Clone, Debug)]
+enum Op {
+    // david invites, the newcomer signs up
+    Join,
+    // `by`: 0 the recovery key, else one of the person's devices
+    AddDevice { who: u8, by: u8 },
+    RemoveDevice { who: u8, by: u8, target: u8 },
+    Contest { who: u8, by: u8 },
+    Cancel { who: u8, target: u8 },
+    ReplaceRecoveryKey { who: u8, witness: u8 },
+    AskRecoveryKey { who: u8, by: u8 },
+    FinishAsk { who: u8 },
+    RemoveMember { who: u8 },
+    CloseAccount { who: u8 },
+    Restore { who: u8, by: u8 },
+    Guest { inviter: u8 },
+    DaysPass { days: u8 },
+    Sleep,
+    AppRestarts,
+    LoseNextAnswer,
+    // an earlier batch sent again, as it was or with one field altered
+    Replay { which: u16, alter: u8 },
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    let who = 0..PEOPLE;
+    let k = 0..5u8;
+    prop_oneof![
+        4 => Just(Op::Join),
+        5 => (who.clone(), k.clone()).prop_map(|(who, by)| Op::AddDevice { who, by }),
+        5 => (who.clone(), k.clone(), k.clone()).prop_map(|(who, by, target)| Op::RemoveDevice { who, by, target }),
+        1 => (who.clone(), k.clone()).prop_map(|(who, by)| Op::Contest { who, by }),
+        1 => (who.clone(), k.clone()).prop_map(|(who, target)| Op::Cancel { who, target }),
+        2 => (who.clone(), k.clone()).prop_map(|(who, witness)| Op::ReplaceRecoveryKey { who, witness }),
+        2 => (who.clone(), k.clone()).prop_map(|(who, by)| Op::AskRecoveryKey { who, by }),
+        3 => who.clone().prop_map(|who| Op::FinishAsk { who }),
+        1 => who.clone().prop_map(|who| Op::RemoveMember { who }),
+        2 => who.clone().prop_map(|who| Op::CloseAccount { who }),
+        3 => (who.clone(), k.clone()).prop_map(|(who, by)| Op::Restore { who, by }),
+        2 => who.prop_map(|inviter| Op::Guest { inviter }),
+        2 => (1..100u8).prop_map(|days| Op::DaysPass { days }),
+        2 => Just(Op::Sleep),
+        1 => Just(Op::AppRestarts),
+        1 => Just(Op::LoseNextAnswer),
+        3 => (any::<u16>(), 0..8u8).prop_map(|(which, alter)| Op::Replay { which, alter }),
+    ]
+}
+
+// ---- what the test knows without asking the Worker ----
+
+struct Person {
+    account: Key,
+    guest: bool,
+    removed: bool,
+    // every key number that was ever a device of theirs
+    devices: Vec<u32>,
+    // the recovery key in force, and the first (the account's name in storage)
+    root: u32,
+    first_root: u32,
+    // a recovery key asked for by a device: (the device, the new key)
+    asked_root: Option<(u32, u32)>,
+}
+
+struct World {
+    object: Arc<Mutex<Object>>,
+    users: Users,
+    dir: tempfile::TempDir,
+    people: Vec<Person>,
+    // keys that may never do anything again, per account
+    dead: BTreeSet<(Key, u32)>,
+    next: u32,
+    next_name: u32,
+}
+
+fn client(object: &Arc<Mutex<Object>>, dir: &tempfile::TempDir) -> Users {
+    let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+    u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
+    u
+}
+
+impl World {
+    fn new() -> World {
+        // the client dates some steps by this machine's clock, so the
+        // Worker's starts there
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let object = Arc::new(Mutex::new(Object { service: None, stored: BTreeMap::new(), now, lose_answer: false, sent: Vec::new(), taken_anyway: Vec::new() }));
+        let dir = tempfile::tempdir().unwrap();
+        let users = client(&object, &dir);
+        let mut w = World { object, users, dir, people: Vec::new(), dead: BTreeSet::new(), next: 1, next_name: 0 };
+        w.first_account();
+        w
+    }
+
+    fn fresh(&mut self) -> u32 {
+        self.next += 1;
+        self.next
+    }
+
+    fn name(&mut self) -> String {
+        self.next_name += 1;
+        format!("person-{}", self.next_name)
+    }
+
+    // the admin key's invite, and david's sign-up
+    fn first_account(&mut self) {
+        let invite = self.fresh();
+        let st = self.users.state().unwrap();
+        let act = Act::Names(Entry {
+            signer: public(FLEET),
+            seq: Users::next_names_seq(&st, &public(FLEET)),
+            action: Action::Invite(public(invite)),
+            at: 0,
+        });
+        let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &self.users.admin_bytes(&act)).unwrap();
+        let signed = self.users.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap());
+        self.users.submit(vec![signed], json!({})).unwrap();
+        self.sign_up(invite, false).expect("david signs up");
+    }
+
+    fn sign_up(&mut self, invite: u32, guest: bool) -> Result<(), String> {
+        let (root, device) = (self.fresh(), self.fresh());
+        let name = self.name();
+        let result = self.users.sign_up(&key(invite), &name, &key(root), &key(device), None);
+        let account = public(invite);
+        if !self.took(&result, |st| signin::find(&st.signin, &account).is_some()) {
+            return result.map(|_| ());
+        }
+        self.dead.insert((account, invite));
+        self.people.push(Person {
+            account,
+            guest,
+            removed: false,
+            devices: vec![device],
+            root,
+            first_root: root,
+            asked_root: None,
+        });
+        Ok(())
+    }
+
+    // whether a step was taken: answered so, or (its answer lost) seen in the log
+    fn took<T>(&self, result: &Result<T, String>, seen: impl Fn(&commonty_accounts_worker::service::State) -> bool) -> bool {
+        match result {
+            Ok(_) => true,
+            Err(e) if Users::unreachable(e) => seen(&self.users.state().unwrap()),
+            Err(_) => false,
+        }
+    }
+
+    // person `who` and the key `by` names: 0 the recovery key, else a device
+    fn pick(&self, who: u8, by: u8) -> (usize, u32) {
+        let i = who as usize % self.people.len();
+        let p = &self.people[i];
+        let k = match by {
+            0 => p.root,
+            n => p.devices[(n as usize - 1) % p.devices.len()],
+        };
+        (i, k)
+    }
+
+    // the op, and whether it was accepted
+    fn run(&mut self, op: &Op) -> bool {
+        match *op {
+            Op::Join => {
+                if self.people.iter().filter(|p| !p.guest).count() >= PEOPLE as usize {
+                    return false;
+                }
+                let invite = self.fresh();
+                let david = &self.people[0];
+                let (account, by) = (david.account, david.devices.clone());
+                // any of david's devices still in
+                let st = self.users.state().unwrap();
+                let Some(by) = by.iter().copied().find(|d| listed(&st, &account, &public(*d))) else {
+                    return false;
+                };
+                let invited = self.users.invite(&account, &key(by), &public(invite), None, None);
+                let target = public(invite);
+                self.took(&invited, |st| st.names.invited.contains(&target)) && self.sign_up(invite, false).is_ok()
+            }
+            Op::AddDevice { who, by } => {
+                let (i, by) = self.pick(who, by);
+                let new = self.fresh();
+                let account = self.people[i].account;
+                let added = self.users.add_way(&account, &key(by), &key(new), signin::DEVICE, None);
+                let ok = self.took(&added, |st| listed(st, &account, &public(new)));
+                if ok {
+                    self.people[i].devices.push(new);
+                }
+                ok
+            }
+            Op::RemoveDevice { who, by, target } => {
+                let (i, by) = self.pick(who, by);
+                let (_, target) = self.pick(who, target + 1);
+                let account = self.people[i].account;
+                let removed = self.users.remove_way(&account, &key(by), &public(target));
+                // At once or after a wait, as the rules say (`settle` follows
+                // it). Taken and neither is a removal that was lost. (A lost
+                // answer proves only what the log shows.)
+                if removed.is_ok() {
+                    let st = self.users.state().unwrap();
+                    let waits = signin::find(&st.signin, &account)
+                        .is_some_and(|a| st.signin.accounts[a].pending.iter().any(|p| p.key == public(target)));
+                    assert!(
+                        waits || !listed(&st, &account, &public(target)),
+                        "WRONG ACCESS: a removal was taken and nothing came of it"
+                    );
+                }
+                self.took(&removed, |st| !listed(st, &account, &public(target)))
+            }
+            Op::Contest { who, by } => {
+                let (i, by) = self.pick(who, by);
+                self.users.contest(&self.people[i].account, &key(by)).is_ok()
+            }
+            Op::Cancel { who, target } => {
+                let (i, root) = self.pick(who, 0);
+                let (_, target) = self.pick(who, target + 1);
+                self.users.cancel_removal(&self.people[i].account, &key(root), &public(target)).is_ok()
+            }
+            Op::ReplaceRecoveryKey { who, witness } => {
+                let (i, witness) = self.pick(who, witness + 1);
+                let new = self.fresh();
+                let (account, old) = (self.people[i].account, self.people[i].root);
+                let sent = self
+                    .users
+                    .rotate_root_signed(&account, &key(old), &key(new), &key(witness))
+                    .and_then(|s| self.users.send_signed(&s));
+                let ok = self.took(&sent, |st| root_of(st, &account) == Some(public(new)));
+                if ok {
+                    self.dead.insert((account, old));
+                    self.people[i].root = new;
+                }
+                ok
+            }
+            Op::AskRecoveryKey { who, by } => {
+                let (i, by) = self.pick(who, by + 1);
+                let new = self.fresh();
+                let account = self.people[i].account;
+                let asked = self.users.ask_root(&account, &key(by), &key(new));
+                let ok = asked.is_ok();
+                if ok {
+                    self.people[i].asked_root = Some((by, new));
+                }
+                ok
+            }
+            Op::FinishAsk { who } => {
+                let (i, _) = self.pick(who, 0);
+                let Some((by, new)) = self.people[i].asked_root else {
+                    return false;
+                };
+                let (account, old) = (self.people[i].account, self.people[i].root);
+                let sent = self
+                    .users
+                    .rotate_root_by_device(&account, &key(by), &key(new))
+                    .and_then(|s| self.users.send_signed(&s));
+                let ok = self.took(&sent, |st| root_of(st, &account) == Some(public(new)));
+                if ok {
+                    self.dead.insert((account, old));
+                    self.people[i].root = new;
+                    self.people[i].asked_root = None;
+                }
+                ok
+            }
+            Op::RemoveMember { who } => {
+                // david is the owner and stays; someone else, if anyone
+                if self.people.len() < 2 {
+                    return false;
+                }
+                let i = 1 + who as usize % (self.people.len() - 1);
+                let david = &self.people[0];
+                let (admin, devices) = (david.account, david.devices.clone());
+                let st = self.users.state().unwrap();
+                let Some(by) = devices.iter().copied().find(|d| listed(&st, &admin, &public(*d))) else {
+                    return false;
+                };
+                let target = self.people[i].account;
+                let removed = self.users.remove_member(&admin, &key(by), &target);
+                let ok = self.took(&removed, |st| commonty_accounts_core::log::is_removed(&st.names, &target));
+                if ok {
+                    self.remove(i);
+                }
+                ok
+            }
+            Op::CloseAccount { who } => {
+                let (i, root) = self.pick(who, 0);
+                self.users.close_account(&self.people[i].account, &key(root)).is_ok()
+            }
+            Op::Restore { who, by } => {
+                let (i, by) = self.pick(who, by);
+                self.users.restore_account(&self.people[i].account, &key(by)).is_ok()
+            }
+            Op::Guest { inviter } => {
+                if self.people.iter().filter(|p| p.guest).count() >= 2 {
+                    return false;
+                }
+                let (i, _) = self.pick(inviter, 1);
+                let account = self.people[i].account;
+                let st = self.users.state().unwrap();
+                let Some(by) = self.people[i].devices.iter().copied().find(|d| listed(&st, &account, &public(*d))) else {
+                    return false;
+                };
+                let invite = self.fresh();
+                let act = Act::Names(Entry {
+                    signer: account,
+                    seq: Users::next_names_seq(&st, &account),
+                    action: Action::InviteGuest(public(invite)),
+                    at: 0,
+                });
+                let invited = self.users.submit(vec![self.users.signed(&act, &key(by))], json!({}));
+                invited.is_ok() && self.sign_up(invite, true).is_ok()
+            }
+            Op::DaysPass { days } => {
+                self.object.lock().unwrap().now += u64::from(days) * 86_400;
+                true
+            }
+            Op::Sleep => {
+                self.object.lock().unwrap().service = None;
+                true
+            }
+            Op::AppRestarts => {
+                self.users = client(&self.object, &self.dir);
+                true
+            }
+            Op::LoseNextAnswer => {
+                self.object.lock().unwrap().lose_answer = true;
+                true
+            }
+            Op::Replay { which, alter } => {
+                self.replay(which, alter);
+                true
+            }
+        }
+    }
+
+    // Nothing that was sent before is taken again, altered or not, and a
+    // refused request leaves nothing behind
+    fn replay(&mut self, which: u16, alter: u8) {
+        let o = &mut *self.object.lock().unwrap();
+        let s = o.service.get_or_insert_with(|| cold_start(&o.stored));
+        let expired = s.expire_due(o.now);
+        for k in &expired.delete {
+            o.stored.remove(k);
+        }
+        o.stored.extend(expired.put);
+        let body = altered(&o.sent[which as usize % o.sent.len()], alter);
+        let before = o.stored.clone();
+        let a = handle(s, &mut o.stored, "POST", "/v1/batch", &body, o.now);
+        if let Some(taken) = forced_in(s, &o.stored, &body, o.now) {
+            o.taken_anyway.push(format!("{taken} (sent again)"));
+        }
+        assert_ne!(a.status, 200, "WRONG ACCESS: taken again: {}", String::from_utf8_lossy(&body));
+        assert!(o.stored == before, "a refused request was stored: {}", String::from_utf8_lossy(&body));
+    }
+
+    fn remove(&mut self, i: usize) {
+        let p = &mut self.people[i];
+        p.removed = true;
+        for k in p.devices.iter().chain([&p.root]) {
+            self.dead.insert((p.account, *k));
+        }
+    }
+
+    // What time and other people's steps did: an account closed and run out,
+    // a removal asked that has happened
+    fn settle(&mut self, st: &commonty_accounts_worker::service::State) {
+        for i in 0..self.people.len() {
+            let account = self.people[i].account;
+            let gone = commonty_accounts_core::log::is_removed(&st.names, &account);
+            if gone && !self.people[i].removed {
+                // a guest closing is the only other end; this world has none,
+                // so it is an account closed for 90 days
+                assert!(
+                    matches!(st.closed(&account), commonty_accounts_worker::closing::Status::Expired { .. }),
+                    "an account no one removed or closed is gone"
+                );
+                self.remove(i);
+            }
+            for d in self.people[i].devices.clone() {
+                if !listed(st, &account, &public(d)) {
+                    self.dead.insert((account, d));
+                }
+            }
+        }
+    }
+
+    // Would a new device added by `by` be taken now? Asked of a second Worker
+    // started from the same storage, so the world is untouched
+    fn lets_in(&self, st: &commonty_accounts_worker::service::State, account: &Key, by: u32) -> (u16, String) {
+        let new = key(u32::MAX);
+        let way = Way { key: Speaker::public(&new), kind: signin::DEVICE };
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: public(by),
+            seq: Users::next_signin_seq(st, account),
+            change: Change::Add(way),
+            proven: true,
+            at: 0,
+        });
+        let mut signed = self.users.signed(&act, &key(by));
+        signed.proof = Some(self.users.proof(account, &way, &new));
+        let o = self.object.lock().unwrap();
+        let mut stored = o.stored.clone();
+        let mut s = cold_start(&stored);
+        let a = handle(&mut s, &mut stored, "POST", "/v1/batch", json!({ "entries": [signed] }).to_string().as_bytes(), o.now);
+        (a.status, String::from_utf8_lossy(&a.body).into_owned())
+    }
+
+    fn get(&self, path: &str) -> Value {
+        let a = Net(self.object.clone()).call("GET", path, b"").unwrap();
+        assert_eq!(a.status, 200, "{path}: {}", String::from_utf8_lossy(&a.body));
+        serde_json::from_slice(&a.body).unwrap()
+    }
+
+    fn check(&mut self) {
+        let taken = std::mem::take(&mut self.object.lock().unwrap().taken_anyway);
+        assert!(taken.is_empty(), "WRONG ACCESS: refused by the Worker, taken by the client's replay: {taken:?}");
+
+        // asking is not a step: a lost answer waits for one
+        let lose = std::mem::take(&mut self.object.lock().unwrap().lose_answer);
+        let st = self.users.state().expect("the client reads the log");
+
+        // the client's, a fresh check of everything served, and the Worker's
+        // own, running and started cold
+        let fresh = check_log(public(FLEET), &admins(), &self.users.records()).unwrap_or_else(|f| panic!("{}", f.message()));
+        assert_eq!(format!("{fresh:?}"), format!("{st:?}"), "read page by page, and read whole");
+        {
+            let o = &mut *self.object.lock().unwrap();
+            let cold = cold_start(&o.stored);
+            let live = o.service.get_or_insert_with(|| cold_start(&o.stored));
+            assert_eq!(format!("{:?}", live.state()), format!("{st:?}"), "the running Worker and the client");
+            assert_eq!(format!("{:?}", cold.state()), format!("{st:?}"), "a cold start and the client");
+            assert_eq!(cold.len(), self.users.count(), "a cold start holds the whole log");
+        }
+
+        self.settle(&st);
+
+        for p in &self.people {
+            let Some(i) = signin::find(&st.signin, &p.account) else {
+                panic!("an account's ways are gone from the table");
+            };
+            let ways = &st.signin.accounts[i];
+            if !p.removed {
+                assert_eq!(ways.root, public(p.root), "the recovery key in force is the one its owner holds");
+                let (status, why) = self.lets_in(&st, &p.account, p.root);
+                assert!(status == 200 || why.contains("Full"), "LOCKED OUT: the recovery key is refused: {why}");
+                for d in &p.devices {
+                    let pk = public(*d);
+                    if !listed(&st, &p.account, &pk) || self.dead.contains(&(p.account, *d)) {
+                        continue;
+                    }
+                    let (status, why) = self.lets_in(&st, &p.account, *d);
+                    if ways.pending.iter().any(|q| q.key == pk) {
+                        assert_ne!(status, 200, "WRONG ACCESS: device {d}, whose removal is asked, adds devices");
+                    } else {
+                        assert!(status == 200 || why.contains("Full"), "LOCKED OUT: device {d} is refused: {why}");
+                    }
+                }
+            }
+        }
+        for (account, k) in &self.dead {
+            let (status, _) = self.lets_in(&st, account, *k);
+            assert_ne!(status, 200, "WRONG ACCESS: key {k}, removed or replaced, still adds devices");
+            assert!(!listed(&st, account, &public(*k)), "key {k} came back");
+        }
+
+        // what storage is told
+        let table = |path: &str| -> Value { serde_json::from_str(self.get(path)["table"].as_str().unwrap()).unwrap() };
+        let roots = table("/v1/roots");
+        let want: serde_json::Map<String, Value> = self
+            .people
+            .iter()
+            .filter(|p| !p.guest)
+            .map(|p| {
+                let root = if p.removed { [0; 32] } else { public(p.root) };
+                (hex::encode(public(p.first_root)), json!(hex::encode(root)))
+            })
+            .collect();
+        assert_eq!(roots["roots"], Value::Object(want), "WRONG ACCESS: the roots storage serves are not the members'");
+        let mut gone: Vec<String> = self.people.iter().filter(|p| p.removed).map(|p| hex::encode(public(p.first_root))).collect();
+        gone.sort();
+        assert_eq!(table("/v1/removed")["removed"], json!(gone), "the removed members storage drops");
+
+        self.object.lock().unwrap().lose_answer = lose;
+    }
+}
+
+fn listed(st: &commonty_accounts_worker::service::State, account: &Key, k: &Key) -> bool {
+    signin::find(&st.signin, account).is_some_and(|i| signin::listed(&st.signin.accounts[i].ways, k))
+}
+
+fn root_of(st: &commonty_accounts_worker::service::State, account: &Key) -> Option<Key> {
+    signin::find(&st.signin, account).map(|i| st.signin.accounts[i].root)
+}
+
+#[test]
+fn whatever_people_do_the_promises_hold() {
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    // fixed generator, and nothing written beside the sources
+    let config = Config { cases, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    let taken: [AtomicUsize; 17] = Default::default();
+    let result = runner.run(&prop::collection::vec(op(), 1..40), |ops| {
+        let mut w = World::new();
+        w.check();
+        for op in &ops {
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if w.run(op) {
+                    taken[kind(op)].fetch_add(1, Ordering::Relaxed);
+                }
+                w.check();
+            }));
+            if let Err(p) = checked {
+                let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()));
+                return Err(TestCaseError::fail(format!("after {op:?}: {}", why.unwrap_or_default())));
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+    // a world where a kind of step is never accepted tests nothing of it
+    let never: Vec<usize> = (0..taken.len()).filter(|i| taken[*i].load(Ordering::Relaxed) == 0).collect();
+    let counts: Vec<usize> = taken.iter().map(|t| t.load(Ordering::Relaxed)).collect();
+    eprintln!("steps accepted, by kind: {counts:?}");
+    assert!(never.is_empty(), "kinds of step never accepted in {cases} sequences: {never:?}");
+}
+
+// `alter` 0: as it was; else one thing about its first entry changed
+fn altered(body: &[u8], alter: u8) -> Vec<u8> {
+    let mut v: Value = serde_json::from_slice(body).unwrap();
+    let other = json!(hex::encode(public(u32::MAX - 1)));
+    let e = &mut v["entries"][0];
+    match alter {
+        0 => return body.to_vec(),
+        1 => e["seq"] = json!(e["seq"].as_u64().unwrap_or(0) + 1),
+        2 => e["signer"] = other,
+        3 => e["by"] = other,
+        4 => e["key"] = other,
+        5 => e["name"] = json!("mallory"),
+        6 => e["action"] = json!("remove-way"),
+        _ => e["signature"] = json!("00".repeat(64)),
+    }
+    v.to_string().into_bytes()
+}
+
+fn kind(op: &Op) -> usize {
+    match op {
+        Op::Join => 0,
+        Op::AddDevice { .. } => 1,
+        Op::RemoveDevice { .. } => 2,
+        Op::Contest { .. } => 3,
+        Op::Cancel { .. } => 4,
+        Op::ReplaceRecoveryKey { .. } => 5,
+        Op::AskRecoveryKey { .. } => 6,
+        Op::FinishAsk { .. } => 7,
+        Op::RemoveMember { .. } => 8,
+        Op::CloseAccount { .. } => 9,
+        Op::Restore { .. } => 10,
+        Op::Guest { .. } => 11,
+        Op::DaysPass { .. } => 12,
+        Op::Sleep => 13,
+        Op::AppRestarts => 14,
+        Op::LoseNextAnswer => 15,
+        Op::Replay { .. } => 16,
+    }
+}
+
+// ---- a log written once, read by every later version ----
+
+// Every kind of step the world takes, in one fixed order
+fn script() -> Vec<Op> {
+    use Op::*;
+    vec![
+        Join,
+        Join,
+        Join,
+        AddDevice { who: 1, by: 1 },
+        AddDevice { who: 1, by: 0 },
+        RemoveDevice { who: 1, by: 1, target: 1 },
+        // by the recovery key: waits, then happens
+        RemoveDevice { who: 1, by: 0, target: 0 },
+        Contest { who: 1, by: 2 },
+        AddDevice { who: 2, by: 1 },
+        ReplaceRecoveryKey { who: 2, witness: 0 },
+        AskRecoveryKey { who: 0, by: 0 },
+        DaysPass { days: 8 },
+        AddDevice { who: 0, by: 1 },
+        FinishAsk { who: 0 },
+        Guest { inviter: 1 },
+        RemoveMember { who: 2 },
+        CloseAccount { who: 2 },
+        Restore { who: 2, by: 0 },
+        CloseAccount { who: 1 },
+        DaysPass { days: 95 },
+        AddDevice { who: 0, by: 1 },
+    ]
+}
+
+// what a log says of each account: what a later version must still say
+fn accounts_of(st: &commonty_accounts_worker::service::State) -> Value {
+    let mut out: Vec<Value> = st
+        .signin
+        .accounts
+        .iter()
+        .map(|w| {
+            json!({
+                "name": st.username(&w.account),
+                "member": commonty_accounts_core::log::is_member(&st.names, &w.account),
+                "root": hex::encode(w.root),
+                "storage": hex::encode(w.storage),
+                "ways": w.ways.iter().map(|y| hex::encode(y.key)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|v| v.to_string());
+    Value::Array(out)
+}
+
+// A log as this version writes it, kept in tests/logs/. A rule changed so
+// that it no longer replays, or replays to other accounts, would lock out or
+// let in people of a fleet that exists. At each release that changes the
+// records, add its log, and keep the old ones:
+// ACCOUNTS_WORLD_LOG=core/accounts/client/tests/logs/<version>.json
+#[test]
+fn every_kept_log_replays_to_the_same_accounts() {
+    if let Some(path) = std::env::var_os("ACCOUNTS_WORLD_LOG") {
+        let mut w = World::new();
+        for op in script() {
+            // ReplaceRecoveryKey after days passed needs a record of today
+            assert!(w.run(&op), "the script's step was refused: {op:?}");
+            w.check();
+        }
+        let st = w.users.state().unwrap();
+        let kept = json!({ "records": w.users.records(), "accounts": accounts_of(&st) });
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(path);
+        std::fs::write(path, serde_json::to_string_pretty(&kept).unwrap() + "\n").unwrap();
+    }
+    let logs: &[(&str, &str)] = &[("2026-12", include_str!("logs/2026-12.json"))];
+    for (version, text) in logs {
+        let kept: Value = serde_json::from_str(text).unwrap();
+        let records: Vec<Record> = serde_json::from_value(kept["records"].clone()).unwrap();
+        let st = check_log(public(FLEET), &admins(), &records)
+            .unwrap_or_else(|f| panic!("the log of {version} no longer replays: {}", f.message()));
+        assert_eq!(accounts_of(&st), kept["accounts"], "the log of {version}");
+    }
+}
+
+// ---- limits, across cold starts ----
+
+// The Worker sleeps between requests whenever Cloudflare likes: a count, a
+// hold or a mailbox that lived only in memory would be no limit at all
+#[test]
+fn a_cold_start_forgets_no_limit() {
+    let mut w = World::new();
+    let sleep = |w: &World| w.object.lock().unwrap().service = None;
+    let pass = |w: &World, secs: u64| w.object.lock().unwrap().now += secs;
+    let (account, device) = (w.people[0].account, w.people[0].devices[0]);
+
+    // a password: five guesses (registering it spends one), then locked for
+    // an hour
+    let pw = "violet-tractor-unwinds-slowly-41";
+    let (upload, cid, secret) = w.users.password_register(&account, &key(device), pw).unwrap();
+    let way = SigningKey::from_bytes(&secret);
+    w.users.add_way(&account, &key(device), &way, signin::PASSWORD, Some((&upload, &cid))).unwrap();
+    for guess in 0..4 {
+        sleep(&w);
+        let why = w.users.password_login("person-1", "not the password at all").unwrap_err();
+        assert!(why.contains("wrong password"), "guess {guess}: {why}");
+    }
+    sleep(&w);
+    let locked = w.users.password_login("person-1", pw).unwrap_err();
+    assert!(!locked.contains("wrong password"), "a sixth try was counted and answered: {locked}");
+    pass(&w, 3601);
+    sleep(&w);
+    assert_eq!(w.users.password_login("person-1", pw).expect("after the hour, the right one").0, account);
+
+    // a held name stays one invite's for 30 minutes
+    let (first, second) = (w.fresh(), w.fresh());
+    for invite in [first, second] {
+        w.users.invite(&account, &key(device), &public(invite), None, None).unwrap();
+    }
+    w.users.hold(&key(first), "quill").unwrap();
+    sleep(&w);
+    assert!(w.users.hold(&key(second), "quill").is_err(), "a held name was held again");
+    pass(&w, 30 * 60 + 1);
+    sleep(&w);
+    w.users.hold(&key(second), "quill").expect("the hold ran out");
+
+    // a join request is written once, and gone after 15 minutes
+    let id = "0".repeat(32);
+    w.users.mailbox_put(&id, b"cmVxdWVzdA==").unwrap();
+    sleep(&w);
+    assert!(w.users.mailbox_put(&id, b"b3RoZXI=").is_err(), "a join request was written over");
+    assert!(w.users.mailbox_get(&id).unwrap().is_some());
+    pass(&w, 15 * 60 + 1);
+    sleep(&w);
+    assert!(w.users.mailbox_get(&id).unwrap().is_none(), "a join request outlived its 15 minutes");
+}
