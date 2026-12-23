@@ -23,7 +23,7 @@ impl Client {
     pub fn take_unsent(&mut self, old: &Client) -> Result<TakenIn, Error> {
         let me = old.cat.device;
         let mut out = TakenIn::default();
-        let known: HashSet<VersionId> = self.cat.index.versions.iter().map(|v| v.id).collect();
+        let known: BTreeSet<VersionId> = self.cat.index.versions.iter().map(|v| v.id).collect();
         let paths: BTreeSet<Vec<u8>> = old.cat.index.versions.iter().filter(|v| v.id.device == me && !known.contains(&v.id)).map(|v| v.path.clone()).collect();
         for path in paths {
             let path = String::from_utf8_lossy(&path).into_owned();
