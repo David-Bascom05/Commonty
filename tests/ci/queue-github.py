@@ -182,9 +182,10 @@ def api(s, method, path, body):
         return 200, {"workflow_runs": runs}
     if rest[:2] == ["actions", "runs"] and len(rest) == 3:
         return 200, s["runs"][int(rest[2]) - 1]
-    if rest[:2] == ["actions", "artifacts"]:
-        return 200, {"artifacts": [{"name": a["name"], "expired": False, "workflow_run": {"id": a["run"]}}
-                                   for a in s["artifacts"] if a["name"] == q.get("name")]}
+    if rest[:2] == ["actions", "workflows"] and rest[3:] == ["runs"]:
+        runs = [r for r in s["runs"] if r["path"] == f".github/workflows/{rest[2]}"
+                and q.get("status", r["conclusion"]) == r["conclusion"]]
+        return 200, {"workflow_runs": list(reversed(runs))}
     if rest[:2] == ["git", "commits"]:
         return 200, {"sha": rest[2], "tree": {"sha": git("rev-parse", f"{rest[2]}^{{tree}}").stdout.strip()}}
     if rest[:2] == ["actions", "runs"] and len(rest) == 6 and rest[3] == "attempts" and rest[5] == "jobs":
@@ -241,7 +242,7 @@ def new_run(s, wf, branch, sha, event, actor, status="queued", conclusion=None):
     r = {"id": len(s["runs"]) + 1, "path": f".github/workflows/{wf}", "head_sha": sha, "head_branch": branch,
          "event": event, "status": status, "conclusion": conclusion, "triggering_actor": {"login": actor},
          "repository": {"id": 1}, "head_repository": {"id": 1}, "run_attempt": 1, "attempts": {},
-         "updated_at": stamp()}
+         "updated_at": stamp(), "head_commit": {"id": sha, "tree_id": git("rev-parse", f"{sha}^{{tree}}").stdout.strip()}}
     r["check_suite_id"] = 1000 + r["id"]
     s["runs"].append(r)
     return r
@@ -323,15 +324,17 @@ def ci(s):
                     dict(ran, name=GATES[wf], conclusion="failure")]
             if wf in s.get("cut_short", []):
                 jobs.append(dict(ran, name="walk", conclusion="cancelled"))
+        for j in jobs:
+            j["run_id"] = r["id"]
+            # the step app-required runs for what it passed
+            if wf == "app.yml" and ok and j["name"] == GATES[wf]:
+                j["steps"] = j["steps"] + [{"name": "proven test", "conclusion": "success"}]
         r["attempts"][str(r["run_attempt"])] = jobs + [{"name": "queue-runs", "conclusion": "neutral",
                                                          "runner_name": "", "steps": []}]
         r.update(status="completed", conclusion="success" if ok else "failure", updated_at=stamp())
         s["checks"].append({"id": len(s["checks"]) + 1, "name": GATES[wf], "head_sha": r["head_sha"],
                             "status": "completed", "conclusion": r["conclusion"], "app": "github-actions",
                             "check_suite": {"id": r["check_suite_id"]}})
-        if wf == "app.yml" and ok:
-            t = git("rev-parse", f"{r['head_sha']}^{{tree}}").stdout.strip()
-            s["artifacts"].append({"name": f"proven-app-{t}-test", "run": r["id"]})
 
 
 def main():
@@ -340,8 +343,7 @@ def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "init":
         save({"repo": args[0], "clock": 0, "prs": {}, "runs": [], "checks": [], "comments": [], "log": [],
-              "required": ["queue-tested"], "tamper": [], "tamper_final": [], "hold": [],
-              "artifacts": [], "force": []})
+              "required": ["queue-tested"], "tamper": [], "tamper_final": [], "hold": [], "force": []})
         return
     s = load()
     if cmd == "open":  # number ref [author] [head_repo]
@@ -364,8 +366,25 @@ def main():
     elif cmd == "run":  # workflow branch event actor conclusion sha: a finished run, its id printed
         r = new_run(s, args[0], args[1], args[5], args[2], args[3], "completed", args[4])
         print(r["id"])
-    elif cmd == "artifact":  # name run-id: what a run uploaded
-        s["artifacts"].append({"name": args[0], "run": int(args[1])})
+    elif cmd == "mark":  # run-id gate-job step [conclusion]: a step GitHub records in a run
+        r = s["runs"][int(args[0]) - 1]
+        r["attempts"].setdefault(str(r["run_attempt"]), []).append(
+            {"name": args[1], "run_id": r["id"], "conclusion": "success", "runner_name": "GitHub Actions 7",
+             "steps": [{"name": args[2], "conclusion": args[3] if len(args) > 3 else "success"}]})
+    elif cmd == "conclude":  # run-id conclusion: a run that ran a job and ended so
+        r = s["runs"][int(args[0]) - 1]
+        r.update(status="completed", conclusion=args[1], updated_at=stamp())
+        r["attempts"][str(r["run_attempt"])] = [
+            {"name": "linux", "run_id": r["id"], "conclusion": args[1], "runner_name": "GitHub Actions 7",
+             "steps": [{"name": "Set up job", "started_at": stamp()}]}]
+    elif cmd == "copy-title":  # from to: the run name a dispatch with the same base gets
+        s["runs"][int(args[1]) - 1]["display_title"] = s["runs"][int(args[0]) - 1]["display_title"]
+    elif cmd == "rehint":  # sha workflow run-id: the queue-runs record rewritten
+        for c in s["checks"]:
+            if c["head_sha"] == args[0] and c["name"] == "queue-runs":
+                body = json.loads(c["output"]["summary"])
+                body["runs"][args[1]] = [int(args[2])]
+                c["output"]["summary"] = json.dumps(body)
     elif cmd == "ci":
         ci(s)
     elif cmd == "set":
