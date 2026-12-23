@@ -13,13 +13,21 @@ published app version, the download page) stay manual.
 
 ## The gate
 
-Nothing is released or deployed until main's checks passed on that exact
-commit (`.github/release/gate.py`):
+Nothing is released or deployed until the merge queue's run of that exact
+commit's tree passed (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`;
+main runs no CI, docs/design/ci.md):
 
 - the commit is on main, and no tag is named `main`;
-- each of `app`, `os`, `proofs`, `deps` and `storage` has a run for the push of that
-  commit to main in this repository (never a pull request's, a fork's,
-  another branch's or a dispatch's), and its newest run succeeded;
+- the queue made it: a merge whose two parents are main before and the pull
+  request's head, with the tree of the queue's commit built from exactly
+  those two (its message names them as `Queue-Base` and `Queue-Head`, on
+  `queue/<Queue-PR>`). An admin merge, or any commit the queue did not make,
+  is never released by itself, whatever runs exist for it; the next commit
+  that passed carries it;
+- each of `app`, `os`, `proofs`, `deps` and `storage` has a run of that queue
+  commit that is GitHub Actions' own dispatch on its queue branch, carrying
+  its base in its name, in this repository (never a push, a pull request's,
+  a fork's or a dispatch by hand), and its newest run succeeded;
 - every check main's protection requires ran in those runs and passed, and
   so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
   `cargo-deny`, `storage-required`) whatever protection names. The list is read from

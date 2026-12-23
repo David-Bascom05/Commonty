@@ -741,9 +741,10 @@ runner for nothing.
   tags and dispatches by hand run everything. `vm.yml` is another session's
   to bring in line. `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds
   all of this.
-- Releases and the Workers' deploy wait for the release gates to read the
-  queue's run of a commit's tree: until then `gate.py` finds no runs for a
-  main commit and releases nothing (release.yml is disabled meanwhile).
+- Releases and the Workers' deploy read the queue's run of a commit's tree
+  (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`), bound to
+  the queue's merge (docs/design/repository-ci.md); `release.yml` starts on
+  every merge to main, the queue's run being over by then.
 - Proven trees are per job: each passing job of a queue run runs a step
   `proven <job>` in `app-required` (`linux`, `walk`, `platforms`, `android`;
   `.github/proven.py` reads it from GitHub). Main's runs test nothing and
@@ -1194,7 +1195,17 @@ before the queue:
   environment open to main only, with main's protection pinning that app.
   Not built: a new GitHub App is David's decision.
 - The owner, an administrator, can merge past protection; that is outside
-  what the queue guards.
+  what the queue guards, and such a merge is never released by itself.
+- The release gates read the queue's run of a commit's tree (main runs no
+  CI). What can still make a release of an untested tree: somebody with
+  write access, plus an admin merge of that very tree. Write access lets a
+  workflow of their own (`pull_request`, `actions: write`) dispatch a
+  passing run on a branch named `queue/<n>`, which GitHub records as GitHub
+  Actions' own dispatch; the gates bind it to the queue's commit of that
+  tree, both the merge's parents and its message, so it counts only for a
+  merge the queue made of exactly that tree, or one an administrator made
+  that looks so. Taking `actions: write` from `queue-label.yml` would not
+  close it: a branch can add a workflow of its own.
 
 ## VM tests of this repository
 

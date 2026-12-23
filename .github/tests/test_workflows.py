@@ -208,8 +208,8 @@ class MainRunsNoCI(unittest.TestCase):
     def test_only_cache_builds_and_the_vm_session_run_on_a_push_to_main(self):
         on_main = {p.name for p in WORKFLOWS.glob("*.yml")
                    if re.search(r"push:\n\s+branches: \[main\]", triggers(p.read_text()))}
-        # vm.yml is another session's to change (docs/design/ci.md)
-        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml"})
+        # vm.yml is another session's to change (docs/design/ci.md); release.yml is CD
+        self.assertLessEqual(on_main - {"vm.yml"}, {"app.yml", "storage.yml", "proofs.yml", "release.yml"})
         for name in ("os.yml", "deps.yml"):
             self.assertNotIn("push:", triggers(self.text(name)), name)
 

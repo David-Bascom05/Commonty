@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The release gate (docs/design/repository-ci.md, Continuous delivery): a commit
-is released or deployed only when it is on main and GitHub ran every required
-check for its push to main, and every one passed. Pending, failed, cancelled,
-skipped where it must run, or missing all refuse.
+is released or deployed only when it is on main, the merge queue made it, and
+GitHub ran every required check in the queue's run of it, and every one passed
+(main runs no CI: the queue tested the tree main became). Pending, failed,
+cancelled, skipped where it must run, missing, or a commit the queue did not
+make (an admin merge) all refuse.
 
 The checks required are main's branch protection's, read from the branch
 itself (`branches/main`), which any token may read, so GITHUB_TOKEN can; the
@@ -134,11 +136,42 @@ class GitHub:
             page += 1
 
 
-def newest_runs(runs, rev):
-    """Each floor workflow's newest run for the push of rev to main"""
+# Main runs no CI (docs/design/ci.md): a main commit's tests are the merge
+# queue's run of it. A commit counts only when the queue made it: a merge
+# whose two parents are main before and the pull request's head, whose tree
+# is that of the queue's commit built from exactly those two (its message
+# names them: Queue-Base, Queue-Head), on queue/<Queue-PR>. Each floor
+# workflow's run of that queue commit must be GitHub Actions' own dispatch on
+# that branch, carrying that base in its name. An admin merge, or any commit
+# the queue did not make, has no such queue commit and is never released by
+# itself: the next one that passed carries it. What a same-repository branch
+# can still do is in docs/design/ci.md, Tokens and threat model.
+QUEUE_BOT = "github-actions[bot]"
+
+
+def said(message):
+    out = {}
+    for line in (message or "").splitlines():
+        if line.startswith("Queue-") and ": " in line:
+            k, v = line.split(": ", 1)
+            out[k] = v.strip()
+    return out
+
+
+def bound(merge, queue):
+    """Whether the queue commit is the one the queue merged as this commit"""
+    m = said(queue.get("message"))
+    parents = merge.get("parents") or []
+    return (len(parents) == 2 and queue.get("tree") == merge.get("tree")
+            and queue.get("parents") == parents and m.get("Queue-Base") == parents[0]
+            and m.get("Queue-Head") == parents[1] and (m.get("Queue-PR") or "").isdigit())
+
+
+def newest_runs(runs, queue):
+    """Each floor workflow's newest run of the queue commit, by the queue"""
     out = {}
     for path in FLOOR:
-        mine = [r for r in runs if r.get("path") == path and of_main(r, rev)]
+        mine = [r for r in runs if r.get("path") == path and of_queue(r, queue)]
         if mine:
             out[path] = max(mine, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))
     return out
@@ -148,21 +181,41 @@ def facts(gh, rev):
     repo = f"repos/{REPO}"
     branch = gh.get(f"{repo}/branches/main")
     head = branch["commit"]["sha"]
-    runs = gh.listed(f"{repo}/actions/runs?head_sha={rev}&event=push&branch=main", "workflow_runs")
-    # every attempt's jobs of each newest run, as GitHub records them: an
-    # earlier attempt's failures count unless GitHub gave them no machine
-    jobs = {}
-    for r in newest_runs(runs, rev).values():
-        for a in range(1, (r.get("run_attempt") or 1) + 1):
-            jobs[(r["id"], a)] = gh.listed(f"{repo}/actions/runs/{r['id']}/attempts/{a}/jobs", "jobs")
+    c = gh.get(f"{repo}/git/commits/{rev}")
+    merge = {"sha": rev, "tree": c["tree"]["sha"], "parents": [p["sha"] for p in c.get("parents") or []]}
+    # the queue's commits of this very tree, from each floor workflow's last
+    # hundred dispatches before the merge (the queue's run of a commit comes
+    # just before it merges)
+    at = c["committer"]["date"]
+    shas = []
+    for path in FLOOR:
+        wf = path.rsplit("/", 1)[-1]
+        for r in gh.get(f"{repo}/actions/workflows/{wf}/runs?event=workflow_dispatch&created=%3C%3D{at}&per_page=100")["workflow_runs"]:
+            if (r.get("head_commit") or {}).get("tree_id") == merge["tree"] and r.get("head_sha") not in shas:
+                shas.append(r["head_sha"])
+    candidates = []
+    for sha in shas:
+        q = gh.get(f"{repo}/git/commits/{sha}")
+        queue = {"sha": sha, "tree": q["tree"]["sha"], "parents": [p["sha"] for p in q.get("parents") or []],
+                 "message": q.get("message", "")}
+        if not bound(merge, queue):
+            continue
+        runs = gh.listed(f"{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch", "workflow_runs")
+        # every attempt's jobs of each newest run, as GitHub records them: an
+        # earlier attempt's failures count unless GitHub gave them no machine
+        jobs = {}
+        for r in newest_runs(runs, queue).values():
+            for a in range(1, (r.get("run_attempt") or 1) + 1):
+                jobs[(r["id"], a)] = gh.listed(f"{repo}/actions/runs/{r['id']}/attempts/{a}/jobs", "jobs")
+        candidates.append({"queue": queue, "runs": runs, "jobs": jobs,
+                           # every check run, every attempt's: never only the latest of a name
+                           "check_runs": gh.listed(f"{repo}/commits/{sha}/check-runs?filter=all", "check_runs")})
     return {
         "branch": branch,
         "tags": gh.get(f"{repo}/git/matching-refs/tags/main"),
         "compared": gh.get(f"{repo}/compare/{rev}...{head}?per_page=1"),
-        "runs": runs,
-        # every check run, every attempt's: never only the latest of a name
-        "check_runs": gh.listed(f"{repo}/commits/{rev}/check-runs?filter=all", "check_runs"),
-        "jobs": jobs,
+        "merge": merge,
+        "candidates": candidates,
     }
 
 
@@ -175,14 +228,18 @@ def required(branch):
     return names
 
 
-def of_main(run, rev):
-    """A run for the push of this commit to main in this repository: never a
-    pull request's, a fork's, another branch's or a dispatch, whose workflow
-    files someone could choose"""
+def of_queue(run, queue):
+    """The queue's run of its commit: GitHub Actions' own dispatch on
+    queue/<Queue-PR> of exactly that commit, with that base in its name, in
+    this repository; never a push, a pull request's, a fork's or anybody's
+    dispatch by hand"""
+    m = said(queue.get("message"))
     return (
-        run.get("head_sha") == rev
-        and run.get("event") == "push"
-        and run.get("head_branch") == "main"
+        run.get("head_sha") == queue.get("sha")
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch") == f"queue/{m.get('Queue-PR')}"
+        and (run.get("triggering_actor") or {}).get("login") == QUEUE_BOT
+        and (run.get("display_title") or "").endswith(f"queue/base {m.get('Queue-Base')}")
         and (run.get("head_repository") or {}).get("full_name") == REPO
         and (run.get("repository") or {}).get("full_name", REPO) == REPO
     )
@@ -195,11 +252,30 @@ def judge(f, rev):
     if f["compared"].get("status") not in ("identical", "ahead"):
         return f"{rev} is not on main ({f['compared'].get('status')})"
     # queue-tested is set on a pull request's head before the queue merges
-    # it, never on main's own commits; what main's pushes ran is the floor's
-    # gate jobs (docs/design/ci.md, How a merge is allowed)
+    # it; what the queue's run of the commit ran is the floor's gate jobs
+    # (docs/design/ci.md, How a merge is allowed)
     names = (required(f["branch"]) - QUEUE_CHECKS) | FLOOR_CHECKS
+    merge = f.get("merge") or {}
+    if len(merge.get("parents") or []) != 2:
+        return f"{rev} is not a merge the queue made: nothing is released from it by itself"
+    found = [c for c in f.get("candidates") or [] if bound(merge, c.get("queue") or {})]
+    if not found:
+        return f"{rev} is not a merge the queue made (no queue commit of its tree and both its parents)"
+    whys = []
+    for c in found:
+        why = judge_queue(c, names)
+        if why is None:
+            return None
+        whys.append(why)
+    return f"GitHub has not passed {rev}: " + "; ".join(whys)
+
+
+def judge_queue(c, names):
+    """None when the queue's run of its commit passed whole; else why not"""
+    queue = c["queue"]
+    rev = queue["sha"]
     suites, wrong, set_aside = set(), [], set()
-    newest_of = newest_runs(f["runs"], rev)
+    newest_of = newest_runs(c["runs"], queue)
     for path in FLOOR:
         name = path.rsplit("/", 1)[-1]
         newest = newest_of.get(path)
@@ -216,7 +292,7 @@ def judge(f, rev):
         # failed checks are then set aside, and nothing else is
         last = newest.get("run_attempt") or 1
         for a in range(1, last + 1):
-            jobs = (f.get("jobs") or {}).get((newest.get("id"), a))
+            jobs = (c.get("jobs") or {}).get((newest.get("id"), a))
             if jobs is None:
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
                 continue
@@ -230,17 +306,17 @@ def judge(f, rev):
             elif a < last and said == "no machine":
                 set_aside.update(j.get("id") for j in jobs)
     for name in sorted(names):
-        ran = [c for c in f["check_runs"] if c.get("name") == name and c.get("head_sha") == rev
-               and (c.get("check_suite") or {}).get("id") in suites and c.get("id") not in set_aside]
+        ran = [k for k in c["check_runs"] if k.get("name") == name and k.get("head_sha") == rev
+               and (k.get("check_suite") or {}).get("id") in suites and k.get("id") not in set_aside]
         if not ran:
             wrong.append(f"{name}: no run")
-        for c in ran:
-            if c.get("status") != "completed":
-                wrong.append(f"{name}: {c.get('status')}")
-            elif c.get("conclusion") != "success":
-                wrong.append(f"{name}: {c.get('conclusion')}")
+        for k in ran:
+            if k.get("status") != "completed":
+                wrong.append(f"{name}: {k.get('status')}")
+            elif k.get("conclusion") != "success":
+                wrong.append(f"{name}: {k.get('conclusion')}")
     if wrong:
-        return f"GitHub has not passed {rev}: {', '.join(wrong)}"
+        return f"queue commit {rev}: {', '.join(wrong)}"
     return None
 
 
