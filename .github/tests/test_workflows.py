@@ -42,8 +42,7 @@ class Workflows(unittest.TestCase):
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows and main's are not starved: ten between the two
         self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
-        self.assertIn("max-parallel: ${{ github.event_name != 'push' && github.ref == 'refs/heads/main' && 8 || needs.list.outputs.early == '[]' "
-                      "&& 10 || 6 }}", js["vm"])
+        self.assertIn("max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}", js["vm"])
         self.assertIn("max-parallel: 1", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.rest) }}", js["vm"])
@@ -75,8 +74,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows"))', js["list"])
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
-        # not on the nightly run either, which ends before the release window
-        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && !(github.event_name != 'push' && github.ref == 'refs/heads/main') }}",
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("early", "vm", "vm-windows"):
@@ -136,8 +134,8 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("skip", text.lower())
 
     # A VM test does not run on two grounds only (.github/vm-plan.py,
-    # test_vm_plan.py; .github/proven.py): main's last nightly run passed that
-    # very derivation, or main's own run of a tree the queue passed
+    # test_vm_plan.py; .github/proven.py): the derivation is the one at main's
+    # head, or main's own run of a tree the queue passed
     def test_what_may_leave_a_vm_test_out(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
         for name in ("early", "eval", "plan"):
@@ -146,8 +144,8 @@ class Workflows(unittest.TestCase):
                       '[ "$VM" = skipped ]; then', js["vm-required"])
         self.assertIn('if [ "$MAIN" = true ]; then\n            proven=$(python3 .github/proven.py "$tree" vm vm)',
                       js["changes"])
-        # only a queue run with main's own .github asks for a baseline
-        self.assertIn('elif [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
+        # only a queue run with main's own .github compares with main
+        self.assertIn('if [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
                       js["baseline"])
         self.assertIn("startsWith(github.ref, 'refs/heads/queue/')", js["baseline"])
 
@@ -168,30 +166,30 @@ class Workflows(unittest.TestCase):
         for name, job in js.items():
             self.assertNotRegex(job, r"persist-credentials: true", name)
 
-    def test_only_the_nightly_run_on_main_signs_and_it_runs_no_code_of_ours(self):
+    # nothing signs or stores what passed: no queue run reads anything a run
+    # wrote (the releases' own workflow apart)
+    def test_no_test_workflow_signs_anything(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             if path.name == "release.yml":
                 continue
             for name, job in jobs(path.read_text()).items():
-                self.assertEqual("id-token: write" in job, (path.name, name) == ("vm.yml", "sign"), (path.name, name))
-        sign = jobs((WORKFLOWS / "vm.yml").read_text())["sign"]
-        self.assertIn("github.event_name != 'push' && github.ref == 'refs/heads/main'", sign)
-        self.assertNotIn("actions/checkout", sign)
-        self.assertNotIn("python", sign)
-        self.assertNotIn("nix", sign.split("steps:")[1])
-        self.assertIn("DRVS: ${{ needs.plan.outputs.drvs }}", sign)
+                self.assertNotIn("id-token: write", job, (path.name, name))
+                self.assertNotIn("attestations: ", job, (path.name, name))
 
-    # over, even started an hour late and two hours long, before app.yml's
-    # daily run (01:30 UTC), and so before the release train (04:15): the two
-    # nightly runs never share the account's jobs
-    def test_the_nightly_run_stays_out_of_the_other_nightly_and_the_release_window(self):
+    # David, 2026-12-22: main runs no CI, and there is no nightly run
+    def test_the_vm_tests_run_on_dispatch_alone(self):
         text = (WORKFLOWS / "vm.yml").read_text()
-        minute, hour = re.search(r'schedule:\n    - cron: "(\d+) (\d+) \* \* \*"', text).groups()
-        before = (1 * 60 + 30 - int(hour) * 60 - int(minute)) % (24 * 60)
-        self.assertGreaterEqual(before, 60 + 120)
-        self.assertLessEqual(before, 6 * 60)
-        self.assertIn("nightly-failed", jobs(text))
-        self.assertIn("gh issue create", jobs(text)["nightly-failed"])
+        triggers = text[text.index("\non:\n"):text.index("\npermissions:")]
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", triggers), ["workflow_dispatch"])
+        self.assertNotIn("nightly-failed", jobs(text))
+
+    # needs.<job> of a job not named in needs is empty, silently
+    def test_every_job_names_the_jobs_it_reads(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for name, job in jobs(path.read_text()).items():
+                line = re.search(r"(?m)^    needs: *(.+)$", job)
+                named = set(re.findall(r"[\w-]+", line.group(1))) if line else set()
+                self.assertEqual(set(re.findall(r"needs\.([\w-]+)\.", job)) - named, set(), (path.name, name))
 
     def test_only_main_saves_a_cache(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):

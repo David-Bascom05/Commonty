@@ -1171,15 +1171,16 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
-A queue run leaves a test out only when main's nightly run (22:23 UTC, every
-test, list signed) passed that very derivation in the last 36 hours, box
-containers too: the runner's kernel, KVM and ZFS are GitHub's, printed, and
-the next nightly's to test (`.github/vm-plan.py`). Any doubt or error runs.
-Who could have a test left out, and what stops each: another branch, event or
-workflow (GitHub's run data, the signature's signer, ref and trigger); a
-merged branch's commit (first parents); a forged list (signed where no code of
-ours runs); a re-run until green (attempt 1); a change to `.github` (all run);
-a change faking its `drvPath` (as editing its test: review).
+A queue run evaluates each VM test at main's head and at the change, and
+runs those whose derivation differs; nothing is stored or signed
+(`.github/vm-plan.py`). A change to `.github`, a test the change adds, and an
+evaluation that fails all run. Box containers are left out the same way: the
+runner's kernel, KVM and ZFS are GitHub's. `vm.yml` runs on no push and on no
+schedule (David, 2026-12-22); what a derivation does not show (the runner, the
+time, the network) is checked when a test next runs. An admin merge goes round the queue, so
+what it changed is not tested by the next queue run either: an allowed blind
+spot (David, 2026-12-22).
+
 ## Units and their promises
 
 Decided by David 2026-12-20: "Things get split properly and only evaluated
