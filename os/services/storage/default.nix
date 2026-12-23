@@ -171,6 +171,7 @@ let
 in
 {
   imports = [
+    ../../base/disks/back.nix
     ../../base/system/memory.nix
     ../../base/system/tpm.nix
   ];
