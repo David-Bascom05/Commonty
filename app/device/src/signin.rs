@@ -47,6 +47,15 @@ pub fn use_pinned() {
     REFUSED.store(false, Ordering::SeqCst);
 }
 
+/// The local stand-ins a test names in a pinned address's place
+static STAND_INS: std::sync::Mutex<Vec<(&str, &str)>> = std::sync::Mutex::new(Vec::new());
+
+/// For a process given no pinned address: `address` (on this machine) is
+/// what `name` says
+pub fn stand_in(name: &'static str, address: &'static str) {
+    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, address));
+}
+
 pub(crate) fn refused() -> bool {
     REFUSED.load(Ordering::SeqCst)
 }
@@ -58,6 +67,9 @@ pub fn fleet() -> serde_json::Value {
         PINNED.iter().for_each(|k| {
             map.remove(*k);
         });
+        for (name, address) in STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            map.insert(name.to_string(), (*address).into());
+        }
     }
     fleet
 }

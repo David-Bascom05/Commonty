@@ -47,6 +47,9 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     commonty_git::local_only();
+    // the control calls are to be refused for the lock: there is an address
+    // to refuse to ask, where nothing listens
+    commonty_app_device::signin::stand_in("controlUrl", "http://127.0.0.1:9");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         eprintln!("door test: no verdict within ninety seconds");

@@ -635,6 +635,7 @@ crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
 crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>
 crate::signin: pub fn refuse_pinned()
+crate::signin: pub fn stand_in(name: &'static str, address: &'static str)
 crate::signin: pub fn write_bound(dir: &Path, b: &Bound) -> Result<(), String>
 crate::signin: pub struct Config
 crate::signin: pub struct Config :: pub admins: Vec<String>
