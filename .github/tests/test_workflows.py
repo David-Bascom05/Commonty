@@ -310,7 +310,13 @@ class App(unittest.TestCase):
 
     def test_a_failed_job_stops_the_others_from_a_job_that_builds_nothing(self):
         stop = self.jobs["stop"]
-        self.assertRegex(stop, r"\n    needs: changes\n    if: github.ref != 'refs/heads/main'\n")
+        self.assertIn("\n    needs: changes\n", stop)
+        self.assertIn("\n    if: github.ref != 'refs/heads/main' && !(inputs.keep_going && !startsWith(github.ref, 'refs/heads/queue/'))\n", stop)
+        # keep_going is a choice for runs by hand: the queue never sends it
+        app = (WORKFLOWS / "app.yml").read_text()
+        self.assertIn("      keep_going:\n", app)
+        self.assertIn("        default: false\n", app[app.index("      keep_going:\n"):])
+        self.assertNotIn("keep_going", (GITHUB / "queue.py").read_text())
         self.assertIn("run: python3 -B .github/stop.py", stop)
         self.assertNotIn("cargo-cache", stop)
         self.assertNotIn("cargo build", stop)
