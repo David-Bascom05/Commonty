@@ -196,24 +196,15 @@ Built:
   limits, admin takedown. Nix reads a public bucket as a binary cache.
 - The users Worker orders key lists and public lists (`/v1/ordered`).
 - The public list made from a bucket's space (`core/buckets/files`,
-  `publish.rs`): each chunk has an opener that reads it alone, so the box holds
-  no key of the space. An opener carries the space's salt, so only a space
-  that is public as a whole may give them.
+  `publish.rs`): each chunk has an opener that opens it alone, so the box holds
+  no key that opens the space. An opener carries the space's salt, so only a
+  space that is public as a whole may give them. It also carries the space's
+  reader key, without which a box gives no piece
+  (`core/storage/net/src/shared.rs`): it reads what is sealed and writes
+  nothing. It changes with the key set, so a removal means publishing again.
 - Publishing and withdrawing (`publish`, `withdraw`) through the Worker's
   order, and a box's asking (`Asked`). No box program runs them yet, and the
   app does not call them.
-
-**Open: how the serving box gets pieces it does not hold.** A chunk is three
-pieces on different boxes, and a box gives a shared space's pieces only to a
-request signed with that space's reader key (`core/storage/net/src/shared.rs`).
-A list of openers alone therefore serves only where one box, asked unsigned,
-has two pieces: in the tests' memory boxes, not on a fleet. Two ways:
-
-- The list also carries the reader key's seed (proposed). It fetches the
-  space's sealed pieces and opens none; the openers open the current files
-  only. It changes with the key set, so a removal means publishing again.
-- Publishing copies the public files to the serving box, and the box holds no
-  key at all. It costs the files' size again in storage.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any

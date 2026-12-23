@@ -16,4 +16,5 @@ crate::publish: pub fn list(content: &Content<'_>, bucket: &Bucket, number: u64,
 crate::publish: pub fn publish(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32], member: &SigningKey, mut list: List) -> Result<Signed, String>
 crate::publish: pub fn withdraw(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32]) -> Result<(), String>
 crate::publish: pub struct Asked
-crate::publish: pub struct FromBoxes(pub Vec<BoxStore>)
+crate::publish: pub struct FromBoxes(pub Box<AsReader>)
+crate::publish: pub type AsReader = dyn Fn(&[u8; 32]) -> Vec<BoxStore> + Send + Sync

@@ -57,13 +57,17 @@ pub fn list(
     Ok(List { bucket: hex::encode(bucket), number, listing, immutable, files })
 }
 
-/// The boxes a public bucket's chunks are read from.
-pub struct FromBoxes(pub Vec<BoxStore>);
+/// The boxes as one reader key reaches them: each asked with reads signed by
+/// it (`commonty_storage_net`'s `RemoteStore`, on a fleet).
+pub type AsReader = dyn Fn(&[u8; 32]) -> Vec<BoxStore> + Send + Sync;
+
+/// Where a public bucket's chunks are read from.
+pub struct FromBoxes(pub Box<AsReader>);
 
 impl Chunks for FromBoxes {
     fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>> {
         let opener: Opener = serde_json::from_str(&chunk.key).ok()?;
-        opener.read(&self.0).ok()
+        opener.read(&(self.0)(opener.reader())).ok()
     }
 }
 

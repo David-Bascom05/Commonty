@@ -6990,6 +6990,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
             name = "ssh-key";
             packageId = "ssh-key";
             usesDefaultFeatures = false;

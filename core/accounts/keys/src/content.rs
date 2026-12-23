@@ -552,7 +552,8 @@ impl<'a> Content<'a> {
             (id, key, c, start)
         }).collect();
         if at != size { return Err("the shared file length does not match".into()); }
-        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
+        let reader = self.reader_keys.get(&self.current).ok_or("this shared item has no reader key yet")?.clone();
+        Ok(SharedFile { chunks, size, reader, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
     }
     // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -784,8 +785,11 @@ fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, k
     Ok(Some(plain))
 }
 
-/// What reads one chunk with no key but its own: for a file made public, and
-/// for nothing else (docs/design/buckets.md). It opens that chunk alone. The
+/// What a box needs to read one chunk of a file made public, and for nothing
+/// else (docs/design/buckets.md). Of what is sealed it opens that chunk alone.
+/// With it goes the space's reader key, which a box asks before it gives a
+/// piece: it fetches what is sealed, opens none of it, writes nothing, and
+/// stops working when the key set moves. The
 /// salt is the space's: with it, someone can tell whether bytes they already
 /// have are some chunk of this space, so give openers only of a space all of
 /// whose files are public. No disk or box is named.
@@ -800,6 +804,7 @@ pub struct Opener {
     sealed: usize,
     piece_len: usize,
     pieces: [String; 3],
+    reader: Key,
 }
 
 impl Opener {
@@ -820,6 +825,12 @@ impl Opener {
             && self.pieces.iter().all(|p| hex(p))
             && matches!(parts.as_slice(), ["s", record, service, thing, ""]
                 if hex(record) && hex(thing) && !service.is_empty() && service.bytes().all(|b| b.is_ascii_lowercase()))
+    }
+
+    /// The seed of the key reads of its pieces are signed with
+    /// (`FileDeviceKey::from_secret`).
+    pub fn reader(&self) -> &Key {
+        &self.reader
     }
 
     /// The chunk, from whichever of `boxes` hold two of its pieces.
@@ -857,6 +868,7 @@ pub struct SharedFile {
     boxes: Vec<BoxStore>,
     prefix: String,
     salt: Key,
+    reader: Zeroizing<Key>,
 }
 impl SharedFile {
     pub fn size(&self) -> u64 { self.size }
@@ -865,7 +877,7 @@ impl SharedFile {
     pub fn openers(&self) -> Vec<Opener> {
         self.chunks.iter().filter_map(|(id, key, c, _)| Some(Opener {
             prefix: self.prefix.clone(), id: *id, key: **key, salt: self.salt,
-            size: c.size, sealed: c.sealed, piece_len: c.piece_len, pieces: c.pieces.clone().try_into().ok()?,
+            size: c.size, sealed: c.sealed, piece_len: c.piece_len, pieces: c.pieces.clone().try_into().ok()?, reader: *self.reader,
         })).collect()
     }
     /// `len` bytes from `at`, fewer only at the end.

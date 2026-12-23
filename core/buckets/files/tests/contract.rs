@@ -17,7 +17,14 @@ use commonty_accounts_worker::{
 };
 use commonty_buckets::store::{Bucket, Expect, Failed, Object, Store};
 use commonty_buckets_files::{Files, Spaces};
-use commonty_storage::{boxes::MemStore, keys::FileDeviceKey};
+use commonty_storage::{
+    boxes::{MemStore, PieceStore},
+    keys::{FileDeviceKey, KeySigner},
+};
+use commonty_storage_net::{
+    shared::SharedGate,
+    wire::{Op, Request, Status},
+};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -266,8 +273,8 @@ fn an_accounts_own_record_holds_a_bucket_too() {
 
 #[test]
 fn a_box_serves_a_bucket_made_public_and_holds_no_key_of_it() {
-    use commonty_buckets::public::{checked, Body, Order, Public, Request};
-    use commonty_buckets_files::publish::{list, FromBoxes};
+    use commonty_buckets::public::{checked, Body, Order, Public, Request as Asking};
+    use commonty_buckets_files::publish::list;
 
     let world = Arc::new(World::new());
     let store = Files(Held(world.clone()));
@@ -288,10 +295,11 @@ fn a_box_serves_a_bucket_made_public_and_holds_no_key_of_it() {
     public.add("h", member.verifying_key().to_bytes(), 0);
     assert!(public.take("h", &signed));
     let headers: Vec<(String, String)> = Vec::new();
-    let request = Request { method: "GET", host: "h", path: "/films/a.bin", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
+    let request = Asking { method: "GET", host: "h", path: "/films/a.bin", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
     let answer = public.serve(&request, 1000);
     assert_eq!(answer.status, 200);
-    let boxes = FromBoxes(world.boxes.clone());
+    let fleet = Fleet::of(&world);
+    let boxes = fleet.chunks();
     let Body::Chunks(parts) = answer.body else { panic!("chunks") };
     let mut served = Vec::new();
     for (chunk, from, to) in &parts {
@@ -320,7 +328,7 @@ fn a_box_serves_a_bucket_made_public_and_holds_no_key_of_it() {
 
 #[test]
 fn a_bucket_is_public_only_while_the_worker_says_this_list_is() {
-    use commonty_buckets::public::{Public, Request};
+    use commonty_buckets::public::{Public, Request as Asking};
     use commonty_buckets_files::publish::{list, publish, withdraw, Asked};
 
     let world = Arc::new(World::new());
@@ -337,7 +345,7 @@ fn a_bucket_is_public_only_while_the_worker_says_this_list_is() {
         public.add("h", member.verifying_key().to_bytes(), 0);
         assert!(public.take("h", signed));
         let headers: Vec<(String, String)> = Vec::new();
-        let request = Request { method: "GET", host: "h", path: "/a", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
+        let request = Asking { method: "GET", host: "h", path: "/a", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
         public.serve(&request, order.at).status
     };
     assert_eq!(status(&first), 200);
@@ -349,4 +357,122 @@ fn a_bucket_is_public_only_while_the_worker_says_this_list_is() {
     assert_eq!(status(&second), 404);
     // someone else's key orders nothing
     assert!(publish(&world.users, &world.owner, &key(8), &id, &member, made()).is_err());
+}
+
+/// The world's boxes as a box on the sites domain meets them: each gives a
+/// piece only to a read signed with the space's current reader key.
+struct Fleet {
+    gates: Vec<Arc<SharedGate>>,
+    disks: Vec<BoxStore>,
+}
+
+struct Gated {
+    gate: Arc<SharedGate>,
+    disk: Arc<dyn PieceStore>,
+    by: [u8; 32],
+}
+
+impl Fleet {
+    fn of(world: &World) -> Arc<Fleet> {
+        let gates = (0..world.boxes.len())
+            .map(|i| {
+                let gate = SharedGate::new(
+                    [i as u8 + 1; 32],
+                    Speaker::public(&key(200)),
+                    Speaker::public(&key(77)),
+                    Arc::new(world.transport.clone()),
+                );
+                Arc::new(gate.remembering_for(0))
+            })
+            .collect();
+        Arc::new(Fleet { gates, disks: world.boxes.clone() })
+    }
+
+    fn chunks(self: &Arc<Self>) -> commonty_buckets_files::publish::FromBoxes {
+        let fleet = self.clone();
+        commonty_buckets_files::publish::FromBoxes(Box::new(move |seed| fleet.as_reader(seed)))
+    }
+
+    fn as_reader(&self, seed: &[u8; 32]) -> Vec<BoxStore> {
+        let by = FileDeviceKey::from_secret(*seed).public();
+        self.disks
+            .iter()
+            .zip(&self.gates)
+            .map(|(b, gate)| {
+                let mut b = b.clone();
+                b.store = Arc::new(Gated { gate: gate.clone(), disk: b.store.clone(), by });
+                b
+            })
+            .collect()
+    }
+}
+
+impl Gated {
+    fn ask(&self, op: Op, name: &str, a: u64, b: u64) -> std::io::Result<Vec<u8>> {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let request = Request { op, name: name.into(), a, b, to: [0; 32], from: self.by, time, nonce: [0; 16], disk: 0, body: vec![] };
+        let answer = self.gate.answer(&request, self.disk.as_ref(), time);
+        match answer.status {
+            Status::Ok => Ok(answer.body),
+            _ => Err(std::io::Error::other("refused")),
+        }
+    }
+}
+
+impl PieceStore for Gated {
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.ask(Op::Get, name, 0, 0)
+    }
+    fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.ask(Op::Range, name, at, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        Ok(self.ask(Op::Exists, name, 0, 0)? == [1])
+    }
+    fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn delete(&self, _: &str) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn list(&self, _: &str) -> std::io::Result<Vec<String>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        unimplemented!("a public bucket is only read")
+    }
+}
+
+#[test]
+fn a_box_gets_no_piece_without_the_current_reader_key() {
+    use commonty_accounts_keys::content::Opener;
+    use commonty_buckets_files::publish::list;
+
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    assert_eq!(store.put(&DOCS, "a", object(b"public words", "e1", "k"), &Expect::Absent), Ok(true));
+    let made = world.content(|c| list(c, &DOCS, 1, false, false, None)).unwrap();
+    let chunk = &made.files["a"].chunks[0];
+    let opener: Opener = serde_json::from_str(&chunk.key).unwrap();
+    let fleet = Fleet::of(&world);
+    assert_eq!(opener.read(&fleet.as_reader(opener.reader())).unwrap(), b"public words");
+    assert!(opener.read(&fleet.as_reader(&[1; 32])).is_err(), "another key is given nothing");
+    // and the reader key writes nothing
+    let gated = &fleet.as_reader(opener.reader())[0];
+    let name = format!("s/{}/files/{}/pieces/{}", world.namespace.record, world.namespace.thing, "0".repeat(64));
+    let Some(gate) = fleet.gates.first() else { panic!("a box") };
+    let time = 1;
+    let request = Request {
+        op: Op::Put,
+        name,
+        a: 0,
+        b: 0,
+        to: [0; 32],
+        from: FileDeviceKey::from_secret(*opener.reader()).public(),
+        time,
+        nonce: [0; 16],
+        disk: 0,
+        body: vec![],
+    };
+    assert_ne!(gate.answer(&request, gated.store.as_ref(), time).status, Status::Ok);
 }

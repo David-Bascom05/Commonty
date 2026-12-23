@@ -1841,6 +1841,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-buckets",
  "commonty-storage",
+ "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "hex",
  "serde",
