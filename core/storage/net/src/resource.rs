@@ -101,7 +101,25 @@ pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
     values.into_iter().map(|v| v.into_inner().unwrap_or_else(|e| e.into_inner()).expect("poll worker returned")).collect()
 }
 
-pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
+/// A peer's free space and its disks as it said them, or nothing from one
+/// that did not answer; not asked is neither (boxes::NotAsked)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said<T> {
+    Is(T),
+    Silent,
+    NotAsked,
+}
+impl<T> Said<T> {
+    pub fn of(r: std::io::Result<T>) -> Said<T> {
+        match r {
+            Ok(v) => Said::Is(v),
+            Err(e) if commonty_storage::boxes::not_asked(&e) => Said::NotAsked,
+            Err(_) => Said::Silent,
+        }
+    }
+}
+pub type DiskSaid = (u64, u64, u64, bool);
+pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>);
 /// Short-lived advisory poll cache shared across disks. Allocation admission
 /// still checks actual durable capacity; these observations never grant space.
 /// Short-lived advisory observations of peers, shared by every disk repairer
@@ -171,11 +189,11 @@ mod tests {
         // Eight disk repairers of one daemon asking the same peer at once.
         let cache = PeerCache::default();
         std::thread::scope(|s| for _ in 0..8 {
-            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
+            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Said::Is(5), Said::Silent) }));
         });
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
-        assert_eq!(cache.observe(key, || unreachable!()).0, Some(5));
-        assert_eq!(PeerCache::default().observe(key, || (None, None)).0, None, "another daemon's cache is its own");
+        assert_eq!(cache.observe(key, || unreachable!()).0, Said::Is(5));
+        assert_eq!(PeerCache::default().observe(key, || (Said::Silent, Said::Silent)).0, Said::Silent, "another daemon's cache is its own");
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {

@@ -1,0 +1,221 @@
+//! Boxes with no direct path between their houses, on the Cloudflare relay's
+//! allowance of a box (relay_budget::BOX): 10 frames a minute, 200 a day. A
+//! round that may not ask says nothing of the other boxes. Found on
+//! 2026-12-23: in a healthy fleet every round of every box said "stuck", and
+//! with three boxes in one house its pieces elsewhere were rebuilt there
+use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, WEEK};
+use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
+use commonty_storage::{erasure, piece};
+use commonty_storage_core::durable::Holder;
+use std::io;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+
+const ROUND: u64 = 300;
+const T0: u64 = 1_800_000_000 / 86_400 * 86_400;
+
+#[derive(Default)]
+struct Allowance {
+    now: u64,
+    minute: (u64, u32),
+    day: (u64, u32),
+}
+
+impl Allowance {
+    fn take(&mut self) -> io::Result<()> {
+        if self.minute.0 != self.now / 60 {
+            self.minute = (self.now / 60, 0);
+        }
+        if self.day.0 != self.now / 86_400 {
+            self.day = (self.now / 86_400, 0);
+        }
+        if self.minute.1 >= 10 || self.day.1 >= 200 {
+            return Err(unasked("relay budget".into()));
+        }
+        self.minute.1 += 1;
+        self.day.1 += 1;
+        Ok(())
+    }
+}
+
+struct Relayed(Arc<MemStore>, Arc<Mutex<Allowance>>);
+
+impl Relayed {
+    fn asked(&self) -> io::Result<&MemStore> {
+        self.1.lock().unwrap().take()?;
+        Ok(&self.0)
+    }
+}
+
+impl PieceStore for Relayed {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.asked()?.put(n, b) }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.asked()?.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.asked()?.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.asked()?.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.asked()?.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.asked()?.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> io::Result<Vec<String>> { self.asked()?.list_page(p, a, l) }
+    fn free(&self) -> io::Result<u64> { self.asked()?.free() }
+    fn space(&self) -> io::Result<(u64, u64)> { self.asked()?.space() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.asked()?.disks() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+struct World {
+    _dir: TempDir,
+    c: Client,
+    houses: Vec<u8>,
+    boxes: Vec<Arc<MemStore>>,
+    stripes: Vec<Stripe>,
+}
+
+fn world(houses: &[u8], n: u32, (k, m): (u32, u32)) -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    let boxes: Vec<_> = houses.iter().map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, s) in boxes.iter().enumerate() {
+        c.attach(i as u64 + 1, &format!("r{}", houses[i]), &format!("h{}", houses[i]), &format!("b{i}"), s.clone());
+    }
+    let mut stripes = Vec::new();
+    for x in 0..n {
+        let data: Vec<u8> = x.to_le_bytes().repeat(100);
+        let bundle = *blake3::hash(&data).as_bytes();
+        let (len, pieces) = erasure::split(&data, k as usize, m as usize).unwrap();
+        let mut st = Stripe {
+            bundle, k, m,
+            piece_len: len as u64,
+            len: data.len() as u64,
+            fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
+        };
+        for (j, p) in pieces.iter().enumerate() {
+            let at = (j + x as usize) % boxes.len();
+            let (file, fp) = piece::make(&bundle, j as u32, k, m, p);
+            st.fingerprints.push(fp);
+            st.roots.push(fp);
+            st.holders.push(Holder { piece: j as u64, place: at as u64 + 1, gen: 0 });
+            boxes[at].put(&piece_name(&bundle, k, m, j as u32), &file).unwrap();
+        }
+        st.sign(c.device_key().as_ref());
+        for h in &st.holders {
+            boxes[h.place as usize - 1].put(&stripe_name(&bundle, k, m), &st.encode()).unwrap();
+        }
+        stripes.push(st);
+    }
+    World { _dir: dir, c, houses: houses.to_vec(), boxes, stripes }
+}
+
+impl World {
+    // every box's rounds for `rounds` times five minutes, as the service
+    // builds them (Repairer::fleet); `gone` answers nobody from the start
+    fn run(&self, rounds: u64, gone: Option<usize>) -> Report {
+        if let Some(g) = gone {
+            self.boxes[g].offline.store(true, SeqCst);
+        }
+        let owner = self.c.signers();
+        let known = self.c.fleet().places;
+        let arbiter = LocalArbiter::from_seed([5; 32]);
+        let mut own: Vec<_> = (0..self.boxes.len())
+            .map(|_| (Arc::new(Mutex::new(Allowance::default())), Throttle::new(1 << 30), Quiet::default(), Silences::new(T0), String::new()))
+            .collect();
+        let mut total = Report::default();
+        for r in 0..rounds {
+            let now = T0 + r * ROUND;
+            for (me, (allowance, throttle, quiet, silences, after)) in own.iter_mut().enumerate() {
+                if gone == Some(me) {
+                    continue;
+                }
+                allowance.lock().unwrap().now = now;
+                let (mut places, mut stores) = (vec![], vec![]);
+                for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me)) {
+                    let s: Arc<dyn PieceStore> = if self.houses[i] == self.houses[me] {
+                        self.boxes[i].clone()
+                    } else {
+                        Arc::new(Relayed(self.boxes[i].clone(), allowance.clone()))
+                    };
+                    let id = i as u64 + 1;
+                    let free = s.free();
+                    let asked = match &free {
+                        Ok(_) => Asked::Answered,
+                        Err(e) if not_asked(e) => Asked::NotAsked,
+                        Err(_) => Asked::Silent,
+                    };
+                    silences.note(id, asked, now);
+                    let _ = s.disks();
+                    let mut p = known.iter().find(|p| p.id == id).copied().unwrap();
+                    p.up = asked == Asked::Answered || (asked == Asked::NotAsked && silences.of(id, now) == 0);
+                    p.free = 1 << 40;
+                    places.push(p);
+                    stores.push(Some(s));
+                }
+                let h = Helpers { spots: 8, arbiter: &arbiter, throttle, now, full: FullCheck { since: now, every: WEEK }, quiet };
+                let (rep, next, done, _, _) =
+                    run_box_batch(&Fleet { places, stores }, 0, &owner, &|p| silences.of(p, now), &h, after, 32, u64::MAX).unwrap();
+                *after = if done { String::new() } else { next };
+                total.add(&rep);
+            }
+        }
+        total
+    }
+
+    // copies of each piece on the boxes that answer: the most and the least
+    fn copies(&self) -> (usize, usize) {
+        let counts = self.stripes.iter().flat_map(|st| {
+            (0..st.k + st.m).map(move |p| self.boxes.iter().filter(|b| good_piece(b.as_ref(), st, p).is_some()).count())
+        });
+        counts.fold((0, usize::MAX), |(a, z), n| (a.max(n), z.min(n)))
+    }
+}
+
+#[test]
+fn a_healthy_fleet_on_the_relay_never_says_stuck() {
+    let w = world(&[1, 2, 3, 4], 100, (2, 1));
+    // past the day's frames, spent in the first 100 minutes, and into the next
+    let r = w.run(300, None);
+    assert_eq!((r.stuck, r.missing_pieces, r.short_stripes, r.waiting, r.no_room, r.rebuilt), (0, 0, 0, 0, 0, 0), "{r:?}");
+    assert!(r.not_asked > 0, "the allowance was never spent: {r:?}");
+    assert_eq!(w.copies(), (1, 1));
+}
+
+#[test]
+fn a_house_does_not_rebuild_what_a_box_elsewhere_holds() {
+    for ratio in [(2, 1), (1, 1)] {
+        let w = world(&[1, 1, 1, 2], 40, ratio);
+        let r = w.run(300, None);
+        assert_eq!((r.rebuilt, r.stuck, r.missing_pieces), (0, 0, 0), "{ratio:?} {r:?}");
+        assert!(r.not_asked > 0, "{r:?}");
+        assert_eq!(w.copies(), (1, 1), "{ratio:?}");
+    }
+}
+
+// The same house, the box elsewhere really gone: asked in vain while there
+// are frames, so its pieces come back in the house, which needs no relay
+#[test]
+fn a_box_that_is_gone_is_still_found_out() {
+    let w = world(&[1, 1, 1, 2], 40, (2, 1));
+    let r = w.run(20, Some(3));
+    assert_eq!(r.rebuilt, 30, "{r:?}");
+    assert_eq!(w.copies(), (1, 1));
+}
+
+#[test]
+fn time_nobody_asked_is_no_silence() {
+    let mut s = Silences::new(100);
+    assert_eq!(s.of(1, 400), 300, "a place no one names");
+    s.note(1, Asked::NotAsked, 400);
+    assert_eq!(s.of(1, 90_000), 0);
+    // asked in vain once after a day without asking: silent from there
+    s.note(1, Asked::NotAsked, 90_000);
+    s.note(1, Asked::Silent, 90_300);
+    assert_eq!(s.of(1, 90_300), 300);
+    // and no more by the clock alone
+    s.note(1, Asked::NotAsked, 170_000);
+    assert_eq!(s.of(1, 170_000), 300);
+    s.note(1, Asked::Silent, 170_300);
+    assert_eq!(s.of(1, 170_300), 80_300);
+    s.note(1, Asked::Answered, 170_600);
+    assert_eq!(s.of(1, 170_900), 0);
+}

@@ -799,6 +799,10 @@ crate::resource: #[derive(Clone)] pub struct Budget
 crate::resource: #[derive(Clone)] pub struct Budget :: pub busy_wait: Duration
 crate::resource: #[derive(Clone)] pub struct Budget :: pub connections: Arc<Semaphore>
 crate::resource: #[derive(Clone)] pub struct Budget :: pub frames: Arc<Semaphore>
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T>
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Is(T)
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: NotAsked
+crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Silent
 crate::resource: #[derive(Default)] pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>)
 crate::resource: impl Budget
 crate::resource: impl Budget :: pub fn frame(&self) -> Option<OwnedSemaphorePermit>
@@ -807,6 +811,8 @@ crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) ->
 crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
 crate::resource: impl PeerCache
 crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl<T> Said<T>
+crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
 crate::resource: pub const BUSY_WAIT: Duration
 crate::resource: pub const CONNECTIONS: usize
 crate::resource: pub const FRAME_TIME: Duration
@@ -816,7 +822,8 @@ crate::resource: pub fn network() -> &'static Budget
 crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
-crate::resource: pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>)
+crate::resource: pub type DiskSaid = (u64, u64, u64, bool)
+crate::resource: pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>)
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Answer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Boxes

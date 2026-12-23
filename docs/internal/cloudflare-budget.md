@@ -129,10 +129,12 @@ Fixed (the `relay-budget` branch):
   device counts its own relay frames, a minute's and a day's, before
   anything is sent; the storage Worker holds every sender and every box's
   mailbox to theirs, refusing with a Retry-After before any object where it
-  can. A node refused backs off, doubling to 30 minutes; repair treats a
-  frame its budget held back as the box out of reach for that round
-  (silent, never "lost"), so a stripe is never retried through the relay in
-  a loop and nothing is rebuilt because of a refusal.
+  can. A node refused backs off, doubling to 30 minutes. A frame held back
+  is a box not asked, which repair takes for no word at all: no clock of
+  its silence starts or runs by it, nothing is called missing or stuck, and
+  the box keeps the room it last said it had. (Until 2026-12-23 it counted
+  as silence: with no direct path, ten minutes without frames made every
+  other box look gone.)
 - Mixed releases: a box or app reads the addresses an old Worker's list
   still carries (each box's own signature, as before 0.46; never the relay
   it names, which no Worker vouched for), takes them into its reach book

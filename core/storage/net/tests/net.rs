@@ -3805,7 +3805,11 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     // nothing rebuilt, nothing removed, every piece where it was
     for x in [&rep, &again] {
         assert_eq!((x.rebuilt, x.removed, x.bad_pieces), (0, 0, 0), "{x:?}");
+        assert_eq!((x.stuck, x.missing_pieces, x.waiting, x.no_room), (0, 0, 0, 0), "{x:?}");
+        assert!(x.not_asked > 0, "{x:?}");
     }
+    let fleet = r.fleet();
+    assert!(fleet.places.iter().all(|p| p.up), "a box counts as away for a frame not sent: {:?}", fleet.places);
     assert_eq!(all_pieces_somewhere(&w), stripes);
     // and the day: however many rounds, never more than the day's cap
     let (day0, _) = budget.counts();

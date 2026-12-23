@@ -14,7 +14,9 @@
 //!   (`x-commonty-budget: quiet <until>`); until then only urgent requests
 //!   go, at the quiet caps, and background work (repair, sync) waits.
 //! - A refusal here costs nothing: no request leaves, and the caller sees a
-//!   `WouldBlock` error it treats as the box being out of reach for now.
+//!   `WouldBlock` error marked as not asked (boxes::NotAsked): out of reach
+//!   for now, and no word about the box. Repair neither starts nor ends a
+//!   clock by it.
 //!
 //! Counts are in memory: a restart starts the minute and the day again, which
 //! the Worker's own count of the box does not.
@@ -223,7 +225,7 @@ pub fn effective(store: Urgency) -> Urgency {
 }
 
 pub fn refusal(wait: u64) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::WouldBlock, format!("relay budget: not before {wait} s"))
+    commonty_storage::boxes::unasked(format!("relay budget: not before {wait} s"))
 }
 
 #[cfg(test)]

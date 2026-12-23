@@ -87,8 +87,10 @@ impl Reach {
     /// there
     pub fn probe(&self) -> bool {
         let r = self.inner.free();
+        // the relay's allowance spent: the box was not asked, and is no more away
+        let unasked = r.as_ref().is_err_and(commonty_storage::boxes::not_asked);
         let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
-        self.noted(r, refused).is_ok()
+        self.noted(r, refused || unasked).is_ok()
     }
 
     /// A new network: every box is worth a try again
