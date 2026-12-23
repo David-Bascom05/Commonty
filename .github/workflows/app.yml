@@ -345,7 +345,7 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools fuse3
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools fuse3 nftables
           # the Files drive's real mount (fs_tests, a_real_mount_serves_the_kernel)
           test -c /dev/fuse
           command -v fusermount3
