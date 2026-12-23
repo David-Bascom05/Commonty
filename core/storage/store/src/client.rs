@@ -120,6 +120,10 @@ pub struct FlushReport {
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
 const UNSENT: &str = "unsent";
+/// Everything in this storage is on the boxes and told: written after a send,
+/// taken away before the next change. Without it that is not known (a storage
+/// of an earlier version never had it)
+pub const ALL_SENT: &str = "all-sent";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
@@ -1796,6 +1800,9 @@ impl Client {
             .find(|m| m.id == d)
             .cloned()
             .ok_or_else(|| Error::NotFound(format!("{name} among the account's devices")))?;
+        // what it told the boxes until now stays the account's
+        let mut read = BTreeSet::new();
+        self.take_last_catalog(d, &mut read)?;
         let (g, old) = self.ring.current();
         let (g, old) = (g, old.clone());
         let secret: Key = random_bytes()?;
@@ -1825,6 +1832,8 @@ impl Client {
         }
         self.ring.gens.insert(g + 1, new);
         self.save_keys()?;
+        // and what it told while it was being removed
+        self.take_last_catalog(d, &mut read)?;
         self.cat.retired.insert(d);
         for s in self.stores.values() {
             let _ = s.delete(&format!("index/{d:016x}"));
@@ -2666,8 +2675,16 @@ impl Client {
     }
 
     fn note_write(&self) -> Result<(), Error> {
+        // both on the disk before the change is
+        let was_sent = match fs::remove_file(self.dir.join(ALL_SENT)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
         if !self.dir.join(UNSENT).exists() {
             atomic_write(&self.dir, UNSENT, b"1", None)?;
+        } else if was_sent {
+            crate::boxes::sync_dir(&self.dir)?;
         }
         self.writes.note();
         Ok(())
@@ -2687,7 +2704,13 @@ impl Client {
     }
 
     pub fn unsent(&self) -> bool {
-        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0
+        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0 || self.not_known_sent()
+    }
+
+    // a storage of an earlier version, or one that only took in others' so
+    // far: one send says it
+    fn not_known_sent(&self) -> bool {
+        !self.copy && !self.reading_only && !self.cat.index.versions.is_empty() && !self.dir.join(ALL_SENT).exists()
     }
 
     /// Whether anything of this account is on the boxes yet
@@ -2742,6 +2765,9 @@ impl Client {
             match fs::remove_file(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
+            }
+            if self.waiting_uploads() == 0 && !self.dir.join(ALL_SENT).exists() {
+                atomic_write(&self.dir, ALL_SENT, b"1", None)?;
             }
         }
         Ok(true)
@@ -5395,19 +5421,7 @@ impl Client {
                     continue;
                 }
                 let Ok(sealed) = s.get(name) else { continue };
-                // sealed under the newest generation its device knew
-                let Some(plain) = self
-                    .ring
-                    .gens
-                    .values()
-                    .rev()
-                    .find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok())
-                else {
-                    continue;
-                };
-                let Ok(c) = Catalog::decode(&plain) else {
-                    continue;
-                };
+                let Some(c) = self.open_catalog(name, &sealed) else { continue };
                 // a mark counts only for the catalog it names
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
                     self.taken.insert(c.device, m.to_string());

@@ -1,19 +1,19 @@
 //! A device set up again keeps what its earlier storage never sent
 //! (accounts.md, Losing things). The earlier storage gets a folder of its own
-//! (`storage-before-<n>`), and that folder goes only once nothing in it is on
-//! this device alone: files saved while locked, texts and files waiting for
-//! storage are sealed to the account and move over as they are; saves in its
-//! catalog are taken into the new storage after a sync, when the device's
-//! earlier key could still be opened. If not, the folder stays and Home says
-//! so.
+//! (`storage-before-<n>`), and that folder goes only when it is known that
+//! nothing in it is on this device alone: files saved while locked, texts and
+//! files waiting for storage are sealed to the account and move over as they
+//! are; its catalog is taken into the new storage after a sync, when the
+//! device's earlier key could still be opened, or says itself that all was
+//! sent. If neither, the folder stays and Home says so.
 //!
 //! The earlier key: `begin` tries the PIN typed on it once, and only when the
 //! device is still in the account and the account is the same. It is kept
-//! sealed to the new key until its storage is taken in, KEY_DAYS at most, and
-//! goes unused unless the account's chain says this device itself took the
-//! earlier one off. That is asked for until it went through: the earlier
-//! key's public half is written down before the change begins (`EARLIER`),
-//! and tried at each unlock. The storage of another account is never opened, moved or
+//! sealed to the new key until its storage is taken in, and goes unused
+//! unless the account's chain says this device itself took the earlier one
+//! off. That is asked for until it went through: the earlier key's public
+//! half is written down before the change begins (`EARLIER`), and tried at
+//! each unlock. The storage of another account is never opened, moved or
 //! spoken of; its folder stays, sealed.
 //!
 //! The change of storages is written down before it begins (`READY`), and
@@ -21,7 +21,7 @@
 use crate::devkey::{HeldKey, DEVICE_KEY, DEVICE_KEY_AGAIN};
 use crate::device::{AGAIN, STORAGE};
 use commonty_app_keystore::KeyStore;
-use commonty_storage::client::{Client, FleetConfig};
+use commonty_storage::client::{Client, FleetConfig, ALL_SENT};
 use commonty_storage::account::Account;
 use commonty_storage::keys::{seal_to, DeviceKey, FileDeviceKey, Key, KeySigner};
 use commonty_storage::kept;
@@ -39,8 +39,6 @@ const EARLIER: &str = "earlier-keys";
 // beside an earlier storage whose account file does not read: the account
 // whose device it was, as that account's own chain said
 const WHOSE: &str = "whose";
-// how long the earlier key is kept for a storage no box lets it take in
-const KEY_DAYS: u64 = 7;
 /// What waits in a storage folder sealed to the account, not to the device
 const SEALED: [&str; 3] = [commonty_storage::inbox::INBOX, "saves", "staging"];
 
@@ -222,30 +220,32 @@ fn take_one(old: &Path, client: &mut Client) -> Result<bool, String> {
             }
         }
     }
-    // the storage's own note that something was not sent (Client::unsent)
-    if kept::read(&old.join("unsent")).map_err(|e| e.to_string())?.is_none() {
+    if all_sent(old).map_err(|e| e.to_string())? {
         return Ok(true);
     }
     let Some(sealed) = kept::read(&old.join(OLD_KEY)).map_err(|e| e.to_string())? else { return Ok(false) };
-    let forget = || std::fs::remove_file(old.join(OLD_KEY)).map(|_| false).map_err(|e| e.to_string());
-    let since = std::fs::metadata(old.join(OLD_KEY)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-    if since.is_none_or(|t| t.as_secs() > KEY_DAYS * 86_400) {
-        return forget();
-    }
     let device = client.device_key();
     let secret = zeroize::Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
     let key: [u8; 32] = secret.as_slice().try_into().map_err(|_| "the earlier key is damaged")?;
     let key_file = FileDeviceKey::from_secret(key);
     let was = key_file.public();
     if client.account().member(&was).is_none() && client.account().removed_by(&was) != Some(device.public()) {
-        return forget();
+        std::fs::remove_file(old.join(OLD_KEY)).map_err(|e| e.to_string())?;
+        return Ok(false);
     }
     let there = Client::open_with(old, Arc::new(key_file), FleetConfig::app(None)).map_err(|e| e.to_string())?;
     let taken = client.take_unsent(&there).map_err(|e| e.to_string())?;
     if taken.taken > 0 {
-        eprintln!("{} files not sent before this device was set up again were taken in", taken.taken);
+        eprintln!("{} files of the storage before this device was set up again were taken in", taken.taken);
     }
-    Ok(taken.unread.is_empty())
+    // a log that was damaged may have held more than was read
+    Ok(taken.unread.is_empty() && there.damaged_at().is_none())
+}
+
+// Whether a storage says that all in it is on the boxes. Only its own word
+// says so: a storage of an earlier version has none, and is not known
+fn all_sent(old: &Path) -> io::Result<bool> {
+    Ok(kept::read(&old.join(ALL_SENT))?.is_some() && kept::read(&old.join("unsent"))?.is_none())
 }
 
 /// The earlier keys of this device still to be taken off the account
@@ -280,11 +280,11 @@ pub fn take_off(dir: &Path, me: &Key, mut off: impl FnMut(&Key) -> Result<(), St
     failed
 }
 
-/// Whether an earlier storage has unsent changes and no key to open it with:
-/// known at an unlock, before any sync
+/// Whether an earlier storage may have unsent changes and there is no key to
+/// open it with: known at an unlock, before any sync
 pub fn closed(dir: &Path) -> bool {
     before(dir).unwrap_or_default().iter().any(|old| {
-        (ours(dir, old) && old.join("unsent").exists() && !old.join(OLD_KEY).exists()) || told_ours(dir, old)
+        (ours(dir, old) && !old.join(OLD_KEY).exists() && !all_sent(old).unwrap_or(false)) || told_ours(dir, old)
     })
 }
 
@@ -443,12 +443,11 @@ mod tests {
         assert!(!dir.join(STORAGE).join("saves").exists());
     }
 
-    // the earlier key is kept for its storage alone, for days, and not at
-    // all for a device taken off the account by anybody else
+    // the earlier key is kept for its storage alone, and not at all for a
+    // device taken off the account by anybody else
     #[test]
     fn the_earlier_key_goes_when_it_has_done_its_work_or_may_not() {
-        let days = std::time::Duration::from_secs((KEY_DAYS + 1) * 86_400);
-        for case in ["done", "removed before", "removed meanwhile", "cut here", "too late"] {
+        for case in ["done", "removed before", "removed meanwhile", "cut here"] {
             let World { tmp, store, boxes, earlier } = world(OLD, false);
             let dir = tmp.path();
             let remove = |storage: &Path, name: &str| {
@@ -468,7 +467,6 @@ mod tests {
             match case {
                 "cut here" => remove(&dir.join(STORAGE), DEVICE_KEY),
                 "removed meanwhile" => remove(&dir.join("another device"), "another"),
-                "too late" => std::fs::File::options().append(true).open(old.join(OLD_KEY)).unwrap().set_modified(std::time::SystemTime::now() - days).unwrap(),
                 _ => {}
             }
             let c = unlocked(dir, &store, OLD, &boxes);
@@ -551,5 +549,25 @@ mod tests {
         // the same folder under another account says nothing
         std::fs::write(old.join(WHOSE), hex::encode([1; 32])).unwrap();
         assert!(!closed(dir));
+    }
+
+    // An earlier version's storage says nothing of what it sent: with no key
+    // that opens it, it stays and is said; one that says all was sent goes
+    #[test]
+    fn a_storage_goes_only_on_its_own_word_or_once_opened() {
+        for says in [false, true] {
+            let World { tmp, store, boxes, earlier } = world(NEW, false);
+            let dir = tmp.path();
+            let live = dir.join(STORAGE);
+            std::fs::rename(live.join("unsent"), dir.join("note")).unwrap();
+            if says {
+                kept::write(&live.join(ALL_SENT), b"1").unwrap();
+            }
+            begin(dir, &store, Some(NEW), Some(&earlier)).unwrap();
+            finish(dir, &store, Some(NEW)).unwrap();
+            assert_eq!(closed(dir), !says);
+            unlocked(dir, &store, NEW, &boxes);
+            assert_eq!((waits(dir), closed(dir)), (!says, !says));
+        }
     }
 }

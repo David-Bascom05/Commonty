@@ -88,7 +88,7 @@ export const home = {
     const damaged = el("div", { className: "home-check", hidden: !status.uploads?.damaged },
       el("c-notice", { tone: "warn", text: `Some recent changes on this ${status.canScan ? "phone" : "computer"} may be damaged. Check what you edited last.` }));
     const before = el("div", { className: "home-check", hidden: !status.uploads?.before },
-      el("c-notice", { tone: "warn", text: "Unsent changes from before this device was set up again are still on it and could not be opened." }));
+      el("c-notice", { tone: "warn", text: "Changes from before this device was set up again may still be on it, unsent. They could not be opened." }));
     const look = () => setTimeout(() => {
       if (!unstored.isConnected) return;
       invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
