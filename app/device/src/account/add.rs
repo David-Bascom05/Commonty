@@ -430,7 +430,8 @@ impl Device {
     }
 }
 
-#[cfg(test)]
+// used by the end-to-end tests, which run on Linux and Mac only (lib.rs)
+#[cfg(all(test, unix))]
 impl Device {
     /// the codes this device holds or waits on, run out
     pub(crate) fn test_expire_codes(&self) {
