@@ -241,8 +241,7 @@ jobs:
           targets: x86_64-pc-windows-gnu
       - name: The MinGW compiler, for the crates' C
         run: |
-          bash .github/apt-update.sh
-          sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          bash .github/apt-install.sh gcc-mingw-w64-x86-64
       - name: core/ci for Windows
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
