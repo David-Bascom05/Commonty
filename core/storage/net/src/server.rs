@@ -266,6 +266,8 @@ fn io_answer(e: io::Error) -> Answer {
     match e.kind() {
         io::ErrorKind::NotFound => Answer::status(Status::NotFound, "no such blob"),
         io::ErrorKind::InvalidInput => Answer::status(Status::Bad, &e.to_string()),
+        // the store's own no; the system's is a disk that is not as it should be
+        io::ErrorKind::PermissionDenied if e.raw_os_error().is_none() => Answer::status(Status::Refused, &e.to_string()),
         _ => Answer::status(Status::Failed, &e.to_string()),
     }
 }
@@ -611,7 +613,11 @@ impl PieceServer {
         // read and checked outside the lock the other owners' requests wait
         // on; a newer one a put stored meanwhile stays
         let space = Scoped::new(self.store.clone(), owner);
-        let found = crate::service::signers_in(&space, owner);
+        // a disk that did not answer says nothing of the account: nobody
+        // signs this time, and it is read again the next
+        let Ok(found) = crate::service::signers_read(&space, owner) else {
+            return Signers { owner: *owner, root: None, devices: vec![] };
+        };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
     }
@@ -771,7 +777,9 @@ impl PieceServer {
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }
-        if reserved(&req.name) {
+        // a box's notes to itself (commonty_storage::repair::deliver)
+        let own_note = req.op == Op::Put && top(inner) == top(commonty_storage::repair::NOTES);
+        if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }
         if let (Some(owner), Some(gate)) = (owner.as_ref(), self.roots.as_ref()) {
