@@ -10,8 +10,10 @@
 //! The earlier key: `begin` tries the PIN typed on it once, and only when the
 //! device is still in the account and the account is the same. It is kept
 //! sealed to the new key until its storage is taken in, KEY_DAYS at most, and
-//! goes unused when the earlier device was removed meanwhile by anyone but
-//! this device. The storage of another account is never opened, moved or
+//! goes unused unless the account's chain says this device itself took the
+//! earlier one off. That is asked for until it went through: the earlier
+//! key's public half is written down before the change begins (`EARLIER`),
+//! and tried at each unlock. The storage of another account is never opened, moved or
 //! spoken of; its folder stays, sealed.
 //!
 //! The change of storages is written down before it begins (`READY`), and
@@ -31,8 +33,9 @@ const READY: &str = "ready";
 // the device's earlier key, sealed to its new one, beside the storage it opens
 const OLD_KEY: &str = "earlier-key.sealed";
 const BEFORE: &str = "storage-before-";
-// this device itself took its earlier key off the account
-const CUT_HERE: &str = "cut-here";
+// earlier public keys of this device still to be taken off the account, one
+// a line, in hex
+const EARLIER: &str = "earlier-keys";
 // how long the earlier key is kept for a storage no box lets it take in
 const KEY_DAYS: u64 = 7;
 /// What waits in a storage folder sealed to the account, not to the device
@@ -92,10 +95,19 @@ pub fn begin(dir: &Path, store: &dyn KeyStore, pin: Option<&str>, earlier: Optio
     let staged = dir.join(AGAIN);
     let new = HeldKey::load_named(store, DEVICE_KEY_AGAIN, pin)?;
     let (was, now) = (account_of(&dir.join(STORAGE)), account_of(&staged.join(STORAGE)));
-    let wanted = match (was, now, earlier) {
-        (Some(was), Some(now), Some(k)) => was.owner == now.owner && now.member(k).is_some(),
-        _ => false,
-    };
+    let was_same = matches!((&was, &now), (Some(a), Some(b)) if a.owner == b.owner);
+    let wanted = was_same && now.zip(earlier).is_some_and(|(now, k)| now.member(k).is_some());
+    if let (Some(k), true) = (earlier, was_same) {
+        // before anything changes: if it cannot be written nothing has. A
+        // damaged list is given up here, or this device could never be set
+        // up again; what it named stays in Settings, Devices
+        kept::give_up_damaged(&dir.join(EARLIER), earlier_keys).map_err(|e| e.to_string())?;
+        let mut all = to_take_off(dir).map_err(|e| e.to_string())?;
+        if !all.contains(k) {
+            all.push(*k);
+            keep_earlier(dir, &all).map_err(|e| e.to_string())?;
+        }
+    }
     if wanted {
         // tried once: any other answer (another PIN, a cleared TPM) is a key
         // that is gone, and nothing more is said of it
@@ -196,15 +208,18 @@ fn take_one(old: &Path, client: &mut Client) -> Result<bool, String> {
         return Ok(true);
     }
     let Some(sealed) = kept::read(&old.join(OLD_KEY)).map_err(|e| e.to_string())? else { return Ok(false) };
+    let forget = || std::fs::remove_file(old.join(OLD_KEY)).map(|_| false).map_err(|e| e.to_string());
+    let since = std::fs::metadata(old.join(OLD_KEY)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if since.is_none_or(|t| t.as_secs() > KEY_DAYS * 86_400) {
+        return forget();
+    }
     let device = client.device_key();
     let secret = zeroize::Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
     let key: [u8; 32] = secret.as_slice().try_into().map_err(|_| "the earlier key is damaged")?;
     let key_file = FileDeviceKey::from_secret(key);
-    let removed = client.account().member(&key_file.public()).is_none() && !old.join(CUT_HERE).exists();
-    let since = std::fs::metadata(old.join(OLD_KEY)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-    if removed || since.is_none_or(|t| t.as_secs() > KEY_DAYS * 86_400) {
-        std::fs::remove_file(old.join(OLD_KEY)).map_err(|e| e.to_string())?;
-        return Ok(false);
+    let was = key_file.public();
+    if client.account().member(&was).is_none() && client.account().removed_by(&was) != Some(device.public()) {
+        return forget();
     }
     let there = Client::open_with(old, Arc::new(key_file), FleetConfig::app(None)).map_err(|e| e.to_string())?;
     let taken = client.take_unsent(&there).map_err(|e| e.to_string())?;
@@ -214,10 +229,36 @@ fn take_one(old: &Path, client: &mut Client) -> Result<bool, String> {
     Ok(taken.unread.is_empty())
 }
 
-/// This device takes its earlier key off the account itself, now: what waits
-/// in the earlier storage is still its own
-pub fn cutting(dir: &Path) -> io::Result<()> {
-    before(dir)?.iter().filter(|o| ours(dir, o)).try_for_each(|o| kept::write(&o.join(CUT_HERE), b"1"))
+/// The earlier keys of this device still to be taken off the account
+pub fn to_take_off(dir: &Path) -> io::Result<Vec<Key>> {
+    Ok(kept::read_twice(&dir.join(EARLIER), earlier_keys)?.unwrap_or_default())
+}
+
+fn earlier_keys(b: &[u8]) -> Option<Vec<Key>> {
+    std::str::from_utf8(b).ok()?.lines().map(|l| crate::account::hex_key(l).ok()).collect()
+}
+
+fn keep_earlier(dir: &Path, all: &[Key]) -> io::Result<()> {
+    kept::write_twice(&dir.join(EARLIER), all.iter().map(hex::encode).collect::<Vec<_>>().join("\n").as_bytes())
+}
+
+/// Each earlier key taken off with `off`, all tried; it is asked again at the
+/// next unlock until it answers Ok. `me`: the key in use, never taken off (a
+/// change that was written down and never begun)
+pub fn take_off(dir: &Path, me: &Key, mut off: impl FnMut(&Key) -> Result<(), String>) -> Result<(), String> {
+    let all = to_take_off(dir).map_err(|e| e.to_string())?;
+    let mut failed = Ok(());
+    let mut left = all.clone();
+    left.retain(|k| {
+        let r = if k == me { Ok(()) } else { off(k) };
+        let stays = r.is_err();
+        failed = std::mem::replace(&mut failed, Ok(())).and(r);
+        stays
+    });
+    if left != all {
+        keep_earlier(dir, &left).map_err(|e| e.to_string())?;
+    }
+    failed
 }
 
 /// Whether an earlier storage has unsent changes and no key to open it with:
@@ -285,6 +326,7 @@ mod tests {
             client(&staged, new, &Keys::generate().unwrap(), &Arc::new(MemStore::new(1 << 30)));
         } else {
             client(&staged, new, &keys, &boxes);
+            client(&dir.join("another device"), HeldKey::make(&store, "another", Some(OLD)).unwrap(), &keys, &boxes);
         }
         World { store, boxes, earlier, tmp }
     }
@@ -371,6 +413,7 @@ mod tests {
         // also with the PIN that opens the earlier key
         begin(dir, &store, Some(OLD), Some(&earlier)).unwrap();
         assert!(!dir.join(AGAIN).join(OLD_KEY).exists(), "its key is not kept");
+        assert!(to_take_off(dir).unwrap().is_empty(), "nor taken off the account here now");
         let c = unlocked(dir, &store, OLD, &Arc::new(MemStore::new(1 << 30)));
         assert!(c.list().is_empty());
         assert!(!waits(dir) && !closed(dir), "nothing is said of it");
@@ -402,11 +445,8 @@ mod tests {
             finish(dir, &store, Some(OLD)).unwrap();
             let old = before(dir).unwrap()[0].clone();
             match case {
-                "cut here" => {
-                    cutting(dir).unwrap();
-                    remove(&dir.join(STORAGE), DEVICE_KEY);
-                }
-                "removed meanwhile" => remove(&dir.join(STORAGE), DEVICE_KEY),
+                "cut here" => remove(&dir.join(STORAGE), DEVICE_KEY),
+                "removed meanwhile" => remove(&dir.join("another device"), "another"),
                 "too late" => std::fs::File::options().append(true).open(old.join(OLD_KEY)).unwrap().set_modified(std::time::SystemTime::now() - days).unwrap(),
                 _ => {}
             }
@@ -438,5 +478,37 @@ mod tests {
         let store = Counted(store, Default::default());
         assert!(begin(tmp.path(), &store, Some(NEW), Some(&earlier)).is_ok(), "a PIN that does not open it is no error");
         assert_eq!(store.1.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_earlier_key_is_taken_off_until_it_is_off() {
+        let World { tmp, store, earlier, .. } = world(OLD, false);
+        let dir = tmp.path();
+        begin(dir, &store, Some(OLD), Some(&earlier)).unwrap();
+        begin(dir, &store, Some(OLD), Some(&earlier)).unwrap();
+        assert_eq!(to_take_off(dir).unwrap(), [earlier], "written down before the change, once");
+        // a list damaged for good does not keep the device from being set up
+        for copy in [".twin", ".kept"] {
+            std::fs::write(dir.join(format!("{EARLIER}{copy}")), b"no list").unwrap();
+        }
+        assert!(to_take_off(dir).is_err());
+        begin(dir, &store, Some(OLD), Some(&earlier)).unwrap();
+        assert_eq!(to_take_off(dir).unwrap(), [earlier]);
+        // stopped there, and unlocked with the key as it was: it stays
+        let mut asked = 0;
+        keep_earlier(dir, &[earlier, [7; 32]]).unwrap();
+        take_off(dir, &earlier, |k| {
+            asked += 1;
+            assert_eq!(*k, [7; 32]);
+            Err("no box answers".into())
+        })
+        .unwrap_err();
+        assert_eq!((asked, to_take_off(dir).unwrap()), (1, vec![[7; 32]]));
+        // one that fails keeps no other from being tried
+        keep_earlier(dir, &[[7; 32], [8; 32]]).unwrap();
+        assert!(take_off(dir, &earlier, |k| if *k == [7; 32] { Err("no box answers".into()) } else { Ok(()) }).is_err());
+        assert_eq!(to_take_off(dir).unwrap(), [[7; 32]]);
+        take_off(dir, &earlier, |_| Ok(())).unwrap();
+        assert!(to_take_off(dir).unwrap().is_empty());
     }
 }

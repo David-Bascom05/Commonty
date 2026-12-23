@@ -127,6 +127,7 @@ crate::account: impl Account :: pub fn pinned(&self) -> usize
 crate::account: impl Account :: pub fn protected(&self) -> bool
 crate::account: impl Account :: pub fn reaches(&self, head: &[u8]) -> bool
 crate::account: impl Account :: pub fn rebased(&self, start: u64) -> Option<Account>
+crate::account: impl Account :: pub fn removed_by(&self, sign: &Key) -> Option<Key>
 crate::account: impl Account :: pub fn replaces(&self, held: &Account) -> bool
 crate::account: impl Account :: pub fn replaces_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool
 crate::account: impl Account :: pub fn replaces_valid(&self, held: &Account) -> bool
@@ -470,6 +471,7 @@ crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub p
 crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub resigned: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub rewritten: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub answered: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub devices: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub flush: Option<String>
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub more: bool
@@ -691,6 +693,7 @@ crate::client: pub trait Ranker: Send + Sync
 crate::client: pub trait Ranker: Send + Sync :: fn distance(&self, place: u64) -> u64
 crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a
 crate::client: pub use arrival::Read as FileRead
+crate::client: pub use before::TakenIn
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
 crate::client: pub use plan::

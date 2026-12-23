@@ -516,6 +516,9 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
+        if let Err(e) = self.take_off_earlier() {
+            eprintln!("this device's earlier key is still to be taken off: {e}");
+        }
         // who owns a check's runner: the controller says, signed, when asked
         // (branch protection's "a machine the author doesn't own")
         self.ask_runner_owners();

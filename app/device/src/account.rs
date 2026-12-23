@@ -133,7 +133,7 @@ fn pin(p: &Option<Zeroizing<String>>) -> Option<&str> {
     p.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty())
 }
 
-fn hex_key(s: &str) -> Result<Key, String> {
+pub(crate) fn hex_key(s: &str) -> Result<Key, String> {
     commonty_accounts::users::hex32(s)
 }
 
@@ -948,25 +948,36 @@ impl Device {
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
-        // the old key opens nothing now: cut off at the boxes, its removal
-        // asked at the users service (it waits as any device's does)
-        let me = self.with_client(|c| Ok(c.device_key()))?;
-        if let Some(old_key) = old_key.filter(|k| *k != me.public()) {
-            crate::again::cutting(&self.dir).map_err(|e| e.to_string())?;
-            let cut = self.with_client_mut(|c| {
-                let id = c.account().devices().iter().find(|d| d.sign == old_key).map(|d| format!("{:x}", d.id));
-                match id {
-                    Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
-                    None => Ok(()),
-                }
-            });
-            let account = self.account_key()?;
-            let asked = self.users().and_then(|u| raced(|| u.remove_way(&account, &Speak(me.as_ref()), &old_key)));
-            if let Err(e) = cut.and(asked) {
-                step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
-            }
+        // tried by the unlock already; what is left is tried again at the next
+        if let Err(e) = self.take_off_earlier() {
+            step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
         }
         Ok(step)
+    }
+
+    /// This device's earlier keys open nothing from here: cut off at the
+    /// boxes, their removal asked at the users service (it waits as any
+    /// device's does). Each is tried at every unlock until both went through
+    pub(crate) fn take_off_earlier(&self) -> Result<(), String> {
+        if crate::again::to_take_off(&self.dir).is_ok_and(|k| k.is_empty()) {
+            return Ok(());
+        }
+        let me = self.with_client(|c| Ok(c.device_key()))?;
+        let account = self.account_key()?;
+        crate::again::take_off(&self.dir, &me.public(), |key| {
+            let cut = self.with_client_mut(|c| {
+                let id = c.account().member(key).map(|d| format!("{:x}", d.id));
+                id.map_or(Ok(()), |id| c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()))
+            });
+            let asked = self.users().and_then(|u| {
+                let st = u.state()?;
+                let speaks = rules::find(&st.signin, &account).map(|i| &st.signin.accounts[i]).is_some_and(|w| {
+                    rules::listed(&w.ways, key) && rules::pending_of(&w.pending, key).is_none()
+                });
+                if speaks { raced(|| u.remove_way(&account, &Speak(me.as_ref()), key)) } else { Ok(()) }
+            });
+            cut.and(asked)
+        })
     }
 
     /// set up and unlocked with this client

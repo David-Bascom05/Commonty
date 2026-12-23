@@ -583,6 +583,16 @@ impl Account {
         self.devices().iter().find(|d| d.sign == *sign)
     }
 
+    // who took `sign` off the account last: the signer of the link that lists
+    // it no more. None when it is listed, or no link here tells
+    pub fn removed_by(&self, sign: &Key) -> Option<Key> {
+        let has = |l: &Link| l.devices.iter().any(|d| d.sign == *sign);
+        if self.last().is_some_and(has) {
+            return None;
+        }
+        self.links.windows(2).rev().find(|w| has(&w[0]) && !has(&w[1])).map(|w| w[1].signer)
+    }
+
     // whether this chain is `other` with links added (or the same), from
     // whichever starts later
     pub fn extends(&self, other: &Account) -> bool {
