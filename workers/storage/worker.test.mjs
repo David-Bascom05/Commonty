@@ -7,7 +7,7 @@ import { local } from './local.mjs';
 import { feedChallenge, feedConnecting, feedSocketMessage } from './worker.js';
 import worker, {
   Storage,
-  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
+  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, locate, regionOf, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
   diskPlace, diskPlaces, MAX_DISKS,
 } from './worker.js';
 
@@ -110,15 +110,18 @@ async function service({ only = ['a', 'b'], ...more } = {}) {
   return { env, mail, call };
 }
 
-// the boxes serve the records leases are claimed for (a claim is granted
-// only for a stripe the claiming box serves in that owner's space)
+// both boxes connected and answering as honest boxes do
 function serving(env) {
   fakeBox(env, boxA, honest);
   fakeBox(env, boxB, honest);
 }
 
+// a lease names a piece's id alone (repair::piece_id): never the stripe
 const LEASE = fixture.receipt.lease;
 const PLACE = fixture.receipt.place;
+const leaseN = (n) => n.toString(16).padStart(64, '0');
+// the piece the fixture's box (a) holds, as a commit onto a names it
+const SPOT = { lease: fixture.stripe.id, root: fixture.stripe.root, piece_len: fixture.stripe.piece_len };
 
 test('BLAKE3 hashes as the boxes do', () => {
   for (const { len, hash } of fixture.blake3) {
@@ -187,7 +190,7 @@ test('one lease per piece, a receipt only for the holder, signed as the Rust arb
   const [, second] = await call(other, 'commit', { lease: LEASE });
   // the generation is the Worker's: one more than the last
   const bytes = unhex(second.receipt);
-  const gen = new DataView(bytes.buffer, bytes.byteOffset + 28 + 32 + 32 + 4 + 4 + 8 + 8, 8).getBigUint64(0, true);
+  const gen = new DataView(bytes.buffer, bytes.byteOffset + 28 + 32 + 32 + 8, 8).getBigUint64(0, true);
   assert.equal(gen, 2n);
   const status = await call(owner, 'status');
   assert.equal(status[1].leases[LEASE].grants.length, 2);
@@ -197,15 +200,18 @@ test('one lease per piece, a receipt only for the holder, signed as the Rust arb
 test('a lease never names the claimant itself, and runs out', async () => {
   const { call, env } = await service();
   serving(env);
-  const lease = LEASE.replace(/\.1$/, '.2');
+  const lease = leaseN(2);
   assert.deepEqual(await call(boxA, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease, target: diskPlace(placeA, 3), seen_gen: 0 }), [200, { granted: false }], 'nor another disk of it');
   assert.deepEqual(await call(boxA, 'claim', { lease, target: placeB, seen_gen: 0 }), [200, { granted: true }]);
   assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
   later(601);
   assert.deepEqual(await call(boxA, 'commit', { lease }), [200, { committed: false }]);
   assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
   assert.equal((await call(boxB, 'claim', { lease: 'nope', target: '1', seen_gen: 0 }))[0], 400);
-  assert.equal((await call(boxB, 'claim', { lease: LEASE.replace(/\.1$/, '.9'), target: '1', seen_gen: 0 }))[0], 400);
+  assert.equal((await call(boxB, 'claim', { lease: LEASE.slice(1), target: '1', seen_gen: 0 }))[0], 400);
+  // an id is no stripe: a piece outside the stripe's shape is no lease
+  assert.equal((await call(boxB, 'claim', { lease: `${LEASE}.2-1.3`, target: '1', seen_gen: 0 }))[0], 400);
 });
 
 test('only known keys, freshly signed, once; status for the owner alone', async () => {
@@ -265,6 +271,7 @@ function fakeBox(env, b, answer) {
 }
 
 function honest(op, name, a, leaf) {
+  if (op === OP.spot && name === `ids/${fixture.stripe.id}`) return [0, unhex(fixture.stripe.spots[leaf])];
   if (op === OP.list) return [0, new TextEncoder().encode(`o/${owner.pub}/${fixture.stripe.name}`)];
   if (op === OP.get && name === fixture.stripe.name) return [0, unhex(fixture.stripe.record)];
   if (op === OP.get && name === fixture.account.other_stripe.name) return [0, unhex(fixture.account.other_stripe.record)];
@@ -538,13 +545,24 @@ test('while the fleet is quiet only urgent frames go, at the quiet caps, and eve
 });
 
 test('spot checks: a box that holds its piece passes, one that does not fails and is mailed once', async () => {
-  // only the box holding place 100 of the fixture's stripe is in the fleet
-  const { env, mail, call } = await service({ only: ['a'] });
+  // b rebuilt the fixture's piece onto a, and said its root at the commit
+  const { env, mail, call } = await service();
+  serving(env);
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
   const a = fakeBox(env, boxA, honest);
   const [, results] = await call(owner, 'check', { count: 6 });
   assert.equal(results.length, 6);
   assert.ok(results.every((r) => r.box === boxA.pub && r.ok), JSON.stringify(results));
   assert.equal(mail.length, 0);
+  // the check named the piece by its id alone: no stripe, no record
+  const asked = [];
+  fakeBox(env, boxA, (op, name, piece, leaf) => {
+    asked.push(name);
+    return honest(op, name, piece, leaf);
+  });
+  await call(owner, 'check', { count: 2 });
+  assert.deepEqual([...new Set(asked)], [`ids/${fixture.stripe.id}`]);
   // now it keeps the record but not the bytes
   a.close();
   fakeBox(env, boxA, (op, name, piece, leaf) => {
@@ -567,7 +585,7 @@ test('spot checks: a box that holds its piece passes, one that does not fails an
   assert.equal(mail.filter((m) => m.subject.includes('a failed a storage check')).length, 1);
   const [, status] = await call(owner, 'status');
   assert.equal(status.boxes[boxA.pub].fail, 6);
-  assert.equal(status.boxes[boxA.pub].pass, 6);
+  assert.equal(status.boxes[boxA.pub].pass, 8);
   // it gets its bytes back
   fakeBox(env, boxA, honest);
   await call(owner, 'check', { count: 1 });
@@ -616,10 +634,8 @@ test('numbers are written one way: a lease or a place cannot be named twice', as
   }
   assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
   assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: '18446744073709551615', seen_gen: 0 }), [200, { granted: true }]);
-  // one piece, one lease: a padded name is refused, not a second key
-  const [bundle, ratio] = LEASE.split('.');
-  const [k, m] = ratio.split('-');
-  for (const padded of [`${bundle}.0${k}-${m}.1`, `${bundle}.${k}-0${m}.1`, `${bundle}.${k}-${m}.01`]) {
+  // one piece, one lease: another spelling of its id is refused, not a second key
+  for (const padded of [LEASE.toUpperCase(), `0${LEASE}`, ` ${LEASE}`, `${LEASE}\n`]) {
     assert.equal((await call(boxB, 'claim', { lease: padded, target: '102', seen_gen: 0 }))[0], 400, padded);
   }
   assert.deepEqual(await call(boxB, 'claim', { lease: LEASE, target: '102', seen_gen: 0 }), [200, { granted: false }]);
@@ -686,10 +702,9 @@ test('a signed message is taken once, even after the object restarts', async () 
 test('a box is checked on rebuilds committed to it, whatever records it serves', async () => {
   const { env, mail, call } = await service();
   serving(env);
-  // b rebuilt piece 0 of the fixture's stripe onto a (place 100)
-  const lease = LEASE.replace(/\.1$/, '.0');
-  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
-  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  // b rebuilt the fixture's piece onto a (place 100)
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
   // a lists no records at all, and its block for piece 0 is wrong
   fakeBox(env, boxA, (op, name, piece, leaf) => {
     if (op === OP.list) return [0, new Uint8Array(0)];
@@ -717,10 +732,9 @@ test('a box is checked on rebuilds committed to it, whatever records it serves',
 test('the audit picks the disk, and a disk known to hold data that is down fails', async () => {
   const { env, call } = await service();
   serving(env);
-  // b rebuilt piece 0 of the fixture's stripe onto a's disk 2
-  const lease = LEASE.replace(/\.1$/, '.0');
-  assert.deepEqual(await call(boxB, 'claim', { lease, target: diskPlace(placeA, 2), seen_gen: 0 }), [200, { granted: true }]);
-  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  // b rebuilt the fixture's piece onto a's disk 2
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: diskPlace(placeA, 2), seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
   // a says that disk is down; everything else of it is whole
   const asked = new Set();
   fakeBox(env, boxA, (op, name, piece, leaf, disk) => {
@@ -739,12 +753,18 @@ test('the audit picks the disk, and a disk known to hold data that is down fails
   assert.ok([...asked].every((d) => d === 0 || d === 2), JSON.stringify([...asked]));
 });
 
-test('a box serving a record must prove each piece it answers for, and at least one', async () => {
-  const { env, call } = await service({ only: ['a'] });
-  // it keeps the record but says it has none of the pieces
-  fakeBox(env, boxA, (op, name, piece, leaf) => (op === OP.spot ? [1, new Uint8Array(0)] : honest(op, name, piece, leaf)));
+test('a box that no longer keeps a rebuilt piece is not counted either way', async () => {
+  const { env, call } = await service();
+  serving(env);
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
+  // the owner moved it: only the boxes can tell, by the keep record
+  fakeBox(env, boxA, (op) => (op === OP.spot ? [1, new Uint8Array(0)] : [0, new Uint8Array(0)]));
   const [, results] = await call(owner, 'check', { count: 3 });
-  assert.ok(results.length && results.every((r) => !r.ok && r.why.includes('none of its pieces')), JSON.stringify(results));
+  assert.deepEqual(results, []);
+  // a commit with no root, or a bad one, is no commit
+  assert.equal((await call(boxB, 'commit', { lease: SPOT.lease, root: 'zz' }))[0], 400);
+  assert.equal((await call(boxB, 'commit', { lease: SPOT.lease, piece_len: '01' }))[0], 400);
 });
 
 test('a stranger\'s signed messages write nothing, and old rows go', async () => {
@@ -847,87 +867,33 @@ test('a keep record is the owner\'s, and a changed byte is not', async () => {
   assert.throws(() => decodeKeep(bytes.subarray(0, 110)));
 });
 
-// a keep record for the lease's stripe, its device having seen rebuild
-// generation `gen` of the lease's piece
-async function keepFor(l, rev, gen, kept, by = owner) {
-  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
-  const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
-  const seen = Array.from({ length: l.k + l.m }, (_, i) => (i === l.piece ? gen : 0));
-  const signed = Buffer.concat([
-    Buffer.from('commonty keep v2'), Buffer.from(l.bundle), u32(l.k), u32(l.m), u64(rev),
-    u64(seen.length), ...seen.map(u64), u64(kept.length),
-    ...kept.flatMap(([piece, place]) => [u64(piece), u64(place)]),
-  ]);
-  return new Uint8Array(Buffer.concat([signed, unhex(by.pub), await by.sign(signed)]));
-}
-
-test('a box that dropped a rebuilt piece is excused only by a keep record that saw the rebuild', async () => {
-  const lease = LEASE.replace(/\.1$/, '.0');
-  const l = parseLease(lease);
-  const run = async (keeps) => {
-    const { env, mail, call } = await service();
-  serving(env);
-    assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
-    assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
-    let asked = 0;
-    // a holds nothing of the stripe any more, and serves the keep record it chooses
-    fakeBox(env, boxA, (op, name) => {
-      if (op === OP.get && name.startsWith('keep/')) return [0, keeps[Math.min(asked++, keeps.length - 1)]];
-      if (op === OP.list) return [0, new Uint8Array(0)];
-      return [1, new Uint8Array(0)];
-    });
-    fakeBox(env, boxB, () => [0, new Uint8Array(0)]);
-    const onA = [];
-    for (let i = 0; i < 60 && onA.length < 2; i += 1) {
-      later(1);
-      const [, results] = await call(owner, 'check', { count: 4 });
-      onA.push(...results.filter((r) => r.box === boxA.pub));
-    }
-    return { onA, failMails: mail.filter((m) => m.subject.includes('a failed a storage check')).length };
-  };
-  // signed before the rebuild by a device whose clock ran a day ahead: it had
-  // seen no rebuild of the piece, so a is checked and fails
-  let r = await run([await keepFor(l, 3, 0, [[0, placeB]])]);
-  assert.ok(r.onA.length > 0 && r.onA.every((x) => !x.ok), JSON.stringify(r.onA));
-  assert.equal(r.failMails, 1);
-  // a generation never given out is no proof either
-  r = await run([await keepFor(l, 3, 2, [[0, placeB]])]);
-  assert.ok(r.onA.length > 0 && r.onA.every((x) => !x.ok), JSON.stringify(r.onA));
-  // signed having seen the rebuild (generation 1): the owner moved the piece
-  r = await run([await keepFor(l, 4, 1, [[0, placeB]])]);
-  assert.ok(r.onA.every((x) => x.ok !== false), JSON.stringify(r.onA));
-  assert.equal(r.failMails, 0);
-  // a newer record seen first, then an older one: refused
-  r = await run([await keepFor(l, 6, 1, [[0, placeB]]), await keepFor(l, 5, 1, [[0, placeB]])]);
-  assert.ok(r.onA.some((x) => !x.ok), JSON.stringify(r.onA));
-});
-
 // A piece rebuilt a second time: while the second claim is open, its new
 // target holds nothing yet, and only the committed rebuild is checked
 test('a piece claimed again is checked where its last rebuild was committed, not where the claim points', async () => {
-  const lease = LEASE.replace(/\.1$/, '.0');
+  const { lease } = SPOT;
   const { env, mail, call } = await service();
   serving(env);
   assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
-  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
   // a rebuilds the piece again, onto b, and has not committed
   assert.deepEqual(await call(boxA, 'claim', { lease, target: placeB, seen_gen: 1 }), [200, { granted: true }]);
-  // b holds nothing of the stripe yet
-  fakeBox(env, boxB, () => [1, new Uint8Array(0)]);
-  for (let i = 0; i < 40; i += 1) {
-    const [, results] = await call(owner, 'check', { count: 4 });
-    const blamed = results.filter((r) => r.box === boxB.pub && !r.ok && r.why.includes('rebuilt onto it'));
-    assert.equal(blamed.length, 0, JSON.stringify(blamed));
-  }
+  // b does not hold it yet: what it answers proves nothing
+  const nothing = (op) => [0, op === OP.spot ? new Uint8Array(64) : new Uint8Array(0)];
+  fakeBox(env, boxB, nothing);
+  // the only rebuild committed is the one onto a, so every check asks a
+  const check = async () => {
+    const [status, results] = await call(owner, 'check', { count: 4 });
+    assert.equal(status, 200, JSON.stringify(results));
+    assert.equal(results.length, 4);
+    return results;
+  };
+  assert.ok((await check()).every((r) => r.box === boxA.pub && r.ok));
   assert.equal(mail.filter((m) => m.subject.includes('b failed a storage check')).length, 0);
   // once it commits, b holds the rebuild, and is checked for it
-  assert.equal((await call(boxA, 'commit', { lease }))[1].committed, true);
-  let checked = 0;
-  for (let i = 0; i < 40 && !checked; i += 1) {
-    const [, results] = await call(owner, 'check', { count: 4 });
-    checked += results.filter((r) => r.box === boxB.pub && !r.ok && r.why.includes('rebuilt onto it')).length;
-  }
-  assert.ok(checked > 0, 'the committed rebuild on b is checked');
+  assert.equal((await call(boxA, 'commit', SPOT))[1].committed, true);
+  fakeBox(env, boxB, nothing);
+  assert.ok((await check()).every((r) => r.box === boxB.pub && !r.ok && r.why.includes('rebuilt onto it')));
+  assert.equal(mail.filter((m) => m.subject.includes('b failed a storage check')).length, 1);
 });
 
 // The owner's devices sign its requests while its account lists them; a
@@ -1048,9 +1014,8 @@ test('the relay takes the devices of every owner it serves', async () => {
   // each owner's leases are its own: one lease name, two owners, two leases
   const other = fixture.account.other_owner;
   assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
-  // a lease in the other owner's space needs that owner's record: the
-  // first owner's stripe is not in it
-  assert.deepEqual(await call(boxB, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0, owner: other }), [200, { granted: false }]);
+  // the same id in the other owner's space is another lease
+  assert.deepEqual(await call(boxB, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0, owner: other }), [200, { granted: true }]);
   const OTHER_LEASE = fixture.account.other_stripe.lease;
   assert.deepEqual(await call(boxB, 'claim', { lease: OTHER_LEASE, target: PLACE, seen_gen: 0, owner: other }), [200, { granted: true }]);
   // its receipt names its owner: it cannot stand for the first owner's piece
@@ -1063,21 +1028,28 @@ test('the relay takes the devices of every owner it serves', async () => {
   assert.equal(st, 200);
   assert.deepEqual(Object.keys(status.owners), [other]);
   assert.deepEqual(Object.keys(status.boxes), []);
-  assert.deepEqual(Object.values(status.leases).map((e) => e.holder), [boxB.pub]);
+  assert.deepEqual(Object.values(status.leases).map((e) => e.holder), [boxB.pub, boxB.pub]);
   // the fleet's owner sees every owner and the boxes, and only its own leases
   const [, mine] = await call(owner, 'status');
   assert.deepEqual(Object.keys(mine.owners).sort(), [owner.pub, other].sort());
   assert.equal(Object.keys(mine.boxes).length, 2);
   assert.deepEqual(Object.values(mine.leases).map((e) => e.holder), [boxA.pub]);
   assert.equal((await call(stranger, 'status'))[0], 403);
-  // and the checks look in every owner's space
+  // and the checks look at rebuilds in every owner's space
   fakeBox(env, boxA, honest);
   fakeBox(env, boxB, honest);
+  const theirs = leaseN(77);
+  const root = { root: fixture.stripe.root, piece_len: fixture.stripe.piece_len };
+  assert.deepEqual(await call(boxB, 'claim', { lease: theirs, target: placeA, seen_gen: 0, owner: other }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', { lease: theirs, owner: other, ...root }))[1].committed, true);
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
   asked.length = 0;
   assert.equal((await call(otherDevice, 'check', { count: 30 }))[0], 403, 'the fleet\'s owner alone starts checks');
   await call(owner, 'check', { count: 30 });
-  assert.ok(asked.some((n) => n === `o/${fixture.account.other_owner}/stripes/`), 'the other owner is checked');
-  assert.ok(asked.some((n) => n === `o/${owner.pub}/stripes/`), 'and the first');
+  assert.ok(asked.some((n) => n === `o/${other}/ids/${theirs}`), 'the other owner is checked');
+  assert.ok(asked.some((n) => n === `o/${owner.pub}/ids/${SPOT.lease}`), 'and the first');
+  assert.ok(!asked.some((n) => n.includes('/stripes/')), 'never a stripe');
 });
 
 // Every current member of the users Worker's signed roots table is served,
@@ -1097,7 +1069,7 @@ test('the relay serves every member the roots table holds', async () => {
   assert.equal(await take(env, fixture.account.other), 403, 'not yet a member');
   // signed up: the next read takes them, within ROOTS_RETRY of the last
   roots[other] = other;
-  assert.equal(await take(env, fixture.account.other), 403, 'the table just read stands');
+  assert.equal(await take(env, fixture.account.other), 503, 'the table just read stands: not yet, ask again');
   later(3);
   assert.equal(await take(env, fixture.account.other), 200);
   assert.equal((await signers(env)).has(otherDevice.pub), true);
@@ -1108,7 +1080,7 @@ test('the relay serves every member the roots table holds', async () => {
   // its own storage only: the fleet's owner's actions stay the owner's
   assert.equal((await call(otherDevice, 'check', { count: 1 }))[0], 403);
   assert.equal((await call(otherDevice, 'mine-clear', { since: 0 }))[0], 403);
-  assert.equal((await call(otherDevice, 'home', { box: boxA.pub, home: 'x', label_at: 1, sig: '00'.repeat(64) }))[0], 403);
+  assert.equal((await call(otherDevice, 'home', { box: boxA.pub, home: 'x', label_at: 1, sig: '00'.repeat(64) }))[0], 410);
   const [, seen] = await call(otherDevice, 'where');
   assert.deepEqual(seen.named, [], 'nor the owner\'s names for homes');
   // removed: no key at all in the table, refused once it is read again
@@ -1150,67 +1122,74 @@ test('the fleet\'s boxes are listed, each signed with the service\'s key', async
   assert.deepEqual(one.map((b) => b.name), ['a']);
 });
 
-// A claim is granted only for the stripe the lease names, as the claiming
-// box serves it: another owner-signed record under that name, or a piece
-// beyond the stripe, gets nothing.
-test('a lease needs the very stripe it names', async () => {
-  const { env, call } = await service({ OWNERS: fixture.account.other_owner });
-  // box a serves the other owner's (validly signed) record under this name
+// A claim names a piece's id alone: the Worker asks the claiming box
+// nothing, reads no stripe record, and an id it never heard of is granted
+// like any other (which stripe it is of is the boxes' to check)
+test('a lease is granted by its id alone, with nothing asked of a box', async () => {
+  const { env, call } = await service();
+  const asked = [];
   fakeBox(env, boxA, (op, name) => {
-    if (op === OP.get && name === fixture.stripe.name) return [0, unhex(fixture.account.other_stripe.record)];
+    asked.push(name);
     return [1, new Uint8Array(0)];
   });
-  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: false }]);
-  // and box b serves this owner's record under the other owner's stripe name
-  fakeBox(env, boxB, (op, name) => {
-    if (op === OP.get && name === fixture.account.other_stripe.name) return [0, unhex(fixture.stripe.record)];
-    return [1, new Uint8Array(0)];
-  });
-  const OTHER_LEASE = fixture.account.other_stripe.lease;
-  assert.deepEqual(await call(boxB, 'claim', { lease: OTHER_LEASE, target: PLACE, seen_gen: 0, owner: fixture.account.other_owner }), [200, { granted: false }]);
-  // the right record, but a piece the stripe does not have
-  serving(env);
-  const st = decodeStripe(unhex(fixture.stripe.record));
-  const beyond = LEASE.replace(/\.\d+$/, `.${st.k + st.m}`);
-  assert.notDeepEqual(await call(boxA, 'claim', { lease: beyond, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
-  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease: leaseN(5), target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxA, 'commit', { lease: leaseN(5) }))[1].committed, true);
+  assert.deepEqual(asked, []);
+  // the generation is the Worker's, whatever a claimant says it has seen
+  assert.deepEqual(await call(boxA, 'claim', { lease: leaseN(6), target: PLACE, seen_gen: 4 }), [200, { granted: true }]);
+  const [, c] = await call(boxA, 'commit', { lease: leaseN(6) });
+  const bytes = unhex(c.receipt);
+  assert.equal(new DataView(bytes.buffer, bytes.byteOffset + 28 + 32 + 32 + 8, 8).getBigUint64(0, true), 1n);
 });
 
-// A rebuild committed in the second owner's space is excused only by that
-// owner's keep record: one the first owner signed, however it reads, is not
-// its record, and the box that dropped the piece is checked and fails.
-test("one owner's keep record never excuses another owner's rebuild", async () => {
-  const other = fixture.account.other_owner;
-  const otherRoot = key(fixture.account.other_root_seed);
-  assert.equal(otherRoot.pub, other);
-  const lease = fixture.account.other_stripe.lease;
-  const l = parseLease(lease);
-  const run = async (keep) => {
-    const { env, call } = await service({ OWNERS: other });
-    serving(env);
-    assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0, owner: other }), [200, { granted: true }]);
-    assert.equal((await call(boxB, 'commit', { lease, owner: other }))[1].committed, true);
-    // a dropped the piece and serves, in the second owner's space, the keep record given
-    fakeBox(env, boxA, (op, name) => {
-      if (op === OP.get && name.startsWith('keep/')) return [0, keep];
-      if (op === OP.list) return [0, new Uint8Array(0)];
-      return [1, new Uint8Array(0)];
-    });
-    fakeBox(env, boxB, () => [0, new Uint8Array(0)]);
-    const onA = [];
-    for (let i = 0; i < 80 && onA.length < 2; i += 1) {
-      later(1);
-      const [, results] = await call(owner, 'check', { count: 4 });
-      onA.push(...results.filter((r) => r.box === boxA.pub));
+// Mixed releases: a box of 0.46 names a piece by its stripe, commits without
+// its root, and reads a v2 receipt; one of this release names the id. Each is
+// served as it asks, for as long as any box of the old kind is about
+test('a box of 0.46 claims and commits by the stripe\'s name, beside one that names the id', async () => {
+  const { env, mail, call } = await service();
+  const old = `${'ab'.repeat(32)}.2-1.1`;
+  assert.deepEqual(await call(boxB, 'claim', { lease: old, target: placeA, seen_gen: 0, owner: owner.pub, by: placeB }), [200, { granted: true }]);
+  // held as any lease is, and never onto the claimant itself
+  assert.deepEqual(await call(boxA, 'claim', { lease: old, target: placeB, seen_gen: 0 }), [200, { granted: false }]);
+  const [, c] = await call(boxB, 'commit', { lease: old, owner: owner.pub });
+  const r = Buffer.from(unhex(c.receipt));
+  // "commonty storage receipt v2\0", owner, bundle, k, m, piece, place, generation, key, signature
+  assert.equal(r.length, 28 + 32 + 32 + 4 + 4 + 8 + 8 + 8 + 32 + 64);
+  assert.equal(r.subarray(0, 28).toString(), 'commonty storage receipt v2\0');
+  assert.equal(r.subarray(28, 60).toString('hex'), owner.pub);
+  assert.equal(r.subarray(60, 92).toString('hex'), 'ab'.repeat(32));
+  assert.deepEqual([r.readUInt32LE(92), r.readUInt32LE(96), r.readBigUInt64LE(100), r.readBigUInt64LE(108), r.readBigUInt64LE(116)], [2, 1, 1n, BigInt(placeA), 1n]);
+  assert.ok(edVerify(null, r.subarray(0, 124), createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), r.subarray(124, 156)]), format: 'der', type: 'spki' }), r.subarray(156)));
+  // one piece has one spelling
+  for (const bad of [`${'ab'.repeat(32)}.02-1.1`, `${'ab'.repeat(32)}.2-1.3`, `${'ab'.repeat(32)}.0-1.0`]) {
+    assert.equal((await call(boxB, 'claim', { lease: bad, target: placeA, seen_gen: 0 }))[0], 400, bad);
+  }
+  // the id beside it, as ever; only that rebuild is checked by the Worker
+  assert.deepEqual(await call(boxB, 'claim', { lease: SPOT.lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', SPOT))[1].committed, true);
+  // onto a box of 0.46, which answers "bad" for a piece named by its id: no
+  // failure is counted and nobody is mailed
+  fakeBox(env, boxA, () => [3, new Uint8Array(0)]);
+  assert.deepEqual((await call(owner, 'check', { count: 3 }))[1], []);
+  assert.equal(mail.length, 0);
+});
+
+// The two kinds count generations apart, so a list a box of 0.46 wrote may
+// name less than an id's count: refused while its view may be behind, never
+// for good, or the piece would not be rebuilt again
+test('a claim that has not seen the last rebuild waits an hour, not for ever', async () => {
+  for (const lease of [leaseN(5), `${'ab'.repeat(32)}.2-1.0`]) {
+    const { call } = await service();
+    for (const seen of [0, 1]) {
+      assert.deepEqual(await call(boxA, 'claim', { lease, target: PLACE, seen_gen: seen }), [200, { granted: true }]);
+      assert.equal((await call(boxA, 'commit', { lease }))[1].committed, true);
     }
-    return onA;
-  };
-  // the first owner's record, having seen the rebuild and moving the piece
-  let onA = await run(await keepFor(l, 4, 1, [[0, placeB]], owner));
-  assert.ok(onA.length > 0 && onA.every((x) => !x.ok), JSON.stringify(onA));
-  // the same, signed by the second owner: excused
-  onA = await run(await keepFor(l, 4, 1, [[0, placeB]], otherRoot));
-  assert.ok(onA.every((x) => x.ok !== false), JSON.stringify(onA));
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: false }]);
+    later(3590);
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: false }]);
+    later(20);
+    assert.deepEqual(await call(boxB, 'claim', { lease, target: PLACE, seen_gen: 1 }), [200, { granted: true }]);
+  }
 });
 
 // Where boxes are: the region Cloudflare sees, homes by address, both signed
@@ -1243,46 +1222,50 @@ const where = async (call, who = owner) => {
   return Object.fromEntries(out.statements.map((s) => [s.box, s]));
 };
 
-test('boxes at one address are one home; the region is what Cloudflare says, signed', async () => {
+// Regions are the Worker's word; homes are not (docs/design/addresses.md,
+// Homes): it keeps no address in any form, signs every home as unknown, and
+// no longer takes the owners' names for homes
+test('the region is what Cloudflare says, signed; no address and no home is kept', async () => {
   const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
-  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxA.pub, US('NY'), env);
+  await locate(boxB.pub, US('NY'), env);
   let w = await where(call);
   assert.equal(w[boxA.pub].region, 'NA-US-northeast');
-  assert.equal(w[boxA.pub].home, w[boxB.pub].home);
-  assert.match(w[boxA.pub].home, /^[0-9a-f]{32}$/, 'an opaque id');
-  // the address is kept as a keyed hash only
-  const kept = JSON.stringify([...env.STORAGE.get('fleet').kept.values()]);
-  assert.ok(!kept.includes('198.51.100.7'));
-  assert.ok(kept.includes(await addressTag(env, '198.51.100.7')));
-  assert.notEqual(await addressTag(env, '198.51.100.7'), await addressTag({ ...env, HOME_SECRET: 'another' }, '198.51.100.7'));
-  // b leaves: once a is seen at the old address, b is in another home
+  assert.equal(w[boxA.pub].home, UNKNOWN_HOME);
+  assert.equal(w[boxB.pub].home, UNKNOWN_HOME);
   later(1);
-  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, '203.0.113.9', env);
-  later(1);
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, env);
   w = await where(call);
-  assert.notEqual(w[boxA.pub].home, w[boxB.pub].home);
   assert.equal(w[boxB.pub].region, 'EU-DE');
-  // boxes ask too
+  // boxes ask too; a stranger does not
   assert.deepEqual(Object.keys(await where(call, boxA)).sort(), [boxA.pub, boxB.pub].sort());
   assert.equal((await call(stranger, 'where'))[0], 403);
+  // the same region again writes nothing
+  const fleet = env.STORAGE.get('fleet');
+  const before = fleet.writes();
+  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, env);
+  assert.equal(fleet.writes(), before);
+  // the owners name homes on the boxes now, never here
+  assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'garage', label_at: now(), sig: '00'.repeat(64) }))[0], 410);
+  assert.deepEqual((await call(owner, 'where'))[1].named, []);
+  // nothing about where a box connects from, or a home, in any row
+  const rows = JSON.stringify([...fleet.kept]);
+  for (const word of ['"addr"', '"home"', 'garage', 'named:']) assert.ok(!rows.includes(word), word);
 });
 
 test('a box cannot say where it is', async () => {
   const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxA.pub, US('NY'), env);
   const before = await where(call);
-  // what it adds to its messages is not read; it may not name a home
+  // what it adds to its messages is not read
   await call(boxA, 'where', { region: 'EU-FR', home: 'elsewhere' });
-  assert.equal((await call(boxA, 'home', { box: boxA.pub, home: 'mine', label_at: now(), sig: hex(await boxA.sign(new TextEncoder().encode(homeMessage(boxA.pub, 'mine', now())))) }))[0], 403);
   assert.deepEqual(await where(call), before);
   // the fleet's object is not reachable from outside
   const answer = await worker.fetch(new Request('https://storage/internal/seen', {
-    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR', addr: 'x' }) }), env);
+    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR' }) }), env);
   assert.equal(answer.status, 404);
   const deep = await worker.fetch(new Request('https://storage/storage/../internal/seen', {
-    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR', addr: 'x' }) }), env);
+    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR' }) }), env);
   assert.notEqual(deep.status, 200);
   assert.deepEqual(await where(call), before);
   // nor can a statement be moved to another box: it names its box
@@ -1290,136 +1273,17 @@ test('a box cannot say where it is', async () => {
   assert.ok(!signedBy(workerKey.pub, whereMessage(boxB.pub, s.region, s.home, s.at), s.sig));
 });
 
-test('an address change keeps the home; a box that moved alone leaves once a housemate is seen at home', async () => {
-  const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
-  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
-  const home = (await where(call))[boxA.pub].home;
-  // the house's address changes: the boxes come back one by one
-  later(10);
-  await locate(boxA.pub, US('NY'), '198.51.100.99', env);
-  assert.equal((await where(call))[boxA.pub].home, home, 'alone on the new address: kept');
-  later(10);
-  await locate(boxB.pub, US('NY'), '198.51.100.99', env);
-  let w = await where(call);
-  assert.equal(w[boxA.pub].home, home);
-  assert.equal(w[boxB.pub].home, home);
-  // a moves out; b reconnects from the house: a is in a home of its own
-  later(10);
-  await locate(boxA.pub, US('CA'), '203.0.113.5', env);
-  const moved = (await where(call))[boxA.pub];
-  assert.equal(moved.home, home, 'not yet: b may follow');
-  later(10);
-  await locate(boxB.pub, US('NY'), '198.51.100.99', env);
-  w = await where(call);
-  assert.ok(w[boxA.pub].at > moved.at, 'the change is newer than what devices hold');
-  assert.equal(w[boxB.pub].home, home);
-  assert.notEqual(w[boxA.pub].home, home);
-  assert.equal(w[boxA.pub].region, 'NA-US-west');
+test('the sweep strips the keyed addresses and homes kept before, and the owners\' names', async () => {
+  const { env } = await service();
+  const fleet = env.STORAGE.get('fleet');
+  fleet.kept.set(`where:${boxA.pub}`, { region: 'NA-US-northeast', addr: 'ab'.repeat(32), since: 1, seen: 1, at: 1, home: 'cd'.repeat(16) });
+  fleet.kept.set(`named:${boxB.pub}`, { box: boxB.pub, home: 'garage', at: 1, signer: owner.pub, sig: '00' });
+  await fleet.ring();
+  assert.deepEqual(fleet.kept.get(`where:${boxA.pub}`), { region: 'NA-US-northeast', at: 1 });
+  assert.equal(fleet.kept.get(`named:${boxB.pub}`), undefined);
 });
 
-test('homes follow their boxes, as groups', () => {
-  let all = {};
-  const see = (box, addr, t) => {
-    all = { ...all, ...seeBox(all, box, 'r', addr, t) };
-  };
-  see('a', 'X', 1);
-  see('b', 'X', 2);
-  see('c', 'X', 3);
-  see('d', 'Z', 4);
-  const h = all.a.home;
-  assert.ok(all.b.home === h && all.c.home === h && all.d.home !== h);
-  // a and b move together; c stays and is seen: a and b go on as one home
-  see('a', 'Y', 10);
-  see('b', 'Y', 11);
-  see('c', 'X', 12);
-  assert.equal(all.a.home, all.b.home);
-  assert.notEqual(all.a.home, h);
-  assert.equal(all.c.home, h);
-  // a box moving in with another home's boxes joins it
-  see('a', 'Z', 20);
-  assert.equal(all.a.home, all.d.home);
-  // two houses behind one address (carrier-grade NAT) are one home: less
-  // spread, never more
-  see('e', 'Q', 30);
-  see('f', 'Q', 31);
-  assert.equal(all.e.home, all.f.home);
-});
-
-test('the owner names a home, and that wins; signed by its device', async () => {
-  const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
-  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
-  const name = async (who, box, home, at = now()) => call(who, 'home', {
-    box, home, label_at: at, sig: hex(await who.sign(new TextEncoder().encode(homeMessage(box, home, at)))),
-  });
-  assert.equal((await name(owner, boxB.pub, 'garage'))[0], 200);
-  const [, out] = await call(owner, 'where');
-  assert.equal(out.named.length, 1);
-  const n = out.named[0];
-  assert.deepEqual([n.box, n.home, n.signer], [boxB.pub, 'garage', owner.pub]);
-  assert.ok(signedBy(n.signer, homeMessage(n.box, n.home, n.at), n.sig), 'devices check it against the account');
-  // older or forged names are refused; a stranger's too
-  assert.equal((await name(owner, boxB.pub, 'attic', n.at - 1))[0], 409);
-  const at = now() + 1;
-  assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'attic', label_at: at, sig: hex(await owner.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'other', at)))) }))[0], 403);
-  assert.equal((await name(stranger, boxB.pub, 'attic'))[0], 403);
-  assert.equal((await name(owner, boxB.pub, 'bad\nname', now() + 2))[0], 400);
-});
-
-test('another owner sees where boxes are, not the fleet owner\'s names for homes', async () => {
-  const otherDevice = key(fixture.account.other_seed);
-  const { env, call } = await service({ OWNERS: fixture.account.other_owner });
-  const take = async (h) => (await worker.fetch(
-    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
-  assert.equal(await take(fixture.account.other), 200);
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
-  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
-  const at = now();
-  const sig = hex(await owner.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'garage', at))));
-  assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'garage', label_at: at, sig }))[0], 200);
-  const [, full] = await call(owner, 'where');
-  assert.equal(full.named.length, 1);
-  assert.equal((await call(boxA, 'where'))[1].named.length, 1, 'the fleet\'s boxes place by it');
-  // the other owner: the signed statements it spreads its pieces by, no
-  // names, no signer keys
-  const [st, theirs] = await call(otherDevice, 'where');
-  assert.equal(st, 200);
-  assert.deepEqual(theirs.named, []);
-  assert.deepEqual(theirs.statements, full.statements);
-  const said = JSON.stringify(theirs);
-  assert.ok(!said.includes('garage') && !said.includes(owner.pub), said);
-  // it may not name the fleet's homes either
-  const sig2 = hex(await otherDevice.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'mine', at + 1))));
-  assert.equal((await call(otherDevice, 'home', { box: boxB.pub, home: 'mine', label_at: at + 1, sig: sig2 }))[0], 403);
-});
-
-test('no address heard: the shared unknown home, never a home of its own', async () => {
-  const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), null, env);
-  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, 'not an address', env);
-  let w = await where(call);
-  assert.equal(w[boxA.pub].home, UNKNOWN_HOME);
-  assert.equal(w[boxB.pub].home, UNKNOWN_HOME);
-  // heard later: a home of its own, or that of the boxes at its address
-  later(1);
-  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
-  w = await where(call);
-  assert.match(w[boxA.pub].home, /^[0-9a-f]{32}$/);
-  later(1);
-  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
-  assert.equal((await where(call))[boxB.pub].home, w[boxA.pub].home);
-  // and lost again: back to unknown, not to a new house
-  later(1);
-  await locate(boxB.pub, US('NY'), '', env);
-  assert.equal((await where(call))[boxB.pub].home, UNKNOWN_HOME);
-  // pure rule: a box seen with no address never makes a home
-  const all = seeBox({}, 'x', 'r', null, 1);
-  assert.equal(all.x.home, UNKNOWN_HOME);
-  assert.equal(seeBox({ x: all.x }, 'y', 'r', 'A', 2).y.home !== UNKNOWN_HOME, true);
-});
-
-test('a house is its IPv4 address, or its IPv6 /56', async () => {
+test('a sender is its IPv4 address, or its IPv6 /56', async () => {
   assert.equal(houseOf('198.51.100.7'), 'v4:198.51.100.7');
   assert.equal(houseOf('::ffff:198.51.100.7'), 'v4:198.51.100.7');
   assert.equal(houseOf('198.51.100.256'), null);
@@ -1437,12 +1301,9 @@ test('a house is its IPv4 address, or its IPv6 /56', async () => {
   // the next /56 is another house
   assert.equal(houseOf('2001:db8:1234:5700::1'), 'v6:20010db8123457');
   for (const bad of ['2001:db8::1::2', '2001:db8:1:2:3:4:5:6:7', 'gggg::1', '1:2:3:4:5:6:7']) assert.equal(houseOf(bad), null, bad);
-  // so in the service: one house's changing IPv6 addresses are one home
-  const { env, call } = await service();
-  await locate(boxA.pub, US('NY'), '2001:db8:1234:5600::a', env);
-  await locate(boxB.pub, US('NY'), '2001:db8:1234:56ff:1:2:3:4', env);
-  const w = await where(call);
-  assert.equal(w[boxA.pub].home, w[boxB.pub].home);
+  // the slot ration counts one house's changing IPv6 addresses as one sender
+  // (in memory only)
+  const { env } = await service();
   assert.equal(await addressTag(env, '2001:db8:1234:5600::a'), await addressTag(env, '2001:db8:1234:56aa::b'));
   assert.notEqual(await addressTag(env, '198.51.100.7'), await addressTag(env, '198.51.100.8'));
 });
@@ -2358,6 +2219,11 @@ test('a box\'s addresses and relay are never kept nor listed; a relay at its own
   for (const spelled of ['81.2.69.142', '81.2.69.', '9.9.9.9', '192.168.1.21', '2a02:1234:5678:9abc', '2a02:1234:5678:9abc:0000:0000:0000:0021', '5102458e']) {
     assert.ok(!all.includes(spelled), `${spelled} kept`);
   }
+  // nor anything of copies across homes: no room, decline, placement or
+  // home statement (docs/design/addresses.md, Copies across homes)
+  for (const word of ['room', 'declin', 'placement', 'commonty copies', 'commonty home', 'fleet-copies']) {
+    assert.ok(!all.includes(word), `${word} kept`);
+  }
 });
 
 // Rows from before boxes told their own addresses go at the next sweep
@@ -2634,4 +2500,32 @@ test('junk from a stranger is refused and does not count against files', async (
     }
   }
   assert.deepEqual((await statusBeats(env)).files, []);
+});
+
+// Someone who just signed up is not in the table this service holds, and it
+// is not read again for a moment: "not yet", with when to ask again, and no
+// read for asking; then taken. An account of nobody is refused once read.
+test('a new account asked about too soon is told to ask again, then taken', async () => {
+  const { env } = await service();
+  const roots = {};
+  await anchored(env, roots);
+  let reads = 0;
+  const users = env.USERS;
+  env.USERS = { fetch: (req) => { if (new URL(req.url).pathname === '/v1/roots') reads += 1; return users.fetch(req); } };
+  env.OWNER = '';
+  const take = async () => worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: fixture.account.two }) }), env);
+  // the table read without them
+  assert.equal((await take()).status, 403);
+  roots[owner.pub] = owner.pub;
+  const before = reads;
+  for (let i = 0; i < 5; i += 1) {
+    const soon = await take();
+    assert.equal(soon.status, 503);
+    assert.equal(soon.headers.get('retry-after'), '2');
+  }
+  assert.equal(reads, before, 'asking causes no read');
+  clock += 2000;
+  assert.equal((await take()).status, 200);
+  assert.equal(reads, before + 1);
 });

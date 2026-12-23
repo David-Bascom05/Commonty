@@ -2,6 +2,7 @@
 // one program, never on a box:
 //   privnet relay <listen> <url> <cert.der>              a relay that serves anyone
 //   privnet issue <feed.sock> <dir>                      the records' sources, told to a box
+//   privnet tell-early <feed.sock>                       a log page past any log, told every 2 s
 //   privnet box <seed> <attach.sock> <feed.sock> <relay-url> <cert.der>
 //   privnet device <seed> <relay-url> <cert.der> <out> [claim]
 //   privnet forward <seed> <relay-url> <cert.der> <listen> <name> <port>
@@ -149,7 +150,7 @@ impl Controller {
             let id = i as u64 + 1;
             engine.state.nodes.insert(id, Node {
                 id, epoch: 1, key: hex::encode(public(&control_key(seed))), name: format!("box{seed}"), endpoint: None, origins: Default::default(),
-                home: format!("home{seed}"), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+                legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
                 installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Lifecycle::Active, sequence: 0, seen: t,
                 admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
             });
@@ -186,6 +187,31 @@ impl Controller {
 
 // The records' sources: the users Worker's logic, members' devices, the
 // controller. Tells box1's feed socket everything, then each change.
+// A page of a users log far past any log a box holds, told to a box again
+// and again: early for good, and too early to check, so not held (the box
+// asks for everything again)
+fn run_tell_early(sock: &str) {
+    let fleet = public(&SigningKey::from_bytes(&FLEET));
+    let admins = signers().admins;
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = now();
+    let u = Users::new(Box::new(local.clone()), fleet, admins);
+    let act = names_act(&u, fleet, Action::Invite(public(&people()[0].account())));
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let alice = &people()[0];
+    u.sign_up(&alice.account(), "alice", alice.keys().signer(), &seed_key("21"), None).unwrap();
+    u.state().unwrap();
+    let records = u.records();
+    assert!(!records.is_empty(), "a log page holds records");
+    let rec = Rec::Log { from: 1_000_000, records }.encode();
+    println!("telling an early log page");
+    loop {
+        commonty_feed::local::tell_records(std::path::Path::new(sock), std::slice::from_ref(&rec));
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 fn run_issue(a: &[String]) {
     let (sock, dir) = (std::path::Path::new(&a[0]), std::path::Path::new(&a[1]));
     let fleet = public(&SigningKey::from_bytes(&FLEET));
@@ -225,8 +251,12 @@ fn run_issue(a: &[String]) {
     let proof = commonty_accounts_guests::prove(&secret, &public(&gus));
     let ledger = u.guest_step(&public(&gus), &dev("23"), &GuestAct::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
     u.state().unwrap();
-    let mut recs = kept::log_records(&u.records(), u.signed_head());
-    recs.extend(ps.iter().map(|p| kept::chain_record(&p.chain(1))));
+    let pages = kept::log_pages(&u.records());
+    let head: Vec<Vec<u8>> = u.signed_head().map(|head| Rec::Head { head }.encode()).into_iter().collect();
+    let chains: Vec<Vec<u8>> = ps.iter().map(|p| kept::chain_record(&p.chain(1))).collect();
+    let mut recs = pages.clone();
+    recs.extend(head.iter().cloned());
+    recs.extend(chains.iter().cloned());
     recs.extend(kept::access_pages(&record, &access));
     recs.push(ledger.to_string().into_bytes());
     // the controller places alice's and acme's things; each box's agent asks
@@ -250,9 +280,16 @@ fn run_issue(a: &[String]) {
         ids += &format!("{}-{:?} {}\n", n.label, n.kind, hex::encode(n.id.0));
     }
     std::fs::write(dir.join("ids"), ids).unwrap();
-    // told again every few seconds until the box has it (a socket not yet
-    // bound drops what is sent)
-    let mut said = recs.clone();
+    // the worst order, once: the log's pages, then the account chains, then
+    // (below) the head that counts their accounts. The chains are told this
+    // once only, so a box that drops what comes before its log never has
+    // them (network-vm, 2026-12-22)
+    tell(&pages);
+    tell(&chains);
+    std::thread::sleep(Duration::from_secs(3));
+    // the rest told again every few seconds until the box has it (a socket
+    // not yet bound drops what is sent)
+    let mut said: Vec<Vec<u8>> = recs.iter().filter(|r| !chains.contains(r)).cloned().collect();
     let (mut revoked, mut removed, mut unplaced) = (false, false, false);
     println!("issued {}", recs.len());
     loop {
@@ -322,7 +359,7 @@ fn log_refused(router: Arc<Router>) {
     tokio::spawn(async move {
         let mut said = String::new();
         loop {
-            let s = format!("refused {}", router.refused.load(std::sync::atomic::Ordering::Relaxed));
+            let s = format!("refused {} closed-not-on-network {}", router.refused.load(std::sync::atomic::Ordering::Relaxed), router.not_on_network.load(std::sync::atomic::Ordering::Relaxed));
             if s != said {
                 eprintln!("{s}");
                 said = s;
@@ -375,6 +412,18 @@ async fn run_box(a: &[String]) {
     });
     log_refused(router.clone());
     log_networks(keeper);
+    let h = hub.clone();
+    tokio::spawn(async move {
+        let mut said = String::new();
+        loop {
+            let s = format!("links made {} asked again {}", h.links_made.load(std::sync::atomic::Ordering::Relaxed), h.asked_again.load(std::sync::atomic::Ordering::Relaxed));
+            if s != said {
+                eprintln!("{s}");
+                said = s;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
     let l = commonty_network::boxside::attach_socket(std::path::Path::new(attach), None).unwrap();
     println!("box ready");
     let r = router.clone();
@@ -597,6 +646,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("vm") => return run_vm(&args[1..]),
         Some("issue") => return run_issue(&args[1..]),
+        Some("tell-early") => return run_tell_early(&args[1]),
         _ => {}
     }
     let rt = tokio::runtime::Runtime::new().unwrap();

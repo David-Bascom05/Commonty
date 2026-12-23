@@ -34,9 +34,6 @@ pub const BUSY: &str = "storage is busy syncing; try again in a moment";
 pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
 // what the uploader last saw, for the status (which never waits)
-static UPLOADS: Mutex<commonty_app_core::commands::Uploads> = Mutex::new(commonty_app_core::commands::Uploads { waiting: 0, error: None });
-
-static UPLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub struct Inner {
     pub lock: Lock,
@@ -76,6 +73,8 @@ pub struct Device {
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
     pub replacing: Mutex<Option<Replacing>>,
+    /// a code for adding a device, shown or read here
+    pub offering: Mutex<Option<crate::account::Offering>>,
     // a new recovery key for a lost one, shown and not yet typed back
     pub asking: Mutex<Option<(Keys, u64, Vec<u8>)>>,
     // the users log as last checked
@@ -105,6 +104,10 @@ pub struct Device {
     back: std::sync::Condvar,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
+    /// sends what was saved here (send.rs)
+    pub sender: crate::send::Sender,
+    // Status::homes_short as the last sync found it; 0 for nothing to say
+    homes_short: std::sync::atomic::AtomicUsize,
     /// the client's read copies, what reads run on (reads.rs)
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
@@ -199,6 +202,7 @@ impl Device {
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
+            offering: Mutex::new(None),
             asking: Mutex::new(None),
             seen: Mutex::new(None),
             security,
@@ -213,6 +217,8 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             feed: Default::default(),
+            sender: Default::default(),
+            homes_short: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
@@ -298,10 +304,11 @@ impl Device {
             developer: cfg!(desktop),
             apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
             guest,
-            uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
+            uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
             crash_waiting,
         }
     }
@@ -358,6 +365,12 @@ impl Device {
         Ok(())
     }
 
+    /// Whether uploads are allowed, asked again once the users service answers
+    pub(crate) fn content_allowed_again(&self) {
+        let allowed = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
+        self.content_ok.store(allowed, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// What an unlock waits for, and nothing on the boxes: the device key
     /// opened with the key store's own check (a TPM unseal, about 0.75 s on
     /// the admin's laptop), the files opened from this device, and
@@ -380,7 +393,7 @@ impl Device {
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
-        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         // `standing` fetched and checked the log: the root to stand on before
@@ -614,7 +627,7 @@ impl Device {
     /// in three steps, the client back between them (`with_client_away`):
     /// the catalogs taken in, then saved and told, then the rest; None when
     /// there was no client to take
-    fn sync_steps(&self) -> Option<Result<(), String>> {
+    pub(crate) fn sync_steps(&self) -> Option<Result<(), String>> {
         let before = self.read_copy().ok();
         let out = self.sync_steps_inner();
         if let (Some(before), Ok(after)) = (before, self.read_copy()) {
@@ -641,6 +654,7 @@ impl Device {
             services.extend(["files", "home"]);
         }
         if !services.is_empty() {
+            crate::hooks::synced(self, &services);
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
@@ -669,10 +683,21 @@ impl Device {
         self.with_client_away(|client| self.after_sync(client))
     }
 
+    /// A sync now, outside the timer: what a service that just saved asks so
+    /// its change leaves this device within seconds. None when there was no
+    /// client to take (locked, or a sync already under way, which covers it)
+    pub fn sync_now(&self) -> Option<Result<(), String>> {
+        if !self.is_unlocked_now() {
+            return None;
+        }
+        self.sync_steps()
+    }
+
     // what a sync does once the catalogs are in, with the client
     fn after_sync(&self, client: &mut Client) -> Result<(), String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        crate::hooks::after_sync(&self.dir, client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -686,6 +711,7 @@ impl Device {
         // device's own key once listed
         self.learn_boxes(client);
         self.net.connect(client);
+        self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         crate::plans::renew(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
@@ -705,6 +731,7 @@ impl Device {
         self.privnet_turn(client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
+        crate::hooks::boxes_known(self, &crate::boxes::seen(client));
         if client.account().member(&me).is_some() {
             let left = leftover_keys(&self.storage_dir());
             if !left.is_empty() {
@@ -789,6 +816,8 @@ impl Device {
             eprintln!("{e}");
             self.lock(Why::Asked);
         }
+        // the services' open indexes read their records again (Passwords, passwords.md, Push)
+        crate::hooks::records_changed(self);
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
@@ -813,6 +842,7 @@ impl Device {
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
+            let before = self.read_copy().ok();
             let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
                 return false;
             };
@@ -831,6 +861,13 @@ impl Device {
                 }
                 Err(e) => eprintln!("sync on a signal: {e}"),
             }
+            if let (Some(before), Ok(after)) = (before, self.read_copy()) {
+                self.refreshed(&before, after);
+            }
+        }
+        // the services' open indexes read their records again after a signal of the member's own space
+        if own {
+            crate::hooks::records_changed(self);
         }
         // an album read again into Photos' cache; a shared library or
         // repository is read when its screen looks again
@@ -849,6 +886,11 @@ impl Device {
             }
         }
         true
+    }
+
+    /// The next look of the sync loop syncs
+    pub(crate) fn sync_soon(&self) {
+        self.inner().synced = 0;
     }
 
     fn is_unlocked_now(&self) -> bool {
@@ -1002,84 +1044,11 @@ impl Device {
         Ok(())
     }
 
-    /// Whether the uploader runs
-    pub fn uploading() -> bool {
-        UPLOADING.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Sealed bundles up to the boxes one at a time, the client held only
-    /// between the steps (storage's upload.rs), so reads and saves never
-    /// wait on an upload; a sync leaves them to this. One runs at a time,
-    /// while unlocked; a box away is tried again later, longer each time
-    pub fn upload_loop(&self) {
-        use std::sync::atomic::Ordering;
-        if UPLOADING.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        struct Off;
-        impl Drop for Off {
-            fn drop(&mut self) {
-                UPLOADING.store(false, Ordering::SeqCst);
-            }
-        }
-        let _off = Off;
-        let mut wait = 0u64;
-        // the bundle that last failed: the next try is the one after it
-        let mut failed: Option<[u8; 32]> = None;
-        // cached bundles found not whole on the boxes, and when: asked again later
-        let mut unsure: std::collections::HashMap<[u8; 32], std::time::Instant> = Default::default();
-        loop {
-            if crate::hooks::stopping() {
-                return;
-            }
-            let Ok((job, waiting)) = self.with_client_mut_bg(|c| {
-                c.upload_elsewhere = true;
-                Ok((c.take_upload_after(failed.as_ref()), c.waiting_uploads()))
-            }) else {
-                return;
-            };
-            UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).waiting = waiting;
-            let Some(job) = job else {
-                self.reclaim_cache(&mut unsure);
-                std::thread::sleep(std::time::Duration::from_secs(5));
-                continue;
-            };
-            let bundle = job.bundle();
-            let step = || -> Result<(), String> {
-                let p = job.prepare().map_err(|e| e.to_string())?;
-                if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
-                    return Ok(());
-                }
-                p.send().map_err(|e| e.to_string())?;
-                for w in self.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
-                    eprintln!("upload: {w}");
-                }
-                Ok(())
-            };
-            match step() {
-                Ok(()) => {
-                    wait = 0;
-                    failed = None;
-                    self.reclaim_cache(&mut unsure);
-                    UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).error = None;
-                }
-                Err(e) => {
-                    eprintln!("upload: {e}");
-                    self.upload_log(&e);
-                    UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).error = Some(e.clone());
-                    failed = Some(bundle);
-                    wait = commonty_app_core::sync::next_wait(wait);
-                    std::thread::sleep(std::time::Duration::from_secs(wait));
-                }
-            }
-        }
-    }
-
     // Bundles Stored on the boxes leave this device's cache once every piece
     // is checked there (storage's direct.rs, `Cached`): the client held only
     // to list them and to let each go, never while a box is asked. Never
     // one that is not Stored. A few at a time, so uploads go on
-    fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
+    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
         const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
         let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
         // dropped by the client itself: a copy may be older than it
@@ -1098,7 +1067,7 @@ impl Device {
     // the uploader's errors, kept beside the device's files (the app's own
     // output goes nowhere when it is started from the desktop): the newest
     // last, the file started again past 256 KB
-    fn upload_log(&self, e: &str) {
+    pub(crate) fn upload_log(&self, e: &str) {
         use std::io::Write;
         let path = self.dir.join("upload.log");
         let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
@@ -2179,7 +2148,7 @@ mod tests {
         syncing.join().unwrap();
         sync.join().unwrap();
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
-        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
+        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap(), commonty_storage::FleetConfig::app(None)).unwrap();
         assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
     }
 
@@ -2210,5 +2179,272 @@ mod tests {
         assert!(!fresh.is_revoked());
         assert_eq!(fresh.get("notes.txt").unwrap(), b"kept");
         assert!(held.is_revoked(), "the old sitting's copy stays revoked");
+    }
+
+    // Sending what was saved (send.rs): the writer saves as the app does and
+    // calls no sync; the other device syncs as a signal makes it
+
+    // a second device of the same owner, on the same box
+    fn second(dir: &Path, keys: Keys, box_dir: &Path) -> Client {
+        let mut c = Client::create(&dir.join("second"), "laptop", keys).unwrap();
+        c.add_box(box_dir, "r", "h", "box").unwrap();
+        c.sync().unwrap();
+        c
+    }
+
+    // unlocked, its uploader running as the app runs it
+    fn sending(dir: &Path) -> Arc<Device> {
+        let d = Arc::new(device(dir));
+        d.sender.retry_ms.store(100, std::sync::atomic::Ordering::SeqCst);
+        d.unlock(Some("654321")).unwrap();
+        let up = d.clone();
+        std::thread::spawn(move || up.upload_loop());
+        d
+    }
+
+    fn arrives(b: &mut Client, name: &str, body: &[u8]) -> std::time::Duration {
+        let began = std::time::Instant::now();
+        loop {
+            b.sync().unwrap();
+            if b.get(name).is_ok_and(|got| got == body) {
+                return began.elapsed();
+            }
+            assert!(began.elapsed() < std::time::Duration::from_secs(15), "{name} never arrived: {:?}", b.get(name));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    #[test]
+    fn a_save_leaves_the_device_within_seconds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        // behind other windows: it goes all the same
+        d.in_front.store(false, std::sync::atomic::Ordering::SeqCst);
+        d.save_file("note.txt", b"one").unwrap();
+        let took = arrives(&mut b, "note.txt", b"one");
+        assert!(took < std::time::Duration::from_secs(8), "{took:?}");
+        // a burst goes together
+        for i in 0..40 {
+            d.save_file(&format!("burst/{i}"), format!("file {i}").as_bytes()).unwrap();
+        }
+        arrives(&mut b, "burst/39", b"file 39");
+        assert_eq!(b.get("burst/0").unwrap(), b"file 0");
+        // and nothing more waits
+        let began = std::time::Instant::now();
+        while d.with_client(|c| Ok(c.unsent())).unwrap() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    // the end of an upload tells the others by itself, the app staying open
+    #[test]
+    fn a_large_file_is_on_another_device_once_its_upload_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let film: Vec<u8> = (0..20u32 << 18).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+        d.with_client_mut(|c| c.put("film.mp4", &film).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        arrives(&mut b, "film.mp4", &film);
+    }
+
+    // closing or quitting right after a save: it goes first, so another
+    // device has it with this one already gone
+    #[test]
+    fn closing_right_after_a_save_sends_it_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        d.save_file("note.txt", b"last words").unwrap();
+        assert!(d.send_before_close(crate::send::BEFORE_CLOSE));
+        d.lock(Why::Asked);
+        b.sync().unwrap();
+        assert_eq!(b.get("note.txt").unwrap(), b"last words");
+    }
+
+    // `send_now` returns once it is stored, with other writes going on all
+    // the while; with the box away it says so, and a call once it is back
+    // does not wait out the pause
+    #[test]
+    fn send_now_returns_once_what_was_saved_is_stored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let most = std::time::Duration::from_secs(20);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (other, stopped) = (d.clone(), stop.clone());
+        let busy = std::thread::spawn(move || {
+            while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                other.save_file("busy.txt", b"again").unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        d.save_file("backup/one", b"one").unwrap();
+        d.send_now(most).unwrap();
+        b.sync().unwrap();
+        assert_eq!(b.get("backup/one").unwrap(), b"one");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        busy.join().unwrap();
+        d.send_now(most).unwrap();
+
+        // the pause after a failure far longer than the test
+        d.sender.retry_ms.store(600_000, std::sync::atomic::Ordering::SeqCst);
+        let kept = tmp.path().join("box-away");
+        fs::rename(&box_dir, &kept).unwrap();
+        fs::write(&box_dir, b"away").unwrap();
+        d.save_file("backup/two", b"two").unwrap();
+        assert!(d.send_now(most).is_err(), "not stored with the box away");
+        fs::remove_file(&box_dir).unwrap();
+        fs::rename(&kept, &box_dir).unwrap();
+        d.send_now(most).unwrap();
+        b.sync().unwrap();
+        assert_eq!(b.get("backup/two").unwrap(), b"two");
+        d.lock(Why::Asked);
+        assert!(d.send_now(most).is_err(), "locked");
+    }
+
+    #[test]
+    fn a_save_with_the_box_away_is_sent_when_it_is_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        // the box's folder away, a file in its place: nothing can be put
+        let kept = tmp.path().join("box-away");
+        fs::rename(&box_dir, &kept).unwrap();
+        fs::write(&box_dir, b"away").unwrap();
+        d.save_file("note.txt", b"later").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert!(d.with_client(|c| Ok(c.unsent())).unwrap(), "kept while the box is away");
+        fs::remove_file(&box_dir).unwrap();
+        fs::rename(&kept, &box_dir).unwrap();
+        arrives(&mut b, "note.txt", b"later");
+    }
+
+    #[test]
+    fn a_save_just_before_quitting_is_sent_after_the_next_unlock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        // no uploader: quit before anything could go
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        d.save_file("note.txt", b"just before").unwrap();
+        d.lock(Why::Asked);
+        drop(d);
+        let mut b = second(tmp.path(), keys, &box_dir);
+        b.sync().unwrap();
+        assert!(b.get("note.txt").is_err(), "not sent before the quit");
+        let _d = sending(tmp.path());
+        arrives(&mut b, "note.txt", b"just before");
+    }
+
+    // told before the contents are up (as a sync, and older releases, do):
+    // the other device reads what it had, never an error, and its own save on
+    // top stands beside the newer one, not over it; with the writer closed,
+    // it goes on working, and gets the newer one once the writer is back
+    #[test]
+    fn a_version_still_on_its_way_reads_as_the_one_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let mut b = second(tmp.path(), keys, &box_dir);
+        d.with_client_mut(|c| {
+            c.put("mail/index.json", b"v1").map_err(|e| e.to_string())?;
+            c.sync().map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        arrives(&mut b, "mail/index.json", b"v1");
+        d.with_client_mut(|c| {
+            c.upload_elsewhere = true;
+            c.put("mail/index.json", b"v2").map_err(|e| e.to_string())?;
+            c.put("new.txt", b"new").map_err(|e| e.to_string())?;
+            c.sync().map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        d.lock(Why::Asked);
+        drop(d);
+        b.sync().unwrap();
+        let read = b.read("mail/index.json").unwrap();
+        assert_eq!((read.bytes.as_slice(), read.newer_coming), (&b"v1"[..], true));
+        assert!(matches!(b.get("new.txt"), Err(commonty_storage::Error::OnItsWay(_))));
+        assert!(b.list().iter().all(|l| l.name != "new.txt"));
+        b.put("mail/index.json", b"mine").unwrap();
+        assert_eq!(b.get("mail/index.json").unwrap(), b"mine");
+        let _d = sending(tmp.path());
+        arrives(&mut b, "new.txt", b"new");
+        let mut both: Vec<Vec<u8>> = b.list().into_iter().filter(|l| l.path == "mail/index.json").map(|l| b.get(&l.name).unwrap()).collect();
+        both.sort();
+        assert_eq!(both, [b"mine".to_vec(), b"v2".to_vec()]);
+    }
+
+    // a large file and a folder, the app closed while they go up and opened
+    // again: the other device never lists a file it cannot open
+    #[test]
+    fn a_large_upload_closed_halfway_finishes_and_never_shows_a_broken_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect()
+        };
+        let film = noise(20 << 20);
+        let folder: Vec<(String, Vec<u8>)> = (0..200).map(|i| (format!("folder/{i}"), noise(1 + (i * 977) % 60_000))).collect();
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        d.with_client_mut(|c| c.put("film.mp4", &film).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        for (name, body) in &folder {
+            d.save_file(name, body).unwrap();
+        }
+        // closed as soon as something is on its way up
+        let began = std::time::Instant::now();
+        while !box_dir.join("pieces").exists() && began.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        d.lock(Why::WindowClosed);
+        let openable = |b: &mut Client| {
+            b.sync().unwrap();
+            for l in b.list() {
+                assert!(b.get(&l.name).is_ok(), "{} listed and does not open: {:?}", l.name, b.get(&l.name).err());
+            }
+        };
+        openable(&mut b);
+        // the closed app's uploader has stopped before the next one starts
+        while d.uploading() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        drop(d);
+        let _d = sending(tmp.path());
+        let began = std::time::Instant::now();
+        loop {
+            openable(&mut b);
+            if b.get("film.mp4").is_ok_and(|g| g == film) && folder.iter().all(|(n, body)| b.get(n).is_ok_and(|g| &g == body)) {
+                break;
+            }
+            assert!(began.elapsed() < std::time::Duration::from_secs(60), "never all there: {} files", b.list().len());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
     }
 }

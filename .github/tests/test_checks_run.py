@@ -3,6 +3,7 @@
 here until a workflow names it, or it is listed below with why not.
 Run: python3 -m unittest discover -s .github/tests -p 'test_*.py'"""
 import glob
+import importlib.util
 import json
 import os
 import pathlib
@@ -23,8 +24,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 ELSEWHERE = {
     "android-clippy": ("app.yml", "cargo clippy --no-deps --target aarch64-linux-android"),
     "boxes": ("os.yml", "nix eval --json .#nixosConfigurations"),
-    "merge-queue": ("vm.yml", "bash tests/ci/queue.sh"),
-    "proofs-current": ("proofs.yml", "\n  current:\n"),
+        "proofs-current": ("proofs.yml", "\n  current:\n"),
     "storage": ("storage.yml", "-p commonty-storage -p"),
     "transport": ("storage.yml", "-p commonty-transport"),
     "app": ("app.yml", "./check-native-ui.sh"),  # and app-audit, app-mail-frame in os.yml
@@ -54,25 +54,22 @@ ALLOWED = {
 # built as part of the VM tests that boot them (their very derivation)
 BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos"}
 
-# tests of the runner's old self-hosted setup that fail on main: not run
-# until .github/runner goes or they are rewritten
-FAILING = {
-    ".github/runner/test_runner.py": [
-        "test_only_own_branches_and_dispatches_reach_the_kvm_runner",
-        "test_vm_required_fails_for_forks_and_for_anything_but_success",
-    ],
-}
-
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
-    ".github/tests/test_*.py": (".github/workflows/vm.yml", "discover -s .github/tests -p 'test_*.py'"),
+    ".github/tests/test_*.py": (".github/workflows/os.yml", "discover -s .github/tests -p 'test_*.py'"),
     ".github/release/test_*.py": (".github/workflows/os.yml", "discover -s .github/release -p 'test_*.py'"),
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
-    ".github/runner/test_*.py": (".github/workflows/os.yml", "test_runner.Setup"),
+    ".github/runner/test_*.py": (".github/workflows/os.yml", "discover -s .github/runner -p 'test_*.py'"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
+    "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
+    "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
+    "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
+    "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
-    "tests/ci/queue.sh": (".github/workflows/vm.yml", "bash tests/ci/queue.sh"),
+    "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
+    "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
@@ -84,7 +81,25 @@ FILES = {
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
+    "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
+    "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
+}
+
+# scripts under tests/ that nothing runs, and why not: everything else under
+# tests/ that is Python or JavaScript is read by a check (a VM test's
+# <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
+UNUSED = {
+    # a debugging run of the Windows guest that ends by raising; no check
+    # names it (docs/internal/windows-runner-handoff.md)
+    "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
+    # the unlock service's first stand-in; the VM tests run the real Worker
+    # (tests/disks/worker.nix) and nothing has read this since
+    "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",
+    # a tuned adapter's making, on the laptop with a GPU and a teacher model
+    # (tests/monty/tuning/README.md)
+    "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
+    "tests/monty/tuning/train_lora.py": "by hand: a GPU",
 }
 
 # the crates each check of os.yml's rust-checks tests (app.yml and storage.yml
@@ -119,17 +134,11 @@ def workflows():
 
 
 def checks():
-    """name -> whether it is a NixOS test (vm.yml finds and runs those), read
-    from tests/default.nix's attribute set"""
-    body = text("tests/default.nix")
-    body = body[body.index("\nin\n{\n") + len("\nin\n{\n"):]
-    out = {}
-    for m in re.finditer(r"^  ([a-z][a-z0-9-]*) =(.*(?:\n(?:   .*|)$)*)", body, re.M):
-        value = m.group(2).strip()
-        out[m.group(1)] = bool(re.match(r"(vm |fromEnrolled|enrolled\b)|.*runNixOSTest", value, re.S))
-    for m in re.finditer(r"^  inherit ([a-z0-9 -]+);", body, re.M):
-        out.update(dict.fromkeys(m.group(1).split(), True))  # the let's VM tests
-    return out
+    """name -> whether it is a NixOS test, as vm.yml reads them"""
+    spec = importlib.util.spec_from_file_location("vm_order", ROOT / ".github/vm-order.py")
+    order = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(order)
+    return order.checks(text("tests/default.nix"))
 
 
 def named():
@@ -166,12 +175,18 @@ class Checks(unittest.TestCase):
         for n in ran:
             self.assertIn(n, names, f"a workflow names {n}, which is no check")
 
-    @unittest.skipUnless(shutil.which("nix"), "no nix")
+    @unittest.skipUnless(shutil.which("nix") or os.environ.get("VM_PLAN_NEEDS_NIX"), "no nix")
     def test_the_names_read_are_the_flake_s(self):
-        out = subprocess.run(
-            ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-             "--apply", "builtins.attrNames"], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(sorted(checks()), sorted(json.loads(out)))
+        def flake(apply):
+            return json.loads(subprocess.run(
+                ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
+                 "--apply", apply], capture_output=True, text=True, check=True).stdout)
+
+        read = checks()
+        self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))
+        # a NixOS test has a driver: vm.yml runs exactly these
+        self.assertEqual(sorted(n for n, vm in read.items() if vm),
+                         sorted(flake("cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)")))
 
 
 class Files(unittest.TestCase):
@@ -193,11 +208,29 @@ class Files(unittest.TestCase):
             else:
                 self.assertIn(line, text(where), f)
 
-    def test_the_failing_ones_are_still_failing_ones(self):
-        for f, names in FAILING.items():
-            for name in names:
-                self.assertIn(f"def {name}(", text(f))
-                self.assertNotIn(f".{name}", workflows())
+    def test_every_script_under_tests_is_read_by_a_check(self):
+        default = text("tests/default.nix")
+        # a VM test is vm "<area>" "<name>" (its script <area>/<name>.py, or another's: script = "<name>")
+        pairs = set(re.findall(r'"([a-z0-9-]+)"\s+"([a-z0-9-]+)"', default))
+        scripts = set(re.findall(r'script\s*=\s*"([a-z0-9-]+)"', default))
+        readers = {f: (ROOT / f).read_text(errors="replace") for f in subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "tests", ".github", "app/check-native-ui.sh"],
+            capture_output=True, text=True, check=True).stdout.split()
+            if f.endswith((".nix", ".sh", ".py", ".yml")) and f != ".github/tests/test_checks_run.py"}
+        left = []
+        for path in sorted(glob.glob(f"{ROOT}/tests/**/*.py", recursive=True) + glob.glob(f"{ROOT}/tests/**/*.js", recursive=True)):
+            f = os.path.relpath(path, ROOT)
+            parts = f.split("/")
+            if {"node_modules", "target"} & set(parts):
+                continue
+            stem = parts[-1].rsplit(".", 1)[0]
+            used = (len(parts) == 3 and ((parts[1], stem) in pairs or stem in scripts)) or any(
+                parts[-1] in t and g != f for g, t in readers.items())
+            if f in UNUSED:
+                self.assertFalse(used, f"{f} is read by a check now: take it off UNUSED")
+            elif not used:
+                left.append(f)
+        self.assertEqual(left, [], "nothing reads these: a check, or UNUSED with why not")
 
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))

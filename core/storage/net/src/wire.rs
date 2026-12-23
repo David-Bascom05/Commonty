@@ -64,6 +64,14 @@ pub enum Op {
     ListPage = 26,
     // RecoveryCommit with its pins as chunks already stored on the box
     RecoveryCommitListed = 27,
+    // an owner's own name for a box's home (locate::Named), from one of its
+    // devices: body its JSON; kept in the reach book (docs/design/addresses.md)
+    Home = 28,
+    // a member's device places a service (copies.rs): body the signed
+    // placement and, for a box that is not the member's, allowance tokens.
+    // Never taken through the Cloudflare relay: which boxes hold copies of
+    // one thing is not Cloudflare's to see
+    Place = 29,
 }
 
 impl Op {
@@ -96,6 +104,8 @@ impl Op {
             25 => Op::ProtectionReceipt,
             26 => Op::ListPage,
             27 => Op::RecoveryCommitListed,
+            28 => Op::Home,
+            29 => Op::Place,
             _ => return None,
         })
     }

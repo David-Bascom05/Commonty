@@ -101,6 +101,30 @@ object Phone {
         )
     }
 
+    // What the phone calls itself, to tell the person who is asking to join
+    @JvmStatic
+    fun model(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("text", android.os.Build.MODEL ?: "phone").toString()
+
+    // A commonty.org/add link the app was opened with (a camera app read the
+    // code): kept in memory until the window takes it, once
+    @Volatile
+    private var link: String? = null
+
+    fun opened(intent: Intent?) {
+        val data = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+        val add = (data.scheme == "https" && data.host == "commonty.org" && data.path == "/add") ||
+            (data.scheme == "commonty" && data.host == "add")
+        if (add) link = data.toString()
+    }
+
+    @JvmStatic
+    fun openedLink(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val l = link
+        link = null
+        return if (l == null) ok() else JSONObject().put("text", l).toString()
+    }
+
     // An attachment, saved where the person picks in the system's dialog;
     // the app learns no path, and keeps no copy
     @JvmStatic
@@ -223,7 +247,7 @@ object Phone {
         )
         val text = if (count == 1) "1 new message" else "$count new messages"
         val note = NotificationCompat.Builder(context, MAIL_CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle("Commonty")
             .setContentText(text)
             .setContentIntent(open)

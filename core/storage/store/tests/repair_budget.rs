@@ -68,7 +68,7 @@ fn throttled_repair_does_not_fetch_or_decode_piece_payloads() {
     let owner = c.signers();
     let arbiter = LocalArbiter::from_seed([5; 32]);
     let throttle = Throttle::new(1);
-    let helpers = Helpers { arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
+    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
     for round in 0..2 {
         for s in &raw { s.read_bytes.store(0,Ordering::SeqCst); }
         let r = run_box(&fleet, 1, &owner, &|_| 0, &helpers);
@@ -128,7 +128,7 @@ fn a_holder_that_does_not_answer_is_silent_not_lost() {
     let owner = c.signers();
     let arbiter = LocalArbiter::from_seed([5; 32]);
     let throttle = Throttle::new(0);
-    let helpers = Helpers { arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
+    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
     let copies = || raw.iter().map(|s| s.list("pieces/").unwrap_or_default().len()).sum::<usize>();
     // the first box does not answer: its piece is not rebuilt
     raw[0].offline.store(true, Ordering::SeqCst);
@@ -140,4 +140,49 @@ fn a_holder_that_does_not_answer_is_silent_not_lost() {
     raw[0].delete(&piece_name(&bundle, 2, 1, 0)).unwrap();
     let r = run_box(&fleet, 1, &owner, &|_| 0, &helpers);
     assert_eq!(r.rebuilt, 1, "{r:?}");
+}
+
+// A box whose copy has a good header and a changed block is found by its
+// siblings' spot check, the boxes' own (the storage Worker sees no stripe),
+// and the piece is rebuilt; a round that reads headers alone does not see it.
+#[test]
+fn a_changed_block_behind_a_good_header_is_found_by_the_spot_check() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    let raw: Vec<_> = (0..4).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, s) in raw.iter().enumerate() {
+        c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), s.clone() as Arc<dyn PieceStore>);
+    }
+    let signer = c.device_key();
+    let data = bytes(2 * 4096, 7);
+    let bundle = *blake3::hash(&data).as_bytes();
+    let (len, pieces) = erasure::split(&data, 2, 1).unwrap();
+    let mut st = Stripe { bundle, k: 2, m: 1, piece_len: len as u64, len: data.len() as u64,
+        fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![] };
+    for (j, p) in pieces.iter().enumerate() {
+        let (mut file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
+        st.fingerprints.push(fp);
+        st.roots.push(fp);
+        st.holders.push(Holder { piece: j as u64, place: j as u64 + 1, gen: 0 });
+        if j == 0 {
+            // its one block, changed; the header stands
+            *file.last_mut().unwrap() ^= 1;
+        }
+        raw[j].put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
+    }
+    st.sign(signer.as_ref());
+    for s in &raw[..3] {
+        s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+    }
+    let fleet = c.fleet();
+    let owner = c.signers();
+    let arbiter = LocalArbiter::from_seed([5; 32]);
+    let throttle = Throttle::new(0);
+    let quiet = commonty_storage::repair::Quiet::default();
+    let round = |spots: u32| {
+        let h = Helpers { spots, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &quiet };
+        (1..3).map(|me| run_box(&fleet, me, &owner, &|_| 0, &h).rebuilt).sum::<usize>()
+    };
+    assert_eq!(round(0), 0);
+    assert_eq!(round(1), 1);
 }

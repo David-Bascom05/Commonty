@@ -105,7 +105,15 @@
       "secrets": ["FCM_SERVICE_ACCOUNT", "TO", "WORKER_SEED"],
       "workers_dev": true,
       "domains": ["storage.commonty.org"],
-      "health": [{ "url": "https://storage.commonty.org/feed/challenge", "status": 200, "contains": "challenge" }]
+      "health": [{ "url": "https://storage.commonty.org/feed/challenge", "status": 200, "contains": "challenge" }],
+      "no_way_back": [
+        {
+          "url": "https://storage.commonty.org/storage/boxes",
+          "field": "sig",
+          "code": "commonty storage boxes list v1",
+          "why": "A box that has taken a dated boxes list takes no other, so 24 hours after such a deploy no box would accept any other box and repair would stop. Go forward instead: fix the current version (docs/internal/releases.md, Workers)."
+        }
+      ]
     },
     "unlock": {
       "script": "commonty-os-unlock",
@@ -131,9 +139,12 @@
         { "type": "plain_text", "name": "FLEET_OWNER", "fleet": "usersOwner" },
         { "type": "plain_text", "name": "LINK_ORIGIN", "text": "https://commonty.org" },
         { "type": "service", "name": "MAIL", "service": "commonty-mail-v2", "environment": "production" },
+        { "type": "plain_text", "name": "STORAGE_URL", "fleet": "storageUrl" },
+        { "type": "plain_text", "name": "STORAGE_WORKER_KEY", "fleet": "storageWorkerKey" },
         { "type": "durable_object_namespace", "name": "USERS", "class_name": "Users" }
       ],
       "secrets": ["NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
+      "optional_secrets": { "ALLOWANCE_SEED": "allowance tokens are off until it is set (docs/design/addresses.md, Copies across homes)" },
       "domains": ["users.commonty.org"],
       "health": [{ "url": "https://users.commonty.org/v1/info", "status": 200 }]
     },

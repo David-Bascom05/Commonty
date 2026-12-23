@@ -14,6 +14,9 @@ crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: NothingChecked
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Partial
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Verdict :: Verified
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache :: pub repo: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Cache :: pub write: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub assignment: JobAssignment
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Grant :: pub eligibility_receipt: String
@@ -24,6 +27,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub actions: Option<commonty_ci_workflow::actions::Lock>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub branch: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub cache: Option<Cache>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub context: Option<commonty_ci_workflow::context::Context>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub deployment: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub effect: EffectClass
@@ -35,6 +39,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub network: Network
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub private: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub requirements: ResourceRequest
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub resolved: Option<commonty_ci_workflow::graph::Resolved>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub revision: String
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub secrets: Vec<String>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub source: String
@@ -127,7 +132,7 @@ crate::private: #[derive(Serialize, Deserialize)] pub struct Deliveries :: pub p
 crate::private: pub const PERMIT_SECONDS: u64
 crate::private: pub fn open_results(kept: &Kept, result: &[u8], log: &[u8], artifacts: &[u8]) -> Result<(Output, Vec<u8>, Vec<u8>), String>
 crate::private: pub fn output_scope(job: &str, purpose: &str) -> [u8; 32]
-crate::private: pub fn prepare(mut input: Input, bundle: &[u8], subject: &dyn crate::subject::Subject, owner: &SigningKey, info: &TransportInfo, pins: &Pins, sequence: u64, now: u64) -> Result<Prepared, String>
+crate::private: pub fn prepare(mut input: Input, bundle: &[u8], subject: &dyn crate::subject::Subject, owner: &SigningKey, info: &TransportInfo, pins: &Pins, sequence: u64, now: u64, secrets: &[(String, zeroize::Zeroizing<String>, String)]) -> Result<Prepared, String>
 crate::private: pub struct Prepared
 crate::private: pub struct Prepared :: pub deliveries: Vec<u8>
 crate::private: pub struct Prepared :: pub kept: Kept

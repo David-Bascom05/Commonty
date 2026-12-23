@@ -49,6 +49,31 @@ pub async fn direct_with(
     .await
 }
 
+// The same, and noting for homes (observe.rs) where each box of the list
+// that made a request this box took came from: one for this box, fresh and
+// signed by a box in the Peer role (Handle::handle_seen), never the users
+// log nor a replay. The address stays in memory.
+pub async fn direct_observed(
+    listener: tokio::net::TcpListener,
+    server: Arc<dyn crate::disks::Handle>,
+    key: SigningKey,
+    observer: Arc<crate::observe::Observer>,
+    listed: Arc<crate::listed::Listed>,
+) -> std::io::Result<()> {
+    crate::noise::serve_from(
+        listener,
+        key,
+        Arc::new(move |frame: &[u8], from: std::net::SocketAddr| {
+            let (answer, seen) = server.handle_seen(frame);
+            if let Some(k) = seen.filter(|k| listed.has(k)) {
+                observer.note(k, from, now());
+            }
+            answer
+        }),
+    )
+    .await
+}
+
 // The relay leg: the box dials out (it is behind a home router), proves its
 // key, and answers what comes down the socket. A frame is a 4-byte id and the
 // request; the answer goes back under the same id.
@@ -124,10 +149,20 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                     };
                     let s = server.clone();
                     let out = out.clone();
+                    let k = key.clone();
                     handlers.spawn(async move {
                         let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
                         drop(data);
+                        // a placement never comes through the Cloudflare relay
+                        if let Ok((req, rid)) = crate::wire::Request::open(&frame) {
+                            if req.op == crate::wire::Op::Place {
+                                let mut msg = id.to_vec();
+                                msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
+                                let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
+                                return;
+                            }
+                        }
                         let Ok((answer, permit)) = tokio::task::spawn_blocking(move || (s.handle(&frame), permit)).await else { return; };
                         if answer.len() > MOST_FRAME { return; }
                         let mut msg = Vec::with_capacity(4 + answer.len());
@@ -611,19 +646,30 @@ impl Repairer {
     // already says how, else through the Cloudflare relay, sealed. Returns
     // how many records were newer.
     pub fn pull_book(&self) -> usize {
+        self.pull_book_at(now(), true)
+    }
+
+    // An hour's round of it at `t`, or between two only from the boxes whose
+    // time to be asked again has come (book_asks.rs)
+    pub fn pull_book_at(&self, t: u64, round: bool) -> usize {
         let (Some(listed), Ok(Some(worker))) = (&self.listed, self.cfg.worker_key()) else {
             return 0;
         };
         let me = self.own_key.verifying_key().to_bytes();
-        let mut others: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
-        let mut taken = 0;
-        for _ in 0..2 {
-            if others.is_empty() {
-                break;
+        let boxes: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
+        let keys: Vec<Key> = boxes.iter().map(|b| b.key).collect();
+        let ask = {
+            let mut asks = listed.asks();
+            if round {
+                asks.round(&keys)
+            } else {
+                asks.know(&keys, &listed.missing(&me), t);
+                asks.due(t)
             }
-            let mut r = [0u8; 8];
-            let _ = getrandom::getrandom(&mut r);
-            let b = others.swap_remove((u64::from_le_bytes(r) % others.len() as u64) as usize);
+        };
+        let mut taken = 0;
+        for key in ask {
+            let Some(b) = boxes.iter().find(|b| b.key == key) else { continue };
             let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
             // first contact may go through the Cloudflare relay: urgent, as
             // the book is what takes this box's traffic off it
@@ -632,11 +678,30 @@ impl Repairer {
                 store = store.with_link(l.clone());
             }
             match crate::reach::ask(&store, &worker) {
-                Ok(book) => taken += listed.take_book(book),
-                Err(e) => eprintln!("reach book: not from {}: {e}", b.name),
+                Ok(book) => {
+                    taken += listed.take_book(book);
+                    // one whose own record does not count (its clock is days
+                    // off) is not asked every few seconds for it
+                    if listed.missing(&me).contains(&key) {
+                        listed.asks().failed(key, t);
+                    } else {
+                        listed.asks().answered(&key);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => listed.asks().held_back(key, t),
+                Err(e) => {
+                    eprintln!("reach book: not from {}: {e}", b.name);
+                    listed.asks().failed(key, t);
+                }
             }
         }
+        listed.asks().know(&keys, &listed.missing(&me), t);
         taken
+    }
+
+    // when the next box is to be asked again, if any is
+    pub fn book_next(&self) -> Option<u64> {
+        self.listed.as_ref()?.asks().next()
     }
 
     // tells the Worker which network key is this box's, once it takes it,
@@ -691,21 +756,30 @@ impl Repairer {
         let Some(worker_key) = w.receipts else {
             return;
         };
-        let (seen, named) = match w.where_now() {
-            Ok(found) => found,
+        // regions from the Worker; homes from what the boxes saw of each
+        // other and the owners' names, both in the reach book
+        let seen = match w.where_now() {
+            Ok((seen, _)) => seen,
             Err(e) => {
                 eprintln!("where: not heard: {e}");
                 return;
             }
         };
+        let (homes, named) = self.listed.as_ref().map(|l| l.homes()).unwrap_or_default();
+        // a name counts only from the fleet owner's devices (the owners the
+        // box's sealed settings list), never another member's
+        // the book's names are checked already (Listed::homes, by the piece
+        // server's fleet_named_ok); again here, never an owner removed
         let signers: Vec<Signers> = self
-            .serving()
+            .owners
             .iter()
+            .filter(|o| !self.removed.has(o))
             .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
             .collect();
+        let t = now();
         let located = locate_with(&seen, &named, &worker_key, &|n| {
-            signers.iter().any(|s| n.valid(s))
-        });
+            crate::reach::named_ok(n, t) && signers.iter().any(|s| n.valid(s))
+        }, &homes);
         *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
     }
 
@@ -760,7 +834,7 @@ impl Repairer {
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
             if left == 0 { complete_cycle = false; break; }
-            let helpers = Helpers {
+            let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
                 now: t,
@@ -928,26 +1002,31 @@ pub fn lan_addrs(listen: &str) -> Vec<String> {
         s.connect(to).ok()?;
         Some(s.local_addr().ok()?.ip())
     };
-    let mut out = Vec::new();
-    if let Some(IpAddr::V4(ip)) = source("0.0.0.0:0", "192.0.2.1:9") {
-        if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
-            out.push(format!("http://{ip}:{port}"));
-        }
-    }
-    if let Some(IpAddr::V6(ip)) = source("[::]:0", "[2001:db8::1]:9") {
-        let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
-        if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
-            out.push(format!("http://[{ip}]:{port}"));
-        }
-    }
-    // never one the arbiter refuses (a machine numbered from a documentation
-    // range names none)
-    out.retain(|a| crate::arbiter::addr_ok(a));
-    out
+    let found = [source("0.0.0.0:0", "192.0.2.1:9"), source("[::]:0", "[2001:db8::1]:9")];
+    found.into_iter().flatten().filter(|ip| others_take(*ip)).map(|ip| format!("http://{}", std::net::SocketAddr::new(ip, port))).collect()
+}
+
+// An address the others refuse is not signed: a box or app of 0.46 refuses
+// the whole list for one, the good ones too, and all it asks this box then
+// goes through the Cloudflare relay
+fn others_take(ip: std::net::IpAddr) -> bool {
+    crate::arbiter::addr_ok(&format!("http://{}", std::net::SocketAddr::new(ip, crate::arbiter::PIECE_PORT)))
 }
 
 #[cfg(test)]
 mod lan_tests {
+    // a NixOS test network's IPv6 (storage-mixed-direct, 2026-12-23)
+    #[test]
+    fn a_box_signs_no_address_the_others_refuse() {
+        let takes = |ip: &str| super::others_take(ip.parse().unwrap());
+        for good in ["192.168.1.20", "10.1.0.11", "100.64.0.9", "2a00:1450:4001:80b::1", "fd00::20"] {
+            assert!(takes(good), "{good}");
+        }
+        for bad in ["2001:db8:1::1", "192.0.2.7", "127.0.0.1", "169.254.1.1", "::1", "fe80::1", "0.0.0.0"] {
+            assert!(!takes(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn a_box_names_only_addresses_on_its_port() {
         let http = vec!["http://192.168.1.20:7480".to_string()];

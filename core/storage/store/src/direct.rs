@@ -181,6 +181,7 @@ impl Client {
         // commitment before the caller sees a protected successful save.
         let established=self.protection_established();
         match self.commit_recovery() {
+            _ if self.store_first => (),
             Ok(protection) if protection.established && !protection.current_protected=>return Err(Error::Refused("direct save awaits protected recovery admission".into())),
             Err(error) if established=>return Err(error),
             _=>(), // Bootstrap remains explicitly best effort in protection status.

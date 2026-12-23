@@ -44,6 +44,16 @@ jobs:
       models: ${{ steps.changes.outputs.proofs_models }}
       code: ${{ steps.changes.outputs.proofs_code }}
     steps:
+      # a run's base is a full commit id or none (the merge queue's, or a full
+      # run by hand); anything else is refused, never measured against
+      - name: The base, a full commit id or none
+        env:
+          BASE_IN: ${{ inputs.base }}
+        run: |
+          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base must be a full commit id, not $BASE_IN"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -62,7 +72,7 @@ jobs:
   # the queue's runs only: main runs no CI (docs/design/ci.md); on main this
   # workflow builds the Lean caches the queue's runs read, when their keys are new
   proofs-required:
-    if: always() && github.ref != 'refs/heads/main'
+    if: always() && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
     steps:
@@ -81,7 +91,7 @@ jobs:
   # Rust changed but the Lean was not extracted again: the proofs are of old code
   current:
     needs: changes
-    if: needs.changes.outputs.current == 'true' && github.ref != 'refs/heads/main'
+    if: needs.changes.outputs.current == 'true' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,9 +139,9 @@ jobs:
       # built here nor kept in ours: two copies of them pushed main's Rust
       # caches out of the 10 GB the repository is given
       # on main only to build a cache whose key is new
-      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true'
+      - if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) || steps.build.outputs.cache-hit != 'true' }}
         run: lake exe cache get
-      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true'
+      - if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) || steps.build.outputs.cache-hit != 'true' }}
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
@@ -146,7 +156,7 @@ jobs:
           path: proofs/model/.lake/build
           key: ${{ steps.build.outputs.cache-primary-key }}
       - name: Axioms audit
-        if: github.ref != 'refs/heads/main'
+        if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
         run: |
           out=$(lake env lean Axioms.lean 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
@@ -196,9 +206,9 @@ jobs:
           path: proofs/code/lean/.lake/packages/aeneas
           key: lake-aeneas-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}
       # on main only to build a cache whose key is new
-      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true'
+      - if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true' }}
         run: lake exe cache get
-      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true'
+      - if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true' }}
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
@@ -218,7 +228,7 @@ jobs:
           path: proofs/code/lean/.lake/packages/aeneas
           key: ${{ steps.aeneas.outputs.cache-primary-key }}
       - name: Axioms audit
-        if: github.ref != 'refs/heads/main'
+        if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
         run: |
           out=$(lake env lean Audit.lean 2>&1) || { echo "$out"; exit 1; }
           echo "$out"

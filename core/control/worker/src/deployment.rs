@@ -100,7 +100,6 @@ impl Deployment {
             if crate::authority::key(&pin.node.key).is_err()
                 || pin.node.id == 0
                 || pin.node.epoch == 0
-                || pin.node.home.len() > 64
                 || pin.node.capabilities.len() > 64
                 || name.is_empty()
                 || name.len() > 64

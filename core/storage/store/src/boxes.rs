@@ -33,6 +33,66 @@ pub fn says_absent(e: &io::Error) -> bool {
         && (e.raw_os_error().is_some() || e.get_ref().is_some_and(|i| i.is::<Absent>()))
 }
 
+/// The answers of a store that keeps no retention: every question about
+/// commits, pins, grants and receipts is "no". For stores that really are
+/// none (a directory of join mail, a test's memory); a store that wraps
+/// another passes each question on instead, and the trait has no defaults so
+/// that one which forgets does not compile.
+#[macro_export]
+macro_rules! no_retention {
+    () => {
+        fn retention_capability(&self) -> std::io::Result<bool> { Ok(false) }
+        fn commit_recovery(&self, _: &str, _: &[u8], _: &[(String, [u8; 32])]) -> std::io::Result<()> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "store has no recovery admission authority"))
+        }
+        fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &$crate::recovery_list::ListRef) -> std::io::Result<()> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "store has no chunked recovery admission"))
+        }
+        fn retention_protected(&self, _: &str) -> std::io::Result<bool> { Ok(false) }
+        fn latch_protection(&self, _: &str) -> std::io::Result<()> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "store has no protection policy authority"))
+        }
+        fn protection_receipt(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no signed protection latch"))
+        }
+        fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no retention authority"))
+        }
+        fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no shared retention authority"))
+        }
+        fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no shared retention authority"))
+        }
+        fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no verified expiry inventory"))
+        }
+        fn recovery_receipt(&self, _: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no durable receipt authority"))
+        }
+        fn admit_recovery_certificate(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no recovery certificate authority"))
+        }
+        fn reserve_capacity(&self, _: &str, _: u64) -> std::io::Result<u64> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no capacity authority"))
+        }
+        fn capacity_grant(&self, _: &str) -> std::io::Result<u64> { Ok(0) }
+        fn charged_usage(&self, _: &str) -> std::io::Result<u64> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no authoritative usage"))
+        }
+    };
+}
+
+/// A page of `names` (PieceStore::list_page) for a store that lists whole
+pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<Vec<String>> {
+    if limit == 0 || limit > 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "inventory page limit must be 1..=1024"));
+    }
+    names.sort();
+    names.dedup();
+    Ok(names.into_iter().filter(|n| n.as_str() > after).take(limit).collect())
+}
+
 pub trait PieceStore: Send + Sync {
     // whole or not at all: a crash leaves the old blob or none, never part
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
@@ -44,55 +104,39 @@ pub trait PieceStore: Send + Sync {
     fn list(&self, prefix: &str) -> io::Result<Vec<String>>;
     /// Lexical page; callers use the last name as the next exclusive cursor.
     /// Mutating inventories require a new pass to observe earlier insertions.
-    fn list_page(&self,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
-        if limit==0 || limit>1024 {return Err(io::Error::new(io::ErrorKind::InvalidInput,"inventory page limit must be 1..=1024"));}
-        let mut names=self.list(prefix)?;names.sort();names.dedup();
-        Ok(names.into_iter().filter(|n|n.as_str()>after).take(limit).collect())
-    }
+    fn list_page(&self,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>>;
 
     fn free(&self) -> io::Result<u64>;
     // free and total bytes; a total of 0 is a box that does not say
-    fn space(&self) -> io::Result<(u64, u64)> {
-        self.free().map(|f| (f, 0))
-    }
+    fn space(&self) -> io::Result<(u64, u64)>;
     // a box's other disks than this one: each number, free and total bytes,
     // and whether it is up; none for a store of one disk, and for a box too
     // old to say (commonty_storage_core::disks::disks_or_one)
-    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
-        Ok(vec![])
-    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>;
     // whether the store takes account chains from a checkpoint (CTYACCT2,
     // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
     // too old to read them answers without saying; an error is neither (ask
     // again). A store that checks no chain takes any
-    fn takes_checkpoints(&self) -> io::Result<bool> {
-        Ok(true)
-    }
-    fn retention_capability(&self) -> io::Result<bool> { Ok(false) }
-    fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no recovery admission authority"))
-    }
+    fn takes_checkpoints(&self) -> io::Result<bool>;
+    fn retention_capability(&self) -> io::Result<bool>;
+    fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()>;
     /// The same commit with its pins as a chunk list (recovery_list::split of
     /// the sorted pins, names relative to the commit's namespace), each chunk
     /// already stored there under `recovery/metadata/`. A list of any length
     /// travels as its small index.
-    fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &crate::recovery_list::ListRef) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no chunked recovery admission"))
-    }
-    fn retention_protected(&self, _namespace: &str) -> io::Result<bool> { Ok(false) }
-    fn latch_protection(&self, _namespace: &str) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no protection policy authority"))
-    }
-    fn protection_receipt(&self, _namespace:&str)->io::Result<Vec<u8>> {Err(io::Error::new(io::ErrorKind::Unsupported,"no signed protection latch"))}
-    fn authority_key(&self) -> io::Result<[u8; 32]> { Err(io::Error::new(io::ErrorKind::Unsupported, "no retention authority")) }
-    fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]> { Err(io::Error::new(io::ErrorKind::Unsupported, "no shared retention authority")) }
-    fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()> { Err(io::Error::new(io::ErrorKind::Unsupported, "no shared retention authority")) }
-    fn retirement_proof(&self, _name: &str) -> io::Result<Vec<u8>> { Err(io::Error::new(io::ErrorKind::Unsupported, "no verified expiry inventory")) }
-    fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>> { Err(io::Error::new(io::ErrorKind::Unsupported, "no durable receipt authority")) }
-    fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()> { Err(io::Error::new(io::ErrorKind::Unsupported, "no recovery certificate authority")) }
-    fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no capacity authority")) }
-    fn capacity_grant(&self, _namespace: &str) -> io::Result<u64> { Ok(0) }
-    fn charged_usage(&self, _namespace: &str) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no authoritative usage")) }
+    fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &crate::recovery_list::ListRef) -> io::Result<()>;
+    fn retention_protected(&self, _namespace: &str) -> io::Result<bool>;
+    fn latch_protection(&self, _namespace: &str) -> io::Result<()>;
+    fn protection_receipt(&self, _namespace:&str)->io::Result<Vec<u8>>;
+    fn authority_key(&self) -> io::Result<[u8; 32]>;
+    fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>;
+    fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>;
+    fn retirement_proof(&self, _name: &str) -> io::Result<Vec<u8>>;
+    fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>>;
+    fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>;
+    fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64>;
+    fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>;
+    fn charged_usage(&self, _namespace: &str) -> io::Result<u64>;
 }
 
 impl DirStore {
@@ -882,6 +926,12 @@ impl PieceStore for DirStore {
         let namespace = namespace.trim_end_matches('/');
         crate::retention_rpc::charged_namespace(self,namespace)
     }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
 }
 
 // free and total bytes of the disk holding `dir`
@@ -1365,6 +1415,18 @@ impl PieceStore for MemStore {
     fn space(&self) -> io::Result<(u64, u64)> {
         let free = self.free()?;
         Ok((free, self.capacity.load(Ordering::SeqCst)))
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        crate::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

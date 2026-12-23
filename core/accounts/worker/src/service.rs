@@ -484,7 +484,12 @@ pub struct Reply {
     // cold start does not load (orgs.rs, Book::ensure)
     pub need: Vec<String>,
     pub list: Option<String>,
+    // seconds to wait before asking again, on a refusal that passes by itself
+    pub retry_after: Option<u64>,
 }
+
+/// How often one request is asked again for the rows it names (glue.rs).
+pub const MOST_ASKS: usize = 4;
 
 // changes `start`..`end` of a record, read from storage and sent as
 // { record, count, changes }
@@ -506,7 +511,8 @@ impl Reply {
             page: None,
             need: Vec::new(),
             list: None,
-}
+            retry_after: None,
+        }
     }
 
     pub(crate) fn error(status: u16, message: &str) -> Reply {
@@ -518,7 +524,23 @@ impl Reply {
             page: None,
             need: Vec::new(),
             list: None,
-}
+            retry_after: None,
+        }
+    }
+
+    // a refusal that passes: the wait in the body, where older clients do
+    // not look, and in Retry-After
+    pub(crate) fn wait(status: u16, message: &str, secs: u64) -> Reply {
+        let mut r = Reply::error(status, message);
+        r.body = json!({ "error": message, "retry_after": secs }).to_string();
+        r.retry_after = Some(secs);
+        r
+    }
+
+    /// What a request still naming rows after MOST_ASKS is told: asking
+    /// again as it is would end the same way, so not "busy".
+    pub fn asked_too_much() -> Reply {
+        Reply::error(500, "this request needs more stored rows than the service reads for one request")
     }
 
     fn failure(f: Failure) -> Reply {
@@ -660,6 +682,8 @@ pub struct Service {
     pub(crate) guestbook: crate::guestbook::Book,
     // sign-in attempts per account and source, in memory only (limits.rs)
     limits: crate::limits::Limits,
+    // allowance tokens (allowance.rs)
+    pub(crate) allowance: crate::allowance::Allowance,
     // closed accounts whose expiry the rules refused (never expected): not
     // asked again until a restart, so the alarm does not ring for them
     stuck: std::collections::BTreeSet<Key>,
@@ -726,6 +750,7 @@ impl Service {
             visibility: crate::visibility::Visibility::default(),
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
+            allowance: Default::default(),
             stuck: Default::default(),
             source: None,
         }
@@ -848,6 +873,7 @@ impl Service {
         self.numbers.supply(key, value.clone());
         self.visibility.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
+        self.allowance.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -858,6 +884,10 @@ impl Service {
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        if prefix == crate::allowance::SPENT {
+            self.allowance.supply_list(prefix, keys);
+            return;
+        }
         self.access.listed = Some((prefix.to_string(), keys));
     }
 
@@ -869,7 +899,10 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
-            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) || k.starts_with(crate::content::REFS) {
+            if k == crate::content::SWEPT {
+                continue;
+            }
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) || k.starts_with(crate::content::REFS) || k.starts_with(crate::content::UNSAVED) {
                 s.content.supply(&k, Some(v));
                 continue;
             }
@@ -1630,7 +1663,8 @@ impl Service {
             page: None,
             need: Vec::new(),
             list: None,
-})
+            retry_after: None,
+        })
     }
 
     // POST /v1/hold {invite, name, signature}: 30 minutes, never in the log
@@ -1694,10 +1728,12 @@ impl Service {
 };
         }
         if self.mailbox.len() >= MAILBOX_MAX {
+            // room comes when the oldest message's time is up
+            let oldest = self.mailbox.values().map(|m| m.at).min().unwrap_or(now);
             return Reply {
                 writes: w,
-                ..Reply::error(503, "the mailbox is full: try again in a few minutes")
-};
+                ..Reply::wait(503, "the mailbox is full: try again in a few minutes", oldest.saturating_add(MAILBOX_SECS).saturating_sub(now))
+            };
         }
         let m = Mail {
             at: now,
@@ -2101,6 +2137,7 @@ impl Service {
                 page: None,
                 need: Vec::new(),
                 list: None,
+                retry_after: None,
 },
             _ => Reply::error(404, "nothing there"),
         }
@@ -2412,6 +2449,9 @@ impl Service {
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
+            "allowance/key" if method == "GET" => self.allowance_key(query, now),
+            "allowance/issue" if post => self.allowance_issue(body, now, rng),
+            "allowance/check" if post => self.allowance_check(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),

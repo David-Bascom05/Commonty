@@ -343,6 +343,12 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.doesNotMatch(dl, /\.rpm|Fedora/);
   const home = readFileSync(join(out, "index.html"), "utf8");
   assert.doesNotMatch(home, /Passwords|Game servers<\/h3>|Status</);
+  // a camera app's way in: the code stays after the #, the app is named
+  const add = readFileSync(join(out, "add", "index.html"), "utf8");
+  assert.match(add, /href="\/download\/"/);
+  const links = JSON.parse(readFileSync(join(out, ".well-known", "assetlinks.json"), "utf8"));
+  assert.equal(links[0].target.package_name, "org.commonty.app");
+  assert.deepEqual(links[0].relation, ["delegate_permission/common.handle_all_urls"]);
   const box = readFileSync(join(out, "box", "index.html"), "utf8");
   assert.doesNotMatch(box, /The app can write it|no setup screens/i);
   const install = readFileSync(join(out, "docs", "install", "index.html"), "utf8");

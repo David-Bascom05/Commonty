@@ -257,6 +257,42 @@ fn has(bindings: &Value, pred: impl Fn(&Value) -> bool) -> bool {
     bindings.as_array().is_some_and(|b| b.iter().any(pred))
 }
 
+// what a storage Worker that dates its boxes list has in its code
+const DATES_LISTS: &str = "commonty storage boxes list v1";
+
+// A box that has taken a dated boxes list takes no other: a Worker that does
+// not date its own would leave every box without the others a day later. The
+// release train asks the same (.github/release/workers.py, no_way_back)
+fn no_way_back(code: &str, live: impl FnOnce() -> Result<Option<Value>>) -> Result<()> {
+    if code.contains(DATES_LISTS) {
+        return Ok(());
+    }
+    let dated = live().context("whether the live storage service dates its boxes list could not be read; not deployed")?;
+    if dated.is_some_and(|v| v.get("sig").is_some()) {
+        bail!(
+            "not deployed, there is no way back to this version: the live storage service dates its boxes \
+             list and this one does not. Boxes that took a dated list take no other, so 24 hours later no \
+             box would accept any other box and repair would stop. Go forward instead: fix the current \
+             version (docs/internal/releases.md, Workers)"
+        );
+    }
+    Ok(())
+}
+
+// the live service's boxes list; None when no address is known yet
+fn boxes_answer(url: Option<&str>) -> Result<Option<Value>> {
+    let Some(url) = url else { return Ok(None) };
+    let out = std::process::Command::new("curl")
+        .args(["--silent", "--show-error", "--fail", "--max-time", "30", "--header", "content-type: application/json", "--data", "{}"])
+        .arg(format!("{}/storage/boxes", url.trim_end_matches('/')))
+        .output()
+        .context("curl")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(Some(serde_json::from_slice(&out.stdout)?))
+}
+
 fn deploy(args: &Deploy) -> Result<()> {
     unlock::check_hex(&args.account, "account")?;
     check_name(&args.name)?;
@@ -284,6 +320,9 @@ fn deploy(args: &Deploy) -> Result<()> {
             args.secrets_key.as_deref(),
         )?;
     }
+
+    let code = fs::read_to_string(args.repo.join("workers/storage/worker.js")).context("workers/storage/worker.js")?;
+    no_way_back(&code, || boxes_answer(fleet.storage_url.as_deref()))?;
 
     let api = Api::new(&args.token_file)?;
     let script = format!("accounts/{}/workers/scripts/{}", args.account, args.name);
@@ -412,6 +451,19 @@ mod tests {
 
     fn boxes() -> BTreeMap<String, String> {
         BTreeMap::from([("home1".to_string(), "tpm-key".to_string())])
+    }
+
+    #[test]
+    fn a_storage_service_does_not_go_back_once_it_dated_its_list() {
+        let dated = || Ok(Some(json!({ "boxes": [], "at": 1, "mark": "m", "sig": "s" })));
+        let plain = || Ok(Some(json!({ "boxes": [] })));
+        let never = || -> Result<Option<Value>> { panic!("asked") };
+        no_way_back(&format!("x {DATES_LISTS}"), never).unwrap();
+        no_way_back("0.46", plain).unwrap();
+        no_way_back("0.46", || Ok(None)).unwrap();
+        let why = no_way_back("0.46", dated).unwrap_err().to_string();
+        assert!(why.contains("no way back") && why.contains("24 hours"), "{why}");
+        assert!(no_way_back("0.46", || bail!("no answer")).is_err());
     }
 
     #[test]
