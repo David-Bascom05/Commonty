@@ -301,9 +301,10 @@ fn fetch(rt: &tokio::runtime::Runtime, a: &[String]) {
 
 // The owner's device on the other side of both NATs follows the owner's
 // space at the box (by the owner's key, which the box's read rule lets
-// follow) and writes `rounds` small index entries there; each write's
-// signal is timed from the write's start, so the time holds the write's way
-// there, the box storing it and the signal's way back
+// follow) while another device of the account writes `rounds` small index
+// entries there (a box does not tell a device of its own change); each
+// write's signal is timed from the write's start, so the time holds the
+// write's way there, the box storing it and the signal's way back
 fn feed(rt: &tokio::runtime::Runtime, a: &[String]) {
     use commonty_feed::follow::Space;
     use commonty_feed::{Event, Follower, FollowerConfig};
@@ -319,10 +320,12 @@ fn feed(rt: &tokio::runtime::Runtime, a: &[String]) {
     let spec = std::fs::read_to_string(addr_file).unwrap();
     let mut to = NodeAddr::parse(NodeKey(target_key), spec.trim()).unwrap();
     to.relays = vec![relay_url.clone()];
-    let remote = Arc::new(
-        RemoteStore::new(target_key, Arc::new(owner.clone()), vec![Route::Net(to.clone()), Route::Relay(cf.clone())]).with_link(link.clone()),
-    );
-    let space = Scoped::new(remote.clone() as Arc<dyn PieceStore>, &keys.owner());
+    let space_as = |signer: SigningKey| {
+        let remote = RemoteStore::new(target_key, Arc::new(signer), vec![Route::Net(to.clone()), Route::Relay(cf.clone())]).with_link(link.clone());
+        Scoped::new(Arc::new(remote) as Arc<dyn PieceStore>, &keys.owner())
+    };
+    space_as(owner.clone()).put(commonty_storage::account::ACCOUNT, &chain().encode()).unwrap();
+    let space = space_as(box_key(MEMBER_DEVICE));
     let prefix = format!("o/{}/", hex::encode(keys.owner()));
     let (tx, rx) = std::sync::mpsc::channel();
     let signer = owner.clone();
