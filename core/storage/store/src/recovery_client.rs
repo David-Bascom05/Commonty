@@ -114,6 +114,9 @@ struct Checked {
     holders: BTreeMap<Hash, Vec<Holder>>,
     rebuildable: bool,
     home_safe: bool,
+    // bundles with a listed copy on a box that is there and did not say
+    // whether it holds it whole
+    unsaid: BTreeSet<Hash>,
 }
 
 #[derive(Serialize,Deserialize)]
@@ -840,7 +843,7 @@ impl Client {
     }
 
     fn check_recovery(&self, snapshot: &Snapshot, places: &[Place], require_authority: bool, reuse:bool) -> Result<Checked, Error> {
-        let mut checked = Checked { dependencies: HashMap::new(), holders: BTreeMap::new(), rebuildable: true, home_safe: true };
+        let mut checked = Checked { dependencies: HashMap::new(), holders: BTreeMap::new(), rebuildable: true, home_safe: true, unsaid: BTreeSet::new() };
         let mut needed = BTreeSet::new();
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
@@ -884,7 +887,13 @@ impl Client {
                 let Some(store) = self.stores.get(&h.place) else { continue };
                 if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
                 let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
-                let Ok(bytes) = store.get(&name) else { continue };
+                let bytes = match store.get(&name) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        if !crate::boxes::says_absent(&e) && store.free().is_ok() { checked.unsaid.insert(id); }
+                        continue;
+                    }
+                };
                 if recovery::verified_piece(st, h.piece as usize, &bytes).is_err() { continue; }
                 dependencies.push((h.place,name,*blake3::hash(&bytes).as_bytes()));
                 holders.push(*h);
@@ -919,6 +928,9 @@ impl Client {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
             let st = rec.stripe.as_ref().unwrap();
             if commonty_storage_core::durable::survives_home_loss(&holders, &eligible, st.k as u64, st.m as u64) { continue; }
+            // a box too busy to serve its copy has not lost it: signed now, a
+            // placement would leave it out. The next commit asks again
+            if checked.unsaid.contains(&id) { continue; }
             eprintln!("commonty-storage: {} short of home-loss spread: pinned {:?}, listed {:?}, up {:?}",crate::stripe::hex(&id),
                 holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),st.holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),
                 eligible.iter().filter(|p|p.up).map(|p|p.id).collect::<Vec<_>>());

@@ -321,14 +321,15 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
 }
 
 // whether a store holds the piece whole; None when it did not say, which is
-// no word that the piece is gone
+// no word that the piece is gone. A disk's own read error (EIO, and ZFS's of
+// a damaged block) is one: nothing whole can be read there
 pub fn held_whole(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let fp = st.fingerprints.get(piece as usize)?;
     match store.get(&piece_name(&st.bundle, st.k, st.m, piece)) {
         Ok(file) => Some(piece::verify(&file, fp).is_ok_and(|(head, _)| {
             head.len == st.piece_len && head.index == piece && head.bundle == st.bundle
         })),
-        Err(e) if crate::boxes::says_absent(&e) => Some(false),
+        Err(e) if crate::boxes::says_absent(&e) || matches!(e.raw_os_error(), Some(5 | 74 | 117)) => Some(false),
         Err(_) => None,
     }
 }
@@ -857,14 +858,28 @@ fn run_box_names(
             (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
         };
         let mut own_good: BTreeSet<u32> = BTreeSet::new();
+        // my own copies my store said nothing of (its authority busy): kept
+        // as they are, and silent like a sibling's until it does
+        let mut own_silent: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
-            if !mine.exists(&pname).unwrap_or(false) {
-                continue;
+            match mine.exists(&pname) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(_) => {
+                    own_silent.insert(i);
+                    continue;
+                }
             }
             let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
             let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
-                good_piece(mine.as_ref(), &st, i).is_some()
+                match held_whole(mine.as_ref(), &st, i) {
+                    Some(good) => good,
+                    None => {
+                        own_silent.insert(i);
+                        continue;
+                    }
+                }
             } else {
                 true
             };
@@ -876,7 +891,7 @@ fn run_box_names(
                 // verified archive instead of removing it. A bad copy it keeps
                 // (its archive damaged too) is evidence, not a holder: it
                 // leaves the record, so another box rebuilds the piece
-                if good_piece(mine.as_ref(), &st, i).is_none() {
+                if held_whole(mine.as_ref(), &st, i) != Some(true) {
                     let before = st.holders.len();
                     st.holders.retain(|h| !(h.piece == i as u64 && h.place == my_place));
                     changed |= st.holders.len() != before;
@@ -901,9 +916,9 @@ fn run_box_names(
         // a box holding nothing of the stripe (its copies went bad, or were
         // moved) has only an old record: it drops it and leaves the stripe to
         // the boxes that hold pieces
-        let holds_any = (0..st.n()).any(|i| {
+        let holds_any = !own_silent.is_empty() || (0..st.n()).any(|i| {
             mine.exists(&piece_name(&st.bundle, st.k, st.m, i))
-                .unwrap_or(false)
+                .unwrap_or(true)
         });
         if !holds_any {
             // the keep record stays: it shows the Worker the piece moved away
@@ -920,7 +935,7 @@ fn run_box_names(
                     // silent, as a box away is: rebuilding then made a copy
                     // the upload in flight was still writing
                     let present = if h.place == my_place {
-                        Some(own_good.contains(&(h.piece as u32)))
+                        (!own_silent.contains(&(h.piece as u32))).then(|| own_good.contains(&(h.piece as u32)))
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32)
                     };

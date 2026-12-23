@@ -4475,6 +4475,13 @@ impl Client {
                 left.push(x);
                 continue;
             }
+            // its box says which pieces the record there lists; until it does,
+            // nothing is known of what repair put back there
+            let named = stripe_name(&x.bundle, x.k, x.m);
+            if store.get(&named).is_err_and(|e| !crate::boxes::says_absent(&e)) {
+                left.push(x);
+                continue;
+            }
             // still listed (repair may have put a piece back there): it stays
             let listed = self.cat.bundles.get(&x.bundle).is_some_and(|b| {
                 [&b.stripe, &b.old].into_iter().flatten().any(|st| {
