@@ -79,7 +79,8 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
              "core/updates/core", "core/ci/core"]
 
 JOBS = {
-    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
+    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", "workers/status/beat.js",
+                                  "workers/status/types.js", ".github/workflows/app.yml",
                                   ".github/proven.py"],
     "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
@@ -122,7 +123,8 @@ APP_JOBS = ("app", "android", "packaging")
 #   the clean install's test)
 LINUX_ONLY = ["app/web", "app/isolation", "app/site", "app/check-native-ui.sh", "app/clean-linux-video.sh",
               "app/package.nix", "app/git-site.nix", "app/android", "app/android.nix", "app/.gitignore",
-              "app/tauri/src/walk_layout.js", "fleet/fleet.json", "workers/mail"]
+              "app/tauri/src/walk_layout.js", "fleet/fleet.json", "workers/mail",
+              "workers/status/beat.js", "workers/status/types.js"]
 WALK = re.compile(r"^app/tauri/src/walk(_[a-z0-9_]+)?\.rs$")
 # the native shell, the workspace's dependencies and this file's own rules
 # always need every system

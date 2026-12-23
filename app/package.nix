@@ -115,7 +115,17 @@ let
     ''
     # the inbox test runs the mail Worker beside the app's devices
     + ''
-      export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${../workers/mail}
+      export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${
+        lib.fileset.toSource {
+          root = ../workers;
+          # it imports ../status (docs/design/uptime.md)
+          fileset = lib.fileset.unions [
+            ../workers/mail
+            ../workers/status/beat.js
+            ../workers/status/types.js
+          ];
+        }
+      }/mail
     ''
     + lib.optionalString (commontyGit != null) ''
       export PATH=${commontyGit}/bin:$PATH

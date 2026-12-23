@@ -41,7 +41,17 @@ if runTests then
             testInputs = [ pkgs.openssh ];
             testPreRun = ''
               set -o pipefail
-              export NODE=${pkgs.nodejs}/bin/node COMMONTY_MAIL_WORKER=${../../workers/mail}
+              export NODE=${pkgs.nodejs}/bin/node COMMONTY_MAIL_WORKER=${
+                lib.fileset.toSource {
+                  root = ../../workers;
+                  # it imports ../status (docs/design/uptime.md)
+                  fileset = lib.fileset.unions [
+                    ../../workers/mail
+                    ../../workers/status/beat.js
+                    ../../workers/status/types.js
+                  ];
+                }
+              }/mail
             '';
           }).test
         else
