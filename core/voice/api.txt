@@ -263,6 +263,8 @@ crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub id: String
 crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub path: String
 crate::recording: pub fn entry(path: &str, id: &str, t: &Transcribed, now: u64) -> Entry
+crate::recording: pub fn from_listing(listing: &[(String, u64)]) -> (Vec<Media>, HashSet<String>)
+crate::recording: pub fn id_of(path: &str) -> String
 crate::recording: pub fn language_code(t: &Transcribed) -> String
 crate::recording: pub fn path_ok(path: &str) -> bool
 crate::recording: pub fn plan<'a>(auto: &Auto, files: &'a[Media], existing: &HashSet<String>, claim_of: &dyn Fn(&str) -> Option<Claim>, me: &str, now: u64, phone: bool) -> Vec<&'a Media>

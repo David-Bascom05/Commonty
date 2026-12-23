@@ -9620,6 +9620,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
           }

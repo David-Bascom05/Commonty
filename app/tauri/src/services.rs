@@ -23,5 +23,6 @@ pub fn register() {
     commonty_app_computers::register();
     commonty_app_git::register();
     commonty_app_games::register();
+    commonty_app_dictation::register();
     commonty_app_updater::register();
 }

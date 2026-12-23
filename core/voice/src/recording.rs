@@ -24,6 +24,25 @@ pub struct Media {
     pub added: u64,
 }
 
+/// The files of a listing (path, time added) as media to consider, and every path
+/// there is, so a transcript already beside a recording is found. Transcripts and
+/// subtitle files are never media to transcribe.
+pub fn from_listing(listing: &[(String, u64)]) -> (Vec<Media>, HashSet<String>) {
+    let all: HashSet<String> = listing.iter().map(|(p, _)| p.clone()).collect();
+    let media = listing
+        .iter()
+        .filter(|(p, _)| path_ok(p) && !transcript::is_transcript(p))
+        .map(|(p, t)| Media { path: p.clone(), id: id_of(p), added: *t })
+        .collect();
+    (media, all)
+}
+
+/// A file's claim id: a hash of its path, so no name is written into a claim.
+pub fn id_of(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(path.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
 /// The files this device should transcribe now, oldest added first: wanted
 /// by the account's rule, with no transcript yet, and not claimed by a
 /// device that is still at it. `claim_of` reads a file's claim record.
@@ -171,6 +190,18 @@ mod tests {
         assert!(plan(&Auto::Off, &files, &existing, &claim_of, "me", now, false).is_empty());
         assert!(plan(&Auto::Everything, &files, &existing, &claim_of, "me", now, true).is_empty(), "a phone only does what it is asked");
         assert_eq!(plan(&Auto::Everything, &files, &existing, &claim_of, "me", now, false).len(), 3);
+    }
+
+    #[test]
+    fn a_listing_gives_the_media_to_consider_and_what_exists() {
+        let listing = vec![("Calls/a.m4a".to_string(), 5), ("Calls/a.m4a.transcript.vtt".to_string(), 6), ("notes.txt".to_string(), 1), ("Films/f.mkv".to_string(), 2), (".commonty/x.mp3".to_string(), 3)];
+        let (media, all) = from_listing(&listing);
+        assert_eq!(media.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(), ["Calls/a.m4a", "Films/f.mkv"]);
+        assert!(all.contains("Calls/a.m4a.transcript.vtt"));
+        assert_eq!(media[0].id.len(), 32);
+        assert_ne!(media[0].id, media[1].id);
+        let todo = plan(&Auto::Everything, &media, &all, &|_| None, "me", 100, false);
+        assert_eq!(todo.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(), ["Films/f.mkv"], "a.m4a has its transcript");
     }
 
     #[test]

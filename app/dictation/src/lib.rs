@@ -6,6 +6,7 @@
 use commonty_ai_runtime::fetch::Https;
 use commonty_ai_runtime::store::Store;
 use commonty_app_device::device::{now, Device};
+use commonty_app_device::hooks;
 use commonty_voice::api::{Api, Files};
 use commonty_voice::models::{self, Role};
 use commonty_voice_run::{Context, Finished, Kind, Microphone, Recorder};
@@ -156,7 +157,7 @@ impl Helpers for Device {
     fn transcribe_file(&self, api: &Api, id: &str, action: &Value) -> Result<Value, String> {
         let path = action["path"].as_str().filter(|p| commonty_voice::recording::path_ok(p)).ok_or("which recording")?;
         let subtitles = action["do"] == "subtitles";
-        let file_id = commonty_ai_runtime::sha256_hex(path.as_bytes()).chars().take(32).collect::<String>();
+        let file_id = commonty_voice::recording::id_of(path);
         let claim_path = commonty_voice::claims::claim_path(&file_id);
         let own = Own(self);
         let existing = own.get(&claim_path).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
@@ -206,6 +207,43 @@ impl Helpers for Device {
         let _ = own.remove(&claim_path);
         result
     }
+}
+
+/// The account's rule for automatic transcription, run once behind Home after an
+/// unlock: the first file it plans, if this device is a computer and the rule wants
+/// any. A claim keeps another of the member's computers off the same file.
+fn auto_pass(device: &Device) {
+    if cfg!(target_os = "android") || cfg!(target_os = "ios") {
+        return;
+    }
+    let Ok(id) = device.with_client(|c| Ok(c.device_key().public())).map(|k| hex::encode(k).chars().take(16).collect::<String>()) else { return };
+    let own = Own(device);
+    let api = Api { files: &own, now: now(), device: &id, phone: false, mac: cfg!(target_os = "macos") };
+    let (account, _, _) = api.current();
+    let listing: Vec<(String, u64)> = device
+        .with_client(|c| Ok(c.list().into_iter().filter(|l| !l.conflict).map(|l| (l.path.clone(), l.time)).collect()))
+        .unwrap_or_default();
+    let (media, existing) = commonty_voice::recording::from_listing(&listing);
+    let claim_of = |file: &str| own.get(&commonty_voice::claims::claim_path(file)).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
+    let todo = commonty_voice::recording::plan(&account.recordings, &media, &existing, &claim_of, &id, now(), false);
+    if let Some(m) = todo.first() {
+        if let Err(e) = device.transcribe_file(&api, &id, &json!({ "do": "transcribe", "path": m.path })) {
+            eprintln!("dictation: {}: {e}", m.path);
+        }
+    }
+}
+
+struct Dictation;
+
+impl hooks::Service for Dictation {
+    fn after_unlock(&self, device: &Device) {
+        auto_pass(device);
+    }
+}
+
+/// Dictation, told what the device does (commonty_app_device::hooks)
+pub fn register() {
+    hooks::register("dictation", &Dictation);
 }
 
 /// The person's own notes during a meeting: (seconds in, text)

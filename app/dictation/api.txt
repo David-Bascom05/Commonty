@@ -2,6 +2,8 @@
 crate: impl DictationExt for Device
 crate: impl Files for Own<'_>
 crate: impl Helpers for Device
+crate: impl hooks::Service for Dictation
+crate: pub fn register()
 crate: pub mod prelude
 crate: pub trait DictationExt
 crate: pub trait DictationExt :: fn dictation(&self, action: &Value) -> Result<Value, String>
