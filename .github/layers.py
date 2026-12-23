@@ -4,6 +4,7 @@
 # uses only what is below it, and one app never uses another.
 # And how an app starts work of its own: only for a sitting, by the device's
 # `behind` (app/device/src/sitting.rs), so that a lock ends it.
+# And how an app writes: through the device's saves (app/device/src/saves.rs).
 # Tests, with the lists of what is still wrong or rightly so: .github/tests/test_layers.py
 #   layers.py   print the dependencies that break the rule now
 import os
@@ -146,6 +147,16 @@ def statics(text):
     return sorted(n for n, t in STATICS.findall(shipped(text)) if CHANGES.search(t))
 
 
+# every way a file is written, by std or by storage's helpers for a file of
+# the caller's own choosing
+FILES = re.compile(r"\bfs::(?:write|copy|rename|hard_link)\b|\bFile::(?:create|create_new|options)\b|\bOpenOptions\b"
+                   r"|\batomic_write\w*\(|\bwrite_twice\(|\bNamedTempFile\b"
+                   r"|\buse (?:std|tokio)::fs::(?:write|copy|rename|hard_link|\{[^}]*\b(?:write|copy|rename|hard_link)\b)")
+# every way an app gets the account's storage to write to, or writes past the
+# device's saves
+CLIENT = re.compile(r"\.with_client_(?:mut|mut_bg|lent|away)\b|\.with_shared(?:_device|_client)?\(|\.save_file\(|\bsave_locked\(")
+
+
 def in_window(ships, layer_of=layer):
     """The apps' crates that run in the app's process, and the window's"""
     seen, todo = set(), [WINDOW]
@@ -183,6 +194,15 @@ def starts(root=units.ROOT, dirs=None):
 def keeps(root=units.ROOT, dirs=None):
     """{file: its statics that can hold something}"""
     return sources(statics, root, dirs)
+
+
+def writes(root=units.ROOT, dirs=None):
+    """{file: (places that write a file, places that take storage to write to)}"""
+    def see(text):
+        text = shipped(text)
+        n = len(FILES.findall(text)), len(CLIENT.findall(text))
+        return n if any(n) else None
+    return sources(see, root, dirs)
 
 
 if __name__ == "__main__":

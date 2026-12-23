@@ -222,6 +222,77 @@ class Threads(unittest.TestCase):
         self.assertEqual(len(layers.STARTS.findall(layers.shipped(text))), 2)
 
 
+# Where an app's crates, or the window, write by themselves and not through
+# the device's saves (app/device/src/saves.rs, docs/design/layers-saving.md):
+# the places in each file that write a file, those that take storage to write
+# to, and whether what is written can be the only copy then. Storage has what
+# it took, but refuses while a sync has the client: then the only copy is what
+# the window still holds. This list may only get shorter
+WRITES = {
+    # can be the only copy: to be moved, these first
+    "app/mail/src/mail.rs": (3, 5, "yes: marks, labels and the filter, when storage refuses; the files: no, addresses heard again, and a file the person saves"),
+    "app/pages/src/lib.rs": (0, 3, "yes: edits, in Pages' own sealed journal until storage has them"),
+    "app/photos/src/photos.rs": (0, 13, "yes: captions, albums and favourites, when storage refuses; an import's originals: no, at their source"),
+    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
+    "core/photos/store/src/cache.rs": (4, 0, "yes: `keep`, what an import has still to do and Movies' places not sent; the rest is a cache"),
+    "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
+    "app/passwords/src/passwords.rs": (1, 5, "yes: an entry, when storage refuses; the file: no, made from the keys"),
+    "app/tauri/src/monty.rs": (0, 1, "yes: what Monty was told to remember, when storage refuses"),
+    "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
+    "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
+    "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
+    "core/git/remote/src/dispatch.rs": (4, 0, "yes: a CI job not handed on yet; the allowance: no"),
+    "core/git/remote/src/runs.rs": (3, 0, "yes: how far a CI run is, and the failures to tell of"),
+    "core/git/remote/src/pulls.rs": (2, 0, "yes: which pull requests had their jobs run"),
+    "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
+    "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
+    "app/tauri/src/agent.rs": (1, 4, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
+    "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
+    # storage or a box has it, and it is asked for again
+    "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
+    "app/games/src/games_worlds.rs": (2, 0, "no: a backup on its way, and a world saved where the person picked"),
+    "app/git/src/git.rs": (0, 1, "no: git and the window keep what they push until it is answered"),
+    "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
+    "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
+    "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
+    "app/photos/src/map.rs": (2, 0, "no: public map files"),
+    "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
+    "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
+    "core/git/remote/src/app.rs": (3, 0, "no: lists and copies made from the repositories"),
+    "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
+    "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
+    "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
+    "core/git/remote/src/packages.rs": (1, 0, "no: a file fetched"),
+    "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
+    "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
+    "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
+    "app/tauri/src/commands.rs": (1, 0, "no: an original saved where the person picked"),
+    "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
+    "app/tauri/src/headless.rs": (2, 0, "no: the walk's own folders"),
+}
+
+
+class Writes(unittest.TestCase):
+    def test_an_app_saves_through_core(self):
+        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/gitworld.rs", "/testexit.rs"))}
+        named = {f: n[:2] for f, n in WRITES.items()}
+        more = {f: n for f, n in found.items() if any(a > b for a, b in zip(n, named.get(f, (0, 0))))}
+        self.assertEqual(more, {}, "save it with the device's `saves` (app/device/src/saves.rs, docs/design/layers-saving.md)")
+        fewer = {f: found.get(f, (0, 0)) for f, n in named.items() if found.get(f, (0, 0)) != n and f not in more}
+        self.assertEqual(fewer, {}, "fewer now: say so in WRITES")
+
+    def test_every_way_to_write_is_seen(self):
+        for line in ("std::fs::write(p, b)", "fs::rename(a, b)", "tokio::fs::copy(a, b)", "use std::fs::write;", "use std::fs::{read, write};",
+                     "File::create(p)", "std::fs::File::options().append(true)", "std::fs::OpenOptions::new()", "tempfile::NamedTempFile::new()",
+                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)"):
+            self.assertEqual(len(layers.FILES.findall(line)), 1, line)
+        for line in ("d.with_client_mut(|c| x)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
+                     "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):
+            self.assertEqual(len(layers.CLIENT.findall(line)), 1, line)
+        for line in ("std::fs::read(p)", "File::open(p)", "d.with_client(|c| x)", "d.saves(\"mail\").save(n, b, on)", "std::fs::remove_file(p)"):
+            self.assertEqual(layers.FILES.findall(line) + layers.CLIENT.findall(line), [], line)
+
+
 class Rule(unittest.TestCase):
     PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
