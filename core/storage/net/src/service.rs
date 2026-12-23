@@ -306,7 +306,6 @@ fn scoped(fleet: &Fleet, owner: &Key) -> Fleet {
 #[derive(Default)]
 struct Urgent {
     silent: BTreeSet<u64>,
-    looked: u64,
     // the last round's, asked again only of the silent ones
     fleet: Option<Fleet>,
     // each with its owner
@@ -874,7 +873,7 @@ impl Repairer {
             let silence = self.silence(t, false);
             silent.iter().copied().filter(|p| silence(*p) >= commonty_storage_core::repair::RELAXED_AFTER).collect()
         };
-        *u = Urgent { silent: silent.clone(), looked: t, fleet: Some(fleet.clone()), ..Urgent::default() };
+        *u = Urgent { silent: silent.clone(), fleet: Some(fleet.clone()), ..Urgent::default() };
         for owner in self.serving() {
             match commonty_storage::repair::endangered(&scoped(fleet, &owner), 0, silent) {
                 Ok(found) => {

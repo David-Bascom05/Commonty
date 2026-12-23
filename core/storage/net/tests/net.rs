@@ -5,7 +5,7 @@ use commonty_storage::repair::{
     receipt_name, run_box, Arbiter, Fleet, Helpers, Lease, LocalArbiter, Throttle,
 };
 use commonty_storage::spot;
-use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, Keep, Stripe};
+use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage_net::arbiter::FleetBox;
 use commonty_storage_net::config::{owner_signer, place_for, place_id, BoxConfig};
 use commonty_storage_net::listed::Listed;
@@ -3805,18 +3805,47 @@ fn most_boxes_silent_is_this_ones_own_link() {
     assert!(commonty_storage_net::service::describe(&said).contains("own link"));
 }
 
+// `n` small stripes at 2+1, signed by a device and laid on `boxes` in turn: as
+// many uploads take minutes
+fn many_stripes(w: &World, n: usize, boxes: usize) {
+    use commonty_storage_core::durable::Holder;
+    let mut c = w.device("laptop");
+    c.put("first", &data(2_000, 600)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    for i in 0..n {
+        let bytes = data(2_000, 1_000 + i as u64);
+        let bundle = *blake3::hash(&bytes).as_bytes();
+        let (piece_len, files) = commonty_storage::pipeline::pieces(&bundle, &bytes, 2, 1).unwrap();
+        let on: Vec<usize> = (0..3).map(|p| (i + p) % boxes).collect();
+        let mut st = Stripe {
+            bundle,
+            k: 2,
+            m: 1,
+            piece_len,
+            len: bytes.len() as u64,
+            fingerprints: files.iter().map(|f| f.fingerprint).collect(),
+            roots: files.iter().map(|f| f.root).collect(),
+            signer: [0; 32],
+            signature: [0; 64],
+            rev: 1,
+            holders: on.iter().enumerate().map(|(p, b)| Holder { piece: p as u64, place: place_id(&w.boxes[*b].key.verifying_key().to_bytes()), gen: 0 }).collect(),
+        };
+        st.sign(c.device_key().as_ref());
+        for (p, b) in on.iter().enumerate() {
+            w.boxes[*b].store.put(&piece_name(&bundle, 2, 1, p as u32), &files[p].file).unwrap();
+            w.boxes[*b].store.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+        }
+    }
+}
+
 // More stripes than a round looks at: the rest is for the next rounds, and no
 // piece waits for it (the storage Worker mails when one does for two days)
 #[test]
 fn a_round_with_stripes_left_for_the_next_says_no_piece_waits() {
     let _scenario = scenario_resources();
     let (w, listed) = World::listed(3);
-    let mut c = w.device("laptop");
-    for i in 0..40u64 {
-        c.put(&format!("f{i}"), &data(2_000, 600 + i)).unwrap();
-        c.flush().unwrap();
-    }
-    c.sync().unwrap();
+    many_stripes(&w, 40, 3);
     let held = w.boxes[0].store.list("stripes/").unwrap().len();
     assert!(held > 32, "{held} stripes");
     let r = w.repairer(0, &listed);
@@ -3831,12 +3860,7 @@ fn a_round_with_stripes_left_for_the_next_says_no_piece_waits() {
 fn what_a_silent_box_leaves_is_done_between_two_rounds() {
     let _scenario = scenario_resources();
     let (w, listed) = World::listed(4);
-    let mut c = w.device("laptop");
-    for i in 0..80u64 {
-        c.put(&format!("f{i}"), &data(2_000, 700 + i)).unwrap();
-        c.flush().unwrap();
-    }
-    c.sync().unwrap();
+    many_stripes(&w, 80, 4);
     let gone = (0..4).max_by_key(|&i| w.boxes[i].store.list("pieces/").unwrap().len()).unwrap();
     let held: std::collections::BTreeSet<String> = w.boxes[gone].store.list("pieces/").unwrap().into_iter().collect();
     assert!(held.len() > 40, "{} pieces", held.len());
