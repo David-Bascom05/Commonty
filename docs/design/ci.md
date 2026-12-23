@@ -1089,7 +1089,9 @@ runner for nothing.
   queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
   no failed job is asked for again (27). A job GitHub
   never gave a machine does not count, and on main nothing is cancelled, since
-  the other jobs still build what later runs restore. The job builds nothing;
+  the other jobs still build what later runs restore. A run started by hand
+  outside `queue/` with `keep_going` set sees every job to its end (to see
+  Linux, Windows, the Macs and every walk at once); the queue never sets it. The job builds nothing;
   its token can cancel runs.
 - A queue run runs `platforms` only when `.github/changes.py` says the
   change needs it (`platforms=true`).

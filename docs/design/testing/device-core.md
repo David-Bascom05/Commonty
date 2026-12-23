@@ -5,9 +5,9 @@
 
 The three biggest holes:
 
-1. No test ran the real commands behind the window. The walk answers from a
-   made-up account (`walk.rs`), so what a locked app answers was checked
-   nowhere. Built first (the door test); it found four commands wrong.
+1. No test ran the real commands behind the window: the walk answers from
+   a made-up account (`walk.rs`). Built first: the door test, which runs
+   them on a locked app.
 2. The app is never started on Windows, the Macs or Android by any check.
    `--smoke` says it is for every system; only Linux runs it. Android is
    linted, and its emulator walk (`android-vm`) runs in no workflow.
@@ -35,7 +35,7 @@ Data, access and keys first.
 
 | # | Tested by | Not tested |
 |---|---|---|
-| 1 | device's lock tests (`e2e_close`, pending-lock tests); **door test (new)** | before this: the command layer (`commands.rs`), where the four faults were |
+| 1 | device's lock tests (`e2e_close`, pending-lock tests); **door test** (the command layer, `commands.rs`) | |
 | 2 | `core::audit` (15 tests), `smoke::tests::the_configuration_and_pages_built_in_pass_the_audit`, `--frame-test`, `--smoke` | a page trying to break out, beyond mail's frame |
 | 3 | `the_window_is_granted_exactly_the_commands_app_core_names`, `the_frame_allows_every_command_and_no_other`; **door test** | arguments: that what a page sends is what a command takes (the door test covers names and shapes of its rows, not the pages' own values) |
 | 4 | `core::lock` tests, `contract.rs` | the wiring: `lib.rs`'s window events and Android's once-a-second loop have no test; `oslock.rs` has one |
@@ -53,7 +53,6 @@ implementation of the app. Where the two differ, it passes and the app fails.
 
 | Fault | Which test should have caught it, and why it did not |
 |---|---|
-| A locked app answered `network`, `games`, `guests` and opened file dialogs (found by the door test) | none existed; the walk never runs `commands.rs` |
 | `guests` not among the commands Tauri allows (`754e413`) | the walk answers itself; a contract test came after |
 | Games' command missing from the isolation frame | only the walk saw it; a unit test holds it now |
 | `main` did not build for Android (`ad18da5`); dead code there (`5201287`) | CI built only three crates for Android; it builds the app now |
@@ -110,7 +109,7 @@ Ranked by faults caught for the work and the seconds.
 
 | Rank | What | Catches | Cost; runs | State |
 |---|---|---|---|---|
-| 1 | **Door test**: every call, locked, real everything | promise 1 and 3; this week's `754e413`; the four found | done; 10 s, before the walk | built |
+| 1 | **Door test**: every call, locked, real everything | promise 1 and 3; this week's `754e413` | done; 10 s, before the walk | built |
 | 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | next |
 | 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | next |
 | 4 | **Lock against unlock in every order**, seeded: a lock always wins, idle and clock rules hold | promise 4 | an hour; under 1 s | next |
@@ -143,27 +142,16 @@ project of its own.
 
 `commonty-app --door-test` (`app/tauri/src/doortest.rs`), under Xvfb: the
 real page, isolation frame, permissions, commands and device, on an account
-made for the run with one marked file and no network. 585 calls, before any
+made for the run with one marked file and no network. 797 calls, before any
 unlock of the page and again after a lock. A locked app must refuse each with
 `locked`, never carry the mark, and answer each. What may answer, and what
 may refuse for another reason, is listed in the file with why. Unit tests
 hold the list complete: every command, every typed action, every action a
 page names.
 
-Shown to fail (2026-12-23): with the lock checks it added taken out of
-`commands.rs`, `network`, `games` and mail's Attach fail; with `754e413`'s
-missing permission put back, every `guests` call fails.
+Shown to fail (2026-12-23): with a lock check taken out of `commands.rs`,
+or `754e413`'s missing permission put back, it fails and names the calls.
 
 What it cannot see: a command whose real answer needs data the run does not
 make (a box, a game server, a second member), and `admin` and admin box
 actions, which ask the public users service before they reach the lock.
-
-## Left for their owners
-
-- `app/games` keeps the server list in memory past a lock: it has no `forget`
-  in `hooks::Service`. The window is now refused; the memory stays.
-
-## Open questions
-
-- Should a locked window change this device's settings and apps? It can
-  (`set_setting`, `apps` `set` and `order`); the pages only do so unlocked.
