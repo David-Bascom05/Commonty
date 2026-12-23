@@ -235,7 +235,7 @@ impl Users {
     // the damage; the log is read again from there. What it held after the
     // damage is written down first (`floor`), so that neither a restart nor
     // the Worker can make less of it. A file that cannot be read now is an
-    // error: ask again.
+    // error: ask again (docs/design/core-data.md, Marks).
     pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String> {
         let kept = |e: std::io::Error| format!("users log kept at {}: {e}", path.display());
         let bytes = kept_file(&path)?.unwrap_or_default();
