@@ -117,6 +117,6 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     org(&ann, json!({ "do": "remove", "id": id, "person": ravi_key, "pin": PIN })).unwrap();
     assert!(org(&ravi, json!({ "do": "list" })).unwrap().as_array().unwrap().is_empty());
     assert_eq!(org(&ravi, json!({ "do": "spaces" })).unwrap()["current"], Value::Null);
-    // what was seen is kept on the device
-    assert!(tmp.path().join("ravi").join("access-seen.json").exists());
+    // what was seen is kept on the device, twice
+    assert!(commonty_storage::kept::twins(&tmp.path().join("ravi").join("access-seen.json")).iter().all(|f| f.exists()));
 }
