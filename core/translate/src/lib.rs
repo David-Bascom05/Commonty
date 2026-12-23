@@ -17,12 +17,14 @@
 
 mod audio;
 mod commit;
+#[cfg(test)]
+mod contract;
 pub mod engine;
 mod listen;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod native;
 pub mod pack;
-#[cfg(feature = "stand-in")]
+#[cfg(any(test, feature = "stand-in"))]
 pub mod standin;
 mod talk;
 mod text;

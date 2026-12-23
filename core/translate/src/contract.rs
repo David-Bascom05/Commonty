@@ -1,9 +1,9 @@
-//! What the engine promises the app, through its public API, one promise a
+//! What the engine promises the app, one promise a
 //! test. The stand-in's words come from the real lines, commits and threads.
 
-use commonty_translate::pack::{self, File, Part};
-use commonty_translate::standin::{Plan, SCRIPT};
-use commonty_translate::{Engine, Error, Event, Lang, Talk};
+use crate::pack::{self, File, Part};
+use crate::standin::{Plan, SCRIPT};
+use crate::{Engine, Error, Event, Lang, Talk};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};

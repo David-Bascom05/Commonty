@@ -1,5 +1,5 @@
 # commonty-translate: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[cfg(feature = "stand-in")] pub mod standin
+crate: #[cfg(any(test, feature = "stand-in"))] pub mod standin
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: En
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: Zh

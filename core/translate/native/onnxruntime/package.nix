@@ -80,7 +80,7 @@ pkgs.stdenv.mkDerivation {
     patchelf --set-interpreter ${pkgs.stdenv.cc.bintools.dynamicLinker} $NIX_BUILD_TOP/protoc/bin/protoc || true
     cmake -S cmake -B $out_ -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake -DANDROID_ABI=${abi} -DANDROID_PLATFORM=android-${api} \
-      -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -DONNX_CUSTOM_PROTOC_EXECUTABLE=$NIX_BUILD_TOP/protoc/bin/protoc \
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -DONNX_CUSTOM_PROTOC_EXECUTABLE=$NIX_BUILD_TOP/protoc/bin/protoc \
       -Donnxruntime_USE_TELEMETRY=OFF -Donnxruntime_REDUCED_OPS_BUILD=ON \
       -Donnxruntime_BUILD_UNIT_TESTS=OFF -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_DISABLE_ML_OPS=ON \
       -Donnxruntime_DISABLE_GENERATION_OPS=ON -Donnxruntime_DISABLE_DEVICE_DISCOVERY=ON -Donnxruntime_DISABLE_EXTERNAL_INITIALIZERS=ON

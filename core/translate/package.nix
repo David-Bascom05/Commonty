@@ -14,7 +14,6 @@ let
           ./Cargo.toml
           ./src
           ./pack
-          ./tests
         ];
       };
     }).workspaceMembers.commonty-translate;

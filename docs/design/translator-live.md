@@ -184,6 +184,11 @@ laptop GPU with the same layout):
   | English meeting (AMI ES2004a), 10 minutes, words wrong | 22.76% | 22.53% |
   | Seconds of one core, for those 40 minutes | 180 | 181 |
 
+  On the Pixel 9 the finished library heard the same English meeting with
+  22.87% of the words wrong, at 0.14 to 0.15 s of one core for each second of
+  sound. It takes about 235 MB and gives back all but 40 MB when closed; a
+  second opening did not add to that by more than 3 MB.
+
 - **ONNX Runtime is built from source**, 1.32.0, with only the operators this
   model uses and without the part that reports to Microsoft, which their own
   Android build has switched on. `native/offline.sh` looks at the finished
@@ -310,8 +315,9 @@ Goal: from a word being said to its translation being heard, 2.0 s median.
 - **What is said at once.** A short piece: up to a mark, or from 4 words on.
   Waiting for whole lines is slower (table).
 - **Catching up.** 1.15 times as fast with nothing waiting, 1.3 when behind.
-  The silence at a piece's ends is cut: at speed 1.0 it was 18% of all sound
-  (291 pieces; median 0.21 s after a piece, 0.03 s before). Nothing is dropped
+  The silence at a piece's ends is cut to 0.04 s: it is 18% of all sound at
+  speed 1.0 and 20% at 1.3, about 0.2 s after each piece at any speed (402
+  pieces). Nothing is dropped
   in silence: if the voice is more than 8 s behind, it says so on the screen
   and the text goes on alone.
 - **Not hearing itself.** Earbuds first. On the speaker: Android's echo
@@ -334,16 +340,16 @@ them. From a word said to its translation heard, without Bluetooth:
 | Pieces, 1.3 | 3.4 s | 6.0 s | 6.6 s |
 | Whole lines, 1.3 | 5.9 s | 7.7 s | 4.4 s |
 | The rule above, silence not cut | 3.6 s | 6.4 s | 7.2 s |
-| The rule above | 2.9 s | 4.8 s | 5.6 s |
+| The rule above | 2.8 s | 4.5 s | 5.4 s |
 
 - **The goal of 2 s is not met.** 1.8 s (median) pass before a piece can be
   spoken; the rest is speaking it and the line before it.
-- The last row takes the silence measured at 1.0 to shrink with the speed, and
-  111 pieces not measured to be like the others. Nobody has listened to it.
+- Nobody has listened to the speech with its silence cut.
 - The voice itself is quick: first sound after 77 ms (median) beside the
   translator, 100 ms for the slowest tenth.
-- Beside the voice at 1.0 the translator is no slower: words solid after 0.98 s
-  against 0.95 s, slowest tenth 1.72 s against 1.80 s, one run each.
+- Beside the voice the translator is hardly slower: words solid after 0.98 s
+  (speed 1.0) and 0.99 s (1.3) against 0.95 s without it, slowest tenth 1.72 s
+  and 1.88 s against 1.80 s, one run each.
 
 ## Models and data: what their licences ask
 

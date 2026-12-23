@@ -2633,7 +2633,6 @@ dependencies = [
 name = "commonty-translate"
 version = "0.1.0"
 dependencies = [
- "commonty-translate",
  "serde",
  "serde_json",
  "sha2 0.10.9",

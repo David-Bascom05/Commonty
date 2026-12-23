@@ -9974,11 +9974,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-translate";
-            packageId = "commonty-translate";
-            features = [ "stand-in" ];
-          }
-          {
             name = "tempfile";
             packageId = "tempfile";
           }
