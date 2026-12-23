@@ -295,12 +295,12 @@ window.__layoutAt = async (step, size, width, look, check) => {
     if (look) {
       await window.__laidOut();
       if (check) {
-        const before = boxes();
+        const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
         await new Promise((done) => setTimeout(done, 200));
         const after = boxes();
         const moved = after.filter((b, i) => b !== before[i]);
         if (moved.length || after.length !== before.length) {
-          window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: `unsettled ${step}@${size}: ${before.length}->${after.length}, ${moved.slice(0, 3).join("; ")}` });
+          window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: `unsettled ${step}@${size}: ${before.length}->${after.length} in ${h0}->${innerWidth}x${innerHeight}, ${moved.slice(0, 2).map((m) => `${before[after.indexOf(m)]} => ${m}`).join("; ")}` });
         }
       }
       let found;
