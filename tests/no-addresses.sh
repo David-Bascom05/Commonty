@@ -44,11 +44,16 @@ deploys=$(
   } | sort -u
 )
 for file in $deploys; do
-  if ! tr -d ' \n' <"$file" | grep -qiE '(\[observability\]enabled=false|"observability":\{"enabled":(false|False)\})'; then
+  # a script that uploads through upload.mjs beside it: the settings are there
+  # shellcheck disable=SC2016 # the script's own words, not expanded here
+  if [ "${file##*/}" = deploy.sh ] && grep -qF 'node "$here/upload.mjs"' "$file"; then
+    file=${file%/*}/upload.mjs
+  fi
+  if ! tr -d ' \n' <"$file" | grep -qiE '(\[observability\]enabled=false|"?observability"?:\{"?enabled"?:false\})'; then
     echo "$file deploys a Worker without turning Workers Logs off"
     failed=1
   fi
-  if ! tr -d ' \n' <"$file" | grep -qiE '(logpush=false|"logpush":(false|False))'; then
+  if ! tr -d ' \n' <"$file" | grep -qiE '(logpush=false|"?logpush"?:false)'; then
     echo "$file deploys a Worker without turning Logpush off"
     failed=1
   fi

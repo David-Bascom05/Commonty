@@ -313,7 +313,7 @@ GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
 ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
-minutes), the longest first by their last times (`.github/vm-order.py`, a
+minutes; its steps are `.github/actions/vm-test`), the longest first by their last times (`.github/vm-order.py`, a
 test with no time yet first). The account runs at most twenty jobs at once
 (the most seen in the run history of 2026-12-21/22, with five Macs); ten
 leave the rest to the queue run's app, os, proofs and storage jobs and to
@@ -323,11 +323,19 @@ workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
-retried or skipped. [check.yml](../../.github/workflows/check.yml)
+retried. A queue run leaves out only what is the very same derivation at
+main's head ([ci.md](ci.md), VM tests of this repository). [check.yml](../../.github/workflows/check.yml)
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
 queue's dispatches, main, and by hand, never on a pull request's push.
+
+The flake's other checks run in [os.yml](../../.github/workflows/os.yml):
+the quick ones on every change (`checks`), the crates' tests and what builds
+them in three jobs (`rust-checks`) on any change but notes and proofs.
+`.github/tests/test_checks_run.py` fails when a check, a test file or a
+crate with tests is added that no workflow runs, and lists what is left out
+and why.
 
 One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 `ci-vm-windows-disks`) run in vm.yml's `vm-windows` job, which
@@ -341,8 +349,9 @@ waits for a whole run and a hung guest would hold it for hours), and it
 moves back under `vm-required` once the hang is found and fixed.
 
 `vm-required` also passes, on a merge queue run, when the
-change reaches no VM test (`changes.py`, `vm`: only notes, the proofs or
-other workflows' files changed); on main every VM test runs.
+change reaches no VM test (`changes.py`, `vm`: only notes or
+the Lean proofs changed: anything under `.github` runs them all); on main
+every VM test runs, unless the queue passed that very tree.
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
@@ -374,7 +383,10 @@ and the VMs it starts run on the runner's own KVM beside it. These are
 `private-ci-vm`, `public-ci-vm`, `compute-boot` and `compute-storage`;
 their other machines (`compute-boot`'s home network, router, internet and
 laptop) stay VMs. vm.yml runs such a test's driver itself, as root, in a
-systemd scope that delegates its cgroup (`Delegate=yes`), after loading the
+systemd scope that delegates its cgroup (`Delegate=yes`): the test's
+derivation does nothing but run that driver, which the job checks
+(`vm-plan.py named`), so the same derivation is the same run, `nspawn`
+included (the driver's own, from Nix). It does so after loading the
 runner's ZFS module and installing machined (`systemd-container`); nspawn
 registers the container with machined, which delegates the container's
 cgroup in turn. The container gets the host's `/dev/kvm`, `/dev/net/tun`,
@@ -394,6 +406,9 @@ egress rules; storage access from a computer.
 
 What changes in coverage:
 
+- A queue run may leave such a test out like any other, though the runner's
+  image may have changed since main's head was tested: no change under test
+  can alter it, and GitHub does so for every pull request alike.
 - The box's kernel is the runner's (Ubuntu's, 7.0 in December 2026), not
   the box's NixOS kernel, and its ZFS module is Ubuntu's (2.4.1 under the
   box's 2.4.3 tools). The box's own kernel, initrd, boot and kernel
