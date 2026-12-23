@@ -240,6 +240,36 @@ fn what_was_queued_for_a_shared_space_goes_in_one_pass() {
     });
 }
 
+// A save into a space opens the same few items whether the space holds three
+// or nine: what it costs does not grow with what is there
+#[test]
+fn a_shared_save_opens_no_more_items_as_the_space_grows() {
+    with_two_devices(|_, ann, phone, id| {
+        ann.set_outbox_time(std::time::Duration::from_secs(600));
+        let save_one = |d: &Device, name: &str| {
+            let before = d.shared_opens();
+            d.shared_save_file(id, name, name.as_bytes()).unwrap();
+            d.shared_opens() - before
+        };
+        save_one(ann, "a");
+        save_one(ann, "b");
+        let early = save_one(ann, "c");
+        for name in ["d", "e", "f", "g", "h"] {
+            save_one(ann, name);
+        }
+        assert_eq!(save_one(ann, "i"), early, "a new name");
+        assert_eq!(save_one(ann, "a"), save_one(ann, "i"), "over an old one");
+        // what the other device made is opened once, and a folder made there
+        // is found: no second item of its name
+        phone.after_unlock();
+        save_one(phone, "made there/one");
+        let first = save_one(ann, "made there/two");
+        assert_eq!(save_one(ann, "made there/three"), first - 1);
+        let folders: std::collections::BTreeSet<_> = ann.shared_things(id).unwrap().into_iter().filter(|t| t.name.starts_with("made there/")).map(|t| t.namespace).collect();
+        assert_eq!(folders.len(), 1);
+    });
+}
+
 #[test]
 fn a_shared_save_on_boxes_with_a_retention_service() {
     a_shared_save_on(Kind::Retaining);

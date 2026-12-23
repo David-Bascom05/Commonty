@@ -123,6 +123,10 @@ pub struct Parts {
     pub feed: crate::feed::Feed,
     // how long one upkeep goes on sending queued shared saves (shared.rs)
     pub(crate) outbox_ms: std::sync::atomic::AtomicU64,
+    // the folders of each shared item opened since the unlock (shared.rs)
+    pub(crate) folders: Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) shared_opens: std::sync::atomic::AtomicUsize,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
@@ -299,6 +303,9 @@ impl Device {
             queued: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
+            folders: Default::default(),
+            #[cfg(any(test, feature = "testing"))]
+            shared_opens: Default::default(),
             outbox_ms: std::sync::atomic::AtomicU64::new(20_000),
             homes_short: Default::default(),
             views: Default::default(),
@@ -440,6 +447,12 @@ impl Device {
             self.sync_if_due(crate::net::network_now());
         }
         (offline, changed)
+    }
+
+    /// How many times a shared item was opened, for a test that counts them
+    #[cfg(any(test, feature = "testing"))]
+    pub fn shared_opens(&self) -> usize {
+        self.shared_opens.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// How long one upkeep sends queued shared saves, for a test that counts
@@ -1035,6 +1048,7 @@ impl Device {
         let why = inner.lock.lock(why);
         inner.locked(why);
         self.views.forget();
+        self.folders.lock().unwrap_or_else(|e| e.into_inner()).clear();
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
         let epoch = inner.lock.epoch();
