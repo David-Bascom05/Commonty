@@ -314,6 +314,11 @@ impl FleetConfig {
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
+    // bundles looked for under another ratio in vain, not looked for again
+    // until a sync takes something in or other boxes answer; and the boxes
+    // that answered the last one. Shared with the read copies
+    in_vain: Arc<Mutex<HashSet<Hash>>>,
+    reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
     dir: PathBuf,
@@ -900,6 +905,8 @@ impl Client {
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             writes: Default::default(),
+            in_vain: Default::default(),
+            reached: Vec::new(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
             respread_began: None,
@@ -2485,6 +2492,8 @@ impl Client {
     pub fn read_copy(&self) -> Client {
         Client {
             writes: self.writes.clone(),
+            in_vain: self.in_vain.clone(),
+            reached: self.reached.clone(),
             coming: self.coming.clone(),
             folder: None,
             dir: self.dir.clone(),
@@ -4213,7 +4222,7 @@ impl Client {
             }
         }
         match self.cut_anew(known) {
-            Some(other) => self.fetch_bundle(&other),
+            Some((_, bytes)) => Ok(bytes),
             None => Err(last),
         }
     }
@@ -4221,8 +4230,15 @@ impl Client {
     // Another device may have cut a bundle anew (more boxes answer now than
     // when it was saved) and dropped the pieces known here: its record in
     // another ratio, asked of the boxes once the known one cannot be read.
-    // Only the ratios the bundle can have are asked for, each of each box
-    fn cut_anew(&self, known: &Stripe) -> Option<Stripe> {
+    // Only the ratios the bundle can have are asked for, each of each box,
+    // and only a record whose pieces read counts. Nothing found is
+    // remembered: scrolling an album with a box off asks once a bundle, not
+    // once a picture. It reads pieces only (fetch_bundle), so it never looks
+    // again from within
+    fn cut_anew(&self, known: &Stripe) -> Option<(Stripe, Vec<u8>)> {
+        if self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).contains(&known.bundle) {
+            return None;
+        }
         let default = ratio_for(&self.cat.rules(), b"");
         let target = self.wanted_ratios().get(&known.bundle).copied().unwrap_or(default);
         let mut ratios: Vec<(u64, u64)> = Vec::new();
@@ -4238,15 +4254,19 @@ impl Client {
         let signers = self.signers();
         for (k, m) in ratios {
             let name = stripe_name(&known.bundle, k as u32, m as u32);
-            for place in self.places_nearest_first() {
-                let Some(st) = self.stores[&place].get(&name).ok().and_then(|b| Stripe::decode(&b).ok()) else {
-                    continue;
-                };
-                if (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len) && st.valid(&signers) {
-                    return Some(self.freshest_stripe(&st));
+            let record = self.places_nearest_first().into_iter().find_map(|place| {
+                let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
+                let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
+                (same && st.valid(&signers)).then_some(st)
+            });
+            if let Some(st) = record {
+                let st = self.freshest_stripe(&st);
+                if let Ok(bytes) = self.fetch_bundle(&st) {
+                    return Some((st, bytes));
                 }
             }
         }
+        self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(known.bundle);
         None
     }
 
@@ -5312,7 +5332,7 @@ impl Client {
                 // the pieces known here may be gone, cut anew by another
                 // device: its record is taken over, nothing written
                 if self.bundle_bytes(&rec).is_err() {
-                    if let Some(other) = self.cut_anew(&cur) {
+                    if let Some((other, _)) = self.cut_anew(&cur) {
                         if let Some(r) = self.cat.bundles.get_mut(id) {
                             r.stripe = Some(other);
                         }
@@ -5486,6 +5506,12 @@ impl Client {
             if !self.cat.retired.contains(&c.device) {
                 self.cat.absorb(c);
             }
+        }
+        let mut reached: Vec<u64> = listed.keys().copied().collect();
+        reached.sort_unstable();
+        if !theirs.is_empty() || reached != self.reached {
+            self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.reached = reached;
         }
         self.find_coming();
         self.attach_known_boxes();

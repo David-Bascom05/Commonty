@@ -1774,3 +1774,58 @@ fn sized() -> commonty_storage::boxes::MemStore {
     store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
     store
 }
+
+// Both records of a bundle there, the pieces of neither readable (boxes
+// away): an error, after a bounded number of requests, and no second search
+// for a file opened again until a sync takes something in.
+#[test]
+fn a_file_no_record_can_read_is_looked_for_once() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    let old: Vec<_> = boxes[..2].iter().map(|s| (s, s.list("stripes/").unwrap()))
+        .flat_map(|(s, names)| names.into_iter().map(|n| (s.clone(), s.get(&n).unwrap(), n))).collect();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    for (store, bytes, name) in &old {
+        store.put(name, bytes).unwrap();
+    }
+    for store in &boxes {
+        for name in store.list("pieces/").unwrap() {
+            store.delete(&name).unwrap();
+        }
+    }
+    let gets = || boxes.iter().map(|s| s.reads.load(Ordering::Relaxed)).sum::<u64>();
+    let open = |b: &Client| {
+        let before = gets();
+        assert!(b.get("one").is_err());
+        gets() - before
+    };
+    let first = open(&b);
+    assert!(first < 60, "{first}");
+    let again = open(&b);
+    assert!(again + 3 <= first, "looked again: {again} of {first}");
+    for _ in 0..20 {
+        assert_eq!(open(&b), again);
+    }
+    // another device's news: looked for again
+    a.put("two", b"news").unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert!(open(&b) > again);
+}
