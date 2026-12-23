@@ -752,6 +752,7 @@ crate::removed: impl UsersLog
 crate::removed: impl UsersLog :: pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String>
 crate::removed: impl UsersLog :: pub fn checked_state(&self) -> Result<State, String>
 crate::removed: impl UsersLog :: pub fn clock(mut self, clock: fn() -> u64) -> UsersLog
+crate::removed: impl UsersLog :: pub fn clock_kept_in(mut self, file: PathBuf) -> UsersLog
 crate::removed: impl UsersLog :: pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String>
 crate::removed: impl UsersLog :: pub fn early_floor(mut self, floor: Duration) -> UsersLog
 crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog

@@ -886,9 +886,11 @@ Existing history behavior (subject to the retention requirement above):
   since anyone can send such a name, a box does this six times, then once a
   minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
-  a root). After a start a box asks the log first; with the log unreadable,
-  the members it held before count for ten minutes only, and never a new
-  one; a name the log no longer lists is held for nobody. Besides, a box
+  a root). With the users service away a box goes by its own copy of the
+  log, signed by the service: for reading one day from that last word, for
+  saving five minutes, by the signed time. A restart in between changes
+  nothing, and a clock set back does not lengthen it. A box with no copy, or
+  an older one, serves no member until the service answers. Besides, a box
   serves the owners its own sealed secrets list (the admin's, from before the
   users service: storage accounts no account of the log holds), and none it
   saw removed. Nothing else adds an owner: no Worker's word, no other box.
