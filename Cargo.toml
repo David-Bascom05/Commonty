@@ -13,6 +13,7 @@ members = [
     "core/control/agent",
     "core/records/core",
     "core/records/sim",
+    "core/records/rules",
     "core/records/store",
     "core/storage/core",
     "core/storage/store",

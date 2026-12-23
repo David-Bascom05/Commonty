@@ -72,7 +72,7 @@ crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
 crate::batch: impl Kind :: pub fn replaces(self) -> bool
 crate::batch: pub const MOST_BATCH: usize
 crate::batch: pub const MOST_NAME: usize
-crate::batch: pub const MOST_STEP: u64
+crate::batch: pub use commonty_records_rules::MOST_STEP
 crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head
 crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head :: pub count: u64
 crate::checkpoint: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Head :: pub last: Hash

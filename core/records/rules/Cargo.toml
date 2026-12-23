@@ -1,0 +1,9 @@
+[package]
+name = "commonty-records-rules"
+description = "The rules of Records that decide what counts and what may be forgotten, kept apart so they are proved as written (proofs/code)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

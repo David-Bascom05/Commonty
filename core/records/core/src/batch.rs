@@ -6,10 +6,7 @@ const MAGIC: &[u8; 4] = b"CRB1";
 /// The most a batch's plain bytes may be
 pub const MOST_BATCH: usize = 4 << 20;
 pub const MOST_NAME: usize = 255;
-/// A batch's number is at most this for each batch it says came before it: far
-/// more than honest numbering needs, and too little to ever reach the end of
-/// the numbers
-pub const MOST_STEP: u64 = 1 << 20;
+pub use commonty_records_rules::MOST_STEP;
 
 /// How a cell's writes merge (docs/design/records.md, Records and fields)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

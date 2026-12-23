@@ -1,0 +1,15 @@
+# commonty-records-rules: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy)] pub struct Agreed
+crate: #[derive(Clone, Copy)] pub struct Agreed :: pub ack: u64
+crate: #[derive(Clone, Copy)] pub struct Agreed :: pub covered: u64
+crate: #[derive(Clone, Copy)] pub struct Cut
+crate: #[derive(Clone, Copy)] pub struct Cut :: pub counted: u64
+crate: #[derive(Clone, Copy)] pub struct Cut :: pub covered: u64
+crate: #[derive(Clone, Copy)] pub struct Need
+crate: #[derive(Clone, Copy)] pub struct Need :: pub need: u64
+crate: #[derive(Clone, Copy)] pub struct Need :: pub seen: u64
+crate: #[derive(Clone, Copy)] pub struct Need :: pub upto: u64
+crate: pub const MOST_STEP: u64
+crate: pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool
+crate: pub fn most_num(n: u64, seen: &[Need]) -> u64
+crate: pub fn saw_all(needs: &[Need]) -> bool

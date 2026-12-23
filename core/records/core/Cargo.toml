@@ -7,4 +7,5 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-records-rules = { path = "../rules" }
 blake3 = "1"

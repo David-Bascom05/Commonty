@@ -1,6 +1,7 @@
 //! One device's copy of a store: the batches it holds above its last settled
 //! checkpoint, the cells they fold into, and its own log.
-use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_STEP};
+use commonty_records_rules::{self as rules, Cut, Need};
+use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH};
 use crate::checkpoint::{count, pages, Checkpoint, Frontier, Head};
 use crate::codec::{Reader, Writer};
 use crate::disk::{entries, frame, Disk};
@@ -276,11 +277,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// this, whoever among those it saw stated a high one. What a batch claims
     /// to have seen of a removed log counts only so far past its cut.
     fn most_num(&self, b: &Batch) -> u64 {
-        let seen = b.seen.iter().map(|(log, c)| match self.access.upto(log) {
-            0 => 0,
-            upto => (*c).min(upto.saturating_add(MOST_STEP)),
-        });
-        seen.fold(b.n.saturating_add(1), u64::saturating_add).saturating_mul(MOST_STEP)
+        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.access.upto(log) }).collect();
+        rules::most_num(b.n, &seen)
+    }
+
+    /// Whether `b`'s writer had seen all of `needs` that counts
+    fn saw_all(&self, b: &Batch, needs: impl Iterator<Item = (LogId, u64)>) -> bool {
+        let needs: Vec<Need> = needs.map(|(log, c)| Need { seen: b.saw(&log), need: c, upto: self.access.upto(&log) }).collect();
+        rules::saw_all(&needs)
     }
 
     fn ready(&self, fold: &Fold, held: &Held) -> bool {
@@ -289,14 +293,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if b.prev != head.last || b.num <= head.num || b.num > self.most_num(b) {
             return false;
         }
-        // what a writer had seen never shrinks
-        if fold.seen.get(&b.log).is_some_and(|before| before.iter().any(|(log, c)| b.saw(log) < (*c).min(self.access.upto(log)))) {
-            return false;
-        }
-        if self.access.start(&b.log).iter().any(|(log, c)| b.saw(log) < (*c).min(self.access.upto(log))) {
-            return false;
-        }
-        if self.base.checkpoint.floor.iter().any(|(log, c)| b.saw(log) < (*c).min(self.access.upto(log))) {
+        // what a writer had seen never shrinks, and covers what its joining
+        // and the floor ask of it
+        let before = fold.seen.get(&b.log).into_iter().flatten();
+        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+        if !self.saw_all(b, before.copied()) || !self.saw_all(b, self.access.start(&b.log).iter().copied()) || !self.saw_all(b, floor) {
             return false;
         }
         // everything it saw that counts is applied, so replaced values are gone
@@ -445,8 +446,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// writer's agreement to it lies under `frontier`, and so does all that
     /// counts of every removed log (it was written without seeing the base)
     fn may_forget(&self, frontier: &Frontier) -> bool {
-        let removed_covered = self.access.removed().all(|(log, cut)| count(frontier, log) >= cut);
-        removed_covered && self.base.id.is_some() && !self.base.acks.is_empty() && self.access.open().all(|log| self.base.acks.get(log).is_some_and(|a| count(frontier, log) > a.n))
+        if self.base.id.is_none() || self.base.acks.is_empty() {
+            return false;
+        }
+        let removed: Vec<Cut> = self.access.removed().map(|(log, counted)| Cut { covered: count(frontier, log), counted }).collect();
+        let open: Vec<rules::Agreed> = self.access.open().map(|log| rules::Agreed { covered: count(frontier, log), ack: self.base.acks.get(log).map_or(u64::MAX, |a| a.n) }).collect();
+        rules::may_forget(&removed, &open)
     }
 
     fn checkpoint_of(&self, fold: &Fold) -> Checkpoint {

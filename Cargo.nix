@@ -623,6 +623,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-records-rules" = rec {
+      packageId = "commonty-records-rules";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records-rules";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-records-sim" = rec {
       packageId = "commonty-records-sim";
       build = internal.buildRustCrateWithFeatures {
@@ -8885,7 +8895,19 @@ rec {
             name = "blake3";
             packageId = "blake3";
           }
+          {
+            name = "commonty-records-rules";
+            packageId = "commonty-records-rules";
+          }
         ];
+
+      };
+      "commonty-records-rules" = rec {
+        crateName = "commonty-records-rules";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/rules; };
+        libName = "commonty_records_rules";
 
       };
       "commonty-records-sim" = rec {

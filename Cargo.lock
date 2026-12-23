@@ -2369,7 +2369,12 @@ name = "commonty-records"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-records-rules",
 ]
+
+[[package]]
+name = "commonty-records-rules"
+version = "0.1.0"
 
 [[package]]
 name = "commonty-records-sim"
