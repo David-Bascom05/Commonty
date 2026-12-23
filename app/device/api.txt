@@ -568,10 +568,12 @@ crate::saves: impl Folder :: pub fn give(&self, c: &mut Client, all: bool) -> us
 crate::saves: impl Folder :: pub fn grow(self: &Arc<Self>, app: &str, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Folder :: pub fn later(self: &Arc<Self>, app: &str, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Folder :: pub fn look_again(&self)
+crate::saves: impl Folder :: pub fn names(&self, c: &Client, app: &str, prefix: &str) -> Result<BTreeSet<String>, String>
 crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Folder :: pub fn settle(self: &Arc<Self>, most: Duration) -> bool
+crate::saves: impl Folder :: pub fn stamp(&self, c: &Client, app: &str, name: &str) -> Result<Option<Stamp>, String>
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
 crate::saves: impl Saves

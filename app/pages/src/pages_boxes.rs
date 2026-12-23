@@ -1,12 +1,18 @@
-//! Pages over storage and this device's disk, as `pages::Objects` asks for
-//! them: the account's own storage client (its objects, its device key, its
-//! chain of devices) and a sealed folder on this device for what must
-//! survive a failed save, a lock and a crash. The window's command
-//! (commonty-app-pages) and the tests with two real clients share it
+//! Pages over core's saves and this device's disk, as `pages::Objects` asks
+//! for them: objects go through `saves.rs` of the device (kept there until
+//! storage has them), the device's key and the account's chain of devices
+//! come from the storage client, which is only read, and a sealed folder on
+//! this device holds the copy of the documents Pages opens from. The window's
+//! command (lib.rs) and the tests with two real clients share it
 use crate::pages::{Chain, KeptError, Objects};
+use commonty_app_device::saves::{Folder, NotSaved, Outcome, Stamp};
 use commonty_storage::keys::{seal_to, Key};
 use commonty_storage::Client;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
+
+const APP: &str = "pages";
 
 /// A file of this device's own, sealed to its key, on disk (and synced) before this returns
 pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -52,29 +58,49 @@ pub fn aside(dir: &Path, name: &str) -> Result<String, String> {
     Err("too many unreadable files are already set aside".into())
 }
 
+// one that stays is read again at the next opening, and changes nothing
+fn drop_file(dir: &Path, name: &str) {
+    if let Err(e) = std::fs::remove_file(dir.join(name)) {
+        if e.kind() != std::io::ErrorKind::NotFound { eprintln!("pages: {name} stays: {e}"); }
+    }
+}
+
 /// Storage and this device's disk
 pub struct Boxes<'a> {
-    pub client: &'a mut Client,
+    pub client: &'a Client,
+    pub saves: Arc<Folder>,
     pub dir: &'a Path,
-    pub seal: Key,
+    /// objects read already, by path (`Pages::wanted`)
+    pub got: HashMap<String, Result<Vec<u8>, String>>,
+}
+
+impl<'a> Boxes<'a> {
+    pub fn new(client: &'a Client, saves: &Arc<Folder>, dir: &'a Path) -> Boxes<'a> {
+        Boxes { client, saves: saves.clone(), dir, got: HashMap::new() }
+    }
 }
 
 impl Objects for Boxes<'_> {
     fn list(&self, prefix: &str) -> Vec<String> {
-        self.client.list().into_iter().filter(|l| !l.conflict && l.path.starts_with(prefix)).map(|l| l.path).collect()
+        self.saves.names(self.client, APP, prefix).map_or_else(|e| { eprintln!("pages: {e}"); vec![] }, |n| n.into_iter().collect())
     }
     fn age_secs(&self, path: &str) -> Option<u64> {
         let now = self.client.now();
-        self.client.list().into_iter().find(|l| l.path == path).map(|l| now.saturating_sub(l.time))
+        self.client.heads_of(path).first().map(|v| now.saturating_sub(v.time))
     }
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.client.get(path).map_err(|e| e.to_string())
+        if let Some(read) = self.got.get(path) { return read.clone(); }
+        self.saves.read(self.client, APP, path)?.map(|t| t.bytes).ok_or_else(|| "no longer there".into())
     }
     fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.client.put(path, bytes).map(|_| ()).map_err(|e| e.to_string())
+        self.saves.save(APP, path, bytes, None).map(|_| ()).map_err(|e| e.to_string())
+    }
+    fn grow(&mut self, path: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
+        self.saves.grow(APP, path, bytes, on)
     }
     fn delete(&mut self, path: &str) -> Result<(), String> {
-        self.client.delete(path).map_err(|e| e.to_string())
+        let Some(stamp) = self.saves.stamp(self.client, APP, path)? else { return Ok(()) };
+        self.saves.remove(APP, path, stamp).map_err(|e| e.to_string())
     }
     fn sign(&self, message: &[u8]) -> [u8; 64] {
         self.client.device_key().sign(message)
@@ -87,7 +113,7 @@ impl Objects for Boxes<'_> {
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        keep_file(self.dir, &self.seal, name, bytes)
+        keep_file(self.dir, &self.client.device_key().seal_public(), name, bytes)
     }
     fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> {
         let Some(sealed) = read_retrying(&self.dir.join(name), READ_FOR)? else { return Ok(None) };
@@ -97,9 +123,12 @@ impl Objects for Boxes<'_> {
     fn set_aside(&mut self, name: &str) -> Result<String, String> {
         aside(self.dir, name)
     }
+    fn drop_kept(&mut self, name: &str) {
+        drop_file(self.dir, name)
+    }
 }
 
-/// This device's disk alone, when there is no client (a lock, a busy client)
+/// This device's disk alone, when there is no client (a lock)
 pub struct Disk<'a> {
     pub dir: &'a Path,
     pub seal: Key,
@@ -115,6 +144,9 @@ impl Objects for Disk<'_> {
     }
     fn put(&mut self, _path: &str, _bytes: &[u8]) -> Result<(), String> {
         Err("no connection to storage".into())
+    }
+    fn grow(&mut self, _path: &str, _bytes: Vec<u8>, _on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
+        Err(NotSaved::NeverUnlocked)
     }
     fn sign(&self, _message: &[u8]) -> [u8; 64] {
         [0; 64]
@@ -133,6 +165,9 @@ impl Objects for Disk<'_> {
     }
     fn set_aside(&mut self, name: &str) -> Result<String, String> {
         aside(self.dir, name)
+    }
+    fn drop_kept(&mut self, name: &str) {
+        drop_file(self.dir, name)
     }
 }
 

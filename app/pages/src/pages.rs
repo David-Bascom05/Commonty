@@ -34,7 +34,7 @@ pub struct Pages {
     spaces: Vec<(String, String)>,
     pub prefs: Prefs,
     last: Option<String>,
-    // documents changed since they were last journaled
+    // documents changed since they were last saved
     touched: Vec<DocId>,
     sync: Syncing,
 }
@@ -683,7 +683,7 @@ mod db;
 mod comments;
 #[path = "pages_sync.rs"]
 mod sync_;
-pub use sync_::{Chain, KeptError, Objects};
+pub use sync_::{Chain, KeptError, Objects, Saving};
 use sync_::Syncing;
 
 /// The block kinds the window draws
@@ -807,6 +807,7 @@ pub(crate) mod tests {
 
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+    use commonty_app_device::saves::{NotSaved, Outcome, Stamp};
 
     type Shared = Rc<RefCell<BTreeMap<String, Vec<u8>>>>;
 
@@ -824,14 +825,42 @@ pub(crate) mod tests {
         key: ed25519_dalek::SigningKey,
         links: Vec<Vec<DeviceKey>>,
         fail_puts: bool,
+        // core's saves: what waits for storage, when each object was begun and last grown (ms)
+        waiting: RefCell<BTreeMap<String, Vec<u8>>>,
+        grown: BTreeMap<String, (u64, u64)>,
+        disk_full: bool,
+        now: u64,
         disk: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+    }
+    impl Mem {
+        // storage takes what waits, all of it: how many
+        fn give(&mut self) -> usize {
+            let all = std::mem::take(&mut *self.waiting.borrow_mut());
+            let n = all.len();
+            for (path, bytes) in all { self.put(&path, &bytes).unwrap(); }
+            n
+        }
     }
     impl Objects for Mem {
         fn list(&self, prefix: &str) -> Vec<String> {
-            self.w.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+            self.w.files.borrow().keys().chain(self.waiting.borrow().keys()).filter(|k| k.starts_with(prefix)).cloned().collect()
         }
         fn age_secs(&self, path: &str) -> Option<u64> { self.w.times.borrow().get(path).map(|t| self.w.clock.get().saturating_sub(*t)) }
-        fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.w.files.borrow().get(path).cloned().ok_or("none".into()) }
+        fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.waiting.borrow().get(path).or(self.w.files.borrow().get(path)).cloned().ok_or("none".into()) }
+        // as core's: sent two seconds after the last text or ten after the first, then it grows no more
+        fn grow(&mut self, path: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
+            let (tell, told) = std::sync::mpsc::channel();
+            let (began, last) = self.grown.get(path).copied().unwrap_or((self.now, self.now));
+            let sent = self.now - last >= 2_000 || self.now - began >= 10_000 || (on.is_none() && self.w.files.borrow().contains_key(path));
+            let how = if self.disk_full { Err(NotSaved::DiskFull) } else if sent { Err(NotSaved::Sent) } else {
+                self.grown.insert(path.into(), (began, self.now));
+                match self.fail_puts { true => { self.waiting.borrow_mut().insert(path.into(), bytes); } false => self.put(path, &bytes).unwrap() }
+                Ok(())
+            };
+            tell.send(how).unwrap();
+            Ok((format!("{:x}", self.now + 1).parse().unwrap(), told))
+        }
+        fn drop_kept(&mut self, name: &str) { self.disk.borrow_mut().remove(name); }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
             if self.fail_puts { return Err("the box is not reachable".into()); }
             self.w.files.borrow_mut().insert(path.into(), bytes.to_vec());
@@ -856,7 +885,21 @@ pub(crate) mod tests {
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, waiting: Default::default(), grown: Default::default(), disk_full: false, now: 0, disk: Default::default() }
+    }
+
+    // what the window's call does after an edit
+    fn keep(p: &mut Pages, m: &mut Mem) {
+        let mut saving = p.after_edit(m).unwrap();
+        while !saving.is_empty() {
+            let mut again = false;
+            for s in saving {
+                let how = s.wait();
+                assert!(how.as_ref().map_or_else(Pages::goes_on, |_| true), "{how:?}");
+                again |= p.ended(&s, &how);
+            }
+            saving = if again { p.after_edit(m).unwrap() } else { vec![] };
+        }
     }
 
     fn two() -> (Mem, Mem, Shared) {
@@ -963,11 +1006,11 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, b) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "typed offline" }]));
-        ma.fail_puts = true;
+        ma.disk_full = true;
         assert!(a.push(&mut ma).is_err());
         assert!(files.borrow().is_empty());
-        // the box comes back: the same edits are still waiting, and go out
-        ma.fail_puts = false;
+        // there is room again: the same edits are still to be saved, and are
+        ma.disk_full = false;
         assert!(a.push(&mut ma).unwrap() >= 1, "the edits that failed to save are saved by the next try");
         let mut fresh = Pages::new(ma.device());
         fresh.pull(&ma).unwrap();
@@ -980,21 +1023,22 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, b) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "first" }]));
-        a.after_edit(&mut ma, 1_000).unwrap();
         ma.fail_puts = true;
+        keep(&mut a, &mut ma);
         edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "second, typed offline" }, { "do": "set_title", "title": "Draft" }]));
-        a.after_edit(&mut ma, 2_000).unwrap();
-        assert!(a.push(&mut ma).is_err());
+        keep(&mut a, &mut ma);
         // the process dies here: nothing is in memory, nothing reached the boxes; the disk is all there is
         drop(a);
         assert!(files.borrow().is_empty());
         let mut back = Pages::new(ma.device());
-        assert!(back.restore(&mut ma).unwrap());
+        assert!(!back.restore(&mut ma).unwrap(), "no copy of the documents was written yet");
+        assert!(back.pull(&ma).unwrap() >= 2);
         let r = back.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Draft"), Some("second, typed offline")));
         // and when the box is back they go out, once
         ma.fail_puts = false;
-        assert!(back.push(&mut ma).unwrap() >= 2);
+        assert_eq!(back.push(&mut ma).unwrap(), 0, "what waits is not saved twice");
+        assert!(ma.give() >= 2);
         let mut other = Pages::new(public(2));
         let mb = mem(&ma.w, 2, vec![vec![public(1), public(2)]]);
         other.pull(&mb).unwrap();
@@ -1009,13 +1053,15 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, blk) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": blk, "text": "Book the train" }]));
-        a.after_edit(&mut ma, 0).unwrap();
+        ma.fail_puts = true;
+        keep(&mut a, &mut ma);
         // the lock: everything kept on this device, nothing sent
-        a.save(&mut ma, true).unwrap();
+        a.save(&mut ma).unwrap();
         let mut back = Pages::new(ma.device());
         assert!(back.restore(&mut ma).unwrap());
         back.pull(&ma).unwrap();
-        let sent = back.push(&mut ma).unwrap();
+        ma.fail_puts = false;
+        let sent = ma.give() + back.push(&mut ma).unwrap();
         let mut other = Pages::new(mb.device());
         other.pull(&mb).unwrap();
         let shown = other.all_nodes().len();
@@ -1030,8 +1076,7 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, blk) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Kept wrongly" }, { "do": "set_text", "block": blk, "text": "text" }]));
-        a.after_edit(&mut ma, 0).unwrap();
-        a.save(&mut ma, true).unwrap();
+        a.save(&mut ma).unwrap();
         let mut state: Value = serde_json::from_slice(&ma.kept("state").unwrap().unwrap()).unwrap();
         let sent_as: Vec<(String, i64)> = a.all_ids().iter().map(|i| (hex(i), a.doc_ref(i).unwrap().own_counter() as i64)).collect();
         state["pushed"] = json!(sent_as);
@@ -1080,13 +1125,16 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let files: Vec<Value> = (0..30).map(|i| json!({ "path": format!("Vault/Folder {}/Note {i}.md", i % 3), "text": format!("# Note {i}\n\nbody {i}") })).collect();
         a.handle(&json!({ "do": "import_folder", "section": "private", "files": files })).unwrap();
-        a.after_edit(&mut ma, 0).unwrap();
-        a.save(&mut ma, true).unwrap();
+        ma.fail_puts = true;
+        keep(&mut a, &mut ma);
+        a.save(&mut ma).unwrap();
         drop(a);
         let mut back = Pages::new(ma.device());
         back.restore(&mut ma).unwrap();
         back.pull(&ma).unwrap();
         back.push(&mut ma).unwrap();
+        ma.fail_puts = false;
+        ma.give();
         let mut other = Pages::new(mb.device());
         other.pull(&mb).unwrap();
         assert_eq!(other.all_nodes().len(), 33, "30 notes in 3 folders: {:?}", other.problems());
@@ -1138,15 +1186,14 @@ pub(crate) mod tests {
         let (mut ma, _, files) = two();
         let mut a = Pages::new(ma.device());
         let (page, b) = first(&mut a);
-        // typing for five minutes: an edit every 100 ms, the window's call each time, a flush when one is due
+        // typing for five minutes: an edit every 100 ms, the window's call each time
         let mut now = 0u64;
         for i in 0..3000 {
             now += 100;
             edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": format!("typing {i}") }]));
-            a.after_edit(&mut ma, now).unwrap();
-            a.flush_if_due(&mut ma, now, false).unwrap();
+            ma.now = now;
+            keep(&mut a, &mut ma);
         }
-        a.flush_if_due(&mut ma, now, true).unwrap();
         let n = files.borrow().len();
         // ten seconds apart while typing: about thirty flushes of the page and of the sidebar's single edit
         assert!(n <= 40, "{n} objects for 3000 edits");
@@ -1162,6 +1209,7 @@ pub(crate) mod tests {
         let (page, b) = first(&mut a);
         for i in 0..260 {
             edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": format!("version {i}") }]));
+            ma.now += 3_000;
             a.push(&mut ma).unwrap();
         }
         let snaps = |f: &Shared| f.borrow().keys().filter(|k| k.contains("/s/")).count();
@@ -1171,6 +1219,7 @@ pub(crate) mod tests {
         // thirty days later the update objects the snapshot covers are deleted
         ma.w.clock.set(31 * 24 * 3600);
         edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "last" }]));
+        ma.now += 3_000;
         a.push(&mut ma).unwrap();
         assert!(updates(&files) < before / 2, "{} of {before} update objects left", updates(&files));
         // a device that starts now reads the snapshot and what came after
@@ -1188,8 +1237,11 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, b) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": b, "text": "tickets" }]));
-        a.after_edit(&mut ma, 1_000).unwrap();
-        a.save(&mut ma, true).unwrap();
+        // the disk took the copy of the documents, and not the edits' own objects
+        ma.disk_full = true;
+        assert!(a.push(&mut ma).is_err());
+        ma.disk_full = false;
+        a.save(&mut ma).unwrap();
         drop(a);
         let mut again = Pages::new(ma.device());
         assert!(again.restore(&mut ma).unwrap());
@@ -1199,6 +1251,80 @@ pub(crate) mod tests {
         other.pull(&mb).unwrap();
         let r = other.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Trip plan"), Some("tickets")));
+    }
+
+    // the files a build before core's saves left: every document whole, and the edits since in a journal
+    fn left_by_the_build_before(p: &Pages, m: &mut Mem, whole: Pages) {
+        let journal: Vec<(String, String)> = p.all_ids().iter().filter_map(|i| {
+            let from = whole.doc_ref(i).map_or(0, |d| d.own_counter());
+            Some((hex(i), base64::Engine::encode(&base64::engine::general_purpose::STANDARD, p.doc_ref(i)?.peek_since(from).unwrap()?.1)))
+        }).collect();
+        assert!(!journal.is_empty());
+        let mut whole = whole;
+        whole.save(m).unwrap();
+        m.keep("journal", &serde_json::to_vec(&journal).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn edits_in_the_journal_of_the_build_before_are_saved_and_the_journal_goes() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, b) = first(&mut a);
+        a.save(&mut ma).unwrap();
+        let mut whole = Pages::new(ma.device());
+        assert!(whole.restore(&mut ma).unwrap());
+        edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": b, "text": "tickets" }]));
+        left_by_the_build_before(&a, &mut ma, whole);
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&mut ma).unwrap());
+        // no room yet: the journal stays, and is read again
+        ma.disk_full = true;
+        back.pull(&ma).unwrap();
+        assert!(back.push(&mut ma).is_err());
+        assert!(ma.kept("journal").unwrap().is_some());
+        ma.disk_full = false;
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&mut ma).unwrap());
+        back.pull(&ma).unwrap();
+        assert!(back.push(&mut ma).unwrap() >= 2);
+        assert!(ma.kept("journal").unwrap().is_none() && !files.borrow().is_empty());
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        let r = other.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Trip plan"), Some("tickets")));
+        // opened once more: nothing is new
+        let mut again = Pages::new(ma.device());
+        assert!(again.restore(&mut ma).unwrap());
+        again.pull(&ma).unwrap();
+        assert_eq!(again.push(&mut ma).unwrap(), 0);
+    }
+
+    // an edit typed on an object that was sent goes into the next one, whole; the copy of the documents
+    // says of the last object only what a build that does not know core's saves may rely on
+    #[test]
+    fn an_object_that_was_sent_grows_no_more_and_the_next_holds_what_it_lacks() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, b) = first(&mut a);
+        keep(&mut a, &mut ma);
+        let one = files.borrow().clone();
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        ma.now += 5_000;
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "typed after it was sent" }]));
+        keep(&mut a, &mut ma);
+        assert!(one.iter().all(|(k, v)| files.borrow().get(k) == Some(v)), "what another device has read never changes");
+        assert_eq!(files.borrow().len(), one.len() + 1);
+        other.pull(&mb).unwrap();
+        assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "typed after it was sent");
+        a.save(&mut ma).unwrap();
+        let state: Value = serde_json::from_slice(&ma.kept("state").unwrap().unwrap()).unwrap();
+        let newest = object_path(&unhex(&page).unwrap(), &public(1), 2);
+        assert!(!state["seen"].as_array().unwrap().contains(&json!(newest)) && files.borrow().contains_key(&newest));
+        let mut again = Pages::new(ma.device());
+        again.restore(&mut ma).unwrap();
+        again.pull(&ma).unwrap();
+        assert_eq!(again.push(&mut ma).unwrap(), 0, "and it is known to be saved once it is read again");
     }
 
     // what this device kept and this build cannot read is never written over
@@ -1212,7 +1338,7 @@ pub(crate) mod tests {
         let _ = p.restore(&mut ma);
         let (page, b) = first(&mut p);
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "typed after" }]));
-        p.after_edit(&mut ma, 0).unwrap();
+        keep(&mut p, &mut ma);
         let on_disk: Vec<Vec<u8>> = ma.disk.borrow().values().cloned().collect();
         assert!(on_disk.iter().any(|f| f == b"not a state"), "the unreadable state is still on the disk");
         assert!(on_disk.iter().any(|f| f == b"[a journal of edits no box has"), "the unreadable journal is still on the disk");
@@ -1221,7 +1347,8 @@ pub(crate) mod tests {
         assert!(names.iter().any(|n| n.starts_with("state.unreadable-")) && names.iter().any(|n| n.starts_with("journal.unreadable-")), "{names:?}");
         assert_eq!(p.unreadable().len(), 2, "{:?}", p.unreadable());
         assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["unreadable"].as_array().unwrap().len(), 2);
-        // and the new edit is kept in a journal of its own
+        // and the new edit is saved
+        p.save(&mut ma).unwrap();
         let mut next = Pages::new(ma.device());
         assert!(next.restore(&mut ma).unwrap());
         assert_eq!(next.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "typed after");
@@ -1237,6 +1364,8 @@ pub(crate) mod tests {
             fn list(&self, _: &str) -> Vec<String> { vec![] }
             fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
             fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn grow(&mut self, _: &str, _: Vec<u8>, _: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> { Err(NotSaved::DiskFull) }
+            fn drop_kept(&mut self, _: &str) {}
             fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
             fn device(&self) -> DeviceKey { [1; 32] }
             fn chain(&self) -> Chain { Chain::default() }
@@ -1260,6 +1389,8 @@ pub(crate) mod tests {
             fn list(&self, _: &str) -> Vec<String> { vec![] }
             fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
             fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn grow(&mut self, _: &str, _: Vec<u8>, _: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> { Err(NotSaved::DiskFull) }
+            fn drop_kept(&mut self, _: &str) {}
             fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
             fn device(&self) -> DeviceKey { [1; 32] }
             fn chain(&self) -> Chain { Chain::default() }
@@ -1278,6 +1409,8 @@ pub(crate) mod tests {
             fn list(&self, _: &str) -> Vec<String> { vec![] }
             fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
             fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn grow(&mut self, _: &str, _: Vec<u8>, _: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> { Err(NotSaved::DiskFull) }
+            fn drop_kept(&mut self, _: &str) {}
             fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
             fn device(&self) -> DeviceKey { [1; 32] }
             fn chain(&self) -> Chain { Chain::default() }
@@ -1296,13 +1429,14 @@ pub(crate) mod tests {
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "saved" }, { "do": "set_icon", "icon": "🏠" }]));
         p.push(&mut ma).unwrap();
         p.prefs.resume = Some(false);
-        p.save(&mut ma, true).unwrap();
+        p.save(&mut ma).unwrap();
         let mut q = Pages::new(ma.device());
         assert!(q.restore(&mut ma).unwrap());
         let r = q.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["blocks"][0]["text"].as_str(), r["icon"].as_str()), (Some("saved"), Some("🏠")));
         assert_eq!(q.prefs.resume, Some(false));
         // restored and nothing to send: nothing goes out
+        q.pull(&ma).unwrap();
         assert_eq!(q.push(&mut ma).unwrap(), 0);
         assert!(!Pages::new(ma.device()).restore(&mut mem(&ma.w, 5, vec![])).unwrap(), "a device with nothing kept restores nothing");
     }

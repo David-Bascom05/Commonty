@@ -91,6 +91,15 @@ pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
     Ok(Inspect { peers, changes: m.change_num })
 }
 
+/// Which of `peer`'s changes an update carries: the first, and the one after
+/// the last; None when it carries none
+pub fn range_of(bytes: &[u8], peer: u64) -> Option<(i32, i32)> {
+    let m = LoroDoc::decode_import_blob_meta(bytes, true).ok()?;
+    let end = *m.partial_end_vv.get(&peer)?;
+    let start = m.partial_start_vv.get(&peer).copied().unwrap_or(0);
+    (start < end).then_some((start, end))
+}
+
 /// One change made to a document, by whom and when: a place in its history
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Version {

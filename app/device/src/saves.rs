@@ -286,9 +286,11 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder, `<app>/` or `.commonty/<app>/`
+// a name of the app's own folder, `<app>/` or `.commonty/<app>/`, or one file
+// beside it, `.commonty/<app>-…`
 fn under(app: &str, name: &str) -> bool {
-    name.strip_prefix(commonty_app_core::apps::FOLDER).unwrap_or(name).strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
+    let (hidden, rest) = name.strip_prefix(commonty_app_core::apps::FOLDER).map_or((false, name), |r| (true, r));
+    rest.strip_prefix(app).is_some_and(|r| r.starts_with('/') || (hidden && r.starts_with('-'))) && commonty_storage::client::safe_name(name.as_bytes())
 }
 
 fn file_of(name: &str) -> String {
@@ -969,7 +971,18 @@ impl Folder {
         any
     }
 
-    fn names<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, prefix: &str) -> Result<BTreeSet<String>, String> {
+    /// Every name of `app`'s under `prefix` that has a text, here or in storage
+    pub fn names(&self, c: &Client, app: &str, prefix: &str) -> Result<BTreeSet<String>, String> {
+        self.names_in(|| Ok(c), app, prefix)
+    }
+
+    /// The stamp of the newest text of `name`, which is not read
+    pub fn stamp(&self, c: &Client, app: &str, name: &str) -> Result<Option<Stamp>, String> {
+        let (_, all, _) = self.look(|| Ok(c), app, name)?;
+        Ok(all.first().map(|t| t.stamp))
+    }
+
+    fn names_in<C: Deref<Target = Client>>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, prefix: &str) -> Result<BTreeSet<String>, String> {
         if !under(app, &format!("{prefix}x")) {
             return Err(format!("not a name of {app}'s"));
         }
@@ -1137,7 +1150,7 @@ impl Saves {
     /// Every name under `prefix` that has a text, here or on another device;
     /// only while unlocked
     pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String> {
-        self.folder().names(|| self.device.read_copy(), self.app, prefix)
+        self.folder().names_in(|| self.device.read_copy(), self.app, prefix)
     }
 
     /// One record several devices change (a list, marks, settings), changed
@@ -1506,7 +1519,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (mut a, mut b) = two_devices(tmp.path());
         let f = at(&a);
-        let names = |c: &Client| at(c).names(|| Ok(c), "mail", "mail/drafts/").unwrap().into_iter().map(|n| n["mail/drafts/".len()..].to_string()).collect::<Vec<_>>();
+        let names = |c: &Client| at(c).names(c, "mail", "mail/drafts/").unwrap().into_iter().map(|n| n["mail/drafts/".len()..].to_string()).collect::<Vec<_>>();
         for n in ["sent", "gone"] {
             f.save("mail", &format!("mail/drafts/{n}"), b"x", None).unwrap();
         }
@@ -1519,7 +1532,9 @@ mod tests {
         sent(&mut a);
         b.sync().unwrap();
         assert_eq!(names(&b), ["sent", "waits"]);
-        assert!(f.names(|| Ok(&a), "mail", "photos/").is_err() && f.names(|| Ok(&a), "mail", "").is_err());
+        assert!(f.names(&a, "mail", "photos/").is_err() && f.names(&a, "mail", "").is_err());
+        // a file beside the hidden folder is the app's; one that only begins alike, or in plain sight, is not
+        assert!(under("pages", ".commonty/pages-prefs") && !under("pages", ".commonty/pagesx") && !under("pages", "pages-prefs"));
     }
 
     // a record of words, joined as sets with what each side took off gone

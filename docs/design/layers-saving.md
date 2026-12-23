@@ -28,7 +28,8 @@ tests: `cargo test -p commonty-app-device --doc`.
 - A file over 32 MB: not here. It goes to storage itself (`with_client_mut_bg`
   and `put_reader`), which is refused while locked and waits for a sync.
 
-Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show.
+Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show
+(or are one file beside it, `.commonty/<app>-…`).
 A save becomes a file of that name in the account's storage, so what is only of
 this device (a path, a window's place) is not one.
 
