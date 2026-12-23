@@ -1,7 +1,7 @@
 # commonty-drive-journal: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Answered { seqs: Vec<u64>, put_back: bool }
-crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Deleted { at: Place, met: Ident }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Deleted { at: Place, met: Ident, guarded: bool }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Held { seqs: Vec<u64> }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Made { at: Place }
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Mark
@@ -48,6 +48,7 @@ crate: pub trait Tree
 crate: pub trait Tree :: fn at(&self, s: &Place) -> Ident
 crate: pub trait Tree :: fn conflict_name(&self, s: &Place) -> Place
 crate: pub trait Tree :: fn delete(&mut self, s: &Place)
+crate: pub trait Tree :: fn find(&self, i: &Ident) -> Option<Place>
 crate: pub trait Tree :: fn has(&self, i: &Ident) -> bool
 crate: pub trait Tree :: fn make(&mut self, s: &Place, ident: Ident)
 crate: pub trait Tree :: fn moved(&mut self, from: &Place, to: &Place)

@@ -64,6 +64,9 @@ impl Tree for M {
     fn has(&self, i: &Ident) -> bool {
         self.nodes.values().any(|x| x == i)
     }
+    fn find(&self, i: &Ident) -> Option<Place> {
+        self.nodes.iter().find(|(_, x)| *x == i).map(|(p, _)| p.clone())
+    }
     fn sent(&self, seq: u64) -> bool {
         self.sent.contains(&seq)
     }
@@ -265,7 +268,7 @@ impl Device {
                     return None;
                 }
                 if self.fault == Fault::DeleteBeforeMove && met_to != Ident::Nothing {
-                    seqs.push(self.append(Action::Deleted { at: to.clone(), met: met_to.clone() }));
+                    seqs.push(self.append(Action::Deleted { at: to.clone(), met: met_to.clone(), guarded: false }));
                     seqs.push(self.append(Action::Moved { from: from.clone(), to: to.clone(), met_from, met_to: Ident::Nothing }));
                 } else {
                     seqs.push(self.append(Action::Moved { from: from.clone(), to: to.clone(), met_from, met_to }));
@@ -282,7 +285,7 @@ impl Device {
                     self.seq += 1;
                     seqs.push(self.seq);
                 } else {
-                    seqs.push(self.append(Action::Deleted { at: p.clone(), met }));
+                    seqs.push(self.append(Action::Deleted { at: p.clone(), met, guarded: false }));
                 }
                 self.truth.delete(&p);
             }
@@ -313,9 +316,12 @@ impl Device {
                 self.sent.make(&p, Ident::Stored(v, 1));
                 self.truth.make(&p, Ident::Stored(v, 1));
                 for (_, t) in &mut self.ops {
-                    if t.at(&p) == Ident::Nothing {
-                        t.make(&p, Ident::Stored(v, 1));
+                    let had = t.at(&p);
+                    if had != Ident::Nothing {
+                        let c = t.conflict_name(&p);
+                        t.make(&c, had);
                     }
+                    t.make(&p, Ident::Stored(v, 1));
                 }
             }
             10 => {
@@ -328,7 +334,7 @@ impl Device {
                 seqs.push(self.append(Action::Held { seqs: covered.clone() }));
                 for p in ps.iter().take(k) {
                     let met = self.truth.at(p);
-                    seqs.push(self.append(Action::Deleted { at: p.clone(), met }));
+                    seqs.push(self.append(Action::Deleted { at: p.clone(), met, guarded: true }));
                 }
                 let met: Vec<(Place, Ident)> = ps.into_iter().take(k).map(|p| {
                     let i = self.truth.at(&p);
@@ -431,8 +437,10 @@ fn run(ops: &[Op], fault: Fault, cut_seed: u64) -> Option<Failure> {
         if view(&got) != view(&want_after) && view(&got) != view(&want_before) {
             return fail(&d, "a kill gives neither the state before nor after the operation", format!("\n got {:?}\nwant {:?}", view(&got), view(&want_after)));
         }
+        // replayed again over its own result, as after its changes went up
+        // (the catalog then shows each entry's seq): nothing changes
         let mut twice = got.clone();
-        twice.sent = d.sent.sent.clone();
+        twice.sent = rb.entries.iter().map(|e| e.seq).collect();
         replay(&rb.entries, &mut twice);
         twice.sent.clear();
         if view(&twice) != view(&got) {

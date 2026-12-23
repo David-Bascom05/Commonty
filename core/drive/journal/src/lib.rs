@@ -48,7 +48,9 @@ pub enum Action {
     Made { at: Place },
     Wrote { at: Place, scratch: u64, base: Ident, map: [u8; 32] },
     Moved { from: Place, to: Place, met_from: Ident, met_to: Ident },
-    Deleted { at: Place, met: Ident },
+    /// `guarded`: held back by the guard against mass changes until an
+    /// answer covering it is read (its own entry says so, not only the Held)
+    Deleted { at: Place, met: Ident, guarded: bool },
     /// the change of these entries is sent
     Retired { seqs: Vec<u64> },
     /// changes the guard against mass changes held back, and the question
@@ -124,10 +126,11 @@ pub fn encode(e: &Entry) -> Vec<u8> {
             put_ident(&mut out, met_from);
             put_ident(&mut out, met_to);
         }
-        Action::Deleted { at, met } => {
+        Action::Deleted { at, met, guarded } => {
             out.push(3);
             put_spot(&mut out, at);
             put_ident(&mut out, met);
+            out.push(*guarded as u8);
         }
         Action::Retired { seqs } => {
             out.push(4);
@@ -209,7 +212,7 @@ pub fn decode(b: &[u8]) -> Option<Entry> {
             let to = r.spot()?;
             Action::Moved { from, to, met_from: r.ident()?, met_to: r.ident()? }
         }
-        3 => Action::Deleted { at: r.spot()?, met: r.ident()? },
+        3 => Action::Deleted { at: r.spot()?, met: r.ident()?, guarded: r.u8()? == 1 },
         4 => Action::Retired { seqs: r.seqs()? },
         5 => Action::Held { seqs: r.seqs()? },
         6 => {
@@ -243,7 +246,9 @@ impl Segment {
     pub fn new(index: u64, key: [u8; 32], header: &[u8]) -> Segment {
         let mut bytes = Vec::new();
         put(&mut bytes, header);
-        Segment { index, key, last: [0; 32], bytes }
+        // the chain starts from the header: a header changed hides nothing
+        let last = hash(&bytes);
+        Segment { index, key, last, bytes }
     }
 
     pub fn key(&self) -> [u8; 32] {
@@ -277,12 +282,21 @@ pub fn read_segment(seal: &dyn Seal, index: u64, key: &[u8; 32], bytes: &[u8]) -
     let mut out = ReadBack::default();
     let mut at = match bytes.get(0..4) {
         Some(l) => 4 + u32::from_le_bytes(l.try_into().unwrap_or_default()) as usize,
-        None => return out,
+        None => {
+            out.missing = !bytes.is_empty();
+            return out;
+        }
     };
+    if at > bytes.len() {
+        // a header that cannot be read: damage, said, and every record that
+        // proves itself still read
+        out.missing = true;
+        at = 0;
+    }
     // every record that proves itself, in order, with whether it follows
     // the one before it
     let mut good: Vec<(Entry, bool)> = Vec::new();
-    let mut last = [0u8; 32];
+    let mut last = hash(bytes.get(..at).unwrap_or_default());
     while at + 36 <= bytes.len() {
         let prev: [u8; 32] = bytes[at..at + 32].try_into().unwrap_or_default();
         let len = u32::from_le_bytes(bytes[at + 32..at + 36].try_into().unwrap_or_default()) as usize;
@@ -331,6 +345,8 @@ pub trait Tree {
     /// whether this identity is anywhere in the tree (a written file
     /// applied already, wherever a move took it since)
     fn has(&self, i: &Ident) -> bool;
+    /// where this identity is, if anywhere
+    fn find(&self, i: &Ident) -> Option<Place>;
     /// whether a change of this entry was already sent (its seq in the
     /// catalog)
     fn sent(&self, seq: u64) -> bool;
@@ -376,6 +392,17 @@ pub fn replay(entries: &[Entry], tree: &mut dyn Tree) -> Replayed {
             _ => {}
         }
     }
+    // a guarded delete is held until an answer covering it is read, whatever
+    // became of the Held entry
+    let answered_any: BTreeSet<u64> = by_seq.values().filter_map(|e| match &e.action {
+        Action::Answered { seqs, .. } => Some(seqs.clone()),
+        _ => None,
+    }).flatten().collect();
+    for (seq, e) in &by_seq {
+        if matches!(e.action, Action::Deleted { guarded: true, .. }) && !answered_any.contains(seq) {
+            held.insert(*seq);
+        }
+    }
     // the go-ahead answers: what they cover is applied where they stand
     let mut answered: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for (seq, e) in &by_seq {
@@ -387,18 +414,6 @@ pub fn replay(entries: &[Entry], tree: &mut dyn Tree) -> Replayed {
         }
     }
     let covered: BTreeSet<u64> = answered.values().flatten().copied().collect();
-    // a write another write was made over: the later one stands for both
-    let superseded: BTreeSet<u64> = by_seq.values().filter_map(|e| match &e.action {
-        Action::Wrote { base: Ident::Scratch(k), .. } => Some(*k),
-        _ => None,
-    }).collect();
-    // a write a later change removed (deleted, or renamed over): its file is
-    // gone either way, and never comes back on a replay run again
-    // (only by a change that takes effect: none held back or put back)
-    let removed: BTreeSet<u64> = by_seq.values().filter(|e| !held.contains(&e.seq) && !put_back.contains(&e.seq)).filter_map(|e| match &e.action {
-        Action::Deleted { met: Ident::Scratch(k), .. } | Action::Moved { met_to: Ident::Scratch(k), .. } => Some(*k),
-        _ => None,
-    }).collect();
     let bases: BTreeMap<u64, Ident> = by_seq.values().filter_map(|e| match &e.action {
         Action::Wrote { scratch, base, .. } => Some((*scratch, base.clone())),
         _ => None,
@@ -413,15 +428,28 @@ pub fn replay(entries: &[Entry], tree: &mut dyn Tree) -> Replayed {
         }
         for seq in now {
             let Some(e) = by_seq.get(&seq) else { continue };
-            if matches!(&e.action, Action::Wrote { scratch, .. } if superseded.contains(scratch) || removed.contains(scratch)) {
-                continue;
-            }
             apply(seq, e, tree, &retired, &held, &bases, &mut out);
         }
     }
     out
 }
 
+// what an entry met, seen through writes not applied on their own: their base
+fn resolve(met: &Ident, tree: &dyn Tree, bases: &BTreeMap<u64, Ident>) -> Ident {
+    let mut m = met.clone();
+    while let Ident::Scratch(k) = m {
+        if tree.has(&m) {
+            break;
+        }
+        match bases.get(&k) {
+            Some(b) => m = b.clone(),
+            None => break,
+        }
+    }
+    m
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held: &BTreeSet<u64>, bases: &BTreeMap<u64, Ident>, out: &mut Replayed) {
     {
         if retired.contains(&seq) || tree.sent(seq) {
@@ -437,7 +465,12 @@ fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held
             Action::Made { at } => match tree.at(at) {
                 Ident::Nothing => tree.make(at, Ident::Folder(*seq)),
                 Ident::Folder(s) if s == *seq => {}
-                _ => out.skipped.push(*seq),
+                // taken meanwhile (another device's): made beside it under a
+                // conflict name, never lost
+                _ => {
+                    let c = tree.conflict_name(at);
+                    tree.make(&c, Ident::Folder(*seq));
+                }
             },
             // applied where it was written; the moves after it, in order,
             // take it to its last place, so it never stays where it left
@@ -458,6 +491,21 @@ fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held
                 }
             }
             Action::Moved { from, to, met_from, met_to } => {
+                let met_to = &resolve(met_to, tree, bases);
+                // a written file is taken from wherever it landed
+                // or, put under a conflict name beside its place by this
+                // replay, from there
+                let found = match met_from {
+                    Ident::Scratch(_) if tree.at(from) != *met_from => tree.find(met_from),
+                    Ident::Nothing => None,
+                    _ if tree.at(from) != *met_from => tree.find(met_from).filter(|p| p.space == from.space && p.path.starts_with(&format!("{} (conflict", from.path))),
+                    _ => None,
+                };
+                let from = found.as_ref().unwrap_or(from);
+                if from == to {
+                    // done already
+                    return;
+                }
                 let now_from = tree.at(from);
                 if now_from != *met_from {
                     // done already (it is at `to`), or another change came first
@@ -473,8 +521,16 @@ fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held
                 let target = if tree.at(to) == *met_to || tree.at(to) == Ident::Nothing { to.clone() } else { tree.conflict_name(to) };
                 tree.moved(from, &target);
             }
-            Action::Deleted { at, met } => {
-                if tree.at(at) == *met {
+            Action::Deleted { at, met, .. } => {
+                let met = &resolve(met, tree, bases);
+                // put beside its place under a conflict name by this replay (a
+                // move whose target was taken): deleted there
+                let beside = (tree.at(at) != *met && *met != Ident::Nothing).then(|| tree.find(met)).flatten().filter(|p| {
+                    p.space == at.space && p.path.starts_with(&format!("{} (conflict", at.path))
+                });
+                if let Some(p) = beside {
+                    tree.delete(&p);
+                } else if tree.at(at) == *met {
                     tree.delete(at);
                 } else if tree.at(at) != Ident::Nothing {
                     out.skipped.push(*seq);
