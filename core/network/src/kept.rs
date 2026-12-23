@@ -340,8 +340,9 @@ pub struct Keeper {
     // what the disk keeps did not all read, and is not written over until it
     // does or is known to be damaged
     owed: std::sync::atomic::AtomicBool,
-    // while the disk's records are taken in, nothing is written
-    loading: std::sync::atomic::AtomicBool,
+    // while the disk's records are taken in, the marks they are of are away:
+    // nobody else's record is taken then
+    merging: RwLock<()>,
     /// how many times what is held changed
     pub changes: std::sync::atomic::AtomicU64,
 }
@@ -464,7 +465,7 @@ impl Keeper {
             file: None,
             saving: Mutex::new(()),
             owed: Default::default(),
-            loading: Default::default(),
+            merging: RwLock::new(()),
             changes: Default::default(),
         };
         let Some(path) = file else { return k };
@@ -482,28 +483,41 @@ impl Keeper {
     // outlive what ran out. All that reads is taken, whatever does not
     fn take_kept(&self, at: u64) -> std::io::Result<()> {
         let Some(path) = &self.file else { return Ok(()) };
-        self.loading.store(true, SeqCst);
-        let taken = self.take_files(path, at);
-        self.loading.store(false, SeqCst);
-        taken
+        let _alone = self.merging.write().unwrap_or_else(|e| e.into_inner());
+        self.take_files(path, at)
     }
 
     fn take_files(&self, path: &std::path::Path, at: u64) -> std::io::Result<()> {
         let records = kept::read_or_last(path, OnDisk::read);
         let marks = kept::read_twice(&marks_file(path), |b| serde_json::from_slice::<Marks>(b).ok());
         let mut all: Vec<Marks> = marks.as_ref().ok().cloned().flatten().into_iter().collect();
+        // read late, after others came: the marks held would refuse the very
+        // records they are of, so they wait until those are in
+        {
+            let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
+            let waiting = (std::mem::take(&mut h.marks), std::mem::take(&mut h.invite_marks));
+            all.push((waiting.0.into_iter().map(|((o, n), s)| (format!("{o}/{n}"), s)).collect(), waiting.1));
+        }
         let held = match records {
             Ok(Some((d, last))) => {
                 if last {
                     eprintln!("network: the kept records are damaged; those before their last change stand");
                 }
                 let recs: Vec<Vec<u8>> = d.records.into_iter().map(String::into_bytes).collect();
-                self.take(&recs, at);
+                self.check_in(&recs, at, LOCAL);
                 all.push((d.marks, d.invite_marks));
                 Ok(())
             }
             Ok(None) => Ok(()),
-            Err(e) => Err(e),
+            Err(e) => {
+                // damaged, and nothing before it: each record proves itself,
+                // so those that do are taken; the marks in it do not
+                let bytes = if e.kind() == std::io::ErrorKind::InvalidData { kept::read(path).ok().flatten() } else { None };
+                if let Some(d) = bytes.and_then(|b| serde_json::from_slice::<OnDisk>(&b).ok()) {
+                    self.check_in(&d.records.into_iter().map(String::into_bytes).collect::<Vec<_>>(), at, LOCAL);
+                }
+                Err(e)
+            }
         };
         let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
         for (marks, invites) in all {
@@ -550,6 +564,18 @@ impl Keeper {
     /// page past what is held, or no room): its sender is to be asked for
     /// everything again.
     pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool) {
+        let (out, changed) = {
+            let _with_marks = self.merging.read().unwrap_or_else(|e| e.into_inner());
+            self.check_in(recs, now, from)
+        };
+        if changed {
+            self.save();
+        }
+        out
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn check_in(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> ((Vec<Vec<u8>>, Vec<Refused>, bool), bool) {
         let mut parsed: Vec<(usize, Option<Rec>)> = recs.iter().map(|b| Rec::decode(b)).enumerate().collect();
         parsed.sort_by_key(|(i, r)| (r.as_ref().map(|r| r.rank()).unwrap_or(9), *i));
         let mut kept = vec![];
@@ -620,11 +646,11 @@ impl Keeper {
             }
             evicted = h.invites.len() != before;
         }
-        if !kept.is_empty() || evicted {
-            self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.save();
+        let changed = !kept.is_empty() || evicted;
+        if changed {
+            self.changes.fetch_add(1, SeqCst);
         }
-        (kept, refused, again)
+        ((kept, refused, again), changed)
     }
 
     // An account chain valid by its own keys: kept when the log counts its
@@ -959,9 +985,6 @@ impl Keeper {
 
     fn save(&self) {
         let Some(path) = &self.file else { return };
-        if self.loading.load(SeqCst) {
-            return;
-        }
         let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = self.write_files(path) {
             eprintln!("network: records not kept: {e}");
