@@ -23,7 +23,7 @@ Data, access and keys first.
 |---|---|---|
 | 1 | answers anything private, or acts for the account, while locked | accounts.md, Signing in; agent.md, Must hold |
 | 2 | runs code or loads pages not its own; the window talks only to the app and the boxes' relay | app.md, Must hold |
-| 3 | lets the window call anything but the 31 commands of `core::commands::COMMANDS` | app.md, Must hold |
+| 3 | lets the window call anything but the commands of `core::commands::COMMANDS` | app.md, Must hold |
 | 4 | stays unlocked after it closes, the computer or phone locks, or 30 minutes idle (a phone off screen: 30 minutes at most) | accounts.md; app.md |
 | 5 | lets a program in a terminal reach an account action, or anything while locked | agent.md, Must hold |
 | 6 | loses a save made while locked | app/NOTES.md, Saving while locked |
