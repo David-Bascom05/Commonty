@@ -193,6 +193,10 @@ jobs:
           .#checks.x86_64-linux.mail-config
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
+      # Commonty's own CI must take these workflows as they are written: a
+      # job its planner or engine refuses fails here (docs/design/ci.md)
+      - name: Commonty CI plans this repository's jobs
+        run: bash tests/ci/plan-repository.sh
 
   # every crate's tests app.yml and storage.yml do not run, and what builds
   # crates with them: one job, so each dependency compiles once

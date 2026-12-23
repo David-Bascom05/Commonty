@@ -110,6 +110,26 @@ pub enum Action {
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
+    // a run's summary.md, to show
+    RunSummary { repo: String, run: String },
+    // the repository's CI secrets (values are set, never read back) and what
+    // a failed job does to the others (ci.md, Failing at once)
+    Secrets { repo: String },
+    SecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    SecretDelete { repo: String, name: String },
+    OnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -493,6 +513,9 @@ pub struct Local {
 
 // A file name in the computer's Downloads folder, not one already there:
 // "name", then "name (2)", ... Only the last part of `name` is used.
+/// The most of a run's summary shown
+const MOST_SUMMARY: u64 = 256 << 10;
+
 fn downloads(name: &str) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
     let dir = PathBuf::from(home).join("Downloads");
@@ -1277,7 +1300,10 @@ impl Local {
                     })
                     .collect();
                 list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
-                Ok(Value::Array(list))
+                // first the runs still going, as the command line's list has them
+                let mut going = crate::runs::cards(&self.dir, &repo);
+                going.append(&mut list);
+                Ok(Value::Array(going))
             }
             Action::RunDelete { repo, run } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
@@ -1288,6 +1314,35 @@ impl Local {
                 let dest = downloads(&name)?;
                 crate::ci::read(c, &repo, &run, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::RunSummary { repo, run } => {
+                let dest = self.dir.join(format!("summary-{}.tmp", std::process::id()));
+                let read = crate::ci::read(c, &repo, &run, "summary.md", &dest);
+                let text = read.and_then(|_| {
+                    use std::io::Read as _;
+                    let mut text = Vec::new();
+                    let file = std::fs::File::open(&dest).map_err(|e| e.to_string())?;
+                    file.take(MOST_SUMMARY).read_to_end(&mut text).map_err(|e| e.to_string())?;
+                    Ok(String::from_utf8_lossy(&text).into_owned())
+                });
+                let _ = std::fs::remove_file(&dest);
+                Ok(serde_json::json!({ "text": text? }))
+            }
+            Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
+            Action::SecretSet { repo, name, value, branches, workflows } => {
+                let value = zeroize::Zeroizing::new(value);
+                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                Ok(Value::Null)
+            }
+            Action::SecretDelete { repo, name } => {
+                crate::secrets::delete(c, &repo, &name)?;
+                Ok(Value::Null)
+            }
+            Action::OnFailure { repo, choice } => {
+                if let Some(choice) = &choice {
+                    crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+                }
+                Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {

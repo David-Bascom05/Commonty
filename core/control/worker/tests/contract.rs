@@ -111,7 +111,7 @@ fn a_result_approval_signs_everything_but_its_own_signature() {
 #[test]
 fn a_box_keeps_a_bounded_queue_of_checked_notices_and_reports() {
     let mut mail = BoxMail::default();
-    let notice = |n: u8| JobNotice { job: h(n), box_key: h(9), space: h(8), delivery: object(1), source: object(2), sent: 0 };
+    let notice = |n: u8| JobNotice { assignment: String::new(), job: h(n), box_key: h(9), space: h(8), delivery: object(1), source: object(2), sent: 0 };
     for n in 0..MOST_WAITING as u8 {
         mail.send(notice(n), 100).unwrap();
     }

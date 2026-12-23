@@ -596,6 +596,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     join(&w, &mut engine.fleet, 91, &signer);
     let obj = |n: u8| ObjectRef { oid: hex::encode([n; 32]), size: 100 };
     let notice = |job: u8, to: u8| JobNotice {
+        assignment: String::new(),
         job: hex::encode([job; 32]),
         box_key: hexkey(to),
         space: hex::encode([7u8; 32]),
@@ -684,6 +685,7 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
     let mut engine = Engine::new(1, now()).unwrap();
     join(&w, &mut engine.fleet, 95, &signer);
     let notice = JobNotice {
+        assignment: String::new(),
         job: hex::encode([5u8; 32]),
         box_key: hexkey(95),
         space: hex::encode([7u8; 32]),
@@ -740,6 +742,7 @@ fn an_owner_request_needs_a_current_device_of_the_owning_account() {
     // banned, sending jobs stops at once (the box also leaves at the next log advance)
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
     let notice = commonty_control_worker::jobs::JobNotice {
+        assignment: String::new(),
         job: hex::encode([5u8; 32]), box_key: hexkey(80), space: hex::encode([7u8; 32]),
         delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0,
     };

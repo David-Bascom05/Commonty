@@ -157,6 +157,7 @@ crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String,
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
+crate::control: impl Offer
 crate::control: pub fn ci_done()
 crate::control: pub fn ci_due(now: u64) -> bool
 crate::control: pub struct Control
