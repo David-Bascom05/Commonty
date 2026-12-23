@@ -5428,8 +5428,7 @@ impl Client {
                     if self.left_behind(d, *place) {
                         // one that does not open here stays
                         if let Some(c) = self.last_catalog(d, *place) {
-                            last.push(c);
-                            left.push((d, *place));
+                            last.push((c, *place));
                         }
                     }
                     continue;
@@ -5458,8 +5457,13 @@ impl Client {
         }
         if !last.is_empty() {
             self.rebuild_parents();
-            for c in &last {
-                self.add_from_removed(c);
+            for (c, place) in last {
+                if self.add_from_removed(&c) {
+                    left.push((c.device, place));
+                } else {
+                    eprintln!("storage: what {} left on a box does not all fit; the rest stays there", c.device_name);
+                    self.left_later(c.device, place);
+                }
             }
         }
         self.find_coming();

@@ -40,7 +40,8 @@ struct World {
     far: Arc<Box2>,
 }
 
-const T: u64 = 1_800_000_000;
+const T: u64 = 1_798_000_000;
+const FOLDER: &str = "From phone, removed Dec 23";
 
 impl World {
     // the phone has made the account, with three files everybody knows
@@ -114,9 +115,9 @@ fn what_a_device_told_before_its_removal_stays() {
 }
 
 // It told a box that was away at the removal, and only that one. Back again,
-// what adds is taken in, once, by whoever finds it first, and it goes there
+// its files are in the folder, once, by whoever finds it first
 #[test]
-fn a_box_that_was_away_gives_what_adds() {
+fn a_box_that_was_away_gives_a_folder() {
     let (w, mut phone) = World::new();
     let (mut other, mut third) = (w.client("other"), w.client("third"));
     w.near.away(true);
@@ -139,16 +140,16 @@ fn a_box_that_was_away_gives_what_adds() {
     assert!(!w.index_of(&other, &w.far), "it is gone from the box");
     third.sync().unwrap();
     for c in [&other, &third, &w.client("later")] {
-        assert_eq!(names(c), ["changed", "changed (from phone)", "deleted", "kept", "new"]);
-        assert_eq!((texts(c, "changed"), texts(c, "changed (from phone)")), (vec!["one".to_string()], vec!["two".to_string()]));
-        assert_eq!((texts(c, "new"), texts(c, "deleted")), (vec!["by the phone".to_string()], vec!["one".to_string()]));
+        assert_eq!(names(c), [format!("{FOLDER}/changed"), format!("{FOLDER}/new"), "changed".into(), "deleted".into(), "kept".into()]);
+        assert_eq!((texts(c, "changed"), texts(c, &format!("{FOLDER}/changed"))), (vec!["one".to_string()], vec!["two".to_string()]));
+        assert_eq!((texts(c, &format!("{FOLDER}/new")), texts(c, "deleted")), (vec!["by the phone".to_string()], vec!["one".to_string()]));
     }
 }
 
-// A thief with the phone and a box that has not heard of the removal: files
-// may be added, and nothing anybody has is replaced or deleted
+// A thief with the phone and a box that has not heard of the removal: a file
+// in the folder at most, never one an app would read, however many
 #[test]
-fn a_thief_replaces_and_deletes_nothing() {
+fn a_thief_adds_to_the_folder_and_nowhere_else() {
     let (w, mut phone) = World::new();
     let mut other = w.client("other");
     w.far.away(true);
@@ -158,11 +159,10 @@ fn a_thief_replaces_and_deletes_nothing() {
     // the phone reaches the far box alone
     w.near.away(true);
     w.far.away(false);
-    for n in ["kept", "changed"] {
+    for n in ["kept", "changed", "passwords/bank", "mail/rules"] {
         phone.put(n, b"the thief's").unwrap();
     }
     phone.delete("deleted").unwrap();
-    phone.put("more", b"the thief's").unwrap();
     phone.sync().unwrap();
     w.near.away(false);
     for at in [0, 4000, 8000] {
@@ -170,9 +170,40 @@ fn a_thief_replaces_and_deletes_nothing() {
         other.sync().unwrap();
     }
     for c in [&other, &w.client("later")] {
-        assert_eq!(texts(c, "kept"), ["mine, later"]);
-        assert_eq!(texts(c, "changed"), ["one"]);
-        assert_eq!(texts(c, "deleted"), ["one"]);
-        assert_eq!(names(c), ["changed", "changed (from phone)", "deleted", "kept", "kept (from phone)", "more"]);
+        let mut all: Vec<String> = ["changed", "kept", "mail/rules", "passwords/bank"].iter().map(|n| format!("{FOLDER}/{n}")).collect();
+        all.extend(["changed", "deleted", "kept"].map(String::from));
+        assert_eq!(names(c), all);
+        assert_eq!((texts(c, "kept"), texts(c, "changed"), texts(c, "deleted")), (vec!["mine, later".to_string()], vec!["one".to_string()], vec!["one".to_string()]));
     }
+}
+
+// It cannot fill the account: what has no room is not taken, and stays on
+// the box until there is some
+#[test]
+fn what_has_no_room_is_not_taken() {
+    let (w, mut phone) = World::new();
+    let mut other = w.client("other");
+    w.far.away(true);
+    other.revoke("phone").unwrap();
+    other.sync().unwrap();
+    w.near.away(true);
+    w.far.away(false);
+    let much: Vec<u8> = (0..1u32 << 20).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+    phone.put("much", &much).unwrap();
+    phone.sync().unwrap();
+    w.near.away(false);
+    let before = other.kept_bytes();
+    other.limit = Some(before + (1 << 20));
+    for at in [0, 4000, 8000] {
+        other.clock = Some(T + at);
+        other.sync().unwrap();
+        assert_eq!((names(&other).len(), other.kept_bytes()), (3, before));
+        assert!(w.index_of(&other, &w.far), "it stays there");
+    }
+    other.put("mine", b"still room").unwrap();
+    other.limit = Some(before + (64 << 20));
+    other.clock = Some(T + 12_000);
+    other.sync().unwrap();
+    assert_eq!(other.get(&format!("{FOLDER}/much")).unwrap(), much);
+    assert!(!w.index_of(&other, &w.far));
 }

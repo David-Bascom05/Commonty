@@ -206,12 +206,13 @@ independent expiry evidence.
 - What a removed device had told the boxes stays: the device that removes it
   takes its last catalog in, and again from each box that has the removal,
   before it goes there. A box that was away keeps it. An hour after a device
-  first sees it there, with the removal in force on that box, it takes in what
-  adds and nothing else, and then deletes it: the catalog may have been
-  written after the removal, and neither it nor the box tells. A new file
-  comes at its name, a change to a known file as a file beside it, "name
-  (from phone)", a delete not at all. So a thief with a box that missed the
-  removal can add files, and replace or delete none.
+  first sees it there, with the removal in force on that box, the files in it
+  that are not known here go into one plain folder, "From phone, removed Dec
+  23", under the names they had, and the catalog is deleted. It may have been
+  written after the removal, and neither it nor the box tells; so nothing is
+  replaced or deleted, no app is given anything (an app's files are plain
+  files there), and only what the account has room for is taken, 10,000 files
+  a time. A person moves out of the folder what is theirs.
 - If a stolen device got onto a box that missed its revoke, or revoked the
   owner's other devices first, the recovery key takes the account back on
   every box; the devices that did it are revoked.

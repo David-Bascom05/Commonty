@@ -4,14 +4,18 @@
 //! box refuses the device. One found later on a box that was away may have
 //! been written after the removal, and nothing in it tells: a catalog is
 //! sealed with keys all devices share, and a box does not say when it came.
-//! So of that one only what adds is taken, never a delete, never one version
-//! in another's place; then it goes from the box.
+//! So the files in it that nobody here knows go into one plain folder, "From
+//! phone, removed Dec 23", under the names they had, those of apps too: no
+//! app reads there, nothing is replaced and nothing deleted. As many as there
+//! is room for; then the catalog goes from the box, unless some did not fit.
 use super::*;
 
 // a catalog still on a box this long after it was first seen there, though
 // the box has the removal, was left behind: whoever removed the device takes
 // it in and away within moments
 const LEFT_AFTER: u64 = 3600;
+// files taken from one at most: a list of names costs every device room too
+const MOST_LEFT: usize = 10_000;
 
 impl Client {
     // a catalog sealed under any generation its device knew
@@ -78,71 +82,89 @@ impl Client {
     }
 
     // Of a catalog found after its device was taken off: the newest version
-    // of each file it saved that nobody here knows of. A new file at its own
-    // name; a change to a file that is known here as a file of its own beside
-    // it, so that no app and no person finds anything of theirs replaced.
-    // Whether there was any
+    // of each file it saved that nobody here knows of, into the folder.
+    // Whether all of them are here now
     pub(super) fn add_from_removed(&mut self, c: &Catalog) -> bool {
         let known: BTreeSet<VersionId> = self.cat.index.versions.iter().map(|v| v.id).collect();
         let replaced: BTreeSet<VersionId> = c.index.versions.iter().filter_map(|v| v.parent).collect();
-        let stored = |id: &Hash| c.chunks.get(id).filter(|l| c.bundles.get(&l.bundle).is_some_and(|b| b.state == BundleState::Stored));
-        let mut any = false;
+        let name = c.devices.get(&c.device).or_else(|| self.cat.devices.get(&c.device)).cloned().unwrap_or_default();
+        let folder = folder_of(&name, self.now());
+        let (mut added, mut room) = (0, self.limit.map(|l| l.saturating_sub(self.kept_bytes())));
         for v in &c.index.versions {
             if v.id.device != c.device || v.deleted || known.contains(&v.id) || replaced.contains(&v.id) || contains_id(&c.index.forgotten, &v.id) {
                 continue;
             }
             let Some(path) = std::str::from_utf8(&v.path).ok().filter(|p| clean_path(p).is_ok_and(|q| q == **p)) else { continue };
             let Some(refs) = c.manifests.get(&v.content) else { continue };
-            // what never went up whole is not to be had from any box
-            if !refs.iter().all(|r| self.has_chunk(&r.id) || stored(&r.id).is_some_and(|l| !self.cat.gone.contains(&l.bundle))) {
+            // the bundles it needs from the boxes; what never went up whole
+            // is not to be had from any
+            let mut bundles: BTreeMap<Hash, &BundleRec> = BTreeMap::new();
+            let had = refs.iter().filter(|r| !self.has_chunk(&r.id)).all(|r| {
+                let b = c.chunks.get(&r.id).and_then(|l| c.bundles.get(&l.bundle));
+                let b = b.filter(|b| b.state == BundleState::Stored && !self.cat.gone.contains(&b.id) && !self.cat.condemned.contains_key(&b.id));
+                b.inspect(|b| drop(bundles.insert(b.id, b))).is_some()
+            });
+            // the same file is here already, at its place or in the folder
+            let to = format!("{folder}/{path}");
+            let same = |p: &str| self.heads_of(p).iter().any(|h| h.content == v.content && h.size == v.size);
+            if !had || same(path) || same(&to) {
                 continue;
             }
-            let (at, version) = if v.parent.is_none() && self.versions_of(path).is_empty() {
-                (path.to_string(), v.clone())
-            } else {
-                let name = c.devices.get(&c.device).or_else(|| self.cat.devices.get(&c.device)).cloned().unwrap_or_else(|| "a removed device".into());
-                let at = beside(path, &name);
-                let version = Version { id: self.cat.next_id(), path: at.clone().into_bytes(), parent: None, ..v.clone() };
-                (at, version)
-            };
-            if [path, &at].iter().any(|p| self.heads_of(p).iter().any(|h| h.content == v.content && h.size == v.size)) {
-                continue;
+            bundles.retain(|id, _| !self.cat.bundles.contains_key(id));
+            let takes = bundles.values().fold(0u64, |t, b| t.saturating_add(b.len));
+            if added >= MOST_LEFT || room.is_some_and(|r| takes > r) {
+                return false;
+            }
+            (added, room) = (added + 1, room.map(|r| r - takes));
+            for (id, b) in bundles {
+                self.cat.bundles.insert(id, b.clone());
             }
             for r in refs {
-                if let Some(l) = stored(&r.id).filter(|_| !self.has_chunk(&r.id)) {
-                    self.cat.bundles.entry(l.bundle).or_insert_with(|| c.bundles[&l.bundle].clone());
+                if let Some(l) = c.chunks.get(&r.id).filter(|_| !self.has_chunk(&r.id)) {
                     self.cat.chunks.insert(r.id, *l);
                 }
             }
             self.cat.manifests.entry(v.content).or_insert_with(|| refs.clone());
+            let to = (1u32..).map(|n| if n == 1 { to.clone() } else { format!("{to} ({n})") }).find(|p| self.versions_of(p).is_empty()).unwrap_or(to);
+            let version = Version { id: self.cat.next_id(), path: to.into_bytes(), parent: None, ..v.clone() };
             self.insert_version(version);
-            any = true;
         }
-        any
+        true
     }
+
+    // looked at again only after another hour
+    pub(super) fn left_later(&mut self, device: u64, place: u64) {
+        let now = self.now();
+        self.left_seen.insert((device, place), now);
+    }
+}
+
+// `From phone, removed Dec 23`: the day it was found
+fn folder_of(device: &str, now: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let device: String = device.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { ' ' } else { c }).take(40).collect();
+    let device = if device.trim().is_empty() { "a device" } else { device.trim() };
+    // the day and month of a count of days (years from March on)
+    let days = now / 86_400 + 719_468;
+    let doe = days % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    format!("From {device}, removed {} {}", MONTHS[(mp as usize + 2) % 12], doy - (153 * mp + 2) / 5 + 1)
 }
 
 fn index_name(device: u64) -> String {
     format!("index/{device:016x}")
 }
 
-// `notes/list (from phone).txt` for `notes/list.txt`
-fn beside(path: &str, device: &str) -> String {
-    let device: String = device.chars().map(|c| if c == '/' || c.is_control() { ' ' } else { c }).take(40).collect();
-    let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
-    let (stem, end) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
-    let name = format!("{stem} (from {}){end}", device.trim());
-    if dir.is_empty() { name } else { format!("{dir}/{name}") }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::beside;
+    use super::folder_of;
 
     #[test]
-    fn a_name_beside() {
-        assert_eq!(beside("notes/list.txt", "phone"), "notes/list (from phone).txt");
-        assert_eq!(beside("a.b/README", "a/b\n"), "a.b/README (from a b)");
-        assert_eq!(beside(".env", "phone"), ".env (from phone)");
+    fn the_folder_is_named_after_the_device_and_the_day() {
+        assert_eq!(folder_of("phone", 1_798_000_000), "From phone, removed Dec 23");
+        assert_eq!(folder_of("a/b\n", 951_782_400), "From a b, removed Feb 29");
+        assert_eq!(folder_of(" ", 951_868_800), "From a device, removed Mar 1");
     }
 }
