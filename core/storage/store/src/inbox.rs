@@ -4,7 +4,8 @@
 // device's keys are) and kept in `inbox/` on this device. Unlocked, the
 // client opens each item and saves it as any other file
 // (Client::take_inbox); it reaches boxes only then, under the generation
-// current at that time.
+// current at that time. One that cannot be taken in is held, never dropped,
+// and holds back none after it.
 use crate::account::{Account, ACCOUNT};
 use crate::boxes::atomic_write;
 use crate::codec::{Reader, Writer};
@@ -87,6 +88,38 @@ pub fn items(dir: &Path) -> Result<Vec<String>, Error> {
     };
     names.sort();
     Ok(names)
+}
+
+// An item that could not be taken in is kept under its name with this after
+// it: out of its turn from then on, across restarts too
+const HELD: &str = "-held";
+
+pub fn is_held(name: &str) -> bool {
+    name.ends_with(HELD)
+}
+
+// When an item was saved, by its name; 0 for a name not of ours
+pub fn saved_at(name: &str) -> u64 {
+    name.get(..16).and_then(|t| u64::from_str_radix(t, 16).ok()).unwrap_or(0)
+}
+
+// Marked as held; the name it has now
+pub(crate) fn hold(dir: &Path, name: &str) -> Result<String, Error> {
+    if is_held(name) {
+        return Ok(name.to_string());
+    }
+    let held = format!("{name}{HELD}");
+    let at = dir.join(INBOX);
+    fs::rename(at.join(name), at.join(&held))?;
+    Ok(held)
+}
+
+// The saves kept here that could not be read, for the status, no key needed:
+// how many, and when the oldest was saved
+pub fn unread(dir: &Path) -> Option<(usize, u64)> {
+    let names = items(dir).unwrap_or_default();
+    let at: Vec<u64> = names.iter().filter(|n| is_held(n)).map(|n| saved_at(n)).collect();
+    Some((at.len(), *at.iter().min()?))
 }
 
 // One item opened: its path and bytes

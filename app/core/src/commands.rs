@@ -120,9 +120,19 @@ pub struct Status {
     /// the boxes are in only this many homes (one or two), so the files are
     /// not protected against losing a home
     pub homes_short: Option<usize>,
+    /// saves kept on this device that could not be read (inbox::unread)
+    pub unread_saves: Option<UnreadSaves>,
     /// crash reports waiting for the person to send or not (crash reports
     /// on and Always send off; docs/design/app.md, Crash reports)
     pub crash_waiting: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadSaves {
+    pub count: usize,
+    /// when the oldest was saved, seconds
+    pub oldest: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

@@ -401,6 +401,9 @@ pub struct Client {
     // and says there is more (the app's client goes back to the window
     // between turns); None uploads everything
     pub flush_budget: Option<std::time::Duration>,
+    // saves of the inbox that could not be taken in: when each is tried
+    // again, and how often it was (take_inbox)
+    held_saves: BTreeMap<String, (u64, u32)>,
     // sealed bundles go up by `take_upload` and its steps (the app's
     // uploader), never inside a flush, so a sync holds the client briefly
     pub upload_elsewhere: bool,
@@ -923,6 +926,7 @@ impl Client {
             drained: BTreeMap::new(),
             account_service: None,
             flush_budget: None,
+            held_saves: BTreeMap::new(),
             upload_elsewhere: false,
         }
     }
@@ -960,16 +964,54 @@ impl Client {
     }
 
     // What was saved while locked, opened and saved as any file; each item
-    // goes once its save is in the catalog. How many were taken.
+    // goes once its save is in the catalog. How many were taken. One that
+    // cannot be opened or saved is kept, marked (inbox::hold), and tried again
+    // later; those after it are still taken. Only the device's own trouble (a
+    // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
         let mut n = 0;
         for name in inbox::items(&self.dir)? {
+            if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
+                continue;
+            }
             let at = self.dir.join(inbox::INBOX).join(&name);
-            let (path, data) = inbox::open_item(&self.ring, &fs::read(&at)?)?;
-            self.put(&path, &data)?;
-            self.save()?;
-            fs::remove_file(&at)?;
-            n += 1;
+            let sealed = match fs::read(&at) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                r => r.map_err(Error::from),
+            };
+            let taken = match sealed.and_then(|b| inbox::open_item(&self.ring, &b)).and_then(|(path, data)| Ok((clean_path(&path)?, data))) {
+                Ok((path, data)) => {
+                    // a held one is out of its turn: what was saved there
+                    // since stays the current one, and this goes beside it,
+                    // dated when it was made (the newest date has the name)
+                    let made = inbox::saved_at(&name);
+                    let base = match self.heads_of(&path).first() {
+                        Some(h) if inbox::is_held(&name) && h.time >= made => Base::Late(made.min(h.time.saturating_sub(1))),
+                        _ => Base::Head,
+                    };
+                    match self.put_at(path, &data, base) {
+                        Err(Error::Io(e)) => return Err(e.into()),
+                        done => done,
+                    }
+                }
+                Err(e) => Err(e),
+            };
+            match taken {
+                Ok(_) => {
+                    self.save()?;
+                    fs::remove_file(&at)?;
+                    self.held_saves.remove(&name);
+                    n += 1;
+                }
+                Err(e) => {
+                    eprintln!("a save kept on this device, not taken in: {e}");
+                    // tried again at the next unlock, and until then after a
+                    // minute, doubling to six hours
+                    let tries = self.held_saves.get(&name).map_or(0, |(_, t)| *t);
+                    let next = self.now().saturating_add((60u64 << tries.min(9)).min(6 * 3600));
+                    self.held_saves.insert(inbox::hold(&self.dir, &name)?, (next, tries.saturating_add(1)));
+                }
+            }
         }
         Ok(n)
     }
@@ -2447,6 +2489,7 @@ impl Client {
             named: self.named.clone(),
             account_service: self.account_service.clone(),
             flush_budget: self.flush_budget,
+            held_saves: BTreeMap::new(),
             upload_elsewhere: true,
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
@@ -3500,7 +3543,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.now(),
+            time: if let Base::Late(made) = base { made } else { self.now() },
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
