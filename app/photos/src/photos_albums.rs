@@ -29,7 +29,8 @@ use commonty_storage::boxes::PieceStore;
 use commonty_storage::shared::{Prefixed, RefReader};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use std::sync::Arc;
 
 // the album's space, as album.rs asks for it
 struct Space<'c, 'a> {
@@ -75,6 +76,11 @@ fn tile_key(id: &Key, hash: &str) -> String { format!("{}-{}", hex::encode(id), 
 
 // The boxes' readers of each adder's space, per album, while unlocked: made
 // when the album is read, so a picture asked for after reads at once
+#[derive(Default)]
+struct Albums(HashMap<String, Readers>);
+impl OfSitting for Albums {
+    const APP: &'static str = "photos";
+}
 struct Readers {
     token: String,
     boxes: Vec<BoxStore>,
@@ -82,15 +88,14 @@ struct Readers {
     // each video played: where its file is, and its opening seconds
     videos: HashMap<Key, (Video, Arc<Vec<u8>>)>,
 }
-fn readers() -> &'static Mutex<HashMap<String, Readers>> {
-    static R: OnceLock<Mutex<HashMap<String, Readers>>> = OnceLock::new();
-    R.get_or_init(Default::default)
-}
 // shared albums' tiles near the screen, in memory: an album's grid draws
 // from here even with nothing kept on disk
-fn shared_tiles() -> &'static commonty_photos_store::cache::Memory {
-    static T: OnceLock<commonty_photos_store::cache::Memory> = OnceLock::new();
-    T.get_or_init(|| commonty_photos_store::cache::Memory::new(32 << 20))
+struct SharedTiles(commonty_photos_store::cache::Memory);
+impl Default for SharedTiles {
+    fn default() -> SharedTiles { SharedTiles(commonty_photos_store::cache::Memory::new(32 << 20)) }
+}
+impl OfSitting for SharedTiles {
+    const APP: &'static str = "photos";
 }
 
 fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
@@ -162,8 +167,8 @@ pub trait PhotosAlbumsExt {
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
     fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
-    fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>>;
-    fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8]);
+    fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>;
+    fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8]);
     fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>;
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
     fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
@@ -303,6 +308,7 @@ impl PhotosAlbumsExt for Device {
     // An album read from the boxes: its name, entries and the tiles not yet
     // kept; kept, and its readers made for the pictures asked for next
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String> {
+        let s = self.this_sitting().ok_or("locked")?;
         let (access, account, whose) = self.shared_access(ns)?;
         let thing = Where::Thing(Service::Photos, key_of(&ns.thing)?);
         let st = self.fresh_state()?;
@@ -312,7 +318,7 @@ impl PhotosAlbumsExt for Device {
         let token = crate::photos::session_token(self)?;
         let users = self.users()?;
         let mut kept_tiles: Vec<(String, Vec<u8>)> = Vec::new();
-        let have = |k: &str| self.shared_tile_local(&album, k).is_some();
+        let have = |k: &str| self.shared_tile_local(&s, &album, k).is_some();
         let thing_key = key_of(&ns.thing)?;
         let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
         let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
@@ -337,7 +343,7 @@ impl PhotosAlbumsExt for Device {
         }
         #[cfg(not(target_os = "android"))]
         let _ = &authors;
-        for (k, t) in &kept_tiles { self.shared_tile_keep(&album, k, t); }
+        for (k, t) in &kept_tiles { self.shared_tile_keep(&s, &album, k, t); }
         let v = json!({
             "album": album, "name": name, "org": ns.record, "orgName": org_name,
             "canAdd": allows(&access, &account, &thing, Rung::Write),
@@ -345,12 +351,14 @@ impl PhotosAlbumsExt for Device {
             "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
-        readers().lock().unwrap_or_else(|e| e.into_inner()).insert(album, Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() });
+        let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
+        s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
         Ok(v)
     }
 
     // add or take out photos of this account's library
     fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String> {
+        let s = self.this_sitting().ok_or("locked")?;
         let lib = crate::photos::library_of(self)?;
         let account = self.account_key()?;
         let users = self.users()?;
@@ -387,7 +395,7 @@ impl PhotosAlbumsExt for Device {
             }
         })?;
         let album = named(ns);
-        for (id, t) in &tiles { self.shared_tile_keep(&album, &tile_key(id, &blake3::hash(t).to_hex()), t); }
+        for (id, t) in &tiles { self.shared_tile_keep(&s, &album, &tile_key(id, &blake3::hash(t).to_hex()), t); }
         Ok(())
     }
 
@@ -421,24 +429,26 @@ impl PhotosAlbumsExt for Device {
 
     // a tile held here, by its entry and hash (tile_key): in memory, else
     // in Photos' recent cache, within the person's cap
-    fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>> {
+    fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>> {
         let name = format!("photos/sa/t/{album}/{key}");
-        if let Some(t) = shared_tiles().get(&name) { return Some(t.to_vec()); }
+        if let Some(t) = s.memory(|t: &mut SharedTiles| t.0.get(&name))? { return Some(t.to_vec()); }
         let p = crate::photos::library_of(self).ok()?;
         let t = p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&name)?;
-        shared_tiles().put(&name, Arc::new(t.clone()));
+        s.memory(|m: &mut SharedTiles| m.0.put(&name, Arc::new(t.clone())));
         Some(t)
     }
-    fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8]) {
+    fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8]) {
         let name = format!("photos/sa/t/{album}/{key}");
-        shared_tiles().put(&name, Arc::new(bytes.to_vec()));
-        self.shared_tile_keep_named(&name, bytes);
+        if s.memory(|m: &mut SharedTiles| m.0.put(&name, Arc::new(bytes.to_vec()))).is_some() {
+            self.shared_tile_keep_named(&name, bytes);
+        }
     }
 
     /// A shared album's picture for the `photo:` scheme: "<album>/t/<id>"
     /// (its tile) or "<album>/s/<id>" (its screen picture, read from the
     /// adder's copy through the album's grant), kept once read.
     fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String> {
+        let s = self.this_sitting().ok_or("locked")?;
         let mut parts = rest.splitn(3, '/');
         let (album, kind, id) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
         let ns = parse(album)?;
@@ -448,10 +458,10 @@ impl PhotosAlbumsExt for Device {
             let (i, h) = id.split_once('-').ok_or("no such picture")?;
             let ok = commonty_photos_core::fingerprint::parse(i).is_some() && h.len() == 16 && h.bytes().all(|c| c.is_ascii_hexdigit());
             if !ok { return Err("no such picture".into()); }
-            if let Some(t) = self.shared_tile_local(&album, id) { return Ok(t); }
+            if let Some(t) = self.shared_tile_local(&s, &album, id) { return Ok(t); }
             // let go since (the recent cache's cap): the album read again
             self.shared_sync(&ns)?;
-            return self.shared_tile_local(&album, id).ok_or_else(|| "no such picture".into());
+            return self.shared_tile_local(&s, &album, id).ok_or_else(|| "no such picture".into());
         }
         let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
         match kind {
@@ -472,12 +482,14 @@ impl PhotosAlbumsExt for Device {
     // again first when this opening has not read the album yet
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String> {
         let album = named(ns);
+        let s = self.this_sitting().ok_or("locked")?;
         let token = crate::photos::session_token(self)?;
-        let fresh = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).is_some_and(|r| r.token == token && r.entries.contains_key(id));
+        let fresh = s.memory(|a: &mut Albums| a.0.get(&album).is_some_and(|r| r.token == token && r.entries.contains_key(id))).ok_or("locked")?;
         if !fresh { self.shared_sync(ns)?; }
-        let all = readers().lock().unwrap_or_else(|e| e.into_inner());
-        let r = all.get(&album).ok_or("no such picture")?;
-        Ok((r.entries.get(id).cloned().ok_or("no such picture")?, r.boxes.clone()))
+        s.memory(|a: &mut Albums| {
+            let r = a.0.get(&album)?;
+            Some((r.entries.get(id).cloned()?, r.boxes.clone()))
+        }).ok_or("locked")?.ok_or_else(|| "no such picture".into())
     }
 
     /// Part of a shared album's video for the `photo:` scheme:
@@ -492,9 +504,10 @@ impl PhotosAlbumsExt for Device {
         let ns = parse(album)?;
         let album = named(&ns);
         let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such video")?;
+        let s = self.this_sitting().ok_or("locked")?;
         let (e, boxes) = self.shared_entry(&ns, &id)?;
         let reader = reader_of(&boxes, &ns, &e.storage);
-        let known = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).and_then(|r| r.videos.get(&id).cloned());
+        let known = s.memory(|a: &mut Albums| a.0.get(&album).and_then(|r| r.videos.get(&id).cloned())).ok_or("locked")?;
         let (video, head) = match known {
             Some(v) => v,
             None => {
@@ -517,7 +530,7 @@ impl PhotosAlbumsExt for Device {
                     }
                 };
                 let v = (video, Arc::new(head));
-                if let Some(r) = readers().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&album) { r.videos.insert(id, v.clone()); }
+                s.memory(|a: &mut Albums| if let Some(r) = a.0.get_mut(&album) { r.videos.insert(id, v.clone()); });
                 v
             }
         };
@@ -571,7 +584,28 @@ fn extension(b: &[u8]) -> &'static str {
     }
 }
 
-/// Forget every album's readers (a lock: none of them reads now).
-pub fn forget() {
-    readers().lock().unwrap_or_else(|e| e.into_inner()).clear();
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use commonty_app_core::lock::Why;
+
+    // a locked app holds no picture of a shared album, and a slow reader of
+    // the last sitting puts none into the next one
+    #[test]
+    fn shared_tiles_go_at_a_lock() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let s = d.this_sitting().unwrap();
+        d.shared_tile_keep(&s, "album", "tile", b"a picture");
+        assert_eq!(d.shared_tile_local(&s, "album", "tile").as_deref(), Some(&b"a picture"[..]));
+        d.lock(Why::Asked);
+        assert_eq!(d.shared_tile_local(&s, "album", "tile"), None);
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.shared_tile_keep(&s, "album", "late", b"a picture");
+        let now = d.this_sitting().unwrap();
+        assert_eq!(d.shared_tile_local(&now, "album", "late"), None, "from the last sitting");
+        d.lock(Why::Asked);
+    }
 }

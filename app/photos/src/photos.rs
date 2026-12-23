@@ -15,20 +15,21 @@ use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::PathBuf;
 use crate::photos_fit::Fitted;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::path::PathBuf;
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use std::sync::{Arc, Mutex, RwLock};
 
 // the hidden folder stays open this long after the device's own check, and
 // closes when the device locks
 const HIDDEN_OPEN: u64 = 300;
-fn hidden_until() -> &'static Mutex<HashMap<PathBuf, u64>> {
-    static H: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
-    H.get_or_init(Default::default)
+#[derive(Default)]
+struct HiddenUntil(u64);
+impl OfSitting for HiddenUntil {
+    const APP: &'static str = "photos";
 }
 
-// the open library per device directory, dropped when the device locks
+// the open library, dropped when the device locks,
 // with the token picture addresses carry: new each time the library opens,
 // so a lock makes every address the window's cache holds useless; and the
 // pictures fitted to the viewer (photos_fit.rs), gone with it. Pictures and
@@ -41,25 +42,28 @@ struct Opened {
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
-fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
-    static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
-    OPEN.get_or_init(Default::default)
+#[derive(Default)]
+struct Open(Option<Opened>);
+impl OfSitting for Open {
+    const APP: &'static str = "photos";
 }
+impl Drop for Open {
+    // the threads fitting pictures are done with them first
+    fn drop(&mut self) {
+        if let Some(o) = &self.0 { o.fitted.close(); }
+    }
+}
+fn open(s: &Sitting) -> Option<Opened> { s.memory(|o: &mut Open| o.0.clone()).flatten() }
 
 // What opening Photos needs, made ready at an unlock so it never waits for
 // the client: this device's Photos cache key (unsealed off the unlock: a
 // TPM's unsealing is slow) and the account's fingerprint key, for that
-// sitting alone (its lock epoch). Wiped at every lock; never the device key
-struct Kept {
-    epoch: u64,
-    key: zeroize::Zeroizing<[u8; 32]>,
-    fp: zeroize::Zeroizing<[u8; 32]>,
-}
-// the kept keys by device directory, and a count each lock moves on, so an
-// unsealing that finishes after a lock keeps nothing
-fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
-    static K: OnceLock<Mutex<(HashMap<PathBuf, Kept>, u64)>> = OnceLock::new();
-    K.get_or_init(Default::default)
+// sitting alone. Wiped at every lock; never the device key
+#[derive(Default)]
+struct Keys(Option<(Secret, Secret)>);
+type Secret = zeroize::Zeroizing<[u8; 32]>;
+impl OfSitting for Keys {
+    const APP: &'static str = "photos";
 }
 // one opening (or key made) at a time, so one key is made and one library opened
 static OPENING: Mutex<()> = Mutex::new(());
@@ -70,59 +74,35 @@ fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::Dev
     commonty_storage::keys::key_in(dir, device_key).map_err(|e| e.to_string())
 }
 
-/// At an unlock, for the sitting `epoch`: Photos' keys made ready on a
-/// thread of their own, for a person who has used Photos here.
-pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
-    let photos = dir.join("photos");
+/// At an unlock: Photos' keys made ready behind it, for a person who has
+/// used Photos here.
+pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client) {
+    let photos = sitting.device().dir.join("photos");
     if !photos.join("key.sealed").exists() { return; }
     let Ok(gen0) = c.ring().gen(0) else { return };
     let fp = zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data));
     let device_key = c.device_key();
-    let at = kept().lock().unwrap_or_else(|e| e.into_inner()).1;
-    let dir = dir.to_path_buf();
-    std::thread::spawn(move || {
+    sitting.device().behind("photos", move |s| {
         let key = {
             let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
             cache_key(&photos, device_key.as_ref())
         };
         drop(device_key);
-        let Ok(key) = key else { return };
-        let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-        if k.1 == at { k.0.insert(dir, Kept { epoch, key, fp }); }
+        if let Ok(key) = key { s.memory(|k: &mut Keys| k.0 = Some((key, fp))); }
     });
-}
-
-/// The device locked, by any way: the kept keys of the sitting `ended` go.
-pub fn forget_keys(dir: &std::path::Path, ended: u64) {
-    let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
-    k.0.remove(dir);
-    k.1 += 1;
 }
 
 // for the end-to-end tests (e2e.rs)
 #[cfg(all(test, unix))]
-pub fn keys_kept(dir: &std::path::Path) -> bool {
-    kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
+pub fn keys_kept(device: &Device) -> bool {
+    device.this_sitting().and_then(|s| s.memory(|k: &mut Keys| k.0.is_some())).unwrap_or(false)
 }
 
 /// The library closed as at a restart, its keys kept as an unlock keeps them.
 #[cfg(all(test, unix))]
 pub fn close_library(device: &Device) {
-    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-}
-
-/// Forget the open library (the device locked).
-pub fn forget(device: &Device, ended: u64) {
-    forget_keys(&device.dir, ended);
-    crate::photos_albums::forget();
-    crate::photos_agent::forget();
-    crate::photos_import::forget(&device.dir);
-    crate::photos_backup::forget(&device.dir);
-    let open = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    if let Some(o) = open { o.fitted.close(); }
-    hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    crate::map::forget(device);
+    let was = device.this_sitting().and_then(|s| s.memory(std::mem::take::<Open>));
+    drop(was);
 }
 
 // The recent cache's cap: the person's "Keep recently viewed", less what
@@ -133,13 +113,12 @@ fn recent_cap(device: &Device) -> u64 {
 
 /// What the recent cache holds now (the map's share of the budget).
 pub fn recent_held(device: &Device) -> u64 {
-    open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
+    device.this_sitting().and_then(|s| open(&s)).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
 }
 
 /// "Keep recently viewed" changed: the open library's cache follows.
 pub fn recap(device: &Device) {
-    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map(|o| o.lib.clone());
-    if let Some(lib) = lib { lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
+    if let Some(o) = device.this_sitting().and_then(|s| open(&s)) { o.lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
 }
 
 pub struct Store<'a>(pub &'a Device);
@@ -323,17 +302,16 @@ pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { phot
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
 fn opened(device: &Device) -> Result<Opened, String> {
-    if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
+    let s = device.this_sitting().ok_or("locked")?;
+    if let Some(o) = open(&s) { return Ok(o); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
+    if let Some(o) = open(&s) { return Ok(o); }
     let dir = device.dir.join("photos");
     // the keys kept from this sitting's unlock: a sync holding the client
     // never holds Photos up. Else the client's, for the device key (the file
     // and the unsealing, a TPM's on some devices, wait outside the device's
     // state, which the status reads: 2026-12-10, 237 ms behind an unlock)
-    let epoch = device.sitting().ok_or("locked")?;
-    let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
-        .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
+    let ready = s.memory(|k: &mut Keys| k.0.clone()).ok_or("locked")?;
     let (key, fp_key) = match ready {
         Some(k) => k,
         None => {
@@ -357,14 +335,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
-    // asked with the map held, which `forget` takes: a lock begun by now finds
-    // this one, and after a lock none is put in
-    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
-    if device.sitting() != Some(epoch) {
-        return Err("locked".into());
-    }
-    all.insert(device.dir.clone(), o.clone());
-    drop(all);
+    s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
 
@@ -429,21 +400,22 @@ impl PhotosExt for Device {
     fn photos_unlocked(&self) -> Result<(), String> { self.unlocked_here() }
 
     fn hidden_open(&self) -> bool {
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|t| commonty_app_device::device::now() < *t)
+        self.this_sitting().and_then(|s| s.memory(|h: &mut HiddenUntil| h.0)).is_some_and(|t| commonty_app_device::device::now() < t)
     }
 
     /// The device's own check (its PIN, the phone's fingerprint or face),
     /// then the hidden folder is open for HIDDEN_OPEN.
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         self.photos_unlocked()?;
+        let s = self.this_sitting().ok_or("locked")?;
         self.ask_again(pin)?;
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), commonty_app_device::device::now() + HIDDEN_OPEN);
+        s.memory(|h: &mut HiddenUntil| h.0 = commonty_app_device::device::now() + HIDDEN_OPEN).ok_or("locked")?;
         Ok(json!({ "ok": true, "for": HIDDEN_OPEN }))
     }
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
+        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
         Ok(json!({ "ok": true }))
     }
 

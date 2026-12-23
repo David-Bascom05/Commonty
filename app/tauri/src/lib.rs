@@ -191,7 +191,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             let said = match e {
                 tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => "true",
                 tauri::DragDropEvent::Leave => "false",
-                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(paths.clone()); "'dropped'" }
+                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(&window.state::<Device>(), paths.clone()); "'dropped'" }
                 _ => return,
             };
             if let Some(w) = window.app_handle().get_webview_window("main") {

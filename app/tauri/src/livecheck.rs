@@ -475,7 +475,7 @@ fn seed_film(t: &T) -> Result<(), String> {
         t.say("film seeded", true, "Sintel is in Movies already");
         return Ok(());
     }
-    commonty_app_movies::movies::dropped(vec![film]);
+    commonty_app_movies::movies::dropped(&t.app.state::<Device>(), vec![film]);
     t.eval("window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))");
     if !t.until("[...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent.startsWith('Add'))", 120) {
         return Err("Movies did not offer to add the dropped film".into());

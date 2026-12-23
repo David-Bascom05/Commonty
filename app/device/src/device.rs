@@ -119,6 +119,8 @@ pub struct Parts {
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
     sitting: std::sync::atomic::AtomicU64,
+    // what the apps hold of it (sitting.rs)
+    pub(crate) memory: crate::sitting::Memory,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
@@ -306,6 +308,7 @@ impl Device {
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
+            memory: Default::default(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             #[cfg(test)]
@@ -1835,7 +1838,8 @@ mod tests {
     }
 
     impl crate::hooks::Service for BadService {
-        fn keep_keys(&self, dir: &Path, c: &Client, _: u64) {
+        fn keep_keys(&self, sitting: &crate::sitting::Sitting, c: &Client) {
+            let dir = &sitting.device().dir;
             if self.holds(dir) {
                 return self.install(dir, c);
             }

@@ -22,7 +22,9 @@ struct World {
     agents: std::cell::RefCell<std::collections::BTreeMap<String, TestAgent>>,
 }
 
-// the target folder, where cargo builds git-remote-commonty beside this
+// the target folder, where cargo builds git-remote-commonty beside this: on
+// PATH here as well, or the agent, which knows git's helpers by where they
+// are, takes it for a program of its own and asks about it
 fn bin_dir() -> Option<PathBuf> {
     option_env!("CARGO_BIN_EXE_commonty-test-agent").map(|p| Path::new(p).parent().unwrap().to_path_buf())
 }

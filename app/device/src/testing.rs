@@ -81,6 +81,25 @@ impl World {
     }
 }
 
+/// A device set up on its own under `PIN`, reaching nothing: one from before
+/// per-device keys, which the first unlock sets up
+pub fn alone(dir: &Path) -> Device {
+    use commonty_storage::client::Client;
+    let storage = dir.join(crate::device::STORAGE);
+    let keys = commonty_storage::keys::Keys::generate().unwrap();
+    let mut c = Client::create(&storage, "phone", keys.clone()).unwrap();
+    c.save().unwrap();
+    drop(c);
+    for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+        let _ = std::fs::remove_file(storage.join(f));
+    }
+    std::fs::write(storage.join("key"), keys.master()).unwrap();
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+}
+
 pub fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);

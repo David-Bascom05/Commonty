@@ -19,8 +19,8 @@ pub mod prelude {
 struct Games;
 
 impl Service for Games {
-    fn keep_keys(&self, dir: &std::path::Path, client: &commonty_storage::client::Client, _: u64) {
-        if let Err(e) = games::seal_before(dir, client.device_key().as_ref()) {
+    fn keep_keys(&self, sitting: &commonty_app_device::sitting::Sitting, client: &commonty_storage::client::Client) {
+        if let Err(e) = games::seal_before(&sitting.device().dir, client.device_key().as_ref()) {
             eprintln!("games: the earlier list is not taken over yet: {e}");
         }
     }
