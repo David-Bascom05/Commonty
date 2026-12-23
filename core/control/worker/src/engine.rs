@@ -343,6 +343,10 @@ impl Engine {
                             after: u64,
                             #[serde(default)]
                             done: Vec<crate::compute::Done>,
+                            /// computers it holds until told they are still
+                            /// its own (it came back)
+                            #[serde(default)]
+                            held: Vec<String>,
                         }
                         let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
                         let id = node.id;
@@ -352,6 +356,7 @@ impl Engine {
                             let policy = engine.compute_policy.clone();
                             engine.compute.settle_games(&policy, now);
                         }
+                        engine.compute.confirm(id, &a.held, now);
                         let node = &engine.state.nodes[&id];
                         let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
                         serde_json::to_string(&serde_json::json!({ "orders": orders })).map_err(|e| e.to_string())?

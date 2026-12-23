@@ -34,6 +34,7 @@ Wrong access first, then work done twice or lost.
 | 7 | A box is suspect after 300 s without a report and lost after 360 s. Reports are every 120 s. | control-plane-protocol.md |
 | 8 | An order that starts or makes something waits 86,400 s for its box. One that stops, deletes, purges or restores waits for good. | compute.md |
 | 9 | 100 members and 40 boxes use at most half of every free Cloudflare limit. | workers/budget |
+| 10 | Never two running copies of a computer, never a start after a stop, and the only copy of a disk is never cleared. | compute.md, One copy |
 
 ## 2. Today
 
@@ -47,6 +48,7 @@ Wrong access first, then work done twice or lost.
 | 7 | `scheduling.rs` lifecycle tests with chosen times | late or reordered reports at random |
 | 8 | `games.rs` (revocation), `compute.rs` (`only_orders_that_take_nothing_away_run_out`), `orders.rs` with boxes away for days | |
 | 9 | `budget.test.mjs` | the figures are estimates, not measured from the code |
+| 10 | `orders.rs` (lost answers, reboots, boxes away for days), compute box `contract.rs` | a clock that jumps on the box alone; a move to another box, which is not built |
 
 Faults found before, and why no test caught them:
 

@@ -59,6 +59,53 @@ accounts (accounts.md) for grants, organisations and moderation.
   auto-recovery): no standby VM. If its box dies, the controller restarts
   it on another eligible box from the disk in storage within a minute or
   two, and tells the owner. It is one VM, never two copies.
+- One copy (David, 2026-12-23; the restart elsewhere and the saving of
+  changed blocks are not built, so a computer stays on its box):
+  - A box's saved state never starts a computer. When the compute service
+    starts, each computer left running whose VM is down is held. The agent
+    tells the controller, which answers with a signed keep (still yours,
+    run it) or stop. A game server held is not woken by a player. So a box
+    that comes back with no connection starts nothing until it has one.
+  - Every placement has a number that only grows, said by every order for
+    it and kept in the box's record. An order of an older number is refused.
+  - Replaced means done, not begun. A signed replaced order with a newer
+    number says the computer runs elsewhere from its saved disk: only then
+    does the old box stop its copy, clear it and say so. Nothing sends that
+    order today, so no disk is cleared.
+  - The controller learns `held` before boxes send it: deploy it first. A
+    box asking an older controller asks again without it, takes its other
+    orders, and leaves held computers off.
+
+## Proposed, not decided: a box that loses the internet
+
+Its computer still runs, and nobody outside can say so. Before the
+controller starts it elsewhere the old copy must have stopped by itself:
+
+- A lease. The box runs a computer for 45 s past the controller's last
+  signed word, which it gets every 15 s, and then stops it (a shutdown of
+  20 s at most, then power off), keeping the disk. It counts the 45 s on
+  its own monotonic clock from when it sent the ask, so a clock that jumps
+  or an answer held up in the network cannot stretch it.
+- The controller waits 90 s from its last answer (45 s of lease, 20 s to
+  stop, 25 s to spare) before placing it elsewhere. Booting from the saved
+  disk takes about 30 s more: back in about two minutes.
+- Writes of the last few seconds before the cut, not yet saved, are lost on
+  the new copy, like a power cut.
+- At home, with the internet away for an hour: after about a minute the
+  computer goes off, and stays off for the hour, though its box is beside
+  them and on. Their device cannot connect to it, and the app, with no
+  internet either, can only say it cannot reach Commonty. When the
+  connection returns it comes back: here, or elsewhere if the box was away
+  long enough to be replaced.
+- My hardware only, with one box: there is nowhere else to start it, so a
+  lease would buy nothing and cost the hour. Proposed: a computer whose
+  owner chose this and has no second eligible box holds no lease and keeps
+  running. It gets one when a second box qualifies. The hold after a boot
+  still applies: after a power cut with no internet it stays off until the
+  connection is back.
+- Cost: an ask every 15 s is 5,760 requests a box a day, far above today's.
+  40 boxes would pass the free plan's 100,000 a day, so the lease has to
+  ride on a connection already open (the report socket) before it is built.
 - Save now: a quiesced, consistent save. Also made periodically.
 - Clone: a copy-on-write copy of the disk.
 - Stop and start. A stopped computer uses storage only. Optional idle

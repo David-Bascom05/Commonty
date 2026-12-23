@@ -138,6 +138,7 @@ crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub closing_start: Option<u64>
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub events: Vec<crate::now::Event>
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub generation: u64
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub placement: u64
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub running: bool
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub saves: u64
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Record :: pub settings: Computer
@@ -149,15 +150,18 @@ crate::host: impl Host
 crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, String>
 crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
 crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
+crate::host: impl Host :: pub fn held(&self, id: &str) -> bool
 crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
 crate::host: impl Host :: pub fn offer_at(&mut self, envelope: &Envelope, now: u64) -> Offer
 crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
+crate::host: impl Host :: pub fn open_with(config: Config, up: &dyn Fn(&str) -> bool) -> Result<Host, String>
 crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool
 crate::host: impl Host :: pub fn stale_at(&self, envelope: &Envelope, now: u64) -> bool
 crate::host: impl Host :: pub fn status(&self) -> Value
 crate::host: impl Host :: pub fn status_with(&self, up: &dyn Fn(&str) -> bool) -> Value
 crate::host: impl Host :: pub fn take(&mut self, envelope: &Envelope) -> Result<Job, String>
 crate::host: impl Host :: pub fn take_at(&mut self, envelope: &Envelope, now: u64) -> Result<Job, String>
+crate::host: impl Host :: pub fn take_due(&mut self) -> Vec<String>
 crate::host: impl Host :: pub fn to_tell(&self) -> Vec<(String, u32, Value)>
 crate::host: impl Host :: pub fn uid(&self, id: &str) -> Option<u32>
 crate::host: impl Host :: pub fn wanted(&self) -> Vec<String>
@@ -192,6 +196,7 @@ crate::host: pub struct Host :: pub config: Config
 crate::host: pub struct Host :: pub state: State
 crate::host: pub struct Job
 crate::host: pub struct Job :: pub config: Config
+crate::host: pub struct Job :: pub held: bool
 crate::host: pub struct Job :: pub order: Order
 crate::host: pub struct Job :: pub record: Option<Record>
 crate::host: pub struct Job :: pub sleep: bool
@@ -217,8 +222,10 @@ crate::now: pub fn unit_facts(show: &str) -> (Option<String>, Option<u64>)
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Create { settings: Computer, user: String, ssh_keys: Vec<String> }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Delete { id: String, closing: bool}
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Keep { id: String }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Purge { id: String, closed: bool}
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Rebuild { id: String, os: Option<Os>, wipe: bool}
+crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Replaced { id: String }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Resize { settings: Computer }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Restore { id: String }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: SaveNow { id: String }
@@ -238,6 +245,7 @@ crate::order: pub const OPERATION: &str
 crate::order: pub fn bare_keys(keys: &[String]) -> Vec<String>
 crate::order: pub fn check_keys(keys: &[String]) -> Result<(), String>
 crate::order: pub fn check_user(user: &str) -> Result<(), String>
+crate::order: pub fn placement(envelope: &Envelope) -> u64
 crate::order: pub fn verify(pins: &Pins, envelope: &Envelope, last: u64, now: u64) -> Result<Order, String>
 crate::qemu: impl Dirs
 crate::qemu: impl Dirs :: pub fn agent(&self) -> PathBuf

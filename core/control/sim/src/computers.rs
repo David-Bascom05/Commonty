@@ -10,6 +10,9 @@
 //! the service's start of computers left running (main.rs, `restore`), and the
 //! work that needs a VM (create, start, stop, resize, rebuild).
 //!
+//! Held throughout: never two running copies, never a start after a stop, and
+//! the only copy of a disk is never cleared.
+//!
 //! Simulated: VMs, the clock, when each piece of work ends, work failing,
 //! answers lost both ways, the service and the agent restarting, boxes
 //! rebooting, and old or another box's orders handed to a box again.
@@ -17,13 +20,13 @@
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::host::{Change, Config, Host, Job, Offer, Record};
 use commonty_compute_box::order::{Order, Pins};
-use commonty_control_agent::compute::hand_on_with;
+use commonty_control_agent::compute::{hand_on_with, held_in};
 use commonty_control_worker::compute::{Ask, Candidate, Computers, Done, Policy, MOST_DONE};
 use commonty_control_worker::wire::Envelope;
 use commonty_sim::{Fail, Model, Rng, Run};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -73,6 +76,14 @@ pub enum Kind {
     /// all quiet, and a computer runs that its member is shown as stopped or
     /// in Trash with nothing said
     Hidden,
+    /// one computer runs on two boxes
+    TwoCopies,
+    /// a box came back and started a computer its member had stopped
+    StartAfterStop,
+    /// a computer the member has not purged is on no box
+    Lost,
+    /// all quiet, and a computer its member is shown running is down
+    Down,
 }
 
 /// What the service is working on
@@ -97,6 +108,8 @@ struct Agent {
     more: bool,
     /// handed on, its answer not yet come
     waiting: bool,
+    /// the held computers the controller has been asked about
+    asked: Vec<String>,
 }
 
 struct Box_ {
@@ -110,6 +123,8 @@ struct Box_ {
     lose_answer: bool,
     /// cut off from the controller: its agent asks nothing
     away: bool,
+    /// the computers the controller has confirmed since its service started
+    confirmed: BTreeSet<String>,
 }
 
 struct World {
@@ -124,6 +139,11 @@ struct World {
     signed: Vec<(usize, Envelope)>,
     /// computers whose last word was a failure nobody has put right
     failed: BTreeSet<String>,
+    /// computers made and not purged since
+    made: BTreeSet<String>,
+    /// computers the member's last ask stopped, deleted or purged, each with
+    /// the count the orders had reached then
+    member_stopped: BTreeMap<String, u64>,
 }
 
 impl Drop for World {
@@ -194,9 +214,10 @@ impl World {
                 lose_ask: None,
                 lose_answer: false,
                 away: false,
+                confirmed: BTreeSet::new(),
             });
         }
-        Ok(World { ctl: Computers::default(), boxes, key, now: 1_000_000, root, begun: BTreeSet::new(), signed: Vec::new(), failed: BTreeSet::new() })
+        Ok(World { ctl: Computers::default(), boxes, key, now: 1_000_000, root, begun: BTreeSet::new(), signed: Vec::new(), failed: BTreeSet::new(), made: BTreeSet::new(), member_stopped: BTreeMap::new() })
     }
 
     fn candidates(&self) -> Vec<Candidate> {
@@ -223,11 +244,21 @@ impl World {
     /// The service starts what its record says should run, one at a time
     fn restore_next(&mut self, b: usize, run: &mut Run) -> Result<(), Fail<Kind>> {
         let x = &mut self.boxes[b];
+        x.restore.extend(x.host.take_due());
         if x.work.iter().any(|w| w.order.is_none()) {
             return Ok(());
         }
-        while let Some(id) = x.restore.pop_front() {
-            if x.host.state.computers.get(&id).is_some_and(|r| r.running && !r.asleep && r.trashed.is_none()) {
+        // one whose computer is busy is tried again later, as the service does
+        for _ in 0..x.restore.len() {
+            let Some(id) = x.restore.pop_front() else { break };
+            if x.host.is_busy(&id) {
+                x.restore.push_back(id);
+                continue;
+            }
+            if x.host.wanted().contains(&id) {
+                if !x.confirmed.contains(&id) {
+                    return Err(Fail { kind: Kind::StartAfterStop, detail: format!("box {} starts {id} from its record alone, unconfirmed since it came back", box_id(b)) });
+                }
                 if let Ok(job) = x.host.begin(Order::Start { id }) {
                     run.count("restore");
                     x.work.push(Work { job, order: None, heard: false });
@@ -260,10 +291,18 @@ impl World {
             let Ok(on) = self.ctl.choose(&owner_hex(), &ask, &boxes, &Policy::default()).cloned() else { return };
             let made = self.ctl.create(&OWNER, "Dana", &ask, &on, self.now);
             if made.is_ok() {
+                self.member_stopped.remove(&id);
                 run.op();
                 run.count("created");
             }
         } else if self.ctl.change(&OWNER, &id, what, self.now).is_ok() {
+            if ["stop", "delete", "purge"].contains(&what) {
+                let at = self.ctl.boxes.values().map(|o| o.seq).max().unwrap_or(0);
+                self.member_stopped.insert(id.clone(), at);
+            }
+            if ["start", "restart"].contains(&what) {
+                self.member_stopped.remove(&id);
+            }
             run.op();
             run.count("changed");
             self.failed.remove(&id);
@@ -297,6 +336,8 @@ impl World {
         }
         let failures: Vec<Done> = told.clone();
         self.ctl.outcomes(box_id(b), &failures).map_err(|e| Fail { kind: Kind::Differ, detail: e })?;
+        let held = held_in(&self.status(b));
+        self.ctl.confirm(box_id(b), &held, self.now);
         let pins = self.boxes[b].host.config.pins.clone();
         let orders = self
             .ctl
@@ -308,9 +349,15 @@ impl World {
             return Ok(());
         }
         let a = &mut self.boxes[b].agent;
+        a.asked = held;
         a.more = orders.len() > 1;
         match orders.into_iter().next() {
             Some(o) => {
+                if let Ok(order @ (Order::Keep { .. } | Order::Start { .. })) = serde_json::from_str::<Order>(&o.payload) {
+                    if self.member_stopped.get(order.id()).is_some_and(|at| o.sequence > *at) {
+                        return Err(Fail { kind: Kind::StartAfterStop, detail: format!("the controller asks for a {} of {} after the member stopped it", order.verb(), order.id()) });
+                    }
+                }
                 a.holding = Some((o, None));
             }
             None => a.more = false,
@@ -357,10 +404,19 @@ impl World {
                 }
                 run.say(|| format!("    box {} begins order {} {}", box_id(b), envelope.sequence, verb(&envelope)));
                 run.count("order begun");
+                if let Ok(Order::Keep { id } | Order::Start { id }) = serde_json::from_str::<Order>(&envelope.payload) {
+                    self.boxes[b].confirmed.insert(id);
+                }
                 if mine {
                     self.boxes[b].agent.waiting = true;
                 }
+                // a keep has no work to wait for
+                let at_once = matches!(job.order, Order::Keep { .. });
                 self.boxes[b].work.push(Work { job, order: Some(envelope), heard: mine });
+                if at_once {
+                    let last = self.boxes[b].work.len() as u64 - 1;
+                    return self.finish(b, last, false, run);
+                }
                 return Ok(());
             }
         };
@@ -443,6 +499,17 @@ impl World {
         let id = job.order.id().to_string();
         let what = commonty_compute_box::now::event_of(job.order.verb());
         let done = if fails { Err("the work failed".to_string()) } else { work(x, &job) };
+        match (&job.order, &done) {
+            (Order::Create { .. }, Ok(_)) => {
+                self.made.insert(id.clone());
+            }
+            (Order::Purge { .. }, Ok(_)) => {
+                self.made.remove(&id);
+            }
+            // tried again, as the service does
+            (Order::Start { .. }, Err(_)) if order.is_none() => x.restore.push_back(id.clone()),
+            _ => {}
+        }
         let answer = match x.host.finish(&id, what, done) {
             Ok(v) => json!({"ok": v}),
             Err(e) => json!({"error": e}),
@@ -457,15 +524,15 @@ impl World {
 
     fn service_restart(&mut self, b: usize, reboot: bool, run: &mut Run) -> Result<(), Fail<Kind>> {
         let config = self.boxes[b].host.config.clone();
-        let host = Host::open(config).map_err(|e| Fail { kind: Kind::Differ, detail: e })?;
         let x = &mut self.boxes[b];
-        x.host = host;
-        // work not finished is lost with the service
-        let handed: Vec<Envelope> = x.work.drain(..).filter(|w| w.heard).filter_map(|w| w.order).collect();
         if reboot {
             x.up.clear();
         }
-        x.restore = x.host.wanted().into();
+        x.host = Host::open_with(config, &|id| x.up.contains(id)).map_err(|e| Fail { kind: Kind::Differ, detail: e })?;
+        // work not finished is lost with the service
+        let handed: Vec<Envelope> = x.work.drain(..).filter(|w| w.heard).filter_map(|w| w.order).collect();
+        x.restore.clear();
+        x.confirmed.clear();
         // the agent's connection closes: it judges from the status
         for order in handed {
             self.boxes[b].lose_answer = true;
@@ -523,6 +590,21 @@ impl World {
         Ok(())
     }
 
+    /// What holds at every moment
+    fn copies(&self) -> Result<(), Fail<Kind>> {
+        for n in 0..COMPUTERS {
+            let id = cid(n);
+            let up: Vec<u64> = (0..BOXES).filter(|b| self.boxes[*b].up.contains(&id)).map(box_id).collect();
+            if up.len() > 1 {
+                return Err(Fail { kind: Kind::TwoCopies, detail: format!("{id} runs on boxes {up:?}") });
+            }
+        }
+        match self.made.iter().find(|id| !self.boxes.iter().any(|x| x.host.state.computers.contains_key(*id))) {
+            Some(id) => Err(Fail { kind: Kind::Lost, detail: format!("the only copy of {id} is gone, and nobody purged it") }),
+            None => Ok(()),
+        }
+    }
+
     /// No more faults: all work ends and every order is taken and told, then
     /// the member's view and the boxes' records are compared
     fn settle(&mut self, run: &mut Run) -> Result<(), Fail<Kind>> {
@@ -541,7 +623,8 @@ impl World {
                 }
                 let waiting = self.ctl.boxes.get(&box_id(b).to_string()).is_some_and(|o| !o.waiting.is_empty());
                 let a = &self.boxes[b].agent;
-                if a.holding.is_some() || !a.untold.is_empty() || (waiting && !a.waiting) {
+                let unasked = !a.waiting && held_in(&self.status(b)) != a.asked;
+                if a.holding.is_some() || !a.untold.is_empty() || (waiting && !a.waiting) || unasked {
                     // a box that heard only failures asks past them
                     self.agent(b, run)?;
                     busy = true;
@@ -587,6 +670,10 @@ impl World {
                     ),
                 });
             }
+            let up = self.boxes[b].up.contains(id);
+            if wanted && !trashed && !r.is_some_and(|r| r.asleep) && !up {
+                return Err(Fail { kind: Kind::Down, detail: format!("all quiet: {id} is shown running and is down on box {}", k.box_id) });
+            }
             run.count("agreed");
         }
         Ok(())
@@ -627,6 +714,7 @@ fn work(x: &mut Box_, job: &Job) -> Result<(Change, Value), String> {
                 events: Vec::new(),
                 asleep: false,
                 closing_start: None,
+                placement: 0,
             };
             Ok((Change::Set(r), json!({"created": id})))
         }
@@ -648,7 +736,11 @@ fn work(x: &mut Box_, job: &Job) -> Result<(Change, Value), String> {
             x.up.remove(&id);
             job.run()
         }
-        Order::Restore { .. } | Order::Purge { .. } => job.run(),
+        Order::Replaced { .. } => {
+            x.up.remove(&id);
+            job.run()
+        }
+        Order::Keep { .. } | Order::Restore { .. } | Order::Purge { .. } => job.run(),
         Order::Resize { settings } => {
             let mut r = known()?;
             r.settings = settings.clone();
@@ -689,6 +781,8 @@ impl Model for Orders {
                 16..=19 if faults & 32 != 0 => Step::Replay { b, which: r.next_u64() },
                 20..=22 if faults & 64 != 0 => Step::Away { b },
                 23 if faults & 64 != 0 => Step::Days { seconds: 86_401 + r.below(86_400) },
+                // what the hold after a boot is about
+                24..=29 if faults & 16 != 0 => Step::Reboot { b },
                 _ => match r.below(100) {
                     0..=24 => Step::Member { what: r.below(10), computer: r.below(COMPUTERS) },
                     25..=59 => Step::Agent { b },
@@ -708,6 +802,11 @@ impl Model for Orders {
             run.step(i);
             run.say(|| format!("{step:?}"));
             w.step(step, run)?;
+            // the service's start of what was confirmed (main.rs)
+            for b in 0..BOXES {
+                w.restore_next(b, run)?;
+            }
+            w.copies()?;
         }
         run.step(steps.len());
         w.settle(run)?;

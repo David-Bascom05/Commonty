@@ -122,48 +122,51 @@ fn tell(host: &Mutex<Host>) {
     }
 }
 
-/// How often a computer left running is tried again at the service's start
+/// How often a computer left running is tried again once confirmed
 const RESTORE_TRIES: u32 = 30;
 
-/// Each computer its owner left running started again. One that fails is
-/// tried again, waiting twice as long each time up to a minute (about half
-/// an hour in all): at a box's boot the private network's attach socket
-/// comes up with the storage service, after this one, and a single try
-/// left the computer stopped for good (home3, 2026-12-13). A computer
-/// stopped or trashed meanwhile is no longer wanted and is left alone
-fn restore(host: &Mutex<Host>, tries: u32, first: Duration) -> u32 {
+/// A computer its owner left running, started once the controller has said it
+/// is still this box's (host.rs, `held`). One that fails is tried again,
+/// waiting twice as long each time up to a minute (about half an hour in
+/// all): at a box's boot the private network's attach socket comes up with
+/// the storage service, after this one, and a single try left the computer
+/// stopped for good (home3, 2026-12-13). A computer stopped or trashed
+/// meanwhile is no longer wanted and is left alone
+fn restore(host: &Mutex<Host>, id: &str, what: &'static str, tries: u32, first: Duration) {
     let mut wait = first;
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
-    let system = std::fs::read_link("/run/current-system").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let what = lock(host).came_back(boot.trim(), &system);
     for n in 1..=tries {
-        let wanted = lock(host).wanted();
-        let failed = wanted
-            .into_iter()
-            .filter(|id| match work_as(host, Some(what), |h| h.begin(Order::Start { id: id.clone() })) {
-                Ok(_) => false,
-                Err(e) => {
-                    eprintln!("computer {id}: {e} (try {n} of {tries})");
-                    true
-                }
-            })
-            .count();
-        if failed == 0 {
-            return n;
+        if !lock(host).wanted().iter().any(|w| w == id) {
+            return;
+        }
+        match work_as(host, Some(what), |h| h.begin(Order::Start { id: id.to_string() })) {
+            Ok(_) => return,
+            Err(e) => eprintln!("computer {id}: {e} (try {n} of {tries})"),
         }
         std::thread::sleep(wait);
         wait = (wait * 2).min(Duration::from_secs(60));
     }
-    tries
 }
+
+/// How often the confirmed computers are looked for
+const DUE_EVERY: Duration = Duration::from_secs(1);
 
 fn serve(path: &str) -> Result<String, String> {
     let c = config(path)?;
     let sock = c.run.join("orders.sock");
     let host = Arc::new(Mutex::new(Host::open(c)?));
-    // what the owners left running runs again, beside the orders
+    // what the owners left running runs again, beside the orders, each once
+    // the controller has confirmed it
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    let system = std::fs::read_link("/run/current-system").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = lock(&host).came_back(boot.trim(), &system);
     let again = host.clone();
-    std::thread::spawn(move || restore(&again, RESTORE_TRIES, Duration::from_secs(5)));
+    std::thread::spawn(move || loop {
+        for id in lock(&again).take_due() {
+            let host = again.clone();
+            std::thread::spawn(move || restore(&host, &id, what, RESTORE_TRIES, Duration::from_secs(5)));
+        }
+        std::thread::sleep(DUE_EVERY);
+    });
     // a running computer is told when its image has a newer version
     let telling = host.clone();
     std::thread::spawn(move || loop {

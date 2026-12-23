@@ -152,6 +152,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub os: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub ours: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub owner: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub placement: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub purging: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub res: Res
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub resize_failed: bool
@@ -182,6 +183,7 @@ crate::compute: impl Computers :: pub fn answer(&self, box_id: u64, after: u64, 
 crate::compute: impl Computers :: pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String>
 crate::compute: impl Computers :: pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a[Candidate], policy: &Policy) -> Result<&'a Candidate, String>
 crate::compute: impl Computers :: pub fn close_owner(&mut self, owner: &[u8; 32], index: u64, now: u64)
+crate::compute: impl Computers :: pub fn confirm(&mut self, box_id: u64, held: &[String], now: u64) -> bool
 crate::compute: impl Computers :: pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String>
 crate::compute: impl Computers :: pub fn forget(&mut self, now: u64)
 crate::compute: impl Computers :: pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
@@ -205,6 +207,7 @@ crate::compute: pub const KIND_GAME: &str
 crate::compute: pub const MOST: usize
 crate::compute: pub const MOST_ANSWER: usize
 crate::compute: pub const MOST_DONE: usize
+crate::compute: pub const MOST_HELD: usize
 crate::compute: pub const MOST_PER_MEMBER: usize
 crate::compute: pub const MOST_WAITING: usize
 crate::compute: pub const OPERATION: &str

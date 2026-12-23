@@ -131,6 +131,10 @@ pub struct Kept {
     pub ours: bool,
     pub box_id: u64,
     pub box_key: String,
+    /// the number of this placement: it only grows, each time the computer
+    /// is put somewhere else (0 for the first; nothing moves one yet)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub placement: u64,
     /// the member's word: running or stopped
     pub running: bool,
     /// in the box's Trash since
@@ -215,6 +219,8 @@ impl Kept {
 }
 
 pub const KIND_COMPUTER: &str = "computer";
+/// the held computers a box may ask about at once
+pub const MOST_HELD: usize = 64;
 pub const KIND_GAME: &str = "game-server";
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -614,6 +620,11 @@ impl Computers {
     /// still bounded)
     pub(crate) fn push_anyway(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) {
         self.lapse(box_id, now);
+        // every order says which placement of its computer it is for
+        let mut order = order;
+        if let Some(n) = of(&order).and_then(|id| self.kept.get(id)).map(|k| k.placement).filter(|n| *n > 0) {
+            order["placement"] = n.into();
+        }
         let orders = self.boxes.entry(box_id.to_string()).or_default();
         let durable = waits_for_good(&order);
         if durable {
@@ -673,6 +684,7 @@ impl Computers {
                 ours: on.ours,
                 box_id: on.id,
                 box_key: on.key.clone(),
+                placement: 0,
                 running: true,
                 trashed: 0,
                 unmade: false,
@@ -711,6 +723,26 @@ impl Computers {
     /// computer, so the record never says running when its box could not
     /// start it. A purge its box did removes the computer. Returns whether
     /// anything changed (only then is anything written).
+    /// A box's computers it holds until told they are still its own (it came
+    /// back: host.rs, `held`): each it should run is confirmed, one the
+    /// member has stopped is stopped, and nothing is said of any other.
+    /// Whether anything was written
+    pub fn confirm(&mut self, box_id: u64, held: &[String], now: u64) -> bool {
+        let mut changed = false;
+        for id in held.iter().take(MOST_HELD) {
+            let Some(k) = self.kept.get(id).filter(|k| k.box_id == box_id && k.trashed == 0 && !k.purging) else { continue };
+            let box_key = k.box_key.clone();
+            let order = serde_json::json!({ "do": if k.running { "keep" } else { "stop" }, "id": id });
+            let waits = self.boxes.get(&box_id.to_string()).is_some_and(|o| {
+                o.waiting.iter().any(|w| w.live(now) && serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| v["do"] == order["do"] && v["id"] == order["id"]))
+            });
+            if !waits {
+                changed |= self.push(box_id, &box_key, order, now).is_ok();
+            }
+        }
+        changed
+    }
+
     pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String> {
         if done.len() > MOST_DONE {
             return Err(format!("at most {MOST_DONE} outcomes at once"));
@@ -723,6 +755,10 @@ impl Computers {
             changed = true;
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
             let what = v["do"].as_str().unwrap_or_default();
+            // a box not confirmed by one asks again (`confirm`)
+            if what == "keep" {
+                continue;
+            }
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
@@ -1169,6 +1205,31 @@ pub(crate) mod tests {
         c.outcomes(4, &[Done { seq: stop, error: None, unknown: false }]).unwrap();
         let k = &c.kept[new];
         assert!(!k.running && k.failed.contains("did not answer"), "{k:?}");
+    }
+
+    // a box that came back asks about what it holds (host.rs, `held`)
+    #[test]
+    fn a_box_is_told_to_keep_only_what_is_still_its_own_and_should_run() {
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let (runs, stopped) = ("0123456789abcdef", "1123456789abcdef");
+        c.create(&me, "Alice", &ask(runs, "dev"), &on, 100).unwrap();
+        c.create(&me, "Alice", &ask(stopped, "old"), &on, 100).unwrap();
+        answer_all(&mut c, None);
+        c.change(&me, stopped, "stop", 101).unwrap();
+        answer_all(&mut c, None);
+        let held: Vec<String> = [runs, stopped, "2123456789abcdef"].map(String::from).to_vec();
+        // another box's word, and one asking about what is not its own
+        assert!(!c.confirm(5, &held, 102));
+        assert!(c.confirm(4, &held, 102));
+        assert!(!c.confirm(4, &held, 103), "asked again: nothing more is queued");
+        let said = |c: &Computers| c.boxes["4"].waiting.iter().map(|w| serde_json::from_str::<serde_json::Value>(&w.order).unwrap()).map(|v| format!("{} {}", v["do"].as_str().unwrap(), v["id"].as_str().unwrap())).collect::<Vec<_>>();
+        assert_eq!(said(&c), [format!("keep {runs}"), format!("stop {stopped}")]);
+        // a later placement is said on every order of it
+        c.kept.get_mut(runs).unwrap().placement = 3;
+        c.change(&me, runs, "stop", 104).unwrap();
+        assert!(c.boxes["4"].waiting.last().unwrap().order.contains("\"placement\":3"));
     }
 
     // what starts something runs out, and is no longer said of its

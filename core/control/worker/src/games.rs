@@ -341,6 +341,7 @@ impl Computers {
             ours: on.ours,
             box_id: on.id,
             box_key: on.key.clone(),
+            placement: 0,
             running: true,
             trashed: 0,
             unmade: false,

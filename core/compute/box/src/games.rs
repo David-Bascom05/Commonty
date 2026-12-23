@@ -607,6 +607,10 @@ pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             let h = host::lock(host);
             let r = server_of(&h.state, &a.node).ok_or("no game server by that node on this box")?;
             wakeable(r)?;
+            // not before the controller says it is still this box's
+            if h.held(&r.settings.id) {
+                return Err("that game server waits for the controller's word".into());
+            }
             r.settings.id.clone()
         };
         let Some(held) = games.waking.take(&id, Duration::ZERO) else { return Ok(json!({"waking": true})) };
@@ -779,7 +783,7 @@ mod tests {
             trashed: None,
             events: vec![],
             asleep: true,
-            closing_start: None,
+            closing_start: None, placement: 0,
         }
     }
 

@@ -21,7 +21,7 @@ use crate::{attach, qmp, seed};
 use commonty_control_worker::wire::Envelope;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -99,6 +99,13 @@ pub struct Record {
     /// time (the operators' latest upper bound), for the purge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_start: Option<u64>,
+    /// the newest placement an order of it came for (order::placement)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub placement: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Where signed time comes from: the pinned Roughtime operators, or a
@@ -229,6 +236,8 @@ pub struct Job {
     /// a stop that puts a game server to sleep, not its owner's
     pub sleep: bool,
     pub time: TimeFn,
+    /// its computer waits for the controller's word (`Host::held`)
+    pub held: bool,
 }
 
 /// What the service makes of an envelope handed to it (`Host::offer_at`)
@@ -258,10 +267,23 @@ pub struct Host {
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
     time: TimeFn,
+    /// computers left running and found down when this service started, that
+    /// nothing has confirmed are still this box's since: its record alone
+    /// never starts one
+    held: BTreeSet<String>,
+    /// confirmed since, to be started (main.rs, `restore`)
+    due: Vec<String>,
 }
 
 impl Host {
     pub fn open(config: Config) -> Result<Host, String> {
+        let c = config.clone();
+        Host::open_with(config, &|id| running(&c, id))
+    }
+
+    /// `open`, asking `up` whether a computer's VM is running (the order
+    /// simulator)
+    pub fn open_with(config: Config, up: &dyn Fn(&str) -> bool) -> Result<Host, String> {
         if config.uids.0 == 0 || config.uids.1 < config.uids.0 {
             return Err("the computers' users: a range above root".into());
         }
@@ -276,7 +298,8 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        let held = state.computers.values().filter(|r| r.running && r.trashed.is_none() && !up(&r.settings.id)).map(|r| r.settings.id.clone()).collect();
+        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime(), held, due: Vec::new() })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
@@ -304,6 +327,27 @@ impl Host {
         self.state.epoch = pins.controller_epoch;
         self.state.sequence = envelope.sequence;
         self.save()?;
+        let id = order.id().to_string();
+        let place = order::placement(envelope);
+        if let Some(r) = self.state.computers.get_mut(&id) {
+            if place < r.placement {
+                return Err("an order for an older placement of that computer".into());
+            }
+            if matches!(order, Order::Replaced { .. }) {
+                if place == r.placement {
+                    return Err("this box's copy is of that placement: nothing replaces it".into());
+                }
+            } else if place > r.placement {
+                r.placement = place;
+                self.save()?;
+            }
+        }
+        // the controller's word on whether it runs ends the hold. An order
+        // that only changes it (a resize, a rebuild) does not: one queued
+        // before the member stopped it would start it again
+        if matches!(order, Order::Keep { .. } | Order::Start { .. } | Order::Stop { .. } | Order::Delete { .. }) && self.held.remove(&id) && matches!(order, Order::Keep { .. }) {
+            self.due.push(id);
+        }
         self.begin(order)
     }
 
@@ -386,8 +430,9 @@ impl Host {
             }
             _ => {}
         }
+        let held = self.held.contains(&id);
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone(), held })
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -433,9 +478,20 @@ impl Host {
             .collect()
     }
 
-    /// asleep game servers wait for a player to wake them
+    /// asleep game servers wait for a player to wake them; one held waits for
+    /// the controller's word
     pub fn wanted(&self) -> Vec<String> {
-        self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+        self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none() && !self.held(&r.settings.id)).map(|r| r.settings.id.clone()).collect()
+    }
+
+    /// Whether the computer waits for the controller's word before it runs
+    pub fn held(&self, id: &str) -> bool {
+        self.held.contains(id)
+    }
+
+    /// The computers confirmed since last asked, to start
+    pub fn take_due(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.due)
     }
 
     /// Whether an order is working on the computer now
@@ -488,6 +544,7 @@ impl Host {
                     "saves": r.saves,
                     "uid": r.uid,
                     "busy": self.busy.contains_key(&r.settings.id),
+                    "held": self.held(&r.settings.id),
                     "newerImage": behind(&self.config.images, r),
                 })
             })
@@ -600,6 +657,19 @@ impl Job {
         match &self.order {
             Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
             Order::Start { .. } => self.start(self.known()?),
+            Order::Keep { .. } => Ok((Change::Set(self.known()?), json!({"kept": self.id()}))),
+            Order::Replaced { .. } => {
+                let r = self.known()?;
+                self.shut_down(&r, 90);
+                for disks in [self.dirs().disks, self.config.state.join("trash").join(self.id())] {
+                    match fs::remove_dir_all(&disks) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                        _ => {}
+                    }
+                }
+                let _ = fs::remove_file(self.key());
+                Ok((Change::Remove, json!({"replaced": self.id()})))
+            }
             Order::Stop { .. } => {
                 let mut r = self.known()?;
                 self.shut_down(&r, 90);
@@ -753,6 +823,7 @@ impl Job {
             events: vec![],
             asleep: false,
             closing_start: None,
+            placement: 0,
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -876,7 +947,9 @@ impl Job {
 
     fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
         // an asleep game server stays asleep, on its new system disk
-        let was = r.running && !r.asleep;
+        let was = r.running && !r.asleep && !self.held;
+        // held, its owner's word stays as it was
+        let kept = self.held && r.running;
         if let Some(os) = os {
             r.settings.os = os;
         }
@@ -912,7 +985,7 @@ impl Job {
         }
         r.generation += 1;
         r.backing = backing;
-        r.running = r.asleep;
+        r.running = r.asleep || kept;
         let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
         if was {
             return self.start(r).map(|(c, _)| (c, answer));
@@ -1031,7 +1104,7 @@ mod tests {
         })).unwrap();
         r.settings.id = id.into();
         fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
-        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
+        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone(), held: false };
         // no signed time: the close is not noted, and the controller asks again
         assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run().is_err());
         signed.store(1_000_000, Ordering::SeqCst);

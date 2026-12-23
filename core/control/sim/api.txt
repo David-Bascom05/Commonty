@@ -3,9 +3,13 @@ crate: pub mod computers
 crate: pub mod jobs
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differ
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Down
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: FalseDone
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Hidden
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: StartAfterStop
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Twice
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: TwoCopies
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: WrongBox
 crate::computers: #[derive(Clone, Debug)] pub enum Step
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Agent { b: u64 }

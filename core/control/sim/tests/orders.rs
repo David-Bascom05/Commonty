@@ -68,3 +68,25 @@ fn an_order_taken_and_offered_again_late_is_not_told_as_never_done() {
     let outcome = run_script(&Orders { steps: steps.len() }, 0, &steps, true);
     assert!(outcome.failure.is_none(), "{}", story(0, &steps, &outcome));
 }
+
+/// A box that was away while its computer was stopped comes back and starts
+/// nothing by its saved state: only the controller's word starts one.
+#[test]
+fn a_box_that_comes_back_starts_nothing_the_member_stopped() {
+    let agent = Step::Agent { b: 0 };
+    let finish = Step::Finish { b: 0, which: 0, fails: false };
+    let create = Step::Member { what: 0, computer: 1 };
+    let made = [create, agent.clone(), agent.clone(), finish.clone(), agent.clone(), agent.clone(), finish.clone()];
+    let stop = Step::Member { what: 2, computer: 1 };
+    let mut steps = made.to_vec();
+    steps.extend([Step::Away { b: 0 }, stop, Step::Reboot { b: 0 }, finish]);
+    for b in [0, 1] {
+        let mut on = steps.clone();
+        on.iter_mut().for_each(|s| match s {
+            Step::Agent { b: x } | Step::Finish { b: x, .. } | Step::Away { b: x } | Step::Reboot { b: x } => *x = b,
+            _ => {}
+        });
+        let outcome = run_script(&Orders { steps: on.len() }, 0, &on, true);
+        assert!(outcome.failure.is_none(), "{}", story(0, &on, &outcome));
+    }
+}
