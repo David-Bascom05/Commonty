@@ -1093,7 +1093,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it
   runs, or costs it a minute in vain, is not asked again in it: each piece of
-  it then counts as not answered for, as after an ask in vain. After 10
+  it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,
+  never a whole piece that did not get through a slow line. After 10
   minutes, time lost in vain aside, nobody is asked, and the next round goes
   on at the stripe where this one stopped; those left say `waiting`. For four
   boxes the worst is 43 minutes, all others hanging in the middle of it: the

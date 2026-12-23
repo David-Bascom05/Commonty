@@ -4,7 +4,8 @@
 //! that takes the connection and never answers, up to 6 minutes. So a box
 //! that stops answering while the round runs, or that cost it a minute in
 //! vain, is not asked again in it: each piece of it counts as not answered
-//! for (`Away`).
+//! for (`Away`). A whole piece that does not get through says only that the
+//! line is slow: such a box is asked on.
 //! After `Round::MOST`, the time lost to such boxes aside, nobody is asked
 //! (`Over`), which says nothing of anyone: the next round goes on there.
 use crate::boxes::{says_absent, PieceStore};
@@ -93,12 +94,21 @@ fn answered(e: &io::Error) -> bool {
     says_absent(e) || matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::InvalidInput | ErrorKind::Unsupported)
 }
 
+// in an owner's space or in one already scoped to it
+fn is_piece(name: &str) -> bool {
+    name.starts_with("pieces/") || name.contains("/pieces/")
+}
+
 impl Watched {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn ask<T>(&self, ask: impl Fn(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
+        self.ask_for(false, ask)
+    }
+
+    fn ask_for<T>(&self, whole_piece: bool, ask: impl Fn(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
         if self.state().away {
             return Err(io::Error::new(ErrorKind::NotConnected, Away));
         }
@@ -110,10 +120,13 @@ impl Watched {
         if r.as_ref().map_or_else(answered, |_| true) {
             return r;
         }
-        // no answer to this: is the box there at all? Not asked after an ask
-        // that cost all it may
+        // no answer to this: is the box there at all? Not asked after a small
+        // ask that cost all it may
         let took = || (self.round.clock)().saturating_sub(from);
-        let there = took() < Round::VAIN && self.inner.free().map_or_else(|e| answered(&e), |_| true);
+        let there = (whole_piece || took() < Round::VAIN) && self.inner.free().map_or_else(|e| answered(&e), |_| true);
+        if whole_piece && there {
+            return r;
+        }
         let took = took();
         *self.round.vain.lock().unwrap_or_else(|e| e.into_inner()) += took;
         let mut state = self.state();
@@ -127,8 +140,8 @@ impl Watched {
 }
 
 impl PieceStore for Watched {
-    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.ask(|s| s.put(name, bytes)) }
-    fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.ask(|s| s.get(name)) }
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.ask_for(is_piece(name), |s| s.put(name, bytes)) }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.ask_for(is_piece(name), |s| s.get(name)) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> { self.ask(|s| s.get_range(name, offset, len)) }
     fn exists(&self, name: &str) -> io::Result<bool> { self.ask(|s| s.exists(name)) }
     fn delete(&self, name: &str) -> io::Result<()> { self.ask(|s| s.delete(name)) }

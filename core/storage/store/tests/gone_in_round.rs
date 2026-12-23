@@ -295,6 +295,23 @@ fn boxes_that_hang_do_not_use_up_the_time_of_the_others() {
     assert!(hangs.iter().all(|w| w.in_vain.load(SeqCst) <= 1), "asked on and on");
 }
 
+// A line so slow that no whole piece gets through in time, and every round
+// tries one: box 1 is lost, and what it held needs box 3's. Box 3 answers for
+// every header, so it is there, and nothing of it is rebuilt elsewhere
+#[test]
+fn a_box_on_a_slow_line_never_counts_as_gone() {
+    let w = world_on(5, 80, |x| if x % 2 == 0 { [0, 1, 2] } else { [2, 1, 3] });
+    let mut after = String::new();
+    let mut tried = 0;
+    for i in 0..60 {
+        let slow = Arc::new(Way { small_only: true, ..Way::to(&w, 2, usize::MAX, Duration::from_secs(180)) });
+        w.page(2, T + i * 300, &[(3, &slow)], URGENT_AFTER, &mut after, 32);
+        tried += slow.in_vain.load(SeqCst);
+        assert_eq!(w.copies(4), 0, "round {i}: pieces of a box that is there were rebuilt");
+    }
+    assert!(tried >= 20, "{tried}");
+}
+
 // One answer that does not come says nothing of the box while it answers
 // others: every other stripe is looked after
 #[test]
