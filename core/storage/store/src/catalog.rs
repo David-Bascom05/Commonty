@@ -1259,7 +1259,7 @@ mod shared_tests {
                     plain.bundles.remove(&id);
                 }
                 7 => {
-                    let until = Some(step).filter(|_| next(2) == 0);
+                    let until = (next(2) == 0).then_some(step);
                     shared.pin(id, until);
                     match until {
                         Some(t) => plain.pins.insert(id, t),

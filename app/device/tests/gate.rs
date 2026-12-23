@@ -5,6 +5,7 @@
 //! client. Times are printed, never held:
 //!
 //!     cargo test -p commonty-app-device --features testing --test gate -- --nocapture
+#![cfg(feature = "testing")]
 #![cfg(target_os = "linux")]
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
