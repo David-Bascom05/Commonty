@@ -110,8 +110,8 @@ Ranked by faults caught for the work and the seconds.
 | Rank | What | Catches | Cost; runs | State |
 |---|---|---|---|---|
 | 1 | **Door test**: every call, locked, real everything | promise 1 and 3; this week's `754e413` | done; 10 s, before the walk | built |
-| 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | next |
-| 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | next |
+| 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | built |
+| 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | built |
 | 4 | **Lock against unlock in every order**, seeded: a lock always wins, idle and clock rules hold | promise 4 | an hour; under 1 s | next |
 | 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux; files left out of a package | an hour, needs a queue run to prove; a minute a system | David or the coordinator |
 | 6 | **The page's own logic under node**: move `settle`, `settingsWrite`/`readStatus` and the changed-screen rules out of the DOM code and test them as functions | the settings and status races the walk finds in minutes | a day; under 1 s; no library | later |
@@ -142,16 +142,17 @@ project of its own.
 
 `commonty-app --door-test` (`app/tauri/src/doortest.rs`), under Xvfb: the
 real page, isolation frame, permissions, commands and device, on an account
-made for the run with one marked file and no network. 797 calls, before any
-unlock of the page and again after a lock. A locked app must refuse each with
-`locked`, never carry the mark, and answer each. What may answer, and what
-may refuse for another reason, is listed in the file with why. Unit tests
-hold the list complete: every command, every typed action, every action a
-page names.
+made for the run with one marked file and no network. Every call, before any
+unlock of the page and again after a lock. A locked app must refuse with
+`locked` every command not in `WHILE_LOCKED` (`app/core`), never carry the
+mark, and answer each. The app checks that list once, in front of all
+commands (`gated`, `lib.rs`), so a new command is refused while locked until
+it is added: unlock, sign in or recover, and what the lock screen shows.
+Unit tests hold the test's table complete: every command, every typed
+action, every action a page names.
 
-Shown to fail (2026-12-23): with a lock check taken out of `commands.rs`,
-or `754e413`'s missing permission put back, it fails and names the calls.
+Shown to fail: with the check in `gated` taken out it names the calls that
+answer, and with `754e413`'s missing permission put back, every `guests` call.
 
-What it cannot see: a command whose real answer needs data the run does not
-make (a box, a game server, a second member), and `admin` and admin box
-actions, which ask the public users service before they reach the lock.
+What it cannot see: a command of `WHILE_LOCKED` that answers more with data
+the run does not make, and a lock that happens while a call is running.

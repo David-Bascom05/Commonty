@@ -39,8 +39,17 @@ impl Service for Ear {
     fn users_ready(&self, _: &Device) {
         heard("users_ready");
     }
+    fn after_sync(&self, _: &Path, _: &mut Client) {
+        heard("after_sync");
+    }
     fn after_unlock(&self, _: &Device) {
         heard("after_unlock");
+    }
+    fn synced(&self, _: &Device, _: &BTreeSet<&'static str>) {
+        heard("synced");
+    }
+    fn records_changed(&self, _: &Device) {
+        heard("records_changed");
     }
     fn shared_changed(&self, _: &Device, _: &Namespace) -> Option<Result<(), String>> {
         heard("shared_changed");
@@ -110,21 +119,23 @@ fn every_call_reaches_a_registered_service() {
     HEARD.lock().unwrap().clear();
 
     // forget_keys, forget and the rest, as the device calls them. keep_keys
-    // needs an unlocked client: its sender is held by the test below, and
-    // the device's end-to-end tests unlock
+    // and after_sync need an unlocked client: their senders are held by the
+    // test below, and the device's end-to-end tests unlock
     hooks::forget_keys(dir.path());
     hooks::forget(&device);
     assert_eq!(hooks::held_except(&device, &[]), 7);
     assert_eq!(hooks::held_except(&device, &["ear"]), 0);
     hooks::users_ready(&device);
     hooks::after_unlock(&device);
+    hooks::synced(&device, &BTreeSet::new());
+    hooks::records_changed(&device);
     assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::boxes_changed();
     hooks::boxes_known(&device, &[]);
     assert_eq!(hooks::update_ready(), None);
 
     let mut got: BTreeSet<String> = HEARD.lock().unwrap().iter().cloned().collect();
-    got.insert("keep_keys".into());
+    got.extend(["keep_keys".into(), "after_sync".into()]);
     assert_eq!(got, declared(), "a method of Service that this test's service does not take, or that nothing passed on");
 }
 

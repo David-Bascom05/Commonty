@@ -100,11 +100,28 @@ fn handler() -> Handler {
         commands::crash,
         commands::passwords,
     ]);
+    let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
     #[cfg(not(target_os = "android"))]
     real
+}
+
+/// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
+/// first, so no command has to remember to ask
+fn gated(real: Handler) -> Handler {
+    Box::new(move |invoke| {
+        let message = &invoke.message;
+        if !commonty_app_core::commands::WHILE_LOCKED.contains(&message.command())
+            && !doortest::report(message.command(), message.payload())
+            && message.webview_ref().state::<Device>().unlocked_here().is_err()
+        {
+            invoke.resolver.reject("locked");
+            return true;
+        }
+        real(invoke)
+    })
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a

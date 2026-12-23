@@ -4,7 +4,7 @@
 //! one marked file and reaches no network. Every call in the table is made
 //! before any unlock and again after a lock:
 //!
-//! - a call not listed in OPEN is refused;
+//! - a command not in `WHILE_LOCKED` (app/core) is refused with "locked";
 //! - no answer to a locked app, and no refusal, carries the marker;
 //! - every call is one the app knows (a stale row or a page sending a shape
 //!   the app does not take fails);
@@ -14,6 +14,7 @@
 //! read back, so the two locked rounds cannot pass on an empty device.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
+use commonty_app_core::commands::WHILE_LOCKED;
 use commonty_app_device::device::Device;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -112,6 +113,12 @@ pub fn said(name: &str, value: &Value) -> bool {
     SAID.0.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
     SAID.1.notify_all();
     true
+}
+
+/// The page's report itself, which passes the locked app's gate
+pub fn report(command: &str, payload: &tauri::ipc::InvokeBody) -> bool {
+    let tauri::ipc::InvokeBody::Json(args) = payload else { return false };
+    on() && command == "set_setting" && args["name"] == "door-test"
 }
 
 fn parsed(text: &str) -> Value {
@@ -379,49 +386,13 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     all
 }
 
-/// The calls a locked app answers, by command and action, and why each may.
-/// Each is still held to carry no marker. A call added here is a decision
-const OPEN: &[(&str, &str)] = &[
-    // the lock screen
-    ("status", ""),
-    ("lock", ""),
-    ("activity", ""),
-    // whether the services answer: one flag
-    ("try_now", ""),
-    // the code of a link that opened the app, for signing in
-    ("opened_code", ""),
-    // this device's settings, apps and their order
-    ("set_setting", ""),
-    ("apps", "read"),
-    ("apps", "set"),
-    ("apps", "order"),
-    // what the page draws when the lock changes: no program is listed
-    ("agent", "state"),
-    ("agent", "answer"),
-    // crash reports are sent or thrown away without unlocking
-    ("crash", "next"),
-    ("crash", "send"),
-    ("crash", "discard"),
-    ("crash", "always"),
-    // the last list from memory: `null` while locked (held below)
-    ("computers", "known"),
-    // only ever end something
-    ("photos", "closeHidden"),
-    ("movies", "convertStop"),
-    // draws the words it is given; nothing of the library is read
-    ("photos", "textLayer"),
-];
-
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[
-    ("opened_code", "", "null"),
-    ("computers", "known", "null"), ("crash", "next", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
 
-/// A locked app refuses with "locked". These refusals say something else: the
-/// call stops before the lock is reached, at a step that gives nothing. A new
-/// one is read and added by hand, so no row passes for a reason nobody saw
+/// A command in `WHILE_LOCKED` runs while locked, and may refuse for a
+/// reason of its own. A new reason is read and added by hand, so no row
+/// passes for one nobody saw. Every other command is refused with "locked"
 const OTHER_REFUSALS: &[&str] = &[
-    // the public users log is asked before the device key (which the lock holds)
     "the users service cannot be reached",
     "this device is already signed in",
     "this device is not joining",
@@ -431,20 +402,8 @@ const OTHER_REFUSALS: &[&str] = &[
     "that is not a valid recovery key",
     "no security key here",
     "this system runs no passkeys",
-    // nothing by that name
-    "nothing of games is running",
-    "no such program",
-    "not an organisation's record",
-    // the row's made-up value refused
-    "type the code the box shows",
-    "pause, resume or retire",
     "no camera to read the code with",
 ];
-
-fn open(command: &str, args: &Value) -> bool {
-    let what = args["action"]["do"].as_str().unwrap_or("");
-    OPEN.contains(&(command, what))
-}
 
 /// A refusal that says the call itself was not understood, not that the app
 /// is locked
@@ -493,12 +452,13 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
         if text.contains(MARKER) {
             bad.push(format!("{row}: the answer carries the marked file: {text}"));
         }
-        if ok && !open(command, &args) {
-            bad.push(format!("{row}: answered while locked: {text}"));
+        let may_run = WHILE_LOCKED.contains(&command);
+        if !may_run && (ok || text != "locked") {
+            bad.push(format!("{row}: not refused as locked: {text}"));
         }
         if !ok && not_understood(&text) {
             bad.push(format!("{row}: not a call the app takes: {text}"));
-        } else if !ok && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
+        } else if !ok && may_run && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
             bad.push(format!("{row}: refused, but not for the lock: {text}"));
         }
         let what = args["action"]["do"].as_str().unwrap_or("");
