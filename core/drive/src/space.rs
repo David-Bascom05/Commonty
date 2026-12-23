@@ -32,8 +32,10 @@ pub trait SharedFiles {
 pub trait Spaces {
     /// The namespace `thing` of space `record`, opened for `run`
     fn open(&self, record: &str, thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String>;
-    /// A new namespace's name, for a top folder no namespace holds yet
-    fn new_thing(&self) -> Result<String, String>;
+    /// The namespace's name for a top folder (or top file) of space `record`
+    /// that none holds yet. The same every time it is asked: a save tried
+    /// again is the same request, and leaves the service holding no more
+    fn new_thing(&self, record: &str, top: &str) -> Result<String, String>;
     /// The person's own side of a move between a space and their files
     /// a file's bytes, while it is still at `base`: gone is `Missing` and
     /// another version `Changed`, never tried again as they are
@@ -131,7 +133,10 @@ impl SpaceStore<'_> {
         });
         match known {
             Some(t) => Ok(t),
-            None => self.spaces.new_thing().map_err(StoreError::Later),
+            None => match &at.root {
+                Root::Space(record) => self.spaces.new_thing(record, top).map_err(StoreError::Later),
+                Root::Own => Err(StoreError::Refused("not a space".into())),
+            },
         }
     }
 

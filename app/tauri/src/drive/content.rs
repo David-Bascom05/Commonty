@@ -43,8 +43,24 @@ impl SpacesOpen for DeviceSpaces<'_> {
         let ns = Namespace { record: record.into(), service: "files".into(), thing: thing.into() };
         self.0.with_shared(ns, writing, |c| run(&mut ContentFiles(c)))
     }
-    fn new_thing(&self) -> Result<String, String> {
-        Ok(hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?))
+    fn new_thing(&self, record: &str, top: &str) -> Result<String, String> {
+        // keyed, so the service cannot test a guessed folder name; the key
+        // is this device's and stays, so a retry after a restart agrees
+        let path = self.0.dir.join("drive-names.key");
+        let key: [u8; 32] = match std::fs::read(&path) {
+            Ok(k) => k.try_into().map_err(|_| "the drive's name key is damaged".to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let k = commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?;
+                commonty_storage::boxes::atomic_write(&self.0.dir, "drive-names.key", &k, None).map_err(|e| e.to_string())?;
+                k
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut h = blake3::Hasher::new_keyed(&key);
+        h.update(record.as_bytes());
+        h.update(&[0]);
+        h.update(top.as_bytes());
+        Ok(h.finalize().to_hex().to_string())
     }
     fn own_get(&self, path: &str, base: Option<VersionId>) -> Result<Vec<u8>, StoreError> {
         let got = self.0.with_client(|c| Ok(c.get_if(path, base).map_err(commonty_drive::client::err)));

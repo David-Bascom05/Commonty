@@ -2483,7 +2483,7 @@ mod drive_space {
             let mut c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes)?;
             run(&mut Files(&mut c))
         }
-        fn new_thing(&self) -> Result<String, String> {
+        fn new_thing(&self, _: &str, _: &str) -> Result<String, String> {
             Ok(hex::encode([50; 32]))
         }
         fn own_get(&self, path: &str, _: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, StoreError> {

@@ -808,7 +808,7 @@ fn threat_a_save_in_a_space_survives_a_quit() {
                 None => run(&mut Files(&mut m.0)),
             }
         }
-        fn new_thing(&self) -> Result<String, String> {
+        fn new_thing(&self, _: &str, _: &str) -> Result<String, String> {
             Ok("t".into())
         }
         fn own_get(&self, path: &str, _: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, commonty_drive::store::StoreError> {

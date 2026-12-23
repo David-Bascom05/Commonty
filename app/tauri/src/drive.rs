@@ -758,7 +758,7 @@ mod tests {
             let out = all.entry(thing.into()).or_default();
             run(&mut MemFiles { files: out.clone(), out, refuse: self.refuse })
         }
-        fn new_thing(&self) -> Result<String, String> {
+        fn new_thing(&self, _: &str, _: &str) -> Result<String, String> {
             Ok("new".into())
         }
         fn own_get(&self, path: &str, _base: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, commonty_drive::store::StoreError> {
