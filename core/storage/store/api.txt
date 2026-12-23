@@ -856,6 +856,7 @@ crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
 crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
+crate::merged: pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error>
 crate::merged: pub struct Merged<T>
 crate::merged: pub struct Merged<T> :: pub unread: usize
@@ -864,6 +865,8 @@ crate::merged: pub trait Mergeable: Sized + Clone
 crate::merged: pub trait Mergeable: Sized + Clone :: fn decode(bytes: &[u8]) -> Option<Self>
 crate::merged: pub trait Mergeable: Sized + Clone :: fn encode(&self) -> Vec<u8>
 crate::merged: pub trait Mergeable: Sized + Clone :: fn merge(base: Option<&Self>, a: &Self, b: &Self) -> Self
+crate::merged: pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String> + 'a
+crate::merged: pub type Join = fn(Option<&[u8]>, &[u8], &[u8]) -> Option<Vec<u8>>
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub added: u64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub at: u64
