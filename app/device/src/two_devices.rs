@@ -233,11 +233,6 @@ struct App {
     quit: Arc<AtomicBool>,
     /// the story runs `upload_loop` itself, not `upload`
     real_loop: bool,
-    /// Held by a signal's sync and by the uploader while it sends, so the two
-    /// do not overlap on a device, or a story would lose a save by chance to
-    /// `known_fault_a_sync_during_an_upload_deletes_what_was_uploaded`. The
-    /// app has no such wait: remove this with that fault
-    turn: Arc<Mutex<()>>,
 }
 
 impl Drop for App {
@@ -251,16 +246,14 @@ impl App {
     fn open(d: Arc<Device>, real_loop: bool) -> App {
         let quit: Arc<AtomicBool> = Default::default();
         // lib.rs: a signal syncs what changed at once
-        let turn: Arc<Mutex<()>> = Default::default();
-        let (dev, q, held) = (d.clone(), quit.clone(), turn.clone());
+        let (dev, q) = (d.clone(), quit.clone());
         std::thread::spawn(move || {
             while !q.load(Ordering::SeqCst) {
                 let p = dev.feed.wait(Duration::from_millis(100));
-                let _turn = held.lock().unwrap_or_else(|e| e.into_inner());
                 dev.sync_on_signal(&p, &|| {});
             }
         });
-        let app = App { d, quit, real_loop, turn };
+        let app = App { d, quit, real_loop };
         app.uploader_on();
         app.timer();
         app
@@ -296,7 +289,6 @@ impl App {
             let Ok(Some(job)) = self.d.with_client_mut_bg(|c| Ok(c.take_upload_after(None))) else { return };
             let step = || -> Result<(), String> {
                 let p = job.prepare().map_err(|e| e.to_string())?;
-                let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
                 if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }
@@ -497,34 +489,34 @@ fn known_fault_a_signal_during_a_sync_is_dropped() {
 }
 
 // The uploader sends without holding the client. A sync meanwhile (a signal or
-// the timer) takes the pieces just written for strays of a failed try and
-// deletes them from the box; the upload then records the save as stored there.
-// DATA LOSS: no other device can ever read it (client.rs clean_strays)
+// the timer) took the pieces just written for strays of a failed try, deleted
+// them from the box, and the upload recorded the save as stored there: no
+// other device could ever read it (client.rs, clean_strays; 2026-12-23)
 #[test]
-fn known_fault_a_sync_during_an_upload_deletes_what_was_uploaded() {
+fn a_sync_during_an_upload_keeps_what_was_uploaded() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     laptop.put("notes.txt", b"from the laptop");
     // the clock's sync seals it, and the uploader takes it
     laptop.an_hour_passes();
     let told = crate::feed::Pending { gap: true, ..Default::default() };
-    laptop.upload_while(|| assert!(laptop.d.sync_on_signal(&told, &|| {})));
+    let synced = std::cell::Cell::new(false);
+    laptop.upload_while(|| {
+        assert!(laptop.d.sync_on_signal(&told, &|| {}));
+        synced.set(true);
+    });
+    assert!(synced.get(), "nothing was sent");
     assert_eq!(laptop.waiting(), 0, "the upload reported itself done");
-    // every later sync of both changes nothing
-    for _ in 0..2 {
-        laptop.send();
-        phone.an_hour_passes();
-    }
-    assert!(phone.files().is_empty(), "fixed: assert that the phone reads it");
-    let e = phone.d.get_file("notes.txt").expect_err("fixed: assert that the phone reads it");
-    assert!(e.contains("only 0 pieces could be read"), "{e}");
+    laptop.send();
+    phone.an_hour_passes();
+    both_show(&laptop, &phone, &[("notes.txt", b"from the laptop")]);
 }
 
 // The same on the path an import takes (app/photos, `put_source`): the bytes
 // go straight from their source to the boxes and no copy is kept on the
-// device, so there the save is gone for the importing device too
+// device, so there the importing device lost the save too
 #[test]
-fn known_fault_a_sync_during_a_direct_upload_loses_the_only_copy() {
+fn a_sync_during_a_direct_upload_keeps_the_only_copy() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     let d = &laptop.d;
@@ -537,14 +529,14 @@ fn known_fault_a_sync_during_a_direct_upload_loses_the_only_copy() {
     assert!(d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string())).unwrap());
     p.send().unwrap();
     assert!(d.sync_on_signal(&crate::feed::Pending { gap: true, ..Default::default() }, &|| {}));
+    // locked and unlocked meanwhile: another client, and its first sync
+    laptop.lock();
+    laptop.unlock();
     d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string())).unwrap();
     d.with_client_mut_bg(|c| c.direct_commit(save).map(|_| ()).map_err(|e| e.to_string())).expect("the import reported itself saved");
     laptop.send();
     phone.an_hour_passes();
-    for (who, app) in [("the importing device", &laptop), ("the other", &phone)] {
-        let e = app.d.get_file("film.bin").expect_err("fixed: assert that both read the film");
-        assert!(e.contains("only 0 pieces could be read"), "{who}: {e}");
-    }
+    both_show(&laptop, &phone, &[("film.bin", b"the film")]);
 }
 
 // Anything else a person does while pieces are on their way keeps the save

@@ -23,23 +23,14 @@ The first thing to build, built here: `app/device/src/two_devices.rs`.
 Each is a test named `known_fault_*` that asserts today's behaviour and fails
 once the fault is fixed, with what to assert instead.
 
-1. **A sync during an upload deletes what was uploaded** (data loss).
-   `known_fault_a_sync_during_an_upload_deletes_what_was_uploaded`. The
-   uploader notes each piece as a stray (`upload.rs`, `start_upload`), then
-   sends with the client free. A signal's or the clock's sync then runs
-   `clean_strays` (`client.rs`), which finds no stripe for the bundle yet and
-   deletes the pieces. `finish_upload` records the bundle `Stored`. No other
-   device can read it. The only copy left is in the writer's cache; whether
-   anything later sends it again is not verified (nothing did in the test).
-   A fix, for the storage owner (storage is frozen, so not made here):
-   `clean_strays` leaves a stray whose bundle is between `start_upload` and
-   `finish_upload`. That set has to be remembered in memory, because a direct
-   upload's bundle is not in the catalog until it finishes. Tried as a
-   throwaway patch: it turns tests 1 and 2 around and leaves the rest passing.
-2. **The same for an import sent straight to the boxes** (`put_source` in
-   `app/photos`), where the loss is total: no copy is cached, so the importing
-   device cannot read it either. Only the source the import read still has it.
-   `known_fault_a_sync_during_a_direct_upload_loses_the_only_copy`.
+1. **A sync during an upload deleted what was uploaded** (data loss), and
+2. **the same for an import sent straight to the boxes**, where no copy was
+   left. Fixed 2026-12-23: nothing of a bundle that is not stored yet is
+   cleaned up, and a direct upload says itself that it is under way
+   (`clean_strays`, `upload.rs`). Held by
+   `a_sync_during_an_upload_keeps_what_was_uploaded`,
+   `a_sync_during_a_direct_upload_keeps_the_only_copy` and storage's
+   `a_sync_at_any_point_of_an_upload_loses_nothing`.
 3. **A signal that arrives while a sync holds the client is dropped**
    (`known_fault_a_signal_during_a_sync_is_dropped`, `app/device`). The
    change waits for the next signal or the hourly sync.
