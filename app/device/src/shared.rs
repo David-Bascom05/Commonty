@@ -874,3 +874,37 @@ mod owners_alone_tests {
         assert!(!owners_alone(&action(serde_json::json!({ "do": "runSummary", "repo": "a", "run": "1f" }))));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a call lent the client before a lock, still at work after the unlock,
+    // and one of this sitting's beside it
+    #[test]
+    fn an_older_call_writes_nothing_over_the_shared_keys_and_heads() {
+        const FILES: [&str; 2] = ["keyring.sealed", "heads.json"];
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::device::tests::unlocked_device(tmp.path());
+        let root = d.dir.join("shared");
+        let write = |turn: &commonty_storage::folder::Turn, what: &[u8]| FILES.map(|f| write_in(turn, &root, f, what));
+        let done = d.with_client_lent(|old| {
+            let turn = old.turn();
+            assert_eq!(write(&turn, b"first"), [Ok(()), Ok(())]);
+            d.lock(commonty_app_core::lock::Why::Asked);
+            d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+            d.with_client_lent(|new| {
+                assert_eq!(write(&new.turn(), b"newer"), [Ok(()), Ok(())]);
+                Ok(())
+            })?;
+            assert_eq!(write(&turn, b"older"), [Err("locked".into()), Err("locked".into())]);
+            // the same bytes too: it says that it is over
+            assert_eq!(write(&turn, b"newer"), [Err("locked".into()), Err("locked".into())]);
+            Ok(())
+        });
+        assert_eq!(done, Ok(()));
+        for f in FILES {
+            assert_eq!(std::fs::read(root.join(f)).unwrap(), b"newer", "{f}");
+        }
+    }
+}

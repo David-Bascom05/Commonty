@@ -1678,7 +1678,7 @@ fn keep_missing(after: &Client) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // What the person chose outlives a damaged file and is never written
@@ -2706,7 +2706,7 @@ mod tests {
         old_work(d, false, at_end)
     }
 
-    fn unlocked_device(dir: &Path) -> Arc<Device> {
+    pub(crate) fn unlocked_device(dir: &Path) -> Arc<Device> {
         old_device(dir);
         let d = Arc::new(device(dir));
         d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();

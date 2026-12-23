@@ -242,3 +242,30 @@ fn reading_beside_a_client_leaves_it_its_turn() {
     drop(c);
     assert_eq!(Client::open(&dir).unwrap().get("b").unwrap(), b"b");
 }
+
+// A device set up again: new storage takes the old one's place under its name
+// while a client of the old one is still at work (the app's sign_in_again)
+#[test]
+fn a_client_of_storage_since_replaced_writes_nothing_into_the_new() {
+    for late in ["before the new one opens", "after it saved"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let [live, staged, old] = ["storage", "staged", "old"].map(|n| tmp.path().join(n));
+        let mut first = Client::init(&live, "laptop").unwrap().0;
+        first.put("theirs", b"theirs").unwrap();
+        let mut new = Client::init(&staged, "laptop").unwrap().0;
+        new.put("mine", b"mine").unwrap();
+        drop(new);
+        drop(commonty_storage::folder::hold(&live).unwrap());
+        std::fs::rename(&live, &old).unwrap();
+        std::fs::rename(&staged, &live).unwrap();
+        let mut write = || assert!(first.save().is_err() && first.put("late", b"late").is_err(), "{late}");
+        if late.starts_with("before") { write() }
+        let mut new = Client::open(&live).unwrap();
+        new.put("saved", b"saved").unwrap();
+        write();
+        drop(new);
+        let again = Client::open(&live).unwrap();
+        assert_eq!((again.get("mine").unwrap(), again.get("saved").unwrap()), (b"mine".to_vec(), b"saved".to_vec()), "{late}");
+        assert!(again.get("theirs").is_err() && again.get("late").is_err(), "{late}");
+    }
+}
