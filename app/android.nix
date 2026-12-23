@@ -104,6 +104,7 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
@@ -115,6 +116,8 @@ let
     ./tauri/map
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
+    ../core/passwords/pages
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 

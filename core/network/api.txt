@@ -103,6 +103,8 @@ crate::kept: impl Keeper
 crate::kept: impl Keeper :: pub fn accounts_of(&self, device: &Key) -> Vec<Key>
 crate::kept: impl Keeper :: pub fn all(&self) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn counts(&self) -> (usize, usize, usize, bool, usize)
+crate::kept: impl Keeper :: pub fn early_held(&self) -> usize
+crate::kept: impl Keeper :: pub fn early_held_from(&self, from: &Sender) -> usize
 crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
@@ -115,15 +117,24 @@ crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) 
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
+crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
 crate::kept: impl Ledger
 crate::kept: impl Ledger :: pub fn of(version: u64, g: &Guests) -> Ledger
+crate::kept: impl Of
 crate::kept: impl Rec
 crate::kept: impl Rec :: pub fn decode(b: &[u8]) -> Option<Rec>
 crate::kept: impl Rec :: pub fn encode(&self) -> Vec<u8>
 crate::kept: impl Records for Keeper
 crate::kept: impl commonty_accounts_wire::state::LogCopy for Keeper
 crate::kept: impl commonty_feed::hub::Carry for Keeper
+crate::kept: pub const EARLY_FOR: u64
+crate::kept: pub const LOCAL: Sender
 crate::kept: pub const MOST: usize
+crate::kept: pub const MOST_EARLY: usize
+crate::kept: pub const MOST_EARLY_BYTES: usize
+crate::kept: pub const MOST_EARLY_BYTES_PER_SENDER: usize
+crate::kept: pub const MOST_EARLY_COPIES: usize
+crate::kept: pub const MOST_EARLY_PER_SENDER: usize
 crate::kept: pub const MOST_INVITED: usize
 crate::kept: pub const MOST_LISTS_PER_OWNER: usize
 crate::kept: pub const PAGE: usize
@@ -136,6 +147,7 @@ crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
+crate::kept: pub type Sender = Key
 crate::packet: pub const MTU: usize
 crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
 crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16
@@ -211,6 +223,7 @@ crate::router: pub struct Port :: pub net: NetId
 crate::router: pub struct Port :: pub node: String
 crate::router: pub struct Port :: pub rx: mpsc::Receiver<Bytes>
 crate::router: pub struct Router
+crate::router: pub struct Router :: pub not_on_network: std::sync::atomic::AtomicU64
 crate::router: pub struct Router :: pub refused: std::sync::atomic::AtomicU64
 crate::router: pub type Wake = Arc<dyn Fn(&str) + Send + Sync>
 crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind

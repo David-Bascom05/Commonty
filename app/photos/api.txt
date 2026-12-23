@@ -45,6 +45,7 @@ crate::photos: pub fn forget_keys(dir: &std::path::Path)
 crate::photos: pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64)
 crate::photos: pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
+crate::photos: pub fn read_again(device: &Device)
 crate::photos: pub fn recap(device: &Device)
 crate::photos: pub fn recent_held(device: &Device) -> u64
 crate::photos: pub fn session_token(device: &Device) -> Result<String, String>

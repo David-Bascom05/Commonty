@@ -102,7 +102,7 @@ fn a_way_secret_is_fixed_per_kind_and_a_salt_per_fleet_and_kind() {
 fn a_password_is_long_unlisted_and_hard_to_guess() {
     assert_eq!(check("short", &[]), Err(Weak::TooShort));
     assert_eq!(check("passwordpassword", &[]), Err(Weak::Common));
-    assert_eq!(check("lingyunbascom2026", &["lingyunbascom"]), Err(Weak::Guessable));
+    assert_eq!(check("lingyunexample2026", &["lingyunexample"]), Err(Weak::Guessable));
     assert_eq!(check("copper-lantern-drifts-north-17", &[]), Ok(()));
 }
 

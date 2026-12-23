@@ -7,6 +7,9 @@ pub use direct::{Cached, Direct};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "arrival.rs"]
+mod arrival;
+pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
@@ -103,6 +106,8 @@ pub struct FlushReport {
 // the device's own version counter at its last recovery commit from a
 // flush, and how it went: "ok" (protected), "best-effort <time>" or
 // "failed <time>"
+// there while something saved here is not yet sent (writes.rs)
+const UNSENT: &str = "unsent";
 const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
@@ -272,6 +277,10 @@ const CONFIRMED: &str = "account-confirmed";
 const HOSTILE: &str = "hostile-devices";
 
 pub struct Client {
+    // told of every save (writes.rs); shared with read copies
+    writes: Arc<crate::writes::Writes>,
+    // what another device saved and is still on its way (arrival.rs)
+    coming: Arc<arrival::Coming>,
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
@@ -825,6 +834,8 @@ impl Client {
 
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
+            writes: Default::default(),
+            coming: Default::default(),
             recovery_revalidation_failed: false,
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
@@ -1057,6 +1068,7 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         let dir = c.dir.clone();
         let dir = dir.as_path();
+        c.find_coming();
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
@@ -2183,6 +2195,17 @@ impl Client {
         code: &str,
         mailbox: Option<Arc<dyn PieceStore>>,
     ) -> Result<Approved, Error> {
+        self.approve_only(code, mailbox, None)
+    }
+
+    // The same, taking only the request of the key the person was shown: one
+    // put in its place afterwards is refused (adding.rs)
+    pub fn approve_only(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+        only: Option<Key>,
+    ) -> Result<Approved, Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
@@ -2204,6 +2227,11 @@ impl Client {
                 if !req.mac_ok(&secret) {
                     return Err(Error::Tampered(
                         "the join request was changed on its way: approve nothing, ask again",
+                    ));
+                }
+                if only.is_some_and(|k| k != req.sign) {
+                    return Err(Error::Tampered(
+                        "another device's request took the place of the one you saw: approve nothing, show a new code",
                     ));
                 }
                 // a key once removed from the account never comes back: an
@@ -2335,6 +2363,8 @@ impl Client {
     /// it, since it is dropped when the client comes back
     pub fn read_copy(&self) -> Client {
         Client {
+            writes: self.writes.clone(),
+            coming: self.coming.clone(),
             dir: self.dir.clone(),
             device: self.device.clone(),
             ring: self.ring.clone(),
@@ -2461,6 +2491,8 @@ impl Client {
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
     fn commit_log(&mut self) -> Result<(), Error> {
+        // noted before it is on the disk: a change kept is never forgotten
+        self.note_write()?;
         let entries = std::mem::take(&mut self.pending);
         if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
             return self.save();
@@ -2484,6 +2516,88 @@ impl Client {
         f.sync_all()?;
         self.log_len += rec.len() as u64;
         Ok(())
+    }
+
+    fn note_write(&self) -> Result<(), Error> {
+        if !self.dir.join(UNSENT).exists() {
+            atomic_write(&self.dir, UNSENT, b"1", None)?;
+        }
+        self.writes.note();
+        Ok(())
+    }
+
+    /// Where saves are noted (writes.rs): what the app's sender waits on
+    pub fn writes(&self) -> Arc<crate::writes::Writes> {
+        self.writes.clone()
+    }
+
+    /// Whether something saved here is not yet on the boxes and told to the
+    /// other devices
+    /// Asks the app's sender for a send, as a write does, also for what no
+    /// write was noted for (chunks put ahead of their record)
+    pub fn ask_send(&mut self) -> Result<(), Error> {
+        self.note_write()
+    }
+
+    pub fn unsent(&self) -> bool {
+        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0
+    }
+
+    /// Whether anything of this account is on the boxes yet
+    pub fn stored_any(&self) -> bool {
+        self.cat.bundles.values().any(|b| b.state == BundleState::Stored)
+    }
+
+    /// The first step of a send (the app's sender): what was saved goes into
+    /// bundles closed for upload
+    pub fn seal_open(&mut self) -> Result<(), Error> {
+        let mut any = false;
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+                any = true;
+            }
+        }
+        if any {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// The step of a send that tells: this device's catalog to every place,
+    /// which signals the other devices (during a long upload too: what is not
+    /// up yet reads as on its way there, arrival.rs). `count`:
+    /// `Writes::now` when the send began. True when a place has it and what
+    /// was written by then is sent; false to try again
+    pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
+        if self.copy || self.reading_only {
+            return Ok(false);
+        }
+        if self.unsaved_intake {
+            self.save()?;
+        }
+        let mine = format!("index/{:016x}", self.cat.device);
+        let mut listed = HashMap::new();
+        for (place, s) in &self.stores {
+            if let Ok(names) = s.list("index/") {
+                if !names.contains(&mine) {
+                    self.told.remove(place);
+                }
+                listed.insert(*place, names);
+            }
+        }
+        let key = self.change_key();
+        if self.tell(&key, &listed)? == 0 {
+            return Ok(false);
+        }
+        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed);
+        if all_up && self.writes.sent(count) {
+            match fs::remove_file(self.dir.join(UNSENT)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(true)
     }
 
     fn rebuild_parents(&mut self) {
@@ -3275,7 +3389,8 @@ impl Client {
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in &self.cat.index.versions[self.path_range(path)] {
-            if self.parents.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            let replaced = self.parents.contains(&v.id) && !self.coming.still_newest.contains(&v.id);
+            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
                 continue;
             }
             best = match best {
@@ -3327,6 +3442,11 @@ impl Client {
         }
         if let Some(p) = v.parent {
             self.parents.insert(p);
+            if self.coming.still_newest.contains(&p) {
+                let coming = Arc::make_mut(&mut self.coming);
+                coming.still_newest.remove(&p);
+                coming.unread.insert(p);
+            }
         }
         vs.insert(at, v);
     }
@@ -3477,7 +3597,15 @@ impl Client {
     // Reading
 
     pub fn list(&self) -> Vec<Listed> {
-        let idx = &self.cat.index;
+        if self.coming.unread.is_empty() {
+            return self.list_in(&self.cat.index);
+        }
+        let mut seen = self.cat.index.clone();
+        seen.versions.retain(|v| !self.coming.unread.contains(&v.id));
+        self.list_in(&seen)
+    }
+
+    fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
         listing(idx)
             .into_iter()
             .map(|e| {
@@ -3510,7 +3638,8 @@ impl Client {
     // a bundle whose pieces were placed, none only on this device
     pub fn on_boxes(&self, prefix: &str) -> bool {
         let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
-        self.list().iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+        // the whole catalog: a version on its way counts, and is not there
+        self.list_in(&self.cat.index).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
             let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
             refs.iter().all(|r| {
                 self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
@@ -3532,6 +3661,9 @@ impl Client {
                     return Ok(v);
                 }
             }
+        }
+        if self.on_its_way(&path) {
+            return Err(Error::OnItsWay(path));
         }
         Err(Error::NotFound(name.to_string()))
     }
@@ -4162,6 +4294,7 @@ impl Client {
     }
 
     pub fn set_keep(&mut self, folder: &str, policy: Policy) -> Result<(), Error> {
+        self.note_write()?;
         let folder = if folder.trim_matches('/').is_empty() {
             String::new()
         } else {
@@ -4231,6 +4364,7 @@ impl Client {
 
     // deleting for good, which needs the path typed again
     pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error> {
+        self.note_write()?;
         let path = clean_path(name)?;
         if clean_path(confirm).ok().as_deref() != Some(path.as_str()) {
             return Err(Error::Refused(
@@ -4266,6 +4400,7 @@ impl Client {
     }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
+        self.note_write()?;
         if !valid_ratio(k, m) {
             return Err(Error::BadRatio);
         }
@@ -5023,6 +5158,7 @@ impl Client {
                 self.cat.absorb(c);
             }
         }
+        self.find_coming();
         self.attach_known_boxes();
         report.devices = theirs.len();
         let me = self.cat.device;
@@ -5814,12 +5950,12 @@ impl Ranker for Flat {
     }
 }
 
-const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
+pub(crate) const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
 const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
 const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
 const JOIN_BOXES: &str = "commonty storage 2026-12 join boxes mac";
 
-fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
+pub(crate) fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
 }
 
@@ -5836,21 +5972,25 @@ pub fn join_code(secret: &[u8; 16]) -> String {
     crate::keys::grouped(&crate::keys::base32(&b))
 }
 
+// Either code: the new device's long one (a 128-bit secret) or the short one
+// a signed-in device shows (adding.rs), each with its check byte
 pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
     let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let bytes = crate::keys::unbase32(&clean)
         .ok_or_else(|| Error::Refused("that code has a letter it cannot have".into()))?;
-    if bytes.len() != 17 {
+    let Some((&check, body)) = bytes.split_last().filter(|(_, b)| b.len() == 16 || b.len() == crate::adding::SHORT)
+    else {
         return Err(Error::Refused(
             "that code is the wrong length: type all of it".into(),
         ));
-    }
-    let mut secret = [0u8; 16];
-    secret.copy_from_slice(&bytes[..16]);
-    if blake3::hash(&secret).as_bytes()[0] != bytes[16] {
+    };
+    if blake3::hash(body).as_bytes()[0] != check {
         return Err(Error::Refused("that code has a typo".into()));
     }
-    Ok(secret)
+    Ok(match <[u8; 16]>::try_from(body) {
+        Ok(secret) => secret,
+        Err(_) => crate::adding::widen(body),
+    })
 }
 
 // What a new device posts on a box, asking to join: its keys, its name and a
@@ -5876,7 +6016,7 @@ impl JoinRequest {
         *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
     }
 
-    fn mac_ok(&self, secret: &[u8; 16]) -> bool {
+    pub(crate) fn mac_ok(&self, secret: &[u8; 16]) -> bool {
         // compared as BLAKE3 outputs: Hash's == is constant-time
         blake3::Hash::from(JoinRequest::mac_for(
             secret,
@@ -5899,7 +6039,7 @@ impl JoinRequest {
         w.buf
     }
 
-    fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
+    pub(crate) fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
         let mut r = crate::codec::Reader::new(b);
         if r.raw(8)? != b"CTYJOIN3" {
             return Err(Error::Corrupt("join request"));
@@ -6132,6 +6272,19 @@ pub fn request_join_in(
     key: &dyn DeviceKey,
     mailbox: &dyn PieceStore,
 ) -> Result<String, Error> {
+    let secret: [u8; 16] = random_bytes()?;
+    request_join_under(dir, name, &secret, key, mailbox)?;
+    Ok(join_code(&secret))
+}
+
+// The same under a secret already chosen (the code a signed-in device shows)
+pub(crate) fn request_join_under(
+    dir: &Path,
+    name: &str,
+    secret: &[u8; 16],
+    key: &dyn DeviceKey,
+    mailbox: &dyn PieceStore,
+) -> Result<JoinRequest, Error> {
     if set_up(dir) {
         return Err(Error::Refused(format!(
             "{} is already set up",
@@ -6139,26 +6292,25 @@ pub fn request_join_in(
         )));
     }
     private_dir(dir)?;
-    let secret: [u8; 16] = random_bytes()?;
     let device = u64::from_le_bytes(random_bytes::<8>()?);
     let (public, sign) = (key.seal_public(), key.public());
     let mut tag = [0u8; 16];
-    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
+    tag.copy_from_slice(&join_key(secret, JOIN_TAG)[..16]);
     let req = JoinRequest {
         device,
         name: name.to_string(),
         public,
         sign,
         tag,
-        mac: JoinRequest::mac_for(&secret, device, name, &public, &sign),
+        mac: JoinRequest::mac_for(secret, device, name, &public, &sign),
     };
     let mut w = Writer::default();
     w.u64(device);
     w.str(name);
-    w.raw(&secret);
+    w.raw(secret);
     atomic_write(dir, "joining", &w.buf, None)?;
-    mailbox.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
-    Ok(join_code(&secret))
+    mailbox.put(&join_name(&join_key(secret, JOIN_TAG)), &req.encode())?;
+    Ok(req)
 }
 
 // where in the mailbox this device's request is, by the code it showed
@@ -6185,6 +6337,19 @@ pub fn finish_join_in(
     mailbox: &dyn PieceStore,
     connect: &Connect<'_>,
 ) -> Result<(Client, String), Error> {
+    finish_join_as(dir, key, mailbox, connect, None)
+}
+
+// The same when the new device already knows whose account it is joining
+// (the users log's, for the name the code carried): another owner's approval
+// is refused before anything is written
+pub fn finish_join_as(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+    expect: Option<Key>,
+) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
     let device = r.u64()?;
@@ -6199,7 +6364,7 @@ pub fn finish_join_in(
     })?;
     let boxes = mailbox
         .get(&format!("{jname}.boxes"))
-        .map_err(|_| Error::Tampered("the approval came without the boxes"))?;
+        .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?;
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
@@ -6221,6 +6386,11 @@ pub fn finish_join_in(
     if blake3::Hash::from(answer_mac(&secret, &req, &owner, sealed)) != blake3::Hash::from(mac) {
         return Err(Error::Tampered(
             "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    if expect.is_some_and(|e| e != owner) {
+        return Err(Error::Tampered(
+            "the approval is another account's, not the one that showed this code: refused",
         ));
     }
     let bmac: [u8; 32] = boxes[..32]
@@ -6262,17 +6432,38 @@ pub fn finish_join_in(
         .into_iter()
         .filter_map(|b| connect(&b, access.clone()).map(|s| (b, s)))
         .collect();
+    // a box behind, or one not knowing this device yet, is waited for (the
+    // caller asks again on Refused); a record that does not check out is
+    // tampering, and said only when no box has a good one
+    let mut wrong = false;
     let account = reached
         .iter()
-        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        // only a chain that opens to the keys the approving device sealed
-        // (anyone can list this device in a chain of a root of their own)
-        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
+        .filter_map(|(_, s)| {
+            let bytes = s.get(ACCOUNT).ok()?;
+            let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == owner && a.valid()) else {
+                wrong = true;
+                return None;
+            };
+            a.member(&key.public())?;
+            // only a chain that opens to the keys the approving device sealed
+            // (anyone can list this device in a chain of a root of their own)
+            match a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) {
+                Some(k) if *k == keys => Some(a),
+                Some(_) => {
+                    wrong = true;
+                    None
+                }
+                None => None,
+            }
+        })
         .max_by_key(|a| a.len())
-        .ok_or(Error::Tampered(
-            "no box reached has an account of that owner listing this device",
-        ))?;
+        .ok_or_else(|| {
+            if wrong {
+                Error::Tampered("the account record a box gave does not check out: refused")
+            } else {
+                Error::Refused("your boxes do not have this device's account yet: trying again".into())
+            }
+        })?;
     let dev = key.clone();
     let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
     if ring.gens.get(&gen) != Some(&keys) {
@@ -6303,10 +6494,12 @@ pub fn finish_join_in(
     for n in [
         format!("{jname}.answer"),
         format!("{jname}.boxes"),
+        format!("{jname}.way"),
         jname.clone(),
     ] {
         let _ = mailbox.delete(&n);
     }
+    crate::adding::clear(&secret, mailbox);
     let _ = fs::remove_file(dir.join("joining"));
     if let Err(e) = c.sync() {
         eprintln!("first sync: {e}");

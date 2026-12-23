@@ -33,6 +33,13 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// Files of these services (by name) came from another device: what the
+    /// service keeps of its own beside the storage is read again, before the
+    /// window is told
+    fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
+    /// A sync pass ended, or the member's own space changed (a feed signal):
+    /// what the service holds open reads its records again (Passwords)
+    fn records_changed(&self, _device: &Device) {}
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
     /// The account's boxes as this device has them, after a sync and after
@@ -96,6 +103,14 @@ pub fn after_unlock(device: &Device) {
 
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
+}
+
+pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
+    services().into_iter().for_each(|(_, s)| s.synced(device, changed));
+}
+
+pub fn records_changed(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.records_changed(device));
 }
 
 pub fn boxes_changed() {

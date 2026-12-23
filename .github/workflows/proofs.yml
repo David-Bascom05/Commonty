@@ -1,8 +1,9 @@
 # The proofs on every change: the Lean models (proofs/model), the proofs on
 # the Rust code (proofs/code/lean), and that the extracted Lean is of the Rust in
 # this tree. Locally: docs/internal/proofs.md. In the merge queue's run each job runs
-# when its files changed (.github/changes.py); every push to main runs them
-# all. "proofs-required" reports for the whole run
+# when its files changed (.github/changes.py); "proofs-required" reports for
+# the whole run. On main nothing is checked: the Lean caches the queue's runs
+# read are built when their keys are new (main runs no CI, docs/design/ci.md)
 name: proofs
 # the merge queue's runs carry their base in their name, which the queue
 # checks (.github/queue.py); every other run keeps GitHub's own name
@@ -58,22 +59,21 @@ jobs:
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
+  # the queue's runs only: main runs no CI (docs/design/ci.md); on main this
+  # workflow builds the Lean caches the queue's runs read, when their keys are new
   proofs-required:
-    if: always()
+    if: always() && github.ref != 'refs/heads/main'
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
     steps:
-      # a skipped job passes in the queue's run (changes.py found nothing for
-      # it), never on main, which runs everything
+      # a skipped job passes in the queue's run (changes.py found nothing for it)
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           echo "changes, current, models, code: $RESULTS"
           for r in $RESULTS; do
             case $r in
-              success) ;;
-              skipped) if [ "$MAIN" = true ]; then echo "::error title=main is red::a job was skipped on main"; exit 1; fi ;;
+              success|skipped) ;;
               *) exit 1 ;;
             esac
           done
@@ -81,7 +81,7 @@ jobs:
   # Rust changed but the Lean was not extracted again: the proofs are of old code
   current:
     needs: changes
-    if: needs.changes.outputs.current == 'true'
+    if: needs.changes.outputs.current == 'true' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,8 +128,11 @@ jobs:
       # Mathlib and its packages prebuilt from Mathlib's own cache, never
       # built here nor kept in ours: two copies of them pushed main's Rust
       # caches out of the 10 GB the repository is given
-      - run: lake exe cache get
-      - run: lake build
+      # on main only to build a cache whose key is new
+      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true'
+        run: lake exe cache get
+      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true'
+        run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
       - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
@@ -143,6 +146,7 @@ jobs:
           path: proofs/model/.lake/build
           key: ${{ steps.build.outputs.cache-primary-key }}
       - name: Axioms audit
+        if: github.ref != 'refs/heads/main'
         run: |
           out=$(lake env lean Axioms.lean 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
@@ -191,8 +195,11 @@ jobs:
         with:
           path: proofs/code/lean/.lake/packages/aeneas
           key: lake-aeneas-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}
-      - run: lake exe cache get
-      - run: lake build
+      # on main only to build a cache whose key is new
+      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true'
+        run: lake exe cache get
+      - if: github.ref != 'refs/heads/main' || steps.build.outputs.cache-hit != 'true' || steps.aeneas.outputs.cache-hit != 'true'
+        run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
       - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
@@ -211,6 +218,7 @@ jobs:
           path: proofs/code/lean/.lake/packages/aeneas
           key: ${{ steps.aeneas.outputs.cache-primary-key }}
       - name: Axioms audit
+        if: github.ref != 'refs/heads/main'
         run: |
           out=$(lake env lean Audit.lean 2>&1) || { echo "$out"; exit 1; }
           echo "$out"

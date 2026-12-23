@@ -61,7 +61,7 @@ mod tests {
         assert_eq!(check("PasswordPassword", &[]), Err(Weak::Common));
         assert!(!leaked("xkxkxkxkxkxkxkxkxkxk"));
         assert_eq!(check("xkxkxkxkxkxkxkxkxkxk", &[]), Err(Weak::Guessable));
-        assert_eq!(check("davidbascom2026", &["davidbascom"]), Err(Weak::Guessable));
+        assert_eq!(check("davidexample2026", &["davidexample"]), Err(Weak::Guessable));
         assert_eq!(check("violet-tractor-unwinds-slowly-42", &[]), Ok(()));
         let sorted = LEAKED.lines().collect::<Vec<_>>();
         assert!(sorted.windows(2).all(|w| w[0] < w[1]), "the list is sorted");

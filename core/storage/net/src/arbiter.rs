@@ -113,7 +113,10 @@ impl Worker {
             .read_to_string()
             .map_err(|e| e.to_string())?;
         match status {
-            200 | 409 => Ok(()),
+            // 409: it holds a newer one; not so when the users log does not
+            // yet say this root
+            200 => Ok(()),
+            409 if !text.contains("the users log") => Ok(()),
             _ => Err(format!("account: HTTP {status}: {text}")),
         }
     }

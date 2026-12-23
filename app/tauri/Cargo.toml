@@ -33,6 +33,7 @@ commonty-app-movies = { path = "../movies" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
+commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
