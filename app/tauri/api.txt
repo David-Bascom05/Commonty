@@ -125,6 +125,7 @@ crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
 crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
 crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
 crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
+crate::drive::fs: impl Fs :: pub fn flush(&self, fh: u64) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>
 crate::drive::fs: impl Fs :: pub fn fsync(&self, fh: u64) -> Res<()>
@@ -138,6 +139,7 @@ crate::drive::fs: impl Fs :: pub fn known_node(&self, n: &Node) -> Option<u64>
 crate::drive::fs: impl Fs :: pub fn listxattr(&self, ino: u64) -> Res<Vec<u8>>
 crate::drive::fs: impl Fs :: pub fn locked(&self)
 crate::drive::fs: impl Fs :: pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn mark_staged(&self, s: &Scratch, spot: &Spot, base: Option<VersionId>)
 crate::drive::fs: impl Fs :: pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr>
 crate::drive::fs: impl Fs :: pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs
 crate::drive::fs: impl Fs :: pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)>
@@ -148,6 +150,7 @@ crate::drive::fs: impl Fs :: pub fn refuse_link(&self) -> Errno
 crate::drive::fs: impl Fs :: pub fn release(&self, fh: u64) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn reopen_kept(&self, open: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>, staged: &[String]) -> Vec<(Spot, Option<VersionId>, Arc<Scratch>, u64)>
 crate::drive::fs: impl Fs :: pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()>
 crate::drive::fs: impl Fs :: pub fn revoked(&self)
 crate::drive::fs: impl Fs :: pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
@@ -193,13 +196,17 @@ crate::drive::scratch: impl Below for Scratch
 crate::drive::scratch: impl Drop for Scratch
 crate::drive::scratch: impl Scratch
 crate::drive::scratch: impl Scratch :: pub fn durable(&self) -> Option<(String, String)>
-crate::drive::scratch: impl Scratch :: pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>) -> Result<Arc<Scratch>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn fill_below(&self, bytes: &[u8]) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>, seal: Option<SealKey>) -> Result<Arc<Scratch>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn over_local(&self) -> bool
 crate::drive::scratch: impl Scratch :: pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, ReadErr>
 crate::drive::scratch: impl Scratch :: pub fn reader(self: &Arc<Self>) -> ScratchReader
+crate::drive::scratch: impl Scratch :: pub fn reopen(path: &Path, id: StageId, open: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>) -> Result<Reopened, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn set_below(&self, below: Option<Arc<dyn Below>>)
 crate::drive::scratch: impl Scratch :: pub fn set_durable(&self, item: Option<(String, String)>)
 crate::drive::scratch: impl Scratch :: pub fn settle(&self) -> Result<(), ReadErr>
 crate::drive::scratch: impl Scratch :: pub fn size(&self) -> u64
-crate::drive::scratch: impl Scratch :: pub fn sync(&self) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn sync(&self, about: &[u8]) -> Result<(), ReadErr>
 crate::drive::scratch: impl Scratch :: pub fn truncate(&self, size: u64) -> Result<(), ReadErr>
 crate::drive::scratch: impl Scratch :: pub fn waits_on_boxes(&self) -> bool
 crate::drive::scratch: impl Scratch :: pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), ReadErr>

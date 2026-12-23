@@ -522,6 +522,7 @@ crate::client: impl Client :: pub fn flush(&mut self) -> Result<FlushReport, Err
 crate::client: impl Client :: pub fn freshest_stripe(&self, known: &Stripe) -> Stripe
 crate::client: impl Client :: pub fn gc(&mut self) -> Result<GcReport, Error>
 crate::client: impl Client :: pub fn get(&self, name: &str) -> Result<Vec<u8>, Error>
+crate::client: impl Client :: pub fn get_version(&self, id: VersionId) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn hand_over(&mut self, old: &Keys, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_ready(&mut self, old: &Keys) -> Result<(), Error>
@@ -1903,6 +1904,8 @@ crate::staging: pub const SEGMENT: usize
 crate::staging: pub const STAGING: &str
 crate::staging: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
 crate::staging: pub fn open<R: Read>(ring: &Ring, mut from: R) -> Result<(String, Option<VersionId>, StagedReader<R>), Error>
+crate::staging: pub fn open_small(ring: &Ring, b: &[u8]) -> Result<Vec<u8>, Error>
+crate::staging: pub fn seal_small(dir: &Path, plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::staging: pub fn space_of(path: &str) -> Option<(&str, &str)>
 crate::staging: pub fn space_path(record: &str, path: &str) -> String
 crate::staging: pub fn stage(dir: &Path, path: &str, base: Option<VersionId>, now: u64) -> Result<Stager, Error>
