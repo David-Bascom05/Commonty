@@ -1591,6 +1591,8 @@ crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub stuck: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub throttled: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub waiting: usize
+crate::repair: #[derive(Default)] pub struct Again
+crate::repair: #[derive(Default)] pub struct Again :: pub at: Option<(Hash, String)>
 crate::repair: #[derive(Default)] pub struct Missing
 crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
@@ -1640,7 +1642,7 @@ crate::repair: pub const READ: &str
 crate::repair: pub const SPOT_EVERY: u32
 crate::repair: pub const STALE_AFTER: u64
 crate::repair: pub const WEEK: u64
-crate::repair: pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
+crate::repair: pub fn deliver(fleet: &Fleet, owner: &Signers, silence: &dyn Fn(u64) -> u64, gone: &dyn Fn(u64) -> bool, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
 crate::repair: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
 crate::repair: pub fn missing(mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize) -> std::io::Result<Missing>
 crate::repair: pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)>
@@ -1678,7 +1680,6 @@ crate::repair: pub trait Frames :: fn look(&self)
 crate::repair: pub trait Frames :: fn looked(&self) -> bool
 crate::repair: pub trait Frames :: fn notes(&self) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
-crate::repair: pub type Again = BTreeMap<u64, (u64, u64)>
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence

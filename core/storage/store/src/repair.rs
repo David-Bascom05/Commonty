@@ -1493,64 +1493,89 @@ fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
     })
 }
 
-// When a box that did not take a record is asked again: place -> (not
-// before, the wait), doubled up to a day
-pub type Again = BTreeMap<u64, (u64, u64)>;
-const AGAIN: (u64, u64) = (900, 86_400);
+// When a box that did not take a record is asked again: not before, and the
+// wait, doubled up to a day
+type Wait = (u64, u64);
+const AGAIN: Wait = (900, 86_400);
+fn longer(was: Option<Wait>, now: u64) -> Wait {
+    let wait = was.map_or(AGAIN.0, |(_, w)| (w * 2).min(AGAIN.1));
+    (now + wait, wait)
+}
+
+#[derive(Default)]
+pub struct Again {
+    // boxes that did not answer
+    boxes: BTreeMap<u64, Wait>,
+    // boxes that refused a record of this owner: the others' are given to
+    // them, and the next try begins after the one refused
+    refused: BTreeMap<(Hash, u64), (Wait, String)>,
+    // the owner and the note a round was over at: the next goes on after it
+    pub at: Option<(Hash, String)>,
+}
 // the frames one record takes: the account, the record, a look at a newer one
 const NOTE_FRAMES: u32 = 3;
 
 // The records noted, before a round looks for anything new: each as it is here
 // now, never as it was when noted. A note goes when the box has this record or
 // a newer one, or is no longer to have it. A box that fails is left for the
-// rest of the round; one away is not asked until it is heard from
-pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report {
+// rest of the round; one away is not asked until it is heard from. `gone`: a
+// place that is no box's any more, `over`: the round's time is up
+#[allow(clippy::too_many_arguments)]
+pub fn deliver(
+    fleet: &Fleet, owner: &Signers, silence: &dyn Fn(u64) -> u64, gone: &dyn Fn(u64) -> bool,
+    frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool,
+) -> Report {
     let mut report = Report::default();
     let Some(mine) = fleet.stores.first().and_then(|s| s.clone()) else { return report };
     let account = mine.get(ACCOUNT).ok();
     let mut given = BTreeSet::new();
     // the boxes left for this round, and whether for want of frames
     let mut passed: BTreeMap<u64, bool> = BTreeMap::new();
-    let mut after = String::new();
+    let mut after = again.at.take().filter(|(o, _)| *o == owner.owner).map_or(String::new(), |(_, n)| n);
     while let Ok(page) = mine.list_page(NOTES, &after, 512) {
-        let Some(last) = page.last().cloned() else { break };
+        if page.is_empty() {
+            break;
+        }
         for note in page {
+            if over() {
+                again.at = Some((owner.owner, after));
+                report.waiting += 1;
+                return report;
+            }
+            after = note.clone();
             let Some((place, rest)) = note.strip_prefix(NOTES).and_then(|n| n.split_once('/')).and_then(|(p, r)| Some((p.parse::<u64>().ok()?, r))) else { continue };
-            // a list naming no other box is an old one, and says nothing
-            if fleet.places.len() > 1 && fleet.places.iter().all(|p| p.id != place) {
+            if gone(place) {
                 let _ = mine.delete(&note);
                 continue;
             }
             if silence(place) >= URGENT_AFTER {
-                again.remove(&place);
+                again.boxes.remove(&place);
+                again.refused.remove(&(owner.owner, place));
                 continue;
             }
             let name = format!("stripes/{rest}");
             let st = match mine.get(&name) {
                 Ok(b) => Stripe::decode(&b).ok(),
-                Err(e) if crate::boxes::says_absent(&e) => {
-                    let _ = mine.delete(&note);
-                    continue;
-                }
-                Err(_) => None,
+                Err(e) if crate::boxes::says_absent(&e) => None,
+                Err(_) => continue,
             };
-            let Some(st) = st else { continue };
-            if !st.holders.iter().any(|h| h.place == place) {
+            // only a record a round would act on (run_box_names) is sent
+            let good = |st: &Stripe| crate::shared::check_stripe(st).is_ok() && st.valid(owner)
+                && stripe_name(&st.bundle, st.k, st.m) == name && st.holders.iter().any(|h| h.place == place);
+            let Some(st) = st.filter(good) else {
                 let _ = mine.delete(&note);
                 continue;
-            }
+            };
             if let Some(unasked) = passed.get(&place) {
                 report.put_off += usize::from(*unasked);
                 continue;
             }
-            if again.get(&place).is_some_and(|(at, _)| now < *at) {
+            let of = (owner.owner, place);
+            let refused = again.refused.get(&of);
+            if again.boxes.get(&place).is_some_and(|(at, _)| now < *at) || refused.is_some_and(|((at, _), n)| now < *at || note <= *n) {
                 continue;
             }
             let Some(s) = fleet.store(place) else { continue };
-            if over() {
-                report.waiting += 1;
-                return report;
-            }
             // refused, only a box reached directly answers
             frames.rebuild(NOTE_FRAMES);
             if let Some(a) = account.as_ref().filter(|_| given.insert(place)) {
@@ -1559,7 +1584,8 @@ pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames,
             match hand(s.as_ref(), &name, &st) {
                 Ok(()) => {
                     let _ = mine.delete(&note);
-                    again.remove(&place);
+                    again.boxes.remove(&place);
+                    again.refused.remove(&of);
                     report.records_sent += 1;
                 }
                 Err(e) => {
@@ -1568,14 +1594,22 @@ pub fn deliver(fleet: &Fleet, silence: &dyn Fn(u64) -> u64, frames: &dyn Frames,
                     if unasked {
                         report.put_off += 1;
                     } else {
-                        let wait = again.get(&place).map_or(AGAIN.0, |(_, w)| (w * 2).min(AGAIN.1));
-                        again.insert(place, (now + wait, wait));
+                        if e.kind() == std::io::ErrorKind::PermissionDenied {
+                            let wait = longer(refused.map(|r| r.0), now);
+                            again.refused.insert(of, (wait, note));
+                        } else {
+                            let wait = longer(again.boxes.get(&place).copied(), now);
+                            again.boxes.insert(place, wait);
+                        }
                         report.waiting += 1;
                     }
                 }
             }
         }
-        after = last;
+    }
+    // all were tried after the one refused: the next time from the first on
+    for ((o, place), ((at, _), n)) in again.refused.iter_mut() {
+        if *o == owner.owner && now >= *at && !passed.contains_key(place) { n.clear(); }
     }
     report
 }

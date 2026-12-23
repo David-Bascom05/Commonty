@@ -11,7 +11,7 @@ use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
 use commonty_storage::repair::{deliver, missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
 use commonty_storage_core::repair::URGENT_AFTER;
-use commonty_storage_core::disks::{disk_place, MAX_DISKS};
+use commonty_storage_core::disks::{box_of_place, disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -939,11 +939,20 @@ impl Repairer {
         // a piece sent whose record did not arrive is of no use there: before
         // anything new is begun
         let before = frames(None);
-        for owner in &owners {
+        let gone = self.gone();
+        let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
+        let first = again.at.as_ref().map_or(0, |(o, _)| owners.partition_point(|x| x < o));
+        for owner in owners[first..].iter().chain(&owners[..first]) {
+            // with no account to go by, no record can be judged: the notes stay
+            let read = signers_read(&Scoped::new(self.stores[0].clone(), owner), owner);
+            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { continue };
             let over = || asks.over() || now() >= before.until;
-            let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
-            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &silence, &before, &mut again, t, &over)));
+            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, &mut again, t, &over)));
+            if again.at.is_some() {
+                break;
+            }
         }
+        drop(again);
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
         // the regular scan, a stripe of it asked after over the relay
         let mut pick = [0u8; 1];
@@ -1023,6 +1032,16 @@ impl Repairer {
 }
 
 impl Repairer {
+    // Whether a place is no box's any more, by a list that counts now. A disk
+    // is its box's though the box has not named it since this one started
+    fn gone(&self) -> impl Fn(u64) -> bool {
+        let list = self.listed.as_ref().map(|l| l.boxes());
+        let current = list.as_ref().is_none_or(|l| !l.is_empty());
+        let own = self.places.iter().map(|p| p.id).chain(self.own_disks.iter().map(|(id, _)| *id));
+        let bases: Vec<u64> = own.chain(list.iter().flatten().map(|b| place_id(&b.key))).collect();
+        move |place| current && box_of_place(&bases, place).is_none()
+    }
+
     // The stripes that miss a piece since a box went, by this box's records,
     // and as many of those it is to rebuild as there is time and frames for
     #[allow(clippy::too_many_arguments)]

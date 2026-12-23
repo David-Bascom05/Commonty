@@ -775,7 +775,9 @@ impl PieceServer {
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }
-        if reserved(&req.name) {
+        // a box's notes to itself (commonty_storage::repair::deliver)
+        let own_note = req.op == Op::Put && inner.starts_with(commonty_storage::repair::NOTES);
+        if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }
         if let (Some(owner), Some(gate)) = (owner.as_ref(), self.roots.as_ref()) {

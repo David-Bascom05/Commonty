@@ -4031,3 +4031,11 @@ fn a_disk_that_failed_once_leaves_no_member_refused() {
     power.disarm();
     assert!(server.signers(&keys.owner()).accepts(&keys.owner()));
 }
+
+#[test]
+fn a_boxs_notes_to_itself_are_written_by_no_other() {
+    let w = World::new(1);
+    let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
+    assert!(owner.put("unsent/1/x", b"1").is_err());
+    assert!(w.boxes[0].store.list("unsent/").unwrap().is_empty());
+}

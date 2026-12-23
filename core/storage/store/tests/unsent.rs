@@ -1,29 +1,36 @@
 //! The notes of records a box has not confirmed (repair::deliver)
 use commonty_storage::boxes::{unasked, MemStore, PieceStore};
-use commonty_storage::repair::{deliver, Again, Fleet, Unmetered};
+use commonty_storage::keys::{Keys, Signers};
+use commonty_storage::repair::{deliver, Again, Fleet, Report, Unmetered};
 use commonty_storage::stripe::{stripe_name, Stripe};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::place::Place;
 use std::io;
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const T0: u64 = 1_800_000_000;
 
 // a box that takes a record as a box of 0.46 does, never over a newer one; or
-// answers no; or has no frame for it
-struct Box_ { mem: MemStore, mood: AtomicU8, asked: AtomicUsize }
+// answers no; or has no frame for it; or does not answer
+struct Box_ { mem: MemStore, mood: AtomicU8, asked: AtomicUsize, never: Mutex<BTreeSet<String>> }
 impl Box_ {
     fn asked(&self) -> io::Result<&MemStore> {
         self.asked.fetch_add(1, SeqCst);
-        if self.mood.load(SeqCst) == 2 { Err(unasked("relay budget".into())) } else { Ok(&self.mem) }
+        match self.mood.load(SeqCst) {
+            2 => Err(unasked("relay budget".into())),
+            3 => Err(io::Error::new(io::ErrorKind::TimedOut, "no answer")),
+            _ => Ok(&self.mem),
+        }
     }
 }
 impl PieceStore for Box_ {
     fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
         let mem = self.asked()?;
         let newer = |old: &[u8]| Stripe::decode(old).is_ok_and(|o| Stripe::decode(b).is_ok_and(|s| o.rev > s.rev));
-        if self.mood.load(SeqCst) == 1 || mem.get(n).is_ok_and(|old| newer(&old)) {
+        if self.mood.load(SeqCst) == 1 || self.never.lock().unwrap().contains(n) || mem.get(n).is_ok_and(|old| newer(&old)) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "an older record"));
         }
         mem.put(n, b)
@@ -41,21 +48,23 @@ impl PieceStore for Box_ {
     commonty_storage::no_retention!();
 }
 
-fn record(x: u8, rev: u64, places: &[u64]) -> Stripe {
+fn record(keys: &Keys, x: u8, rev: u64, places: &[u64]) -> Stripe {
     let holders = places.iter().enumerate().map(|(i, p)| Holder { piece: i as u64, place: *p, gen: 0 }).collect();
-    Stripe { bundle: [x; 32], k: 2, m: 1, piece_len: 1, len: 2, fingerprints: vec![[0; 32]; 3], roots: vec![[0; 32]; 3], signer: [0; 32], signature: [0; 64], rev, holders }
+    let mut st = Stripe { bundle: [x; 32], k: 2, m: 1, piece_len: commonty_storage_core::ratio::piece_len(200, 2).unwrap(), len: 200, fingerprints: vec![[0; 32]; 3], roots: vec![[0; 32]; 3], signer: [0; 32], signature: [0; 64], rev, holders };
+    st.sign(keys.signer());
+    st
 }
 
-struct World { mine: Arc<MemStore>, other: Arc<Box_>, fleet: Fleet, again: Again }
+struct World { keys: Keys, mine: Arc<MemStore>, other: Arc<Box_>, fleet: Fleet, again: Again }
 
 fn world(stripes: u8) -> World {
     let mine = Arc::new(MemStore::new(1 << 30));
-    let other = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into() });
+    let other = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into(), never: Default::default() });
     let place = |id| Place { id, region: 1, home: 1, box_id: id, up: true, free: 1 << 30 };
     let fleet = Fleet { places: vec![place(1), place(2)], stores: vec![Some(mine.clone()), Some(other.clone())] };
-    let w = World { mine, other, fleet, again: Again::new() };
+    let w = World { keys: Keys::generate().unwrap(), mine, other, fleet, again: Again::default() };
     for x in 0..stripes {
-        let st = record(x, 5, &[1, 2, 3]);
+        let st = record(&w.keys, x, 5, &[1, 2, 3]);
         w.mine.put(&stripe_name(&st.bundle, 2, 1), &st.encode()).unwrap();
         w.mine.put(&stripe_name(&st.bundle, 2, 1).replace("stripes/", "unsent/2/"), b"1").unwrap();
     }
@@ -63,9 +72,12 @@ fn world(stripes: u8) -> World {
 }
 
 impl World {
-    fn deliver(&mut self, now: u64, silent: u64) -> commonty_storage::repair::Report {
+    fn deliver(&mut self, now: u64, silent: u64) -> Report {
+        self.deliver_until(now, silent, &|| false)
+    }
+    fn deliver_until(&mut self, now: u64, silent: u64, over: &dyn Fn() -> bool) -> Report {
         self.other.asked.store(0, SeqCst);
-        deliver(&self.fleet, &|p| if p == 2 { silent } else { 0 }, &Unmetered, &mut self.again, now, &|| false)
+        deliver(&self.fleet, &Signers::root(self.keys.owner()), &|p| if p == 2 { silent } else { 0 }, &|p| p > 9, &Unmetered, &mut self.again, now, over)
     }
     fn notes(&self) -> usize { self.mine.list("unsent/").unwrap().len() }
     fn there(&self, x: u8) -> Option<u64> {
@@ -76,7 +88,7 @@ impl World {
 #[test]
 fn the_record_sent_is_the_one_here_now() {
     let mut w = world(1);
-    let now = record(0, 9, &[1, 2, 4]);
+    let now = record(&w.keys, 0, 9, &[1, 2, 4]);
     w.mine.put(&stripe_name(&now.bundle, 2, 1), &now.encode()).unwrap();
     assert_eq!(w.deliver(T0, 0).records_sent, 1);
     assert_eq!((w.there(0), w.notes()), (Some(9), 0));
@@ -85,7 +97,7 @@ fn the_record_sent_is_the_one_here_now() {
 #[test]
 fn a_box_with_a_newer_record_has_confirmed() {
     let mut w = world(1);
-    let newer = record(0, 6, &[1, 2, 4]);
+    let newer = record(&w.keys, 0, 6, &[1, 2, 4]);
     w.other.mem.put(&stripe_name(&newer.bundle, 2, 1), &newer.encode()).unwrap();
     w.deliver(T0, 0);
     assert_eq!((w.there(0), w.notes()), (Some(6), 0));
@@ -95,7 +107,7 @@ fn a_box_with_a_newer_record_has_confirmed() {
 fn a_note_goes_with_the_record_or_when_the_record_names_the_box_no_more() {
     let mut w = world(2);
     w.mine.delete(&stripe_name(&[0; 32], 2, 1)).unwrap();
-    let without = record(1, 6, &[1, 4, 3]);
+    let without = record(&w.keys, 1, 6, &[1, 4, 3]);
     w.mine.put(&stripe_name(&without.bundle, 2, 1), &without.encode()).unwrap();
     w.deliver(T0, 0);
     assert_eq!((w.notes(), w.other.asked.load(SeqCst)), (0, 0));
@@ -129,4 +141,77 @@ fn records_with_no_frame_are_put_off_and_counted() {
     assert_eq!((r.put_off, r.waiting, w.notes()), (20, 0, 20));
     w.other.mood.store(0, SeqCst);
     assert_eq!(w.deliver(T0 + 900, 0).records_sent, 20);
+}
+
+#[test]
+fn one_members_refused_record_holds_up_no_other_member() {
+    let (mut a, mut b) = (world(3), world(3));
+    a.other.mood.store(1, SeqCst);
+    a.deliver(T0, 0);
+    assert_eq!(a.notes(), 3);
+    // the same box, the same memory of it, another owner's space
+    std::mem::swap(&mut a.again, &mut b.again);
+    assert_eq!(b.deliver(T0 + 1, 0).records_sent, 3);
+    // a box that does not answer is asked for nobody
+    std::mem::swap(&mut a.again, &mut b.again);
+    a.other.mood.store(3, SeqCst);
+    a.deliver(T0 + 900, 0);
+    std::mem::swap(&mut a.again, &mut b.again);
+    let c = record(&b.keys, 9, 5, &[1, 2, 3]);
+    b.mine.put(&stripe_name(&c.bundle, 2, 1), &c.encode()).unwrap();
+    b.mine.put(&stripe_name(&c.bundle, 2, 1).replace("stripes/", "unsent/2/"), b"1").unwrap();
+    b.deliver(T0 + 901, 0);
+    assert_eq!((b.other.asked.load(SeqCst), b.notes()), (0, 1));
+}
+
+#[test]
+fn a_record_refused_for_good_holds_up_no_other_record() {
+    let mut w = world(20);
+    let bad = stripe_name(&[0; 32], 2, 1);
+    w.other.never.lock().unwrap().insert(bad);
+    let mut asked = 0;
+    for round in 0..96 {
+        w.deliver(T0 + round * 900, 0);
+        if round > 0 {
+            assert_eq!(w.notes(), 1, "round {round}");
+        }
+        asked += w.other.asked.load(SeqCst);
+    }
+    assert!(asked < 40, "{asked} frames a day");
+}
+
+#[test]
+fn a_record_not_the_owners_or_under_another_name_is_not_sent() {
+    let mut w = world(3);
+    let foreign = record(&Keys::generate().unwrap(), 0, 6, &[1, 2, 3]);
+    w.mine.put(&stripe_name(&foreign.bundle, 2, 1), &foreign.encode()).unwrap();
+    let other = record(&w.keys, 7, 6, &[1, 2, 3]);
+    w.mine.put(&stripe_name(&[1; 32], 2, 1), &other.encode()).unwrap();
+    assert_eq!(w.deliver(T0, 0).records_sent, 1);
+    assert_eq!((w.notes(), w.there(0), w.there(1), w.there(2)), (0, None, None, Some(5)));
+}
+
+#[test]
+fn a_round_that_is_over_stops_at_any_note_and_the_next_goes_on_there() {
+    let mut w = world(20);
+    let n = Cell::new(0);
+    let over = |most: u32| { let n = &n; move || { n.set(n.get() + 1); n.get() > most } };
+    // the box is away: nothing is sent, and still the walk ends in time
+    w.deliver_until(T0, 86_400, &over(5));
+    assert_eq!(n.replace(0), 6);
+    assert_eq!(w.deliver_until(T0 + 900, 0, &over(100)).records_sent, 15);
+    assert_eq!(w.deliver(T0 + 1800, 0).records_sent, 5);
+}
+
+#[test]
+fn a_note_of_a_box_that_is_gone_goes_and_one_of_a_place_not_known_now_stays() {
+    let mut w = world(1);
+    let st = record(&w.keys, 0, 6, &[1, 8, 12]);
+    w.mine.put(&stripe_name(&st.bundle, 2, 1), &st.encode()).unwrap();
+    for place in [8, 12] {
+        w.mine.put(&stripe_name(&st.bundle, 2, 1).replace("stripes/", &format!("unsent/{place}/")), b"1").unwrap();
+    }
+    w.deliver(T0, 0);
+    let left = w.mine.list("unsent/").unwrap();
+    assert!(left.len() == 1 && left[0].starts_with("unsent/8/"), "{left:?}");
 }
