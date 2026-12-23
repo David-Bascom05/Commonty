@@ -1416,12 +1416,9 @@ How it works:
   run of that workflow of that tree was main's own (head on the same history)
   or the queue's dispatch, and its gate job ran the step `proven <job>`. A
   pull request's own runs prove nothing: they test a merge GitHub made.
-- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
-  push run of a tree the queue proved runs the list and the Windows tests but
-  no VM test, and its `vm-required` passes on the proof, which is what the
-  release gate reads. A queue run whose change no VM test reads proves its
-  tree only when the main it was built on was proven (vm.yml is another
-  session's to bring under main-runs-no-CI). Storage is not proven this way.
+- The VM tests keep no proof: `vm.yml` never runs for main, and a queue run
+  compares with main's head (VM tests of this repository). Storage is not
+  proven this way.
 - After merging, main's cache builds: merges by GitHub's own token start no
   push runs, so the driver dispatches `app.yml`, `storage.yml` and
   `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.
@@ -1558,15 +1555,21 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
-A queue run evaluates each VM test at main's head and at the change, and
-runs those whose derivation differs; nothing is stored or signed
-(`.github/vm-plan.py`). A change to `.github`, a test the change adds, and an
-evaluation that fails all run. Box containers are left out the same way: the
-runner's kernel, KVM and ZFS are GitHub's. `vm.yml` runs on no push and on no
-schedule (David, 2026-12-22); what a derivation does not show (the runner, the
-time, the network) is checked when a test next runs. An admin merge goes round the queue, so
-what it changed is not tested by the next queue run either: an allowed blind
-spot (David, 2026-12-22).
+Each VM test has a job of its own from the start of the run; nothing is
+planned first (David, 2026-12-22: it should take seconds). Its names are read
+from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
+`checks` holds them to nix's own), longest first by `.github/vm-times.json`,
+minutes, updated by hand now and then. In a queue run each job evaluates its
+test at main's head and at the change, side by side, and ends green without a
+build when the derivation is the same; otherwise it runs it. Nothing is stored
+or signed. A change to `.github`, a test the change adds, and an evaluation of
+main's head that fails all run. `vm-required` asks for a passed job for every
+test. Box containers are left out the same way: the runner's kernel, KVM and
+ZFS are GitHub's. `vm.yml` runs on no push and on no schedule (David,
+2026-12-22); what a derivation does not show (the runner, the time, the
+network) is checked when a test next runs. An admin merge goes round the
+queue, so what it changed is not tested by the next queue run either: an
+allowed blind spot (David, 2026-12-22).
 
 ## Units and their promises
 

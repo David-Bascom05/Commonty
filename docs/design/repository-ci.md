@@ -310,11 +310,11 @@ vm.yml's `vm-required` never passes a skip.
 
 Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
-[vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
+[vm.yml](../../.github/workflows/vm.yml) runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
 ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
-minutes; its steps are `.github/actions/vm-test`), the longest first by their last times (`.github/vm-order.py`, a
-test with no time yet first). The account runs at most twenty jobs at once
+minutes; its steps are `.github/actions/vm-test`), the longest first by the times in `.github/vm-times.json` (`.github/vm-order.py`,
+a test with no time there first). The account runs at most twenty jobs at once
 (the most seen in the run history of 2026-12-21/22, with five Macs); ten
 leave the rest to the queue run's app, os, proofs and storage jobs and to
 main's. The cap was three while every pull request ran its own CI: the whole
@@ -328,7 +328,7 @@ main's head ([ci.md](ci.md), VM tests of this repository). [check.yml](../../.gi
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
-queue's dispatches, main, and by hand, never on a pull request's push.
+queue's dispatches and by hand, never on a pull request's push.
 
 The flake's other checks run in [os.yml](../../.github/workflows/os.yml):
 the quick ones on every change (`checks`), the crates' tests and what builds
@@ -343,20 +343,20 @@ One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 Windows guest often hangs in its UEFI firmware before Windows starts (one
 vCPU busy, the guest's memory never touched), in the image build as well as
 in the job; on AMD EPYC and other Intel runners they pass. A failure there
-is still shown on main's run (the job may fail without failing the
+is shown on a run by hand (the job may fail without failing the
 run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
 moves back under `vm-required` once the hang is found and fixed.
 
-`vm-required` also passes, on a merge queue run, when the
-change reaches no VM test (`changes.py`, `vm`: only notes or
-the Lean proofs changed: anything under `.github` runs them all); on main
-every VM test runs, unless the queue passed that very tree.
+`vm-required` also passes when the change reaches no VM test (`changes.py`,
+`vm`: only notes or the Lean proofs changed: anything under `.github` runs
+them all).
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
 `pull_request_target`, and `.github/tests/test_workflows.py` (run by
-vm.yml's `list` job) checks that, and that no workflow names a self-hosted
+os.yml's `checks` job, with the other workflow tests and the merge queue's,
+once a queue run) checks that, and that no workflow names a self-hosted
 runner.
 
 ### VM tests' builds
