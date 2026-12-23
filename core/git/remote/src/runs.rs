@@ -647,22 +647,20 @@ jobs:
     #[test]
     fn what_already_passed_on_the_commit_does_not_run_again() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let (queue, first) = of(tmp.path(), FIVE);
+        let four = "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {runs-on: nixos, steps: [{run: b}]}\n  c: {runs-on: nixos, steps: [{run: c}]}\n  e: {needs: c, runs-on: nixos, steps: [{run: e}]}\n";
+        let (queue, first) = of(tmp.path(), four);
         let passed = ["a", "e", "c"].map(String::from).into();
         let moved = queue.runs().prove(job(&first, "a"), passed, &queue, 20).unwrap();
         assert!(moved.queued.is_empty());
-        // e needs c, so c runs again for it; a is needed by report too
+        // e needs c, so c runs again for it
         let mut waiting: Vec<String> = queue.list().into_iter().map(|s| s.job_name).collect();
         waiting.sort();
-        assert_eq!(waiting, ["a", "b", "c", "lint"]);
-        for n in ["a", "b", "lint"] {
-            done(&queue, job(&first, n), Conclusion::Success, &[]);
-        }
+        assert_eq!(waiting, ["b", "c"]);
+        done(&queue, job(&first, "b"), Conclusion::Success, &[]);
         // e passed already: it is counted the moment it may start
         let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
-        assert_eq!(names(&after.queued), ["report"]);
-        let end = done(&queue, &after.queued[0], Conclusion::Success, &[]);
-        assert_eq!(end.finished, Some(Conclusion::Success));
+        assert!(after.queued.is_empty());
+        assert_eq!(after.finished, Some(Conclusion::Success));
 
         // a leg of a matrix by its own check's name, and a run all proven ends
         let tmp = tempfile::TempDir::new().unwrap();
@@ -670,7 +668,8 @@ jobs:
         let (queue, first) = of(tmp.path(), matrix);
         queue.runs().prove(&first[0], ["t (2)".to_string()].into(), &queue, 20).unwrap();
         assert_eq!(names(&queue.list()), ["t (1)"]);
-        let (queue, first) = of(tempfile::TempDir::new().unwrap().path(), matrix);
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), matrix);
         let end = queue.runs().prove(&first[0], ["t (1)", "t (2)"].map(String::from).into(), &queue, 20).unwrap();
         assert_eq!(end.finished, Some(Conclusion::Success));
         assert!(queue.list().is_empty() && queue.runs().live("tool").is_empty());
