@@ -81,7 +81,7 @@ fn whatever_the_users_service_answers_the_client_stands() {
         .run(&(answer(), any::<bool>()), |(said, named)| {
             let says = Says(Arc::new(Mutex::new((said, named))), asked.clone());
             let path = dir.path().join("users-log.jsonl");
-            let u = Users::new(Box::new(says), OWNER, Vec::new()).kept_at(path);
+            let u = Users::new(Box::new(says), OWNER, Vec::new()).kept_at(path).unwrap();
             u.set_names_key(Some(SigningKey::from_bytes(&[91; 32]).verifying_key().to_bytes()));
             let _ = u.info();
             let _ = u.state();

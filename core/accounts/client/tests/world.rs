@@ -77,6 +77,11 @@ struct Object {
     now: u64,
     // the next request is taken, and its answer lost on the way back
     lose_answer: bool,
+    // out of reach
+    away: bool,
+    // offering the log as it was this many records ago, under a head signed
+    // for that length (a service put back from a copy)
+    older: u64,
     // every batch ever sent, and whether it was taken, for someone to send
     // again or alter
     sent: Vec<(Vec<u8>, bool)>,
@@ -150,6 +155,9 @@ struct Net(Arc<Mutex<Object>>);
 impl Transport for Net {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
         let o = &mut *self.0.lock().unwrap();
+        if o.away || (o.older > 0 && method == "POST") {
+            return Err("no answer".into());
+        }
         let s = o.service.get_or_insert_with(|| cold_start(&o.stored));
         let answer = handle(s, &mut o.stored, method, path, body, o.now);
         if path == "/v1/batch" {
@@ -160,11 +168,24 @@ impl Transport for Net {
                 }
             }
         }
+        if o.older > 0 && path.starts_with("/v1/log?") {
+            return Ok(older_log(o, path));
+        }
         if method == "POST" && std::mem::take(&mut o.lose_answer) {
             return Err("the connection dropped".into());
         }
         Ok(answer)
     }
+}
+
+// the answer to a read of the log, as it was `older` records ago
+fn older_log(o: &Object, path: &str) -> Answer {
+    let log = true_log(o);
+    let count = (log.len() as u64).saturating_sub(o.older).max(1) as usize;
+    let from: usize = path.split(['=', '&']).nth(1).unwrap().parse().unwrap();
+    let entries: Vec<&Record> = log[..count].iter().skip(from).take(commonty_accounts_worker::service::PAGE as usize).collect();
+    let body = json!({ "owner": hex::encode(public(FLEET)), "count": count, "entries": entries, "signed": head_of(&log[..count]) });
+    Answer { status: 200, body: body.to_string().into_bytes() }
 }
 
 // What a lying Worker could do with a record it refused: put it in the log,
@@ -274,7 +295,7 @@ fn machine_now() -> u64 {
 }
 
 fn client(object: &Arc<Mutex<Object>>, dir: &tempfile::TempDir) -> Users {
-    let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+    let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl")).unwrap();
     u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
     u
 }
@@ -289,7 +310,7 @@ impl World {
     // the Worker's clock `behind` seconds behind this machine's
     fn starting(behind: u64) -> World {
         let now = machine_now() - behind;
-        let object = Arc::new(Mutex::new(Object { service: None, stored: BTreeMap::new(), now, lose_answer: false, sent: Vec::new(), taken_anyway: Vec::new() }));
+        let object = Arc::new(Mutex::new(Object { service: None, stored: BTreeMap::new(), now, lose_answer: false, away: false, older: 0, sent: Vec::new(), taken_anyway: Vec::new() }));
         let dir = tempfile::tempdir().unwrap();
         let users = client(&object, &dir);
         let mut w = World { object, users, dir, people: Vec::new(), dead: BTreeSet::new(), next: 1, next_name: 0 };
@@ -975,7 +996,7 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
         let liar = Liar { object: w.object.clone(), lie: Arc::new(Mutex::new(Lie::Honest)), second: Default::default(), served: Default::default() };
         let dir = tempfile::tempdir().unwrap();
         let open = || {
-            let u = Users::new(Box::new(liar.clone()), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+            let u = Users::new(Box::new(liar.clone()), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl")).unwrap();
             u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
             u
         };
@@ -1525,6 +1546,191 @@ fn on_the_worst_day_the_person_gets_back_in_and_nobody_else_does() {
     let days = days.into_inner().unwrap_or_else(|e| e.into_inner()).by;
     eprintln!("recovered by the key, by a device, with a removal, a hand-over, an organisation: {days:?}");
     assert!(days.iter().all(|d| *d >= 20), "a kind of day that hardly happens is hardly tested: {days:?}");
+}
+
+// ---- the files kept on the device, damaged ----
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Damaged {
+    Log,
+    Side,
+    // either, the other one once the app has restarted and read to the newest
+    // since the last damage
+    Mended,
+}
+
+#[derive(Clone, Debug)]
+enum Kept {
+    World(Op),
+    // a file cut to this many 65536ths of its length (`side`: which, where
+    // either may be)
+    Cut(u16, bool),
+    // one byte of it changed
+    Flip(u16, u8, bool),
+    // the boxes' copy of the log, so many records old, read
+    Copy(u8),
+    Restart,
+    Away,
+    // the service offers the log as it was so many records ago
+    Older(u8),
+    // the service as it should be again
+    Back,
+}
+
+fn kept_op() -> impl Strategy<Value = Kept> {
+    prop_oneof![
+        6 => op().prop_map(Kept::World),
+        2 => (any::<u16>(), any::<bool>()).prop_map(|(at, s)| Kept::Cut(at, s)),
+        3 => (any::<u16>(), 1..=255u8, any::<bool>()).prop_map(|(at, x, s)| Kept::Flip(at, x, s)),
+        1 => (0..6u8).prop_map(Kept::Copy),
+        3 => Just(Kept::Restart),
+        2 => Just(Kept::Away),
+        2 => (1..6u8).prop_map(Kept::Older),
+        2 => Just(Kept::Back),
+    ]
+}
+
+// The client never decides by a state older than the newest it has accepted;
+// and with the service working it gets to the newest, whatever a kept file has
+// become
+fn kept_files(damaged: Damaged) {
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    let config = Config { cases, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    let steps = prop::collection::vec(kept_op(), 1..30);
+    let result = runner.run(&steps, |ops| {
+        let mut w = World::new();
+        let mut newest = 0;
+        // the file damaged and not yet mended, and whether restarted since
+        let mut torn: Option<(bool, bool)> = None;
+        for (n, op) in ops.iter().enumerate() {
+            let mut op = op.clone();
+            if damaged == Damaged::Mended {
+                if let Kept::Cut(_, side) | Kept::Flip(_, _, side) = &mut op {
+                    if let Some((held, _)) = torn {
+                        *side = held;
+                    }
+                    torn = Some((*side, false));
+                }
+                if let (Kept::Restart, Some(t)) = (&op, &mut torn) {
+                    t.1 = true;
+                }
+            }
+            let op = &op;
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.kept_step(op, damaged, &mut newest)));
+            let working = {
+                let o = w.object.lock().unwrap();
+                !o.away && o.older == 0
+            };
+            if working && torn.is_some_and(|t| t.1) {
+                torn = None;
+            }
+            if let Err(p) = checked {
+                let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()));
+                return Err(TestCaseError::fail(format!("step {n} {op:?}: {}", why.unwrap_or_default())));
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn a_damaged_log_neither_takes_the_client_back_nor_locks_it_out() {
+    kept_files(Damaged::Log);
+}
+
+#[test]
+fn a_damaged_head_neither_takes_the_client_back_nor_locks_it_out() {
+    kept_files(Damaged::Side);
+}
+
+#[test]
+fn damage_to_one_kept_file_after_the_other_was_mended_neither_takes_the_client_back() {
+    kept_files(Damaged::Mended);
+}
+
+impl World {
+    fn kept_step(&mut self, op: &Kept, damaged: Damaged, newest: &mut u64) {
+        let working = |w: &World| {
+            let o = w.object.lock().unwrap();
+            !o.away && o.older == 0
+        };
+        let file = |side: bool| {
+            let side = damaged == Damaged::Side || (damaged == Damaged::Mended && side);
+            self.dir.path().join(if side { "users-log.jsonl.head" } else { "users-log.jsonl" })
+        };
+        let mut copy = None;
+        match *op {
+            // people act while the service answers
+            Kept::World(ref op) => {
+                if working(self) {
+                    self.run(op);
+                }
+            }
+            Kept::Cut(at, side) => {
+                let mut bytes = std::fs::read(file(side)).unwrap_or_default();
+                if !bytes.is_empty() {
+                    bytes.truncate(bytes.len() * at as usize / 65536);
+                    std::fs::write(file(side), bytes).unwrap();
+                }
+            }
+            Kept::Flip(at, x, side) => {
+                let mut bytes = std::fs::read(file(side)).unwrap_or_default();
+                if !bytes.is_empty() {
+                    let i = bytes.len() * at as usize / 65536;
+                    bytes[i] ^= x;
+                    std::fs::write(file(side), bytes).unwrap();
+                }
+            }
+            Kept::Copy(by) => copy = Some(self.users.read_copy(&OldCopy(self.object.clone(), by.into()))),
+            Kept::Restart => self.users = client(&self.object, &self.dir),
+            Kept::Away => self.object.lock().unwrap().away = true,
+            Kept::Older(by) => self.object.lock().unwrap().older = u64::from(by),
+            Kept::Back => {
+                let mut o = self.object.lock().unwrap();
+                (o.away, o.older) = (false, 0);
+            }
+        }
+        // a lost answer is for the next thing a person does
+        let lose = std::mem::take(&mut self.object.lock().unwrap().lose_answer);
+        if let Some(Ok(_)) = copy {
+            let count = self.users.count();
+            assert!(count >= *newest, "WENT BACK: decides by a copy, {count} records, having accepted {newest}");
+            *newest = count;
+        }
+        let decided = self.users.state();
+        let count = self.users.count();
+        match decided {
+            Ok(_) => {
+                assert!(count >= *newest, "WENT BACK: decides by {count} records, having accepted {newest}");
+                *newest = count;
+            }
+            Err(e) => assert!(!working(self), "LOCKED OUT with the service working: {e}"),
+        }
+        if working(self) {
+            let s = self.object.lock().unwrap();
+            let all = s.stored.keys().filter(|k| k.starts_with("e:")).count();
+            drop(s);
+            assert!(count >= all as u64, "behind a working service: {count} of {all}");
+        }
+        self.object.lock().unwrap().lose_answer = lose;
+    }
+}
+
+// the boxes' copy of the log, as it was so many records ago
+struct OldCopy(Arc<Mutex<Object>>, usize);
+
+impl commonty_accounts::users::LogCopy for OldCopy {
+    fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
+        let log = true_log(&self.0.lock().unwrap());
+        let count = log.len().saturating_sub(self.1).max(1);
+        let head = head_of(&log[..count]);
+        Some((log[..count].iter().skip(from as usize).cloned().collect(), head))
+    }
 }
 
 // ---- a log written once, read by every later version ----
