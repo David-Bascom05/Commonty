@@ -423,7 +423,7 @@ function storageTab() {
   // uploads as they go: read again while the tab is open
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
-    const missing = u?.staying || notOnBoxes?.length || notOnBoxesUnknown;
+    const missing = u?.missing || notOnBoxes?.length || notOnBoxesUnknown;
     uploads.update({ meta: u?.error ?? "",
       badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : missing ? "Not complete" : "Up to date",
       badgeTone: u?.error || missing ? "amber" : u?.waiting ? "grey" : "green" });

@@ -54,9 +54,9 @@ impl Sender {
         self.set(|s| s.damaged = damaged_at.is_some_and(|at| now.saturating_sub(at) < 7 * 86_400));
     }
 
-    /// How many bundles stay here (storage's whole.rs)
-    pub(crate) fn stay(&self, bundles: usize) {
-        self.set(|s| s.staying = bundles);
+    /// How many files are not on the boxes and cannot be sent from here
+    pub(crate) fn missing(&self, files: usize) {
+        self.set(|s| s.missing = files);
     }
 
     fn set(&self, f: impl FnOnce(&mut Uploads)) {
@@ -320,6 +320,10 @@ impl Device {
             if !uploaded {
                 c.flush().map_err(|e| e.to_string())?;
             }
+            // one saved again or deleted is missing no longer, from this send on
+            if self.sender.status().missing > 0 {
+                self.note_lost(c);
+            }
             c.send_catalog(count).map_err(|e| e.to_string())
         });
         match told {
@@ -342,11 +346,11 @@ impl Device {
     /// Blocks: never call it on the window's thread, nor while holding the
     /// client (`with_client`), which the sender needs
     pub fn send_now(&self, most: Duration) -> Result<(), String> {
-        let (writes, target, staying) = self.with_client_mut_bg(|c| {
+        let (writes, target) = self.with_client_mut_bg(|c| {
             c.ask_send().map_err(|e| e.to_string())?;
             let writes = c.writes();
             let target = writes.now().count;
-            Ok((writes, target, c.staying()))
+            Ok((writes, target))
         })?;
         let failures = self.sender.failures.load(Ordering::SeqCst);
         self.sender.hurry.fetch_add(1, Ordering::SeqCst);
@@ -354,7 +358,7 @@ impl Device {
         let began = Instant::now();
         let out = loop {
             if writes.now().done >= target {
-                break self.none_stayed(staying);
+                break self.none_missing();
             }
             if self.sender.failures.load(Ordering::SeqCst) != failures {
                 break Err(self.sender.status().error.unwrap_or_else(|| "saved here, waiting for a box".into()));
@@ -375,14 +379,13 @@ impl Device {
         out
     }
 
-    // what send_now answers once nothing waits: whether more bundles stay here
-    // than when it began. From the sender's own count, set in the hold that
-    // sets one apart, so a lock in between hides none
-    pub(crate) fn none_stayed(&self, before: usize) -> Result<(), String> {
-        if self.sender.status().staying > before {
-            return Err("a part of what was saved here is damaged, and is not on your boxes".into());
+    // what send_now answers once nothing waits. From the sender's own count,
+    // set in the hold that sets a bundle apart, so a lock in between hides none
+    pub(crate) fn none_missing(&self) -> Result<(), String> {
+        match self.sender.status().missing {
+            0 => Ok(()),
+            _ => Err("sent, but some files are not on your boxes: see Settings, Storage".into()),
         }
-        Ok(())
     }
 
     /// Before the window closes or the app quits: what waits is sent first,

@@ -54,12 +54,6 @@ impl Client {
         b.state == BundleState::Sealed && self.cat.condemned.contains_key(&b.id)
     }
 
-    /// How many bundles stay on this device: with any, not everything saved
-    /// here is on the boxes, though nothing waits to go up
-    pub fn staying(&self) -> usize {
-        self.cat.bundles.values().filter(|b| self.stays_here(b)).count()
-    }
-
     /// A bundle that has not gone up and does not open whole: the chunks that
     /// do go into another one, to go up with it, and this one stays as it is.
     /// False when it opens whole after all. Once a bundle

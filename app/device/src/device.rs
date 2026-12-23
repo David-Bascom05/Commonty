@@ -728,11 +728,20 @@ impl Device {
     }
 
     // what status() says of files not on the boxes, read where it changes
-    // (a sync, the missing check, an unlock, a bundle set apart): a disk
-    // read here, none there
+    // (a sync, the missing check, an unlock, a bundle set apart, a send while
+    // there are any): a disk read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
         let of = self.sitting();
-        let lost = match c.files_not_on_boxes_read() {
+        let names = c.files_not_on_boxes_read();
+        // not known counts too. Locked in between: only more than were known;
+        // another sitting has its own
+        let n = names.as_ref().map_or(1, |n| n.len());
+        match self.sitting() {
+            now if now.is_some() && now == of => self.sender.missing(n),
+            None => self.sender.missing(n.max(self.sender.status().missing)),
+            _ => {}
+        }
+        let lost = match names {
             Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
             Err(e) => {
                 eprintln!("which files are not on the boxes is not known: {e}");
@@ -740,7 +749,6 @@ impl Device {
             }
         };
         self.put_lost(of, lost);
-        self.sender.stay(c.staying());
     }
 
     // kept only while sitting `of`, in which it was read, still stands: a
