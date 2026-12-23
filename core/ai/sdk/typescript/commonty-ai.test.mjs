@@ -37,6 +37,36 @@ test("hello names the ai service and chat streams until done", async () => {
   app.server.close();
 });
 
+test("a streamed chat is lines in data frames, split anywhere", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commonty-sdk-"));
+  const sock = path.join(dir, "agent.sock");
+  const server = net.createServer((conn) => {
+    let buf = Buffer.alloc(0);
+    let step = 0;
+    conn.on("data", (d) => {
+      const [frames, rest] = takeFrames(Buffer.concat([buf, d]));
+      buf = rest;
+      for (const _ of frames) {
+        if (step++ === 0) conn.write(frame("J", Buffer.from('{"ok":true}')));
+        else {
+          conn.write(frame("J", Buffer.from('{"ok":true,"stream":"events"}')));
+          const lines = Buffer.from('{"type":"text","text":"Hi"}\n{"type":"done"}\n');
+          conn.write(frame("D", lines.subarray(0, 9)));
+          conn.write(frame("D", lines.subarray(9)));
+          conn.write(frame("E"));
+        }
+      }
+    });
+  });
+  await new Promise((res) => server.listen(sock, res));
+  const ai = await Client.connect(sock);
+  const types = [];
+  for await (const ev of ai.chat([{ role: "user", content: "x" }])) types.push(ev.type);
+  assert.deepEqual(types, ["text", "done"]);
+  ai.close();
+  server.close();
+});
+
 test("an error answer is thrown", async () => {
   const app = await fakeApp([[{ ok: true }], [{ error: "not approved" }]]);
   const ai = await Client.connect(app.sock);

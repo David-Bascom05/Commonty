@@ -91,15 +91,40 @@ impl<S: Read + Write> Client<S> {
         self.answer()
     }
 
-    /// Events until the one of type `done`, handed to `each`
+    /// Events until the one of type `done`, handed to `each`. The app
+    /// answers a streaming call with one answer naming the stream, then the
+    /// events as lines of JSON in data frames up to an end frame
     fn events(&mut self, request: &Value, mut each: impl FnMut(&Value)) -> Result<(), Error> {
         self.send(request)?;
+        let first = self.answer()?;
+        if first["stream"] == "events" {
+            let mut pending: Vec<u8> = vec![];
+            loop {
+                let (kind, body) = take(&mut self.stream)?;
+                match kind {
+                    b'E' => return Ok(()),
+                    b'D' => pending.extend_from_slice(&body),
+                    _ => return Err(Error::Protocol("expected events")),
+                }
+                while let Some(at) = pending.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=at).collect();
+                    if line.len() > 1 {
+                        let ev: Value = serde_json::from_slice(&line).map_err(|_| Error::Protocol("not JSON"))?;
+                        each(&ev);
+                        if ev["type"] == "done" {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        let mut ev = first;
         loop {
-            let ev = self.answer()?;
             each(&ev);
             if ev["type"] == "done" {
                 return Ok(());
             }
+            ev = self.answer()?;
         }
     }
 
@@ -166,6 +191,27 @@ mod tests {
         let seen = t.join().unwrap();
         assert_eq!(seen[0], json!({ "version": 1, "service": "ai", "interactive": false }));
         assert_eq!(seen[1]["do"], "ai.chat");
+    }
+
+    #[test]
+    fn a_streamed_chat_is_lines_in_data_frames_split_anywhere() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let t = thread::spawn(move || {
+            let mut s = theirs;
+            take(&mut s).unwrap();
+            put(&mut s, b'J', br#"{"ok":true}"#).unwrap();
+            take(&mut s).unwrap();
+            put(&mut s, b'J', br#"{"ok":true,"stream":"events"}"#).unwrap();
+            let lines = b"{\"type\":\"text\",\"text\":\"Hi\"}\n{\"type\":\"done\"}\n";
+            put(&mut s, b'D', &lines[..9]).unwrap();
+            put(&mut s, b'D', &lines[9..]).unwrap();
+            put(&mut s, b'E', b"").unwrap();
+        });
+        let mut c = Client::over(ours, false).unwrap();
+        let mut types = vec![];
+        c.chat(json!([{ "role": "user", "content": "x" }]), |e| types.push(e["type"].as_str().unwrap().to_string())).unwrap();
+        t.join().unwrap();
+        assert_eq!(types, ["text", "done"]);
     }
 
     #[test]

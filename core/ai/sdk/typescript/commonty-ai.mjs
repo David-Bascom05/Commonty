@@ -110,12 +110,43 @@ export class Client {
     return this.#answer();
   }
 
+  async #frame() {
+    while (!this.#queue.length) {
+      if (this.#closed) throw this.#closed;
+      await new Promise((res) => (this.#waiting = res));
+    }
+    return this.#queue.shift();
+  }
+
+  // Events until `done`. The app answers a streaming call with one answer
+  // naming the stream, then the events as lines of JSON in data frames up to
+  // an end frame
   async *#events(request) {
     this.#send(request);
+    const first = await this.#answer();
+    if (first && first.stream === "events") {
+      let pending = "";
+      for (;;) {
+        const [kind, body] = await this.#frame();
+        if (kind === "E") return;
+        if (kind !== "D") throw new SdkError("expected events");
+        pending += body.toString("utf8");
+        let at;
+        while ((at = pending.indexOf("\n")) >= 0) {
+          const line = pending.slice(0, at);
+          pending = pending.slice(at + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line);
+          yield ev;
+          if (ev.type === "done") return;
+        }
+      }
+    }
+    let ev = first;
     for (;;) {
-      const ev = await this.#answer();
       yield ev;
       if (ev.type === "done") return;
+      ev = await this.#answer();
     }
   }
 

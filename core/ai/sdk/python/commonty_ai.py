@@ -84,13 +84,32 @@ class Client:
         return self._answer()
 
     def _events(self, request):
-        """Events until `done`; each is a dict with a `type`"""
+        """Events until `done`; each is a dict with a `type`. The app answers a
+        streaming call with one answer naming the stream, then the events as
+        lines of JSON in data frames up to an end frame"""
         self._send(request)
-        while True:
-            ev = self._answer()
-            yield ev
-            if ev.get("type") == "done":
-                return
+        first = self._answer()
+        if isinstance(first, dict) and first.get("stream") == "events":
+            pending = b""
+            while True:
+                kind, body = read_frame(self._sock)
+                if kind == b"E":
+                    break
+                if kind != b"D":
+                    raise Error("expected events")
+                pending += body
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    if line:
+                        ev = json.loads(line)
+                        yield ev
+                        if ev.get("type") == "done":
+                            return
+            return
+        yield first
+        while first.get("type") != "done":
+            first = self._answer()
+            yield first
 
     def models(self, task=None):
         return self._call({"do": "ai.models", **({"task": task} if task else {})})

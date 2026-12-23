@@ -45,6 +45,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(seen[1]["do"], "ai.chat")
         self.assertEqual([e["type"] for e in events], ["text", "done"])
 
+    def test_a_streamed_chat_is_lines_in_data_frames_split_anywhere(self):
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(self.path)
+        srv.listen(1)
+
+        def run():
+            conn, _ = srv.accept()
+            with conn:
+                sdk.read_frame(conn)
+                sdk.write_frame(conn, b"J", b'{"ok":true}')
+                sdk.read_frame(conn)
+                sdk.write_frame(conn, b"J", b'{"ok":true,"stream":"events"}')
+                lines = b'{"type":"text","text":"Hi"}\n{"type":"done"}\n'
+                sdk.write_frame(conn, b"D", lines[:10])
+                sdk.write_frame(conn, b"D", lines[10:])
+                sdk.write_frame(conn, b"E")
+
+        t = threading.Thread(target=run)
+        t.start()
+        with sdk.Client(self.path) as ai:
+            types = [e["type"] for e in ai.chat([{"role": "user", "content": "x"}])]
+        t.join()
+        srv.close()
+        self.assertEqual(types, ["text", "done"])
+
     def test_an_error_answer_is_raised(self):
         t, _ = serve(self.path, [[{"ok": True}], [{"error": "not approved"}]])
         with sdk.Client(self.path) as ai:
