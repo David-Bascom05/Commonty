@@ -202,7 +202,7 @@ fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
-pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
+pub fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
 /// Files this large and up are read in parts, never held whole (`add_big`):
 /// an import holds one file at a time, and never one this large.

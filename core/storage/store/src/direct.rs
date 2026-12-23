@@ -5,6 +5,10 @@
 //! are committed once every bundle is. For files already on this device: a
 //! second, encrypted copy of them here would only fill the disk.
 //!
+//! Chunks moved out of a bundle (cleanup, re-encryption, a file shared from
+//! before chunk keys) go the same way: each is where it was until the bundle
+//! it moves to is Stored.
+//!
 //! And the other way: a bundle Stored on the boxes leaves this device's
 //! cache once its pieces are checked there (`Cached`), so the cache holds
 //! only what has no other copy.
@@ -44,7 +48,115 @@ impl Direct {
     }
 }
 
+// The bundle chunks are being moved to, in memory
+#[derive(Default)]
+struct Moved {
+    bytes: Vec<u8>,
+    chunks: Vec<(Hash, ChunkLoc)>,
+    target: Option<(u64, u64)>,
+    large: bool,
+}
+
+impl Moved {
+    fn push(&mut self, (id, loc, sealed): (Hash, ChunkLoc, Vec<u8>)) {
+        self.chunks.push((id, ChunkLoc { offset: self.bytes.len() as u64, ..loc }));
+        self.bytes.extend_from_slice(&sealed);
+    }
+}
+
 impl Client {
+    // Chunks out of their bundles into new ones, sent as they fill: which of
+    // the bundles are through. One with a chunk that does not open stays as it
+    // is. A chunk with a key of its own is copied as it is: its key goes with
+    // it, whatever the bundles' generations. One from before chunk keys moves
+    // to the new form here (storage.md, Key hierarchy, Moving to it): opened
+    // and sealed under a random key of its own. Nothing is re-encrypted for a
+    // revoke. `fresh`: sealed anew under a new key even so.
+    pub(super) fn move_chunks(&mut self, bundles: &[(Hash, Vec<Hash>)], fresh: bool) -> Result<Vec<Hash>, Error> {
+        let (mut to, mut done) = (Moved::default(), Vec::new());
+        for (b, here) in bundles {
+            let taken = match here.iter().map(|id| self.to_move(id, fresh)).collect::<Result<Vec<_>, _>>() {
+                Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
+                    eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
+                    continue;
+                }
+                taken => taken?,
+            };
+            let wanted = self.wanted_for(b);
+            let large = self.own_home.is_some() && self.cat.bundles.get(b).is_some_and(|rec| self.holds_large_file(rec));
+            for (id, loc, sealed) in taken {
+                if to.bytes.len() as u64 >= BUNDLE_TARGET || to.chunks.len() >= BUNDLE_CHUNKS {
+                    self.send_moved(std::mem::take(&mut to))?;
+                }
+                to.target = to.target.into_iter().chain(wanted).reduce(stronger);
+                to.large |= large;
+                to.push((id, loc, sealed));
+            }
+            done.push(*b);
+        }
+        self.send_moved(to)?;
+        Ok(done)
+    }
+
+    // a chunk as it goes into its new bundle, opened here before
+    fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
+        let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
+        let (sealed, key) = match loc.key {
+            Some(k) if !fresh => {
+                let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+                crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut vec![0; loc.plain as usize])?;
+                (sealed, k)
+            }
+            _ => {
+                let plain = self.read_chunk(&ChunkRef { id: *id, len: loc.plain as u64 })?;
+                let key: Key = random_bytes()?;
+                (crypto::seal_chunk(&key, id, &plain)?, key)
+            }
+        };
+        Ok((*id, ChunkLoc { sealed: sealed.len() as u32, key: Some(key), ..loc }, sealed))
+    }
+
+    /// A file's next chunks from before chunk keys, as many as fill a bundle,
+    /// sealed under keys of their own to go up (`Upload::prepare` and the
+    /// steps after it); None when it has none left. `shared_chunks` sends
+    /// what is left itself, with the client held
+    pub fn own_keys(&self, name: &str) -> Result<Option<Upload>, Error> {
+        let v = self.resolve(name)?;
+        let mut to = Moved { target: Some(ratio_for(&self.cat.rules(), &v.path)), large: self.own_home.is_some() && v.size >= LOCAL_FILE, ..Moved::default() };
+        let mut seen = HashSet::new();
+        for r in self.manifest(v)? {
+            if to.bytes.len() as u64 >= BUNDLE_TARGET || to.chunks.len() >= BUNDLE_CHUNKS {
+                break;
+            }
+            if self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()) && seen.insert(r.id) {
+                to.push(self.to_move(&r.id, true)?);
+            }
+        }
+        if to.chunks.is_empty() { Ok(None) } else { self.moved_upload(to).map(Some) }
+    }
+
+    fn send_moved(&mut self, m: Moved) -> Result<(), Error> {
+        if m.chunks.is_empty() {
+            return Ok(());
+        }
+        self.send_whole(self.moved_upload(m)?)
+    }
+
+    // the steps of an upload, one after the other
+    pub(super) fn send_whole(&mut self, up: Upload) -> Result<(), Error> {
+        let up = up.prepare()?;
+        self.start_upload(&up)?;
+        up.send()?;
+        self.finish_upload(up).map(|_| ())
+    }
+
+    fn moved_upload(&self, m: Moved) -> Result<Upload, Error> {
+        let bundle: Hash = random_bytes()?;
+        let chunks = m.chunks.into_iter().map(|(id, l)| (id, ChunkLoc { bundle, ..l })).collect();
+        let target = m.target.unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
+        Ok(self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large))
+    }
+
     /// Whether files can go straight to the boxes: this device is in the
     /// account and knows boxes. With none (an account before its first
     /// box) a file stays in this device's cache, as every save does.
@@ -138,6 +250,14 @@ impl Client {
         let bytes = std::mem::take(&mut d.bytes);
         let chunks = std::mem::take(&mut d.chunks);
         d.seen.clear();
+        // the strongest ratio its files ask for
+        let rules = self.cat.rules();
+        let target = d.files.iter().map(|f| ratio_for(&rules, f.path.as_bytes())).reduce(stronger).unwrap_or_else(|| ratio_for(&rules, b""));
+        let large = self.own_home.is_some() && d.size_hint.max(d.size()) >= LOCAL_FILE;
+        self.memory_upload(id, gen, bytes, chunks, target, large)
+    }
+
+    fn memory_upload(&self, id: Hash, gen: u64, bytes: Vec<u8>, chunks: Vec<(Hash, ChunkLoc)>, target: (u64, u64), large: bool) -> Upload {
         let rec = BundleRec {
             id,
             len: bytes.len() as u64,
@@ -147,11 +267,8 @@ impl Client {
             old: None,
             gen,
         };
-        // the strongest ratio its files ask for
-        let rules = self.cat.rules();
-        let target = d.files.iter().map(|f| ratio_for(&rules, f.path.as_bytes())).reduce(stronger).unwrap_or_else(|| ratio_for(&rules, b""));
         Upload {
-            large: self.own_home.is_some() && d.size_hint.max(d.size()) >= LOCAL_FILE,
+            large,
             source: upload::Source::Memory(Arc::new(bytes)),
             target,
             rec,

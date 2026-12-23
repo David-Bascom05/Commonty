@@ -1022,9 +1022,33 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     b.len = old.len() as u64;
     b.chunks[0].len = old.len() as u64;
     w.c.save().unwrap();
-    w.c.flush().unwrap();
+    w.c.sync().unwrap();
     let gen = w.c.ring().current().1.data;
+    // as the app does it: its flushes only close bundles for upload. While
+    // the boxes take nothing the file is where it was
+    w.c.upload_elsewhere = true;
+    for s in &w.boxes {
+        s.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(w.c.shared_chunks("photo.jpg").is_err());
+    for s in &w.boxes {
+        s.fail_puts.store(false, Ordering::SeqCst);
+    }
+    w.c.sync().unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    // sent ahead of it with the client free between the steps
+    let up = w.c.read_copy().own_keys("photo.jpg").unwrap().unwrap().prepare().unwrap();
+    assert!(w.c.start_upload(&up).unwrap());
+    w.c.put("meanwhile", b"saved").unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    up.send().unwrap();
+    w.c.finish_upload(up).unwrap();
+    assert!(w.c.own_keys("photo.jpg").unwrap().is_none());
     let shared = w.c.shared_chunks("photo.jpg").unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
     assert_eq!(shared.len(), 1);
     assert_ne!(shared[0].key, gen, "never a generation's key");
     let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();

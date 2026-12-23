@@ -269,7 +269,7 @@ impl Client {
     }
 
     // the ratio this bundle's files ask for: the strongest of them
-    fn wanted_for(&self, id: &Hash) -> Option<(u64, u64)> {
+    pub(super) fn wanted_for(&self, id: &Hash) -> Option<(u64, u64)> {
         let rules = self.cat.rules();
         let mut out: Option<(u64, u64)> = None;
         for v in &self.cat.index.versions {

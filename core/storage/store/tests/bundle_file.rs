@@ -31,8 +31,10 @@ fn a_save_goes_where_its_record_says() {
     }
 }
 
-// a bundle cleanup moved chunks out of goes once they are stored elsewhere;
-// a pin another device has on one of them stays
+// chunks cleanup moves are where they were until they are stored in another
+// bundle, and only then the one they were in goes; whether this client's
+// flushes send or only close bundles, and while a box takes nothing. A device
+// that joins at any point reads them. Another device's pin stays
 #[test]
 fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
     let body = |seed: u8, n: usize| {
@@ -40,17 +42,16 @@ fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
         blake3::Hasher::new().update(&[seed]).finalize_xof().fill(&mut v);
         v
     };
-    // a flush only closes the new bundle for upload, or the box refuses it
-    for refused in [false, true] {
+    for closes_only in [false, true] {
         let tmp = TempDir::new().unwrap();
         let boxes = Arc::new(MemStore::new(1 << 30));
         let (mut c, key) = Client::init(&tmp.path().join("phone"), "phone").unwrap();
         c.attach(1, "r", "h", "b", boxes.clone());
-        let other = |name: &str| {
+        let joins = |name: &str| {
             let mut d = Client::recover(&tmp.path().join(name), name, &key).unwrap();
             d.attach(1, "r", "h", "b", boxes.clone());
             d.sync().unwrap();
-            assert!(d.get("kept").unwrap() == body(1, 200_000), "{name}, refused: {refused}");
+            assert!(d.get("kept").unwrap() == body(1, 200_000), "{name}, closes only: {closes_only}");
             d
         };
         c.put("kept", &body(1, 200_000)).unwrap();
@@ -60,27 +61,28 @@ fn a_bundle_goes_once_its_chunks_are_stored_elsewhere() {
         let until = c.now() + 1000;
         c.cat.pins.insert(chunk, until);
         c.purge("large", "large").unwrap();
-        c.upload_elsewhere = !refused;
-        boxes.fail_puts.store(refused, Ordering::SeqCst);
+        c.upload_elsewhere = closes_only;
         let pieces = || boxes.list("pieces/").unwrap();
         let before = pieces();
+        boxes.fail_puts.store(true, Ordering::SeqCst);
         for _ in 0..3 {
-            assert!(c.gc().is_ok() || refused);
-            assert_ne!(c.cat.chunks[&chunk].bundle, old, "moved");
-            assert!(c.cat.condemned.is_empty() && before.iter().all(|p| pieces().contains(p)), "refused: {refused}");
+            let _ = c.gc();
+            assert_eq!(c.cat.chunks[&chunk].bundle, old);
+            assert!(c.cat.condemned.is_empty() && before.iter().all(|p| pieces().contains(p)));
         }
-        assert_eq!(c.cat.pins.get(&chunk), Some(&until));
         boxes.fail_puts.store(false, Ordering::SeqCst);
-        let mut second = refused.then(|| other("second"));
-        c.upload_elsewhere = false;
+        let mut second = joins("second");
+        c.gc().unwrap();
+        assert_ne!(c.cat.chunks[&chunk].bundle, old, "moved");
+        let mut third = joins("third");
         for _ in 0..3 {
             c.sync().unwrap();
             c.gc().unwrap();
-            if let Some(d) = &mut second {
-                d.sync().unwrap();
-            }
+            second.sync().unwrap();
+            third.sync().unwrap();
         }
+        assert_eq!(c.cat.pins.get(&chunk), Some(&until));
         assert!(!c.cat.bundles.contains_key(&old) && !before.iter().any(|p| pieces().contains(p)));
-        other("third");
+        joins("last");
     }
 }

@@ -558,11 +558,15 @@ fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
     a.sync().unwrap();
     a.revoke("phone").unwrap();
     a.sync().unwrap();
-    a.upload_elsewhere = true;
-    assert!(a.reencrypt().unwrap() >= 1);
+    for b in &bs {
+        b.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(a.reencrypt().is_err());
     assert!(a.cat.condemned.is_empty());
-    a.upload_elsewhere = false;
-    a.sync().unwrap();
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+    for b in &bs {
+        b.fail_puts.store(false, Ordering::SeqCst);
+    }
     assert!(a.reencrypt().unwrap() >= 1);
     assert!(!a.cat.condemned.is_empty());
     assert_eq!(a.get("a").unwrap(), data(100_000, 60));

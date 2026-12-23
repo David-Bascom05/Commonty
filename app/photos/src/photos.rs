@@ -161,6 +161,15 @@ impl Blobs for Store<'_> {
     }
 }
 
+// one bundle up through the upload steps, the client held only between them
+pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
+    let p = up.prepare().map_err(|e| e.to_string())?;
+    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+    p.send().map_err(|e| e.to_string())?;
+    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+    Ok(())
+}
+
 /// An import's writes: its files (originals, screen pictures) sealed from
 /// their source straight to the boxes together, a bundle at a time, never
 /// into this device's cache (storage's direct.rs); the rest as `Store`.
@@ -178,14 +187,7 @@ pub struct Sending<'a> {
 impl<'a> Sending<'a> {
     pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
-    // one bundle up through the upload steps, the client held only between them
-    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
-        let p = up.prepare().map_err(|e| e.to_string())?;
-        if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
-        p.send().map_err(|e| e.to_string())?;
-        for w in self.d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
-        Ok(())
-    }
+    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {

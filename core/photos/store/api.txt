@@ -178,6 +178,7 @@ crate::library: pub const MOST_READ: u64
 crate::library: pub const OPENING_MS: u64
 crate::library: pub const RECENT: u64
 crate::library: pub const WEEK: i64
+crate::library: pub fn half_name(id: &[u8; 32]) -> String
 crate::library: pub fn head_len(total: u64, duration_ms: u64) -> u64
 crate::library: pub fn import_pool() -> &'static rayon::ThreadPool
 crate::library: pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static>

@@ -2299,7 +2299,7 @@ impl Client {
         if moving.is_empty() {
             return Ok(0);
         }
-        let done = self.move_and_send(&moving, true)?;
+        let done = self.move_chunks(&moving, true)?;
         let live = self.live_chunks();
         let me = self.cat.device;
         for id in &done {
@@ -4139,15 +4139,8 @@ impl Client {
     pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
         let v = self.resolve(name)?.clone();
         let refs = self.manifest(&v)?.to_vec();
-        let legacy: Vec<Hash> = refs
-            .iter()
-            .filter(|r| self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()))
-            .map(|r| r.id)
-            .collect();
-        if !legacy.is_empty() {
-            self.move_chunks(&legacy, true)?;
-            self.flush()?;
-            self.save()?;
+        while let Some(up) = self.own_keys(name)? {
+            self.send_whole(up)?;
         }
         refs.iter()
             .map(|r| {
@@ -5835,59 +5828,6 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // Chunks moved into the open bundle, as many at a time as fill one. One
-    // with a key of its own is copied as it is: its key goes with it,
-    // whatever the bundles' generations. One from before chunk keys moves to
-    // the new form here, as cleanup repacks it anyway (storage.md, Key
-    // hierarchy, Moving to it): opened and sealed under a random key of its
-    // own. Nothing is re-encrypted for a revoke. `fresh`: sealed anew under a
-    // new key even so (the optional re-encryption).
-    fn move_chunks(&mut self, ids: &[Hash], fresh: bool) -> Result<(), Error> {
-        let (mut taken, mut bytes) = (Vec::new(), 0);
-        for id in ids {
-            let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-            let (sealed, key) = match loc.key {
-                Some(k) if !fresh => {
-                    let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-                    let mut plain = vec![0; loc.plain as usize];
-                    crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut plain)?;
-                    (sealed, k)
-                }
-                _ => {
-                    let plain = self.read_chunk(&ChunkRef { id: *id, len: loc.plain as u64 })?;
-                    let key: Key = random_bytes()?;
-                    (crypto::seal_chunk(&key, id, &plain)?, key)
-                }
-            };
-            bytes += sealed.len() as u64;
-            taken.push(pipeline::Prepared { id: *id, len: loc.plain as usize, sealed: Some(sealed), key: Some(key) });
-            if bytes >= BUNDLE_TARGET {
-                self.write_chunks(std::mem::take(&mut taken))?;
-                bytes = 0;
-            }
-        }
-        self.write_chunks(taken)
-    }
-
-    // Live chunks out of their bundles and on the boxes, a bundle at a time;
-    // which bundles. One with a chunk that does not open stays as it is.
-    fn move_and_send(&mut self, bundles: &[(Hash, Vec<Hash>)], fresh: bool) -> Result<Vec<Hash>, Error> {
-        let mut done = Vec::new();
-        for (b, here) in bundles {
-            match self.move_chunks(here, fresh) {
-                Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
-                    eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
-                }
-                r => {
-                    r?;
-                    done.push(*b);
-                }
-            }
-        }
-        self.flush()?;
-        Ok(done)
-    }
-
     // Whether every live chunk that was in a bundle is on the boxes where it
     // is now: a flush may have only sealed what was moved
     fn stored_elsewhere(&self, b: &BundleRec, live: &[Hash]) -> bool {
@@ -5899,8 +5839,7 @@ impl Client {
     // every device that is not retired has published a catalog that saw the
     // mark, because a device stops reusing a marked bundle's chunks once it has
     // seen the mark. A bundle mostly unused is repacked first: its live chunks
-    // are copied into a new bundle, and once that is stored the old one is
-    // unused.
+    // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
@@ -5918,7 +5857,7 @@ impl Client {
             .collect();
         if !repack.is_empty() {
             // a failure stops here: nothing old goes
-            report.repacked = self.move_and_send(&repack, false)?.len();
+            report.repacked = self.move_chunks(&repack, false)?.len();
         }
         let live = self.live_chunks();
         // every device that could still reuse a chunk, retired ones aside

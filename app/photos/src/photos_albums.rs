@@ -377,6 +377,22 @@ impl PhotosAlbumsExt for Device {
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
+        // files from before chunk keys get them first, the client held only
+        // between the steps, one change of an album at a time; a photo without
+        // a half has nothing to send
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        for i in &items {
+            use commonty_photos_store::library::{half_name, original_name, screen_name};
+            for n in [original_name(&i.content), screen_name(&i.id), half_name(&i.id)] {
+                let next = || self.with_client(|c| match c.own_keys(&n) {
+                    Err(commonty_storage::Error::NotFound(_)) => Ok(None),
+                    up => up.map_err(|e| e.to_string()),
+                });
+                while let Some(up) = next()? { crate::photos::send(self, up)?; }
+            }
+        }
+        drop(one);
         self.with_shared_client(ns.clone(), true, |c, client, device| {
             let way = Speak(device.as_ref());
             // the readers' phones told how many were added, signed by this
