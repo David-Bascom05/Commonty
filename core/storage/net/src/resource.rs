@@ -1,6 +1,11 @@
 //! One admission budget shared by every inbound storage transport.
 //! A permit reserves a maximum frame plus decoder/answer/RPC copies until send ends.
-use std::sync::{Arc, OnceLock};
+use crate::wire::{now, Key};
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::repair::Silences;
+use commonty_storage_core::repair::URGENT_AFTER;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -85,7 +90,7 @@ pub fn repair_rounds() -> Arc<Semaphore> {
 
 /// Fixed-width fanout; no OS thread per fleet member.
 pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
     let values: Vec<_> = (0..items.len()).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
@@ -118,20 +123,49 @@ impl<T> Said<T> {
         }
     }
 }
+fn free_of<T>(free: &Said<u64>) -> Said<T> {
+    if *free == Said::NotAsked { Said::NotAsked } else { Said::Silent }
+}
 pub type DiskSaid = (u64, u64, u64, bool);
 pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>);
-/// Short-lived advisory poll cache shared across disks. Allocation admission
-/// still checks actual durable capacity; these observations never grant space.
 /// Short-lived advisory observations of peers, shared by every disk repairer
 /// of one daemon. Each daemon (and each test world) owns its cache, so a box
 /// observed by another daemon in the same process is never reported up here.
-#[derive(Default)]
-pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>);
+/// Allocation admission still checks actual durable capacity; these
+/// observations never grant space.
+pub struct PeerCache {
+    slots: Mutex<HashMap<(Key, [u8; 32]), PeerSlot>>,
+    /// how long each place has been silent
+    pub silences: Mutex<Silences>,
+    /// what each peer last said: it stands while the peer is not asked
+    pub told: Mutex<HashMap<Key, Told>>,
+}
+#[derive(Clone, Default)]
+pub struct Told {
+    pub free: u64,
+    pub disks: Vec<DiskSaid>,
+    /// asked for its disks last, and when it is asked anything again; both
+    /// only of a box this one reaches by the Cloudflare relay alone
+    disks_at: u64,
+    next: u64,
+    pub relay: bool,
+}
+// A box only the relay reaches is asked for its room every three hours, less
+// often when there are many, so all of them take a frame an hour at most; for
+// its disks once a day; and one long silent every hour
+const ROOM_EVERY: u64 = 3 * 3600;
+const PEER_HOUR: u64 = 3600;
+const DISKS_EVERY: u64 = 86_400;
+impl Default for PeerCache {
+    fn default() -> PeerCache {
+        PeerCache { slots: Mutex::default(), silences: Mutex::new(Silences::new(now())), told: Mutex::default() }
+    }
+}
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
     pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
         let entry = {
-            let mut peers = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut peers = self.slots.lock().unwrap_or_else(|e| e.into_inner());
             if peers.len() >= 1024 && !peers.contains_key(&key) {
                 if let Some(old) = peers.keys().next().copied() { peers.remove(&old); }
             }
@@ -144,6 +178,56 @@ impl PeerCache {
         let value = fetch();
         *cached = Some((std::time::Instant::now(), value.clone()));
         value
+    }
+
+    /// The answers of the last half minute, to be asked for again
+    pub fn forget(&self) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// `key` asked for its free space and disks, one of `peers`: any time on a
+    /// way of its own, through the relay only when its time has come. Times
+    /// run `scale` times faster (a test's)
+    pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation {
+        use crate::relay_budget::{working, Work};
+        let direct = working(Work::NoRelay, || {
+            let free = Said::of(st.free());
+            let disks = if let Said::Is(_) = free { Said::of(st.disks()) } else { free_of(&free) };
+            (free, disks)
+        });
+        if direct.0 != Said::NotAsked {
+            self.told.lock().unwrap_or_else(|e| e.into_inner()).entry(*key).or_default().relay = false;
+            return direct;
+        }
+        let (t, scale) = (now(), scale.max(1));
+        let (due, disks_due) = {
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            let known = told.entry(*key).or_default();
+            known.relay = true;
+            (known.next <= t, known.disks_at == 0 || t.saturating_sub(known.disks_at) >= DISKS_EVERY / scale)
+        };
+        if !due {
+            return (Said::NotAsked, Said::NotAsked);
+        }
+        let free = Said::of(st.free());
+        let disks = match free {
+            Said::Is(_) if disks_due => Said::of(st.disks()),
+            Said::Is(_) => Said::NotAsked,
+            _ => free_of(&free),
+        };
+        let long = self.silences.lock().unwrap_or_else(|e| e.into_inner()).of(crate::config::place_id(key), t).saturating_mul(scale) >= URGENT_AFTER;
+        let pause = match free {
+            Said::Is(_) => ROOM_EVERY.max(PEER_HOUR * peers as u64),
+            Said::Silent if long => PEER_HOUR,
+            _ => 0,
+        };
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let known = told.entry(*key).or_default();
+        known.next = t + pause / scale;
+        if let Said::Is(_) = disks {
+            known.disks_at = t;
+        }
+        (free, disks)
     }
 }
 

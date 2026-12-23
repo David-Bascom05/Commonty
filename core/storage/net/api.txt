@@ -585,6 +585,11 @@ crate::reach: pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Background
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Urgent
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Work
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Work :: Any
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Work :: Check
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Work :: NoRelay
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Work :: Rebuild(u64)
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub day: u32
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub minute: u32
@@ -593,11 +598,15 @@ crate::relay_budget: impl RelayBudget :: pub fn answered(&self)
 crate::relay_budget: impl RelayBudget :: pub fn caps(&self) -> Caps
 crate::relay_budget: impl RelayBudget :: pub fn counts(&self) -> (u64, u64)
 crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str>, now: u64)
+crate::relay_budget: impl RelayBudget :: pub fn left(&self, now: u64) -> u32
+crate::relay_budget: impl RelayBudget :: pub fn may_check(&self, now: u64) -> bool
 crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
 crate::relay_budget: impl RelayBudget :: pub fn quiet(&self, now: u64) -> bool
 crate::relay_budget: impl RelayBudget :: pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64
 crate::relay_budget: impl RelayBudget :: pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64>
+crate::relay_budget: pub const BOOK: Caps
 crate::relay_budget: pub const BOX: Caps
+crate::relay_budget: pub const CHECKS: u32
 crate::relay_budget: pub const DEVICE: Caps
 crate::relay_budget: pub const HEADER: &str
 crate::relay_budget: pub const QUIET: Caps
@@ -610,7 +619,10 @@ crate::relay_budget: pub fn global() -> Arc<RelayBudget>
 crate::relay_budget: pub fn init(caps: Caps)
 crate::relay_budget: pub fn quiet_now() -> bool
 crate::relay_budget: pub fn refusal(wait: u64) -> std::io::Error
+crate::relay_budget: pub fn set_work(work: Work)
 crate::relay_budget: pub fn stretch(every: u64, quiet: bool) -> u64
+crate::relay_budget: pub fn wait_out(wait: u64) -> bool
+crate::relay_budget: pub fn working<T>(work: Work, f: impl FnOnce() -> T) -> T
 crate::relay_budget: pub struct RelayBudget
 crate::relay_check: #[derive(Default)] pub struct RelaySet
 crate::relay_check: impl RelayRole
@@ -707,6 +719,7 @@ crate::remote: pub const FAILED_US: u64
 crate::remote: pub const MOST_BLOB: u64
 crate::remote: pub const NEAR_US: u64
 crate::remote: pub const PART: u64
+crate::remote: pub const PIECE_PART: u64
 crate::remote: pub const PROBE_EVERY: u64
 crate::remote: pub const RELAY_US: u64
 crate::remote: pub fn fleet_routes(key: &Key, addrs: &[String], relay: &str, via: &[String]) -> Vec<Route>
@@ -803,13 +816,19 @@ crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T>
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Is(T)
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: NotAsked
 crate::resource: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Said<T> :: Silent
-crate::resource: #[derive(Default)] pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>)
+crate::resource: #[derive(Clone, Default)] pub struct Told
+crate::resource: #[derive(Clone, Default)] pub struct Told :: pub disks: Vec<DiskSaid>
+crate::resource: #[derive(Clone, Default)] pub struct Told :: pub free: u64
+crate::resource: #[derive(Clone, Default)] pub struct Told :: pub relay: bool
 crate::resource: impl Budget
 crate::resource: impl Budget :: pub fn frame(&self) -> Option<OwnedSemaphorePermit>
 crate::resource: impl Budget :: pub fn frame_until(&self, deadline: std::time::Instant) -> Option<OwnedSemaphorePermit>
 crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) -> Self
 crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
+crate::resource: impl Default for PeerCache
 crate::resource: impl PeerCache
+crate::resource: impl PeerCache :: pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation
+crate::resource: impl PeerCache :: pub fn forget(&self)
 crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
 crate::resource: impl<T> Said<T>
 crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
@@ -822,6 +841,9 @@ crate::resource: pub fn network() -> &'static Budget
 crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
+crate::resource: pub struct PeerCache
+crate::resource: pub struct PeerCache :: pub silences: Mutex<Silences>
+crate::resource: pub struct PeerCache :: pub told: Mutex<HashMap<Key, Told>>
 crate::resource: pub type DiskSaid = (u64, u64, u64, bool)
 crate::resource: pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>)
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart
@@ -887,6 +909,7 @@ crate::server: pub fn spot_body(a: &spot::Answer) -> Vec<u8>
 crate::server: pub struct PieceServer
 crate::server: pub struct PieceServer :: pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>
 crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
+crate::service: impl Frames for Shared
 crate::service: impl Repairer
 crate::service: impl Repairer :: pub fn bind(&self)
 crate::service: impl Repairer :: pub fn book_next(&self) -> Option<u64>
@@ -961,6 +984,7 @@ crate::status: pub const HISTORY_ALERT_PERCENT: u64
 crate::status: pub const LIST_STALE: &str
 crate::status: pub const ONE_COPY: &str
 crate::status: pub const ROUNDS_STALE: u64
+crate::status: pub fn behind_words(behind: usize, by_relay: &[&str]) -> String
 crate::status: pub fn last_round_path(cfg: &BoxConfig) -> PathBuf
 crate::status: pub fn now_status(cfg: &BoxConfig, store: Arc<dyn PieceStore>, owners: &[Key]) -> Value
 crate::status: pub fn read_round(cfg: &BoxConfig) -> Option<Value>
@@ -1050,6 +1074,7 @@ crate::wire: pub fn names_body(names: &[String]) -> Vec<u8>
 crate::wire: pub fn names_of(body: &[u8]) -> Vec<String>
 crate::wire: pub fn now() -> u64
 crate::wire: pub fn request_id(frame: &[u8]) -> Result<[u8; 32], Error>
+crate::wire: pub fn skip(secs: u64)
 crate::wire: pub fn unhex32(s: &str) -> Option<Key>
 crate::wire: pub fn unhex_vec(s: &str) -> Option<Vec<u8>>
 crate::wire: pub type Key = [u8; 32]

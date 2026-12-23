@@ -253,6 +253,7 @@ impl Worker {
                 "stripes": r.stripes, "rebuilt": r.rebuilt, "removed": r.removed,
                 "bad_pieces": r.bad_pieces, "waiting": r.waiting, "stuck": r.stuck,
                 "no_room": r.no_room, "lease_refused": r.lease_refused,
+                "relay_only": r.relay_only,
             }}),
         )
     }

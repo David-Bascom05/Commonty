@@ -378,10 +378,33 @@ pub fn unhex_vec(s: &str) -> Option<Vec<u8>> {
 }
 
 pub fn now() -> u64 {
+    clock() + AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn clock() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+static AHEAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SKIPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Days of repair in a moment, a test's: this process's clock goes `secs`
+/// ahead, and from then on `pause` moves it on in place of waiting
+#[doc(hidden)]
+pub fn skip(secs: u64) {
+    SKIPS.store(true, std::sync::atomic::Ordering::Relaxed);
+    AHEAD.fetch_add(secs, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn pause(secs: u64) {
+    if SKIPS.load(std::sync::atomic::Ordering::Relaxed) {
+        skip(secs);
+    } else {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+    }
 }
 
 // a list of names, one per line, as LIST answers

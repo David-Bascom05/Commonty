@@ -1096,8 +1096,13 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   there twice. The older copy's box stays the kept one while its copy is
   whole; a rebuilt copy on a box with a lower number goes after the owner's
   next sync, one with a higher number stays as a double.
-  Silence is counted from the last answer to the last question in vain. Time
-  in which this box did not ask, its relay budget spent, is no silence.
+  A box that only the Cloudflare relay reaches carries few pieces a day
+  (docs/internal/cloudflare-budget.md): what is lost comes before looking
+  after what is not, and the box says how many pieces it is behind and which
+  box only the relay reaches.
+  A round in which this box may not ask, its relay budget spent, adds nothing
+  to a box's silence. A box off the list, or a disk its box names no more, is
+  silent from its last answer like any other.
 - A box that holds only doubles of a stripe counts as one that holds nothing:
   when no other has room, it takes the next lost piece, and its doubles stay.
   Boxes of 0.46 find no room there; a newer one does it for them after twice

@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST};
+use commonty_storage_core::repair::{give_way_to, plan, repairer, tasks_for, threshold, Report as Seen, LOST, URGENT_AFTER};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -360,6 +360,12 @@ pub struct Report {
     // stripes with a holder this box did not ask, its relay budget spent:
     // nothing known against that holder, nothing done
     pub not_asked: usize,
+    // rebuilds due that wait for the relay's frames
+    pub put_off: usize,
+    // pieces this box's records miss, all of them, while a box is gone, and
+    // the boxes only the Cloudflare relay reaches, which is why
+    pub behind: usize,
+    pub relay_only: Vec<String>,
 }
 
 impl Report {
@@ -383,6 +389,11 @@ impl Report {
         self.short_stripes += o.short_stripes;
         self.retained += o.retained;
         self.not_asked += o.not_asked;
+        self.put_off += o.put_off;
+        self.behind = self.behind.max(o.behind);
+        for b in o.relay_only.iter().filter(|b| !self.relay_only.contains(b)).cloned().collect::<Vec<_>>() {
+            self.relay_only.push(b);
+        }
     }
 }
 
@@ -398,8 +409,12 @@ impl Fleet {
 
 // a piece checked whole against the signed fingerprint
 pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
+    good_file(store, &piece_name(&st.bundle, st.k, st.m, piece), st, piece)
+}
+
+fn good_file(store: &dyn PieceStore, name: &str, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
     let fp = st.fingerprints.get(piece as usize)?;
-    let file = store.get(&piece_name(&st.bundle, st.k, st.m, piece)).ok()?;
+    let file = store.get(name).ok()?;
     let (head, data) = piece::verify(&file, fp).ok()?;
     if head.len != st.piece_len || head.index != piece || head.bundle != st.bundle {
         return None;
@@ -641,6 +656,35 @@ pub struct Helpers<'a> {
     // a sibling's copy whose header checks out has a random block read too,
     // one time in this many: SPOT_EVERY; 0 never, 1 always
     pub spots: u32,
+    pub frames: &'a dyn Frames,
+}
+
+// What asking a box costs that only the Cloudflare relay reaches: this box has
+// few frames a day (relay_budget.rs in core/storage/net). Repair says before
+// each stripe, and again before a rebuild, what the next questions are for;
+// one with no frame for it is not asked (boxes::NotAsked), at no cost
+pub trait Frames {
+    // the stripe is only looked after
+    fn look(&self);
+    // a piece of it is to be rebuilt, which takes about `frames`: whether
+    // they are there, all of them
+    fn rebuild(&self, frames: u32) -> bool;
+}
+
+// every box is asked, always
+pub struct Unmetered;
+impl Frames for Unmetered {
+    fn look(&self) {}
+    fn rebuild(&self, _: u32) -> bool {
+        true
+    }
+}
+
+// the most a rebuild of one stripe sends: of each holder its receipt, its
+// record and the account; k pieces of at most two messages, and the piece, its
+// receipt and record to the box it goes to
+fn frames_for(st: &Stripe) -> u32 {
+    4 * st.n() + 2 * st.k
 }
 
 // When each holder (place, piece) first failed to serve its piece. A box that
@@ -740,35 +784,60 @@ pub enum Asked {
     NotAsked,
 }
 
-// How long each place has been silent: from its last answer to the last time
-// it was asked in vain. Time in which nobody asked is never silence, before
-// the first question in vain or after the last.
+// How long each place has been silent, round by round: since its last answer,
+// or since the start for one never heard. Only this box's own refusal to ask
+// holds the clock, in the round of the refusal and no longer: a place the
+// round says nothing of (a box off the list, a disk its box no longer names)
+// grows silent like one that does not answer.
 pub struct Silences {
     started: u64,
-    // place -> (the last answer, or the last time nothing was known against
-    // it; the last question in vain since)
-    at: BTreeMap<u64, (u64, Option<u64>)>,
+    round: u64,
+    at: BTreeMap<u64, Heard>,
+}
+
+#[derive(Clone, Copy)]
+struct Heard {
+    // the last answer, or, with nothing against the place since, the last
+    // round that did not ask
+    from: u64,
+    // the last question in vain since then
+    vain: Option<u64>,
+    // the last round that did not ask
+    unasked: u64,
 }
 
 impl Silences {
     pub fn new(started: u64) -> Silences {
-        Silences { started, at: BTreeMap::new() }
+        Silences { started, round: 0, at: BTreeMap::new() }
+    }
+
+    // a round begins: what the last one did not ask no longer holds
+    pub fn begin(&mut self) {
+        self.round += 1;
     }
 
     pub fn note(&mut self, place: u64, asked: Asked, now: u64) {
-        let e = self.at.entry(place).or_insert((self.started, None));
+        let e = self.at.entry(place).or_insert(Heard { from: self.started, vain: None, unasked: 0 });
         match asked {
-            Asked::Answered => *e = (now, None),
-            Asked::Silent => e.1 = Some(now),
-            Asked::NotAsked if e.1.is_none() => e.0 = now,
-            Asked::NotAsked => {}
+            Asked::Answered => (e.from, e.vain) = (now, None),
+            Asked::Silent => e.vain = Some(now),
+            Asked::NotAsked => {
+                e.unasked = self.round;
+                if e.vain.is_none() {
+                    e.from = now;
+                }
+            }
         }
     }
 
-    // a place never heard of (a box no list names) is silent since the start
+    pub fn places(&self) -> impl Iterator<Item = u64> + '_ {
+        self.at.keys().copied()
+    }
+
     pub fn of(&self, place: u64, now: u64) -> u64 {
         match self.at.get(&place) {
-            Some((from, vain)) => vain.map_or(0, |v| v.saturating_sub(*from)),
+            Some(e) if e.unasked == self.round => e.vain.map_or(0, |v| v.saturating_sub(e.from)),
+            Some(e) => now.saturating_sub(e.from),
             None => now.saturating_sub(self.started),
         }
     }
@@ -976,7 +1045,8 @@ pub fn run_box_batch(
     Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
 }
 
-fn run_box_names(
+// this box's round over the stripes named, whatever their turn
+pub fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
 ) -> Report {
@@ -1013,6 +1083,7 @@ fn run_box_names(
         }
         let name = stripe_name(&st.bundle, st.k, st.m);
         report.stripes += 1;
+        h.frames.look();
         let mut changed = false;
         // my own copies: read in full when their turn comes, else their header
         // and length, and in full when those look wrong; one bad in full is
@@ -1174,10 +1245,16 @@ fn run_box_names(
             let late = threshold(p.spare).saturating_mul(2);
             tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
         }
+        if !tasks.is_empty() && !h.frames.rebuild(frames_for(&st)) && not_asked {
+            report.put_off += tasks.len();
+            tasks.clear();
+        }
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep
             // one reconstruction for the admitted tasks in this stripe.
             let mut reconstructed = None;
+            let owed = tasks.len();
+            let before = report.rebuilt;
             {
                 for t in tasks {
                     let Some(target) = fleet.store(t.target) else {
@@ -1197,7 +1274,7 @@ fn run_box_names(
                         continue;
                     }
                     if reconstructed.is_none() {
-                        reconstructed = gather(fleet, &st, &seen);
+                        reconstructed = gather(fleet, &st, &seen, mine.as_ref(), not_asked);
                     }
                     let Some(all) = reconstructed.as_ref() else { continue };
                     let data = &all[t.piece as usize];
@@ -1229,6 +1306,17 @@ fn run_box_names(
                     // an uncommitted copy stays: deleting it could take a copy
                     // another box wrote and committed meanwhile
                 }
+            }
+            if report.rebuilt - before == owed {
+                for i in 0..st.n() {
+                    let read = read_name(&st, i);
+                    if mine.exists(&read).unwrap_or(false) {
+                        let _ = mine.delete(&read);
+                    }
+                }
+            } else if let Some(all) = reconstructed.as_ref().filter(|_| not_asked) {
+                // read over the relay and not used: never read twice
+                keep_read(mine.as_ref(), &st, all, &own_good);
             }
         }
         // A copy of mine goes only when the owner's record leaves it out and
@@ -1328,11 +1416,38 @@ fn run_box_names(
 }
 
 // every piece of a stripe, rebuilt from any k good ones the siblings hold
-fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
+// a piece read for a rebuild that is not done yet, kept on this box's own
+// disk in the owner's space; no box is served one (server.rs, may)
+pub const READ: &str = "rebuild/";
+fn read_name(st: &Stripe, piece: u32) -> String {
+    format!("{READ}{}.{}-{}.{piece}", hex(&st.bundle), st.k, st.m)
+}
+fn keep_read(mine: &dyn PieceStore, st: &Stripe, data: &[Vec<u8>], own: &BTreeSet<u32>) {
+    // any k do, and this box's own copies are there anyway
+    for i in (0..st.n()).filter(|i| !own.contains(i)).take((st.k as usize).saturating_sub(own.len())) {
+        let name = read_name(st, i);
+        let (file, fp) = piece::make(&st.bundle, i, st.k, st.m, &data[i as usize]);
+        if st.fingerprints.get(i as usize) == Some(&fp) && !mine.exists(&name).unwrap_or(true) {
+            let _ = mine.put(&name, &file);
+        }
+    }
+}
+fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen], mine: &dyn PieceStore, keep: bool) -> Option<Vec<Vec<u8>>> {
     let (k, m) = (st.k as usize, st.m as usize);
     let mut pieces: Vec<Option<Vec<u8>>> = vec![None; k + m];
     let mut have = 0;
+    // read for it before
+    for i in 0..st.n() {
+        if have < k && mine.exists(&read_name(st, i)).unwrap_or(false) {
+            pieces[i as usize] = good_file(mine, &read_name(st, i), st, i);
+            have += pieces[i as usize].is_some() as usize;
+        }
+    }
+    let mut fresh: Vec<u32> = Vec::new();
     for s in seen.iter().filter(|s| s.alive) {
+        if have >= k {
+            break;
+        }
         let i = s.holder.piece as usize;
         if i >= k + m || pieces[i].is_some() {
             continue;
@@ -1341,13 +1456,57 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
             if let Some(data) = good_piece(store.as_ref(), st, i as u32) {
                 pieces[i] = Some(data);
                 have += 1;
-                if have == k {
-                    break;
-                }
+                fresh.push(i as u32);
+            }
+        }
+    }
+    if have < k && keep {
+        for i in fresh.into_iter().filter(|i| !mine.exists(&piece_name(&st.bundle, st.k, st.m, *i)).unwrap_or(true)) {
+            if let Some(data) = &pieces[i as usize] {
+                let _ = mine.put(&read_name(st, i), &piece::make(&st.bundle, i, st.k, st.m, data).0);
             }
         }
     }
     erasure::restore(&pieces, k, m, st.piece_len as usize).ok()
+}
+
+// Stripes this box holds a record of that miss a piece, by the holders the
+// record names and how long each has been silent: read on this box alone, no
+// box asked
+#[derive(Default)]
+pub struct Missing {
+    pub pieces: usize,
+    // the stripes with one due whose rebuild falls to this box
+    pub mine: Vec<String>,
+    // where to go on; None once the records are all read
+    pub next: Option<String>,
+}
+
+pub fn missing(
+    mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize,
+) -> std::io::Result<Missing> {
+    let page = mine.list_page("stripes/", after, limit)?;
+    let mut out = Missing { next: page.last().filter(|_| page.len() >= limit).cloned(), ..Default::default() };
+    for name in page {
+        let Some(st) = mine.get(&name).ok().and_then(|b| Stripe::decode(&b).ok()) else { continue };
+        if crate::shared::check_stripe(&st).is_err() || !st.valid(owner) {
+            continue;
+        }
+        // the shortest silence of a piece's holders
+        let of = |piece: u64| {
+            let holders = st.holders.iter().filter(|h| h.piece == piece);
+            holders.map(|h| if h.place == me { 0 } else { silence(h.place) }).min().unwrap_or(LOST)
+        };
+        let lost: Vec<(u64, u64)> = (0..st.n() as u64).map(|i| (i, of(i))).filter(|(_, s)| *s >= URGENT_AFTER).collect();
+        out.pieces += lost.len();
+        let Some(spare) = (st.n() as u64 - lost.len() as u64).checked_sub(st.k as u64) else { continue };
+        let up: BTreeSet<u64> = st.holders.iter().map(|h| h.place).filter(|p| *p == me || silence(*p) < URGENT_AFTER).collect();
+        let up: Vec<u64> = up.into_iter().collect();
+        if lost.iter().any(|(piece, s)| *s >= threshold(spare) && repairer(&up, *piece) == Some(me)) {
+            out.mine.push(name);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

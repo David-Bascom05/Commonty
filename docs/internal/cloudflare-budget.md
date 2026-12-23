@@ -206,6 +206,21 @@ members' devices at one box          600   all but RELAY_RESERVED (40%), which i
                                            owner's devices
 ```
 
+A box's 200 a day are shared out in this order (relay_budget.rs, service.rs):
+
+```
+the reach book     40 a day and 2 a minute that nothing else may use
+rebuilds           before anything else of the 160 left; one starts only when
+                   all its frames are there, waits out a full minute, and what
+                   it read stays on the box's disk until it is done
+room and disks     of a box only the relay reaches: every 3 hours, every
+                   hour for all of them together at most; disks once a day
+checks             60 at most, spread over the day, none while a rebuild waits
+```
+
+A box reached any other way is asked as always, at no cost here. Which stripes
+miss a piece a box reads from its own records, so finding out costs no frame.
+
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).
 The reserve is kept within each minute as well as each day, so `box` (the

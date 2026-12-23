@@ -5,7 +5,7 @@
 //! with three boxes in one house its pieces elsewhere were rebuilt there
 use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
-use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, WEEK};
+use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, Unmetered, WEEK};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -129,6 +129,7 @@ impl World {
                     continue;
                 }
                 allowance.lock().unwrap().now = now;
+                silences.begin();
                 let (mut places, mut stores) = (vec![], vec![]);
                 for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me)) {
                     let s: Arc<dyn PieceStore> = if self.houses[i] == self.houses[me] {
@@ -151,7 +152,7 @@ impl World {
                     places.push(p);
                     stores.push(Some(s));
                 }
-                let h = Helpers { spots: 8, arbiter: &arbiter, throttle, now, full: FullCheck { since: now, every: WEEK }, quiet };
+                let h = Helpers { spots: 8, arbiter: &arbiter, throttle, now, full: FullCheck { since: now, every: WEEK }, quiet, frames: &Unmetered };
                 let (rep, next, done, _, _) =
                     run_box_batch(&Fleet { places, stores }, 0, &owner, &|p| silences.of(p, now), &h, after, 32, u64::MAX).unwrap();
                 *after = if done { String::new() } else { next };
@@ -204,18 +205,26 @@ fn a_box_that_is_gone_is_still_found_out() {
 #[test]
 fn time_nobody_asked_is_no_silence() {
     let mut s = Silences::new(100);
-    assert_eq!(s.of(1, 400), 300, "a place no one names");
-    s.note(1, Asked::NotAsked, 400);
-    assert_eq!(s.of(1, 90_000), 0);
+    let mut round = |asked: Option<Asked>, now: u64| {
+        s.begin();
+        if let Some(a) = asked {
+            s.note(1, a, now);
+        }
+        s.of(1, now)
+    };
+    assert_eq!(round(None, 400), 300, "a place no one names");
+    assert_eq!(round(Some(Asked::NotAsked), 700), 0);
+    assert_eq!(round(Some(Asked::NotAsked), 90_000), 0);
     // asked in vain once after a day without asking: silent from there
-    s.note(1, Asked::NotAsked, 90_000);
-    s.note(1, Asked::Silent, 90_300);
-    assert_eq!(s.of(1, 90_300), 300);
-    // and no more by the clock alone
-    s.note(1, Asked::NotAsked, 170_000);
-    assert_eq!(s.of(1, 170_000), 300);
-    s.note(1, Asked::Silent, 170_300);
-    assert_eq!(s.of(1, 170_300), 80_300);
-    s.note(1, Asked::Answered, 170_600);
-    assert_eq!(s.of(1, 170_900), 0);
+    assert_eq!(round(Some(Asked::Silent), 90_300), 300);
+    // and no more by the clock alone while it may not ask
+    assert_eq!(round(Some(Asked::NotAsked), 170_000), 300);
+    assert_eq!(round(Some(Asked::Silent), 170_300), 80_300);
+    assert_eq!(round(Some(Asked::Answered), 170_600), 0);
+    // named no more: not asked for either, and no refusal of ours
+    assert_eq!(round(None, 170_900), 300);
+    assert_eq!(round(None, 260_000), 89_400);
+    // nor does a refusal hold the clock past its round
+    assert_eq!(round(Some(Asked::NotAsked), 260_300), 0);
+    assert_eq!(round(None, 260_900), 600);
 }

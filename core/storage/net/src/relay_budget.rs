@@ -37,6 +37,13 @@ pub const BOX: Caps = Caps { minute: 10, day: 200 };
 pub const DEVICE: Caps = Caps { minute: 10, day: 100 };
 // any node while the fleet is quiet, urgent requests only
 pub const QUIET: Caps = Caps { minute: 2, day: 30 };
+// of a box's, what only the reach book's asks may use: the book is what takes
+// a box's traffic off the relay (book_asks.rs says how many it needs)
+pub const BOOK: Caps = Caps { minute: 2, day: 40 };
+// of a box's day, the most that goes to looking after pieces nobody misses,
+// spread over it, so a loss found late finds frames
+pub const CHECKS: u32 = 60;
+const CHECKS_AT_ONCE: u32 = 8;
 
 // what the storage Worker says of the fleet's budget, on its answers
 pub const HEADER: &str = "x-commonty-budget";
@@ -61,6 +68,7 @@ struct State {
     in_minute: u32,
     day: u64,
     in_day: u32,
+    in_checks: u32,
     quiet_day: u32,
     quiet_until: u64,
     sent: u64,
@@ -98,6 +106,7 @@ impl RelayBudget {
         if st.day != day {
             st.day = day;
             st.in_day = 0;
+            st.in_checks = 0;
             st.quiet_day = 0;
         }
         let quiet = now < st.quiet_until;
@@ -105,7 +114,19 @@ impl RelayBudget {
             st.refused += 1;
             return Err(st.quiet_until - now);
         }
-        let caps = if quiet { QUIET } else { self.caps };
+        let work = WORK.with(|w| w.get());
+        if urgency == Urgency::Background && work == Work::NoRelay {
+            return Err(60 - now % 60);
+        }
+        let mut caps = if quiet { QUIET } else { self.caps };
+        if urgency == Urgency::Background {
+            let kept = self.kept();
+            caps = Caps { minute: caps.minute - kept.minute, day: caps.day - kept.day };
+            if work == Work::Check && st.in_checks >= checks_by(now) {
+                st.refused += 1;
+                return Err(86_400 / u64::from(CHECKS));
+            }
+        }
         let used_day = if quiet { st.quiet_day } else { st.in_day };
         let minute_cap = caps.minute.min(self.caps.minute);
         if used_day >= caps.day {
@@ -121,9 +142,32 @@ impl RelayBudget {
             st.quiet_day += 1;
         } else {
             st.in_day += 1;
+            st.in_checks += (work == Work::Check) as u32;
         }
         st.sent += 1;
         Ok(())
+    }
+
+    // what of a box's caps background work leaves alone
+    fn kept(&self) -> Caps {
+        if self.caps == BOX { BOOK } else { Caps { minute: 0, day: 0 } }
+    }
+
+    // the frames background work still has today
+    pub fn left(&self, now: u64) -> u32 {
+        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        if now < st.quiet_until || self.backoff.waiting(now).is_some() {
+            return 0;
+        }
+        let used = if st.day == now / 86_400 { st.in_day } else { 0 };
+        (self.caps.day - self.kept().day).saturating_sub(used)
+    }
+
+    // whether the day's share of checks has room for one more stripe
+    pub fn may_check(&self, now: u64) -> bool {
+        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        let used = if st.day == now / 86_400 { st.in_checks } else { 0 };
+        used + CHECKS_AT_ONCE / 2 <= checks_by(now)
     }
 
     // the Worker refused (429) or failed (5xx): nothing through the relay
@@ -156,6 +200,50 @@ impl RelayBudget {
         let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         (st.sent, st.refused)
     }
+}
+
+// the checks a day may have made by `now`
+fn checks_by(now: u64) -> u32 {
+    (u64::from(CHECKS) * (now % 86_400) / 86_400) as u32 + CHECKS_AT_ONCE
+}
+
+/// What this thread's background frames are for (repair::Frames)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Any,
+    // boxes reached some other way only: no frame is asked for
+    NoRelay,
+    // looking after pieces nobody misses
+    Check,
+    // a rebuild: a minute's cap is waited out, until the time given (wire::now)
+    Rebuild(u64),
+}
+
+thread_local! {
+    static WORK: Cell<Work> = const { Cell::new(Work::Any) };
+}
+
+pub fn set_work(work: Work) {
+    WORK.with(|w| w.set(work));
+}
+
+/// `f` with this thread's frames for `work`
+pub fn working<T>(work: Work, f: impl FnOnce() -> T) -> T {
+    let was = WORK.with(|w| w.replace(work));
+    let out = f();
+    set_work(was);
+    out
+}
+
+// a rebuild's frame refused for `wait` seconds: whether it is worth waiting
+// (the minute's cap, never the day's), and waited
+pub fn wait_out(wait: u64) -> bool {
+    let Work::Rebuild(until) = WORK.with(|w| w.get()) else { return false };
+    if wait > 60 || crate::wire::now() + wait > until {
+        return false;
+    }
+    crate::wire::pause(wait);
+    true
 }
 
 fn parse_quiet(v: &str) -> Option<u64> {
@@ -237,18 +325,26 @@ mod tests {
     #[test]
     fn a_minute_and_a_day_are_capped() {
         let b = RelayBudget::new(BOX);
-        for _ in 0..BOX.minute {
+        for _ in 0..BOX.minute - BOOK.minute {
             assert!(b.take(Urgency::Background, T).is_ok());
         }
         assert_eq!(b.take(Urgency::Background, T), Err(60 - T % 60));
+        for _ in 0..BOOK.minute {
+            assert!(b.take(Urgency::Urgent, T).is_ok(), "the book's own frames");
+        }
         assert_eq!(b.take(Urgency::Urgent, T + 59), Err(1), "urgent counts in the same minute");
         let mut t = T + 60;
-        while b.counts().0 < u64::from(BOX.day) {
+        for _ in 0..BOX.day {
             for _ in 0..BOX.minute {
                 let _ = b.take(Urgency::Background, t);
             }
             t += 60;
-            assert!(t < T + 80_000, "never reached the day's cap");
+        }
+        assert_eq!(b.counts().0, u64::from(BOX.day - BOOK.day + BOOK.minute), "background leaves the book its frames");
+        assert_eq!(b.left(t), 0);
+        for _ in 0..BOX.day {
+            let _ = b.take(Urgency::Urgent, t);
+            t += 60;
         }
         assert!(b.take(Urgency::Background, t).is_err());
         let (n, _) = b.counts();
@@ -256,6 +352,24 @@ mod tests {
         let wait = b.take(Urgency::Urgent, t).unwrap_err();
         assert_eq!(t + wait, (T / 86_400 + 1) * 86_400, "until midnight UTC");
         assert!(b.take(Urgency::Background, (T / 86_400 + 1) * 86_400).is_ok(), "a new day");
+    }
+
+    #[test]
+    fn checks_are_spread_over_the_day_and_leave_rebuilds_their_frames() {
+        let b = RelayBudget::new(BOX);
+        let day = T / 86_400 * 86_400;
+        let check = |t| working(Work::Check, || b.take(Urgency::Background, t).is_ok());
+        let mut by_hour = [0; 24];
+        for m in 0..24 * 60 {
+            by_hour[m as usize / 60] += (0..5).filter(|_| check(day + m * 60)).count();
+        }
+        let sent: usize = by_hour.iter().sum();
+        assert!(sent as u32 <= CHECKS + CHECKS_AT_ONCE && sent as u32 >= CHECKS, "{by_hour:?}");
+        assert!(by_hour[1..].iter().all(|n| (2..=3).contains(n)), "{by_hour:?}");
+        assert_eq!(b.left(day + 86_399) as usize, (BOX.day - BOOK.day) as usize - sent);
+        assert!(working(Work::NoRelay, || b.take(Urgency::Background, day + 86_400)).is_err());
+        assert!(b.take(Urgency::Background, day + 86_400).is_ok(), "and nothing counted for it");
+        assert!(!wait_out(1), "only a rebuild waits");
     }
 
     #[test]

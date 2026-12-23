@@ -31,6 +31,9 @@ fn blob_size(fixed: &[u8]) -> io::Result<u64> {
 // reads are asked for in parts no larger than this: a part is one message
 // through the relay
 pub const PART: u64 = 8 << 20;
+// a piece's first part: a piece of 8 MiB, half of a full bundle, comes with
+// its header in one message. A box of 0.46 answers up to 15 MiB at once
+pub const PIECE_PART: u64 = 10 << 20;
 
 // How to reach a box: on the transport (direct, or through a box's relay),
 // straight on a network both share (Noise), or through the Cloudflare relay.
@@ -293,7 +296,11 @@ impl RemoteStore {
             if let Some(wait) = self.box_backoff.waiting(now()) {
                 return Err(crate::relay_budget::refusal(wait));
             }
-            b.take(urgency, now()).map_err(crate::relay_budget::refusal)?;
+            while let Err(wait) = b.take(urgency, now()) {
+                if !crate::relay_budget::wait_out(wait) {
+                    return Err(crate::relay_budget::refusal(wait));
+                }
+            }
         }
         let mut resp = self
             .agent
@@ -587,9 +594,10 @@ impl PieceStore for RemoteStore {
         let mut out = Vec::new();
         let mut cap = MOST_BLOB;
         let mut sized = !name.starts_with("pieces/");
+        let want = if sized { PART } else { PIECE_PART };
         loop {
-            let part = self.part(name, out.len() as u64, PART)?;
-            let short = (part.len() as u64) < PART;
+            let part = self.part(name, out.len() as u64, want)?;
+            let short = (part.len() as u64) < want;
             out.extend_from_slice(&part);
             // a piece says its own size in its header: no more is taken
             if !sized && out.len() >= piece::fixed_size() {

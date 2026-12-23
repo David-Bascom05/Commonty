@@ -626,7 +626,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
                     full: commonty_storage::repair::FullCheck::ALWAYS,
-                    quiet: &commonty_storage::repair::Quiet::default(),
+                    quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
                 },
             );
         })
@@ -785,7 +785,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
-                quiet: &commonty_storage::repair::Quiet::default(),
+                quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
             },
         );
         b_store.put(&rec_name, &b_record).unwrap();
@@ -799,7 +799,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
-                quiet: &commonty_storage::repair::Quiet::default(),
+                quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
             },
         );
         assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
@@ -1158,7 +1158,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
-                quiet: &commonty_storage::repair::Quiet::default(),
+                quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
             },
         )
     };
@@ -1257,7 +1257,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
             throttle: &Throttle::new(0),
             now: 2_000_000,
             full: commonty_storage::repair::FullCheck::ALWAYS,
-            quiet: &commonty_storage::repair::Quiet::default(),
+            quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
         })
     };
     // signed having seen the first rebuild only: the second stays
