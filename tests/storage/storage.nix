@@ -17,6 +17,8 @@
   # (tests/storage/mixed.nix); each becomes this release in place by
   # /etc/next/bin/switch-to-configuration
   older ? [ ],
+  # pools and TPM key kept over a power cut, which boots the box as installed
+  persist ? false,
   # all boxes in the first home, finding each other only by what the storage
   # Worker and the boxes say, at the relay's real caps
   flat ? false,
@@ -153,6 +155,7 @@ let
     text = builtins.readFile ../../os/base/disks/unlock/lib.sh + ''
       dir=/boot/commonty/unlock
       mkdir -p "$dir" /var/lib/commonty
+      ${lib.optionalString persist "if [ -s /var/lib/commonty/box-key.spki ]; then exit 0; fi"}
       primary
       signed_boot_policy
       tpm2_create -Q -C "$work/primary.ctx" -G ecc256:ecdsa-sha256 -L "$work/policy" \
@@ -172,8 +175,16 @@ let
     pkgs.writeShellScript "test-pool" (
       ''
         set -eu
+        ${lib.optionalString persist ''
+          if zpool import -f -d /dev data 2>/dev/null; then
+            zfs load-key -L file:///var/lib/test-data.key data/enc
+            zfs mount data/enc/data
+            exit 0
+          fi
+        ''}
         zpool create -f -o ashift=12 -O mountpoint=none data /dev/vdb
         head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/data.key
+        ${lib.optionalString persist "cp /run/data.key /var/lib/test-data.key"}
         zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/data.key \
           -o mountpoint=none data/enc
         zfs create -o mountpoint=/data data/enc/data
