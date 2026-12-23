@@ -741,6 +741,7 @@ impl Content<'_> {
     }
 
     pub(super) fn commit_recovery_manifest(&mut self,_sealed:&[u8])->Result<(),String>{
+        if !commonty_storage::protection::ON{return Ok(());}
         *self.recovery_checks.lock().map_err(err)?=Checks{remaining:self.recovery_work_budget,..Default::default()};
         let prefix=prefix(&self.namespace);
         let homes:BTreeSet<_>=self.boxes.iter().filter(|b|b.store.retention_capability().unwrap_or(false)).filter_map(|b|b.home).collect();

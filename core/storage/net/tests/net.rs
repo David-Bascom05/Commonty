@@ -1810,12 +1810,20 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
     a.put("later", &data(100_000, 33)).unwrap();
     a.sync().unwrap();
 
-    // Even with no grace, account removal is not retention expiry evidence.
+    // Even with no grace, account removal is not retention expiry evidence:
+    // with protection nothing goes. Without it the space does, theirs alone
+    let on = commonty_storage::protection::ON;
     for bx in &w.boxes {
-        assert_eq!(bx.removed.erase(bx.disk.root(), &other.owner(), now()).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let r = bx.removed.erase(bx.disk.as_ref(), &other.owner(), now());
+        if on {
+            assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        } else {
+            assert!(r.unwrap() > 0);
+        }
     }
     for (i, before) in a_before.iter().enumerate() {
-        assert!(theirs(i).exists());
+        let left = w.boxes[i].store.list(&owner_prefix(&other.owner())).unwrap();
+        assert_eq!(left.is_empty(), !on, "box{i} still holds {left:?}");
         let now_a = w.boxes[i].store.list("").unwrap();
         // a catalog's mark is replaced by its next one, and the old taken away
         let mark = |n: &String| n.rsplit_once("index/").is_some_and(|(_, m)| m.contains('.'));

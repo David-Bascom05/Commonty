@@ -631,6 +631,8 @@ impl Client {
     // and unknown writes wait as protected ones do. The chain kept only ever moves forward
     // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
+        // off: not asked of any box, so none away holds anything up
+        if !crate::protection::ON { return Ok(Protection::BestEffort); }
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
             self.latch_local()?;
@@ -684,7 +686,7 @@ impl Client {
     /// keep retention, counts as protected
     pub fn holds_safely(&self) -> bool {
         if self.waiting_uploads() > 0 { return false; }
-        let protected = self.account.protected() || match self.protection_state() {
+        let protected = (crate::protection::ON && self.account.protected()) || match self.protection_state() {
             Ok(Protection::Established) => true,
             Ok(Protection::BestEffort) => false,
             _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
@@ -712,6 +714,7 @@ impl Client {
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
+        if !crate::protection::ON { return Ok(()); }
         if !self.dir.join(POLICY).exists() {atomic_write(&self.dir, POLICY, b"commonty home-loss policy v1\n", self.faults.as_deref())?;}
         Ok(())
     }
@@ -1281,7 +1284,7 @@ impl Client {
         Ok(found)
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
-        if self.account.links.is_empty(){return Ok(self.protection_status());}
+        if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1694,6 +1697,7 @@ impl Client {
     }
 
     pub(super) fn verify_recovery_if_due(&self)->Result<(),Error> {
+        if !crate::protection::ON {return Ok(());}
         const WEEK:u64=7*86_400;
         // A diagnostic failure stays visible but is retried at most hourly.
         // Wall clock only schedules work; it never authorizes reclamation.

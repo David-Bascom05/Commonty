@@ -109,7 +109,7 @@ impl Party {
 }
 // pieces sent ahead of their stripe record wait this long for it
 pub const STAGED_FOR: u64 = 86_400;
-const STAGED: &str = "incoming/";
+pub(crate) const STAGED: &str = "incoming/";
 const JOIN_KEYS: &str = "joinkeys/";
 const MOST_JOIN: usize = 64 * 1024;
 const MOST_JOINS: usize = 64;

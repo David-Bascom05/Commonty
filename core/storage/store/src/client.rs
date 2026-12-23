@@ -1531,7 +1531,7 @@ impl Client {
     // lists it; the local latch already keeps this device protected, and
     // every sync gives the marked chain to the boxes again
     pub(crate) fn mark_account_protected(&mut self) -> Result<(), Error> {
-        if self.account.protected() || self.account.member(&self.device.public()).is_none() {
+        if !crate::protection::ON || self.account.protected() || self.account.member(&self.device.public()).is_none() {
             return Ok(());
         }
         self.account.mark_protected(self.device.as_ref())?;
@@ -4629,6 +4629,9 @@ impl Client {
         if !self.cat.strays.is_empty() {
             report.strays = self.clean_strays();
             self.save()?;
+        }
+        if !crate::protection::ON {
+            return Ok(report);
         }
         // A flush that uploaded nothing, on a device that made no version of
         // its own since its last recovery commit from a flush, commits

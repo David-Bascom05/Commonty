@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
+const PROTECTED: bool = commonty_storage::protection::ON;
 const PIN: &str = "135790";
 const DAY: u64 = 24 * 60 * 60;
 // the stand-in operators' seed
@@ -143,16 +144,17 @@ impl World {
     }
 
     // each box's repair round, as far as closed accounts go (Repairer::erase_closed)
-    // how many boxes refused an erasure that is due (retention holds it)
+    // on how many boxes an erasure was due: done, or with home-loss protection
+    // refused, as retention holds the space
     fn rounds(&self) -> usize {
-        self.disks.iter().filter(|(data, log, c)| match c.pass(data, &log.closures().unwrap()) {
-            Ok(n) => { assert_eq!(n, 0, "nothing is erased under retention"); false }
-            Err(e) => { assert!(e.to_string().contains("retention blocks"), "{e}"); true }
+        self.disks.iter().filter(|(data, log, c)| match c.pass(&DirStore::open(data).unwrap(), &log.closures().unwrap()) {
+            Ok(n) => { assert!(n == 0 || !PROTECTED, "nothing is erased under retention"); n > 0 }
+            Err(e) => { assert!(PROTECTED && e.to_string().contains("retention blocks"), "{e}"); true }
         }).count()
     }
 
     fn space_on_every_box(&self, storage: &Key) -> Vec<bool> {
-        self.disks.iter().map(|(data, _, _)| data.join(owner_prefix(storage)).exists()).collect()
+        self.disks.iter().map(|(data, _, _)| !DirStore::open(data).unwrap().list(&owner_prefix(storage)).unwrap().is_empty()).collect()
     }
 }
 
@@ -162,7 +164,7 @@ fn closed(d: &Device) -> Option<commonty_app_core::commands::ClosedView> {
 }
 
 #[test]
-fn closed_restored_closed_again_then_kept_by_retention_with_the_name_kept() {
+fn closed_restored_closed_again_then_erased_when_due_with_the_name_kept() {
     let w = World::new();
     // the fleet's owner, and ann, whom it invites
     let laptop = w.device("laptop");
@@ -266,11 +268,11 @@ fn closed_restored_closed_again_then_kept_by_retention_with_the_name_kept() {
     w.signed.store(anchored + CLOSE_SECONDS - DAY, Ordering::SeqCst);
     assert_eq!(w.rounds(), 0);
     assert_eq!(w.space_on_every_box(&storage), vec![true, true]);
-    // and once the operators agree it is due on every box, which still
-    // keeps it while retention holds it
+    // and once the operators agree it is due on every box: it goes there,
+    // or with home-loss protection stays while retention holds it
     w.signed.store(anchored + CLOSE_SECONDS + 2, Ordering::SeqCst);
     assert_eq!(w.rounds(), 2);
-    assert_eq!(w.space_on_every_box(&storage), vec![true, true]);
+    assert_eq!(w.space_on_every_box(&storage), vec![PROTECTED, PROTECTED]);
     assert_eq!(w.space_on_every_box(&david), vec![true, true]);
     assert_eq!(laptop.view("david.txt").unwrap().text.as_deref(), Some("david's"));
 

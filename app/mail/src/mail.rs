@@ -436,6 +436,8 @@ impl MailExt for Device {
                 let (list, behind) = listed(self, filter)?;
                 let protection_warning = if behind {
                     Some("Showing your mail as this device last had it.".into())
+                } else if !commonty_storage::protection::ON {
+                    None
                 } else if protection.established && !protection.current_protected {
                     Some(PENDING.into())
                 } else if !protection.established {

@@ -12,8 +12,7 @@ use commonty_accounts_core::policy::{self, Purpose};
 use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
 use commonty_accounts_worker::service::{check_more, State, PAGE};
 use commonty_accounts_worker::wire::Record;
-#[cfg(test)]
-use commonty_storage::boxes::owner_prefix;
+use commonty_storage::boxes::{owner_prefix, PieceStore};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -131,33 +130,75 @@ impl Removed {
             .collect()
     }
 
-    // Legacy erasure entry point. A passed grace only makes the request due;
-    // it cannot authorize physical deletion without retention expiry evidence.
-    // Currently due requests fail closed and no bytes are freed.
-    pub fn erase(&self, data: &Path, owner: &Key, now: u64) -> io::Result<u64> {
+    // With home-loss protection a passed grace only makes the request due: it
+    // cannot authorize physical deletion without retention expiry evidence, so
+    // due requests fail closed and no bytes are freed. Without it the space
+    // goes, as in release 0.46
+    pub fn erase(&self, store: &dyn PieceStore, owner: &Key, now: u64) -> io::Result<usize> {
         let s = self.seen.read().unwrap_or_else(|e| e.into_inner()).get(owner).copied();
         match s {
             Some(s) if !s.erased && now >= s.at.saturating_add(self.grace) => {}
             _ => return Ok(0),
         }
-        self.erase_space(data, owner)
+        self.erase_noted(store, owner)
     }
 
-    pub fn erase_decision(&self, data: &Path, decision: &PurgeDecision) -> io::Result<u64> {
+    pub fn erase_decision(&self, store: &dyn PieceStore, decision: &PurgeDecision) -> io::Result<usize> {
         self.note(&[decision.storage], 0)?;
         if self.seen.read().unwrap_or_else(|e| e.into_inner()).get(&decision.storage).is_some_and(|s| s.erased) {
             return Ok(0);
         }
-        self.erase_space(data, &decision.storage)
+        self.erase_noted(store, &decision.storage)
     }
 
-    fn erase_space(&self, _data: &Path, _owner: &Key) -> io::Result<u64> {
+    fn erase_noted(&self, store: &dyn PieceStore, owner: &Key) -> io::Result<usize> {
+        let gone = erase_space(store, owner)?;
+        let mut seen = self.seen.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = seen.clone();
+        if let Some(s) = next.get_mut(owner) {
+            s.erased = true;
+        }
+        self.save(&next)?;
+        *seen = next;
+        Ok(gone)
+    }
+}
+
+/// Every piece, record and account of `owner` in `store` (its files and their
+/// history, its mail, its public Git copies: all inside its space), and what
+/// other boxes sent for it that waits for a record. Nothing of another owner
+/// is touched. How many went. Cut short, the next round goes on: the owner is
+/// noted as erased only once nothing is left.
+pub fn erase_space(store: &dyn PieceStore, owner: &Key) -> io::Result<usize> {
+    if commonty_storage::protection::ON {
         // An account removal or elapsed local grace is not evidence that every
         // recovery dependency has completed the mandatory retention period.
         // Until the independently verified expiry protocol is implemented,
         // retain the files and report blocked reclamation, never bytes freed.
-        Err(io::Error::new(io::ErrorKind::PermissionDenied,
-            "retention blocks account erasure: no verified retirement/expiry evidence"))
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "retention blocks account erasure: no verified retirement/expiry evidence",
+        ));
+    }
+    let space = owner_prefix(owner);
+    let staged = format!("{}{}", crate::server::STAGED, space.replace('/', "_"));
+    let mut gone = 0;
+    for (folder, of) in [(space.as_str(), space.as_str()), (crate::server::STAGED, staged.as_str())] {
+        let mut after = String::new();
+        loop {
+            let page = store.list_page(folder, &after, 1024)?;
+            let Some(last) = page.last() else { break };
+            after = last.clone();
+            for name in page.iter().filter(|n| n.starts_with(of)) {
+                store.delete(name)?;
+                gone += 1;
+            }
+        }
+    }
+    if store.list_page(&space, "", 1)?.is_empty() {
+        Ok(gone)
+    } else {
+        Err(io::Error::other("something was stored there meanwhile"))
     }
 }
 
@@ -905,35 +946,44 @@ mod tests {
         assert_eq!(again.due(1100), vec![a, c]);
     }
 
+    // With protection neither a removal, a grace passed nor a clock jump
+    // erases anything; without it the space goes after the grace, once, and
+    // nothing of another owner with it
     #[test]
-    fn account_removal_and_local_grace_cannot_bypass_retention() {
+    fn a_removed_owners_space_goes_after_the_grace_unless_retention_holds_it() {
+        use commonty_storage::boxes::DirStore;
         let dir = tempfile::tempdir().unwrap();
+        let disk = DirStore::create(dir.path()).unwrap();
         let (gone, kept) = ([7u8; 32], [8u8; 32]);
+        let staged = |o: &Key| format!("incoming/{}pieces_ab_y.2-1.1", owner_prefix(o).replace('/', "_"));
         for o in [gone, kept] {
-            let p = dir.path().join(owner_prefix(&o)).join("pieces/ab");
-            fs::create_dir_all(&p).unwrap();
-            fs::write(p.join("x.2-1.0"), vec![1u8; 1000]).unwrap();
+            // more than a page of them
+            for n in 0..if o == gone { 1100 } else { 1 } {
+                disk.put(&format!("{}pieces/ab/{n}.2-1.0", owner_prefix(&o)), &[1; 10]).unwrap();
+            }
+            disk.put(&staged(&o), &[2; 10]).unwrap();
         }
-        fs::create_dir_all(dir.path().join("incoming")).unwrap();
-        let staged = |o: &Key| dir.path().join("incoming").join(format!("{}pieces_ab_y.2-1.1", owner_prefix(o).replace('/', "_")));
-        fs::write(staged(&gone), vec![2u8; 10]).unwrap();
-        fs::write(staged(&kept), vec![2u8; 10]).unwrap();
+        let all = disk.list("").unwrap();
         let r = Removed::load(dir.path(), 100).unwrap();
         // not removed, or not yet past the grace: nothing goes
-        assert_eq!(r.erase(dir.path(), &gone, 5000).unwrap(), 0);
+        assert_eq!(r.erase(&disk, &gone, 5000).unwrap(), 0);
         r.note(&[gone], 1000).unwrap();
-        assert_eq!(r.erase(dir.path(), &gone, 1050).unwrap(), 0);
-        assert!(dir.path().join(owner_prefix(&gone)).exists());
-        assert_eq!(r.erase(dir.path(), &gone, 1100).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert!(dir.path().join(owner_prefix(&gone)).exists());
-        assert!(staged(&gone).exists());
-        // the other owner's space and waiting pieces are as they were
-        assert!(dir.path().join(owner_prefix(&kept)).join("pieces/ab/x.2-1.0").exists());
-        assert!(staged(&kept).exists());
-        // A clock jump and restart cannot authorize erasure either.
-        assert_eq!(r.due(5000), vec![gone]);
-        assert!(r.erase(dir.path(), &gone, u64::MAX).is_err());
-        assert!(!Removed::load(dir.path(), 100).unwrap().all()[&gone].erased);
+        assert_eq!(r.erase(&disk, &gone, 1050).unwrap(), 0);
+        assert_eq!(disk.list("o/").unwrap().len(), 1101);
+        let first = r.erase(&disk, &gone, 1100);
+        if commonty_storage::protection::ON {
+            assert_eq!(first.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert!(r.erase(&disk, &gone, u64::MAX).is_err());
+            assert!(all.iter().filter(|n| n.starts_with("o/") || n.starts_with("incoming/")).all(|n| disk.exists(n).unwrap()));
+            assert_eq!(r.due(5000), vec![gone]);
+        } else {
+            assert_eq!(first.unwrap(), 1101);
+            assert_eq!(disk.list("o/").unwrap(), [format!("{}pieces/ab/0.2-1.0", owner_prefix(&kept))]);
+            assert_eq!(disk.list("incoming/").unwrap(), [staged(&kept)]);
+            assert!(r.due(5000).is_empty());
+            assert_eq!(r.erase(&disk, &gone, 5000).unwrap(), 0, "once");
+        }
+        assert!(Removed::load(dir.path(), 100).unwrap().all()[&gone].erased != commonty_storage::protection::ON);
     }
 
     // a real users log (the Worker's logic in process), signed heads and all

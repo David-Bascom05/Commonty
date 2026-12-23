@@ -117,6 +117,8 @@ pub struct Status {
     pub users_forked: Option<String>,
     /// Separate from personal storage: every shared namespace needs its own admission.
     pub shared_protection: Option<SharedProtection>,
+    /// this release protects against losing a home (storage's protection.rs)
+    pub protects: bool,
     /// the boxes are in only this many homes (one or two), so the files are
     /// not protected against losing a home
     pub homes_short: Option<usize>,

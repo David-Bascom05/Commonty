@@ -141,7 +141,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                 match cfg.on_disk(disk as u64).store(true).and_then(|store| Ok((store.retained_usage()?, store.retention_status()?))) {
                     Ok((usage, lifecycle)) => {
                         for row in usage.values() {
-                            accounting_ok &= row.snapshot_accounting_complete;
+                            // no snapshot is held while protection is off
+                            accounting_ok &= row.snapshot_accounting_complete || !commonty_storage::protection::ON;
                             payload = payload.saturating_add(row.payload_bytes);
                             metadata = metadata.saturating_add(row.metadata_bytes);
                             snapshot_logical = snapshot_logical.saturating_add(row.snapshot_bytes);
