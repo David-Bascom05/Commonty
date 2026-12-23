@@ -163,11 +163,20 @@ impl DirStore {
     }
 
     fn delete_plain(&self, name: &str) -> io::Result<()> {
+        self.remove_flushed(name)
+    }
+
+    // a name gone, and gone after a power cut: also one found gone, as the
+    // delete before may have failed after it was removed
+    fn remove_flushed(&self, name: &str) -> io::Result<()> {
         let path = self.root.join(name);
         match crate::nofollow::remove_file(&path) {
-            Ok(()) => at("flush", sync_dir(path.parent().unwrap_or(&self.root))),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        match sync_dir(path.parent().unwrap_or(&self.root)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
+            r => at("flush", r),
         }
     }
 
@@ -727,6 +736,9 @@ impl PieceStore for DirStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
         if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            // the put before may have failed after its rename, its name not
+            // flushed: Ok is said only of what a power cut leaves
+            at("flush", crate::retention::sync_parents(&self.root, self.root.join(name).parent().unwrap_or(&self.root)))?;
             at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
             return Ok(());
         }
@@ -811,10 +823,7 @@ impl PieceStore for DirStore {
         }
         // Only remove the live alias. Capture occurred on write (or during
         // bootstrap); no deletion callback is needed to preserve recovery.
-        match crate::nofollow::remove_file(self.root.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            r => r,
-        }
+        self.remove_flushed(name)
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::List, prefix); }

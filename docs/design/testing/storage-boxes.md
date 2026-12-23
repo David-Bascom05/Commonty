@@ -70,13 +70,13 @@ V1 was written nowhere before this page.
 | A rebuilding read deadlocked (`fe5c712`) | `net.rs` | it did, as a hang now and then in CI |
 | CI ran no test for most flake checks and three crates (`ce5be7b`, `bcba0cb`) | `test_checks_run.py` | it did not exist |
 
-Found by the power cut tests, all open, for storage's owner:
+Found by the power cut tests, 1 and 2 fixed since, 3 and 4 open (both in
+recovery commits, which no release makes yet), for storage's owner:
 
-1. `DirStore::delete` flushes no directory. A delete answered Ok can be undone
-   by a power cut. Little harm: an extra copy comes back.
-2. A `put` that fails after its rename, sent again, is answered Ok as
-   unchanged with nothing flushed. A journalling disk (ZFS, ext4) commits the
-   name within seconds, so the window is small there; POSIX promises nothing.
+1. Fixed: `DirStore::delete` flushed no directory, so a delete answered Ok
+   could be undone by a power cut.
+2. Fixed: a put sent again after one that failed past its rename was answered
+   Ok as unchanged with nothing flushed. A delete sent again likewise.
 3. The pin ledger's page directory is not flushed (`PageDir::seal` flushes it
    and its parent, not `pin-pages/`). On a strict disk a power cut after a
    recovery commit can leave the box unable to open at all.
