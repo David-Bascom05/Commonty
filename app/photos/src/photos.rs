@@ -104,9 +104,10 @@ pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, ep
     });
 }
 
-/// The device locked, by any way: the kept keys go.
-pub fn forget_keys(dir: &std::path::Path) {
+/// The device locked, by any way: the kept keys of the sitting `ended` go.
+pub fn forget_keys(dir: &std::path::Path, ended: u64) {
     let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
     k.0.remove(dir);
     k.1 += 1;
 }
@@ -124,11 +125,14 @@ pub fn close_library(device: &Device) {
 }
 
 /// Forget the open library (the device locked).
-pub fn forget(device: &Device) {
-    forget_keys(&device.dir);
+pub fn forget(device: &Device, ended: u64) {
+    forget_keys(&device.dir, ended);
     crate::photos_albums::forget();
     crate::photos_agent::forget();
-    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    crate::photos_import::forget(&device.dir);
+    crate::photos_backup::forget(&device.dir);
+    let open = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    if let Some(o) = open { o.fitted.close(); }
     hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     crate::map::forget(device);
 }
@@ -339,7 +343,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
     // never holds Photos up. Else the client's, for the device key (the file
     // and the unsealing, a TPM's on some devices, wait outside the device's
     // state, which the status reads: 2026-12-10, 237 ms behind an unlock)
-    let epoch = device.session().ok_or("locked")?;
+    let epoch = device.sitting().ok_or("locked")?;
     let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
         .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
     let (key, fp_key) = match ready {
@@ -365,7 +369,14 @@ fn opened(device: &Device) -> Result<Opened, String> {
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
+    // asked with the map held, which `forget` takes: a lock begun by now finds
+    // this one, and after a lock none is put in
+    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
+    if device.sitting() != Some(epoch) {
+        return Err("locked".into());
+    }
+    all.insert(device.dir.clone(), o.clone());
+    drop(all);
     Ok(o)
 }
 

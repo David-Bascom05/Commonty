@@ -74,6 +74,9 @@ pub struct Status {
     /// the last unlock found this device's key gone (its TPM cleared): sign
     /// in another way to set it up again
     pub key_gone: bool,
+    /// the app ended itself at the last lock: what did not finish locking
+    /// (the device's hooks.rs), until the next unlock
+    pub ended_for: Vec<String>,
     /// where the device key is kept, in words
     pub key_store: String,
     pub version: String,

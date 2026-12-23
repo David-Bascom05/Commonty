@@ -16,6 +16,7 @@ use commonty_storage::keys::{seal_to, Ring};
 use commonty_storage::{inbox, Error, VersionId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -265,6 +266,8 @@ pub struct Folder {
     // held for each change of a file: a save, a removal, a text given to storage
     files: Mutex<()>,
     slots: Mutex<HashMap<String, Arc<Slot>>>,
+    // the app ends: no save waits for its pace
+    ending: AtomicBool,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -272,7 +275,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), files: Mutex::new(()), slots: Default::default() }))
+        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), files: Mutex::new(()), slots: Default::default(), ending: Default::default() }))
         .clone()
 }
 
@@ -362,7 +365,7 @@ impl Folder {
             let left = t.at.map_or(Duration::ZERO, |at| PACE.saturating_sub(at.elapsed()));
             if t.writing {
                 t = slot.wrote.wait(t).unwrap_or_else(|e| e.into_inner());
-            } else if !left.is_zero() && !now {
+            } else if !left.is_zero() && !now && !self.ending.load(Ordering::SeqCst) {
                 t = slot.wrote.wait_timeout(t, left).unwrap_or_else(|e| e.into_inner()).0;
             } else if let Some((text, on)) = t.next.take() {
                 let upto = t.asked;
@@ -377,6 +380,24 @@ impl Folder {
                 slot.wrote.notify_all();
             }
         }
+    }
+
+    /// The app ends itself: every text waiting for its turn is written now.
+    /// Back once all are on the disk, or after `most`; whether they are
+    pub fn settle(&self, most: Duration) -> bool {
+        self.ending.store(true, Ordering::SeqCst);
+        let slots: Vec<Arc<Slot>> = guard(&self.slots).values().cloned().collect();
+        let mut patience = crate::hooks::Patience::new(most);
+        let mut all = true;
+        for s in &slots {
+            all &= patience.until(|wait| {
+                let t = guard(&s.turn);
+                s.wrote.notify_all();
+                let waits = |t: &Turn| t.next.is_some() || t.writing;
+                !waits(&t) || !waits(&s.wrote.wait_timeout(t, wait).unwrap_or_else(|e| e.into_inner()).0)
+            });
+        }
+        all
     }
 
     fn put(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
@@ -750,7 +771,7 @@ mod tests {
         at(&a).remove("mail", N, sa).unwrap();
         assert_eq!(read(&a), None);
         // the app quits before storage hears of it: the file says it
-        let again = Folder { dir: a.dir().into(), files: Mutex::new(()), slots: Default::default() };
+        let again = Folder { dir: a.dir().into(), files: Mutex::new(()), slots: Default::default(), ending: Default::default() };
         assert_eq!(again.read(&a, "mail", N).unwrap(), None);
         // the phone, which had not heard, typed on
         save(&b, "sent soon, and more", Some(sb)).unwrap();

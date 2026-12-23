@@ -1,0 +1,8 @@
+# commonty-held: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl<T: Default> Default for Held<T>
+crate: impl<T: Default> Held<T>
+crate: impl<T: Default> Held<T> :: pub fn forget(&self, ended: u64)
+crate: impl<T: Default> Held<T> :: pub fn with<R>(&self, still: impl Fn() -> Option<u64>, f: impl FnOnce(&mut T) -> R) -> Option<R>
+crate: impl<T> Held<T>
+crate: impl<T> Held<T> :: pub const fn new(v: T) -> Held<T>
+crate: pub struct Held<T>(Mutex<Inner<T>>)
