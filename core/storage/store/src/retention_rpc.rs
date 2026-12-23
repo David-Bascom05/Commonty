@@ -264,8 +264,14 @@ pub struct Disk {
     admission: Mutex<()>,
 }
 impl Disk {
-    pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self { Self { store, reserve_bytes, admission: Mutex::new(()) } }
+    pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self {
+        let reserve_bytes = if crate::protection::ON { reserve_bytes } else { 0 };
+        Self { store, reserve_bytes, admission: Mutex::new(()) }
+    }
     fn admit(&self, name: &str, bytes: &[u8], extra_metadata: u64) -> io::Result<()> {
+        // nothing is kept beside the value, so nothing is reserved or charged;
+        // a full disk refuses the write itself
+        if !crate::protection::ON { return Ok(()); }
         // Conservative reservation includes room for metadata; duplicate
         // payloads may consume less, but never dip into the repair reserve.
         let existing = self.store.root().join(format!(".retained-v1/objects/{}", blake3::hash(bytes).to_hex())).is_file();
@@ -285,6 +291,11 @@ impl Disk {
     }
     pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>> {
         let store = &self.store;
+        // off: nothing of the protection is taken, promised or written
+        if !crate::protection::ON && matches!(req.op, Op::Commit | Op::CommitListed | Op::Certificate | Op::Latch | Op::Receipt
+            | Op::ProtectionReceipt | Op::Expiry | Op::Reserve | Op::AuthorityKey | Op::SharedChallenge | Op::SharedAuthorization) {
+            return Err(crate::protection::refuse());
+        }
         match req.op {
             Op::SharedChallenge => {
                 let _guard = self.admission.lock().unwrap_or_else(|e|e.into_inner());
@@ -309,7 +320,7 @@ impl Disk {
             Op::VersionsName => json(&store.retained_versions_for_name(&req.name)?),
             Op::Retained => crate::retention::read_limited(store.root(),&req.name,&req.digest,MAX_BODY as u64),
             Op::Usage => json(&usage(store)?),
-            Op::Capability => json(&true),
+            Op::Capability => json(&crate::protection::ON),
             Op::Commit => {
                 let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
                 self.admit(&req.name, body, (json(&req)?.len() as u64).saturating_mul(4).saturating_add((body.len() as u64).saturating_mul(4)))?;

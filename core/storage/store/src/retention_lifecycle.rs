@@ -574,6 +574,7 @@ mod tests {
     fn cycle(store:&DirStore,mid:u64)->Status {
         poll_with(store,|p,n|Ok(evidence(p,n,mid))).unwrap()
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn authorized_expiry_reclaims_canonical_only_after_last_name() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
@@ -653,6 +654,7 @@ mod tests {
         }
     }
     // audit-retention-hardware P1: expiry left the canonical link, so the inode was never freed
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     #[cfg(unix)]
     fn expiry_frees_the_payload_inode_and_its_charge() {
@@ -684,6 +686,7 @@ mod tests {
         assert!(read<bytes.len() as u64+64*1024,"identical put read {read} bytes for a {} byte payload",bytes.len());
     }
     // audit-retention-hardware P2: every pin lookup read every recovery pin ledger
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     #[cfg(target_os="linux")]
     fn pin_lookup_reads_do_not_grow_with_unrelated_ledgers() {
@@ -707,6 +710,7 @@ mod tests {
         assert!(some<bound&&many<bound,"absent-name lookup read {empty} bytes with no ledgers, {some} with 300 unrelated, {many} with 2000");
     }
     // audit-retention-hardware P2: snapshot maintenance read whole payloads to learn their sizes
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     #[cfg(target_os="linux")]
     fn retained_sizes_come_from_metadata_not_payload_reads() {
@@ -717,6 +721,7 @@ mod tests {
         assert!(read<64*1024,"listing sizes read {read} bytes");
     }
     // audit-retention-hardware P2: every pass queried signed time for every pending obligation
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn scheduled_passes_bound_and_defer_signed_time_requests() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
@@ -728,6 +733,7 @@ mod tests {
         for _ in 0..4{pass();}
         assert_eq!(calls.get(),5,"anchored obligations are not queried again within their retry delay");
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn omitted_accelerator_reference_cannot_authorize_deletion() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();let name="o/a/piece";let bytes=b"keep independently pinned";let digest=key_bytes(bytes);
@@ -737,6 +743,7 @@ mod tests {
         assert!(retention::pins_for_name(dir.path(),name).unwrap().is_empty());
         store.delete(name).unwrap();cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);assert_eq!(store.read_retained(name,&digest).unwrap(),bytes);
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn snapshot_validation_streams_and_reuses_only_immutable_replacement_checks() {
         let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();let store=DirStore::create_local(old.path()).unwrap();let bytes=vec![4;256*1024];store.put("piece",&bytes).unwrap();copy_tree(old.path(),new.path());
@@ -744,6 +751,7 @@ mod tests {
         let mut second=0;assert!(snapshot_release_safe_paced(old.path(),new.path(),&[policy()],&mut verifier,&mut |n|second+=n).unwrap());assert_eq!(first,bytes.len()*2);assert_eq!(second,bytes.len());
         let digest=key_bytes(&bytes);fs::write(new.path().join(format!(".retained-v1/objects/{digest}")),b"corrupt").unwrap();fs::write(new.path().join(format!(".retained-v1/names/{}/{digest}",key("piece"))),b"corrupt").unwrap();assert!(snapshot_release_safe(old.path(),new.path(),&[policy()]).is_err());
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn deletion_needs_real_ninety_days_and_survives_restart() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
@@ -788,6 +796,7 @@ mod tests {
         assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);
         assert_eq!(store.get(name).unwrap(),bytes);
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn missing_or_tampered_time_keeps_data_and_reports_failure() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
@@ -806,6 +815,7 @@ mod tests {
             if e.file_type().unwrap().is_dir() {copy_tree(&e.path(),&to)} else {fs::copy(e.path(),to).unwrap();}
         }
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn snapshots_require_complete_coverage_or_verified_object_expiry() {
         let dir=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();
@@ -832,6 +842,7 @@ mod tests {
         assert!(!snapshot_release_safe(old.path(),new.path(),&[policy()]).unwrap());
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn old_expiry_cannot_release_republished_snapshot_bytes() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();

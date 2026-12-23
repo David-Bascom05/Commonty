@@ -120,6 +120,8 @@ pub struct Status {
     pub users_forked: Option<String>,
     /// Separate from personal storage: every shared namespace needs its own admission.
     pub shared_protection: Option<SharedProtection>,
+    /// this release protects against losing a home (storage's protection.rs)
+    pub protects: bool,
     /// files whose pieces are on no box and in no cache here, by two looks a
     /// day apart (storage's missing.rs)
     pub not_on_boxes: Vec<String>,

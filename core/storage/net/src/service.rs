@@ -498,7 +498,7 @@ impl Repairer {
     // ordered log as extensions cannot be followed by an accepted extension.
     // Closed accounts (closed.rs): noted when first seen, erased from this
     // disk once the log holds the expiry and signed time says 90 days passed
-    pub fn erase_closed(&self) -> u64 {
+    pub fn erase_closed(&self) -> usize {
         let (Some(users), Some(c)) = (&self.users, &self.closures) else { return 0 };
         let closed = match users.closures() {
             Ok(v) => v,
@@ -507,10 +507,10 @@ impl Repairer {
                 return 0;
             }
         };
-        match c.pass(&self.cfg.data, &closed) {
+        match c.pass(self.stores[0].as_ref(), &closed) {
             Ok(n) => {
                 if n > 0 {
-                    eprintln!("closed: a closed account's space erased, {n} bytes");
+                    eprintln!("closed: a closed account's space erased, {n} files");
                 }
                 n
             }
@@ -521,23 +521,23 @@ impl Repairer {
         }
     }
 
-    pub fn erase_removed(&self) -> u64 {
+    pub fn erase_removed(&self) -> usize {
         let Some(users) = &self.users else { return 0 };
         let decisions = match users.purges() {
             Ok(v) => v,
             Err(e) => { eprintln!("purge deferred: {e}"); return 0; }
         };
-        let mut freed = 0;
+        let mut gone = 0;
         for decision in decisions {
-            match self.removed.erase_decision(&self.cfg.data, &decision) {
+            match self.removed.erase_decision(self.stores[0].as_ref(), &decision) {
                 Ok(n) => {
-                    freed += n;
-                    eprintln!("removed: a removed owner's space erased, {n} bytes");
+                    gone += n;
+                    eprintln!("removed: a removed owner's space erased, {n} files");
                 }
                 Err(e) => eprintln!("removed: not erased: {e}"),
             }
         }
-        freed
+        gone
     }
 
     // the repair of one of the box's disks: its place is that disk's

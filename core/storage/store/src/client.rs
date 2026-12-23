@@ -1631,7 +1631,7 @@ impl Client {
     // lists it; the local latch already keeps this device protected, and
     // every sync gives the marked chain to the boxes again
     pub(crate) fn mark_account_protected(&mut self) -> Result<(), Error> {
-        if self.account.protected() || self.account.member(&self.device.public()).is_none() {
+        if !crate::protection::ON || self.account.protected() || self.account.member(&self.device.public()).is_none() {
             return Ok(());
         }
         self.account.mark_protected(self.device.as_ref())?;
@@ -4913,6 +4913,10 @@ impl Client {
             report.strays = self.clean_strays();
             self.save()?;
         }
+        // off: no recovery commit, so nothing to note or try again
+        if !crate::protection::ON {
+            return Ok(());
+        }
         // A flush that uploaded nothing, on a device that made no version of
         // its own since its last recovery commit from a flush, commits
         // nothing: a device catching up on another's changes has nothing of
@@ -6232,8 +6236,11 @@ impl Client {
             1 => warnings.push("ON ITS WAY: 1 file from another device has not arrived yet; it is protected once it does".into()),
             n => warnings.push(format!("ON ITS WAY: {n} files from another device have not arrived yet; they are protected once they do")),
         }
+        // the checks read the protection's records: without it there are none
+        // to read, and nothing is overdue
+        let kept=if crate::protection::ON {stored} else {0};
         let verification=self.recovery_verification_status();
-        if stored>0 && (verification.last_success==0 || self.now()<verification.last_success
+        if kept>0 && (verification.last_success==0 || self.now()<verification.last_success
             || self.now().saturating_sub(verification.last_success)>14*86_400) {
             warnings.push("RECOVERY VERIFICATION OVERDUE: an unlocked authorized device must verify retained plaintext recovery".into());
         } else if verification.checked_at>0 && !verification.success && !verification.skipped {
@@ -6241,7 +6248,7 @@ impl Client {
         }
         for (record,label,period) in [("recovery-ciphertext-verification","ciphertext",2*86_400),("recovery-synthetic-verification","synthetic",14*86_400)] {
             let check=self.verification_record(record);
-            if stored>0 && (check.last_success==0 || self.now()<check.last_success || self.now().saturating_sub(check.last_success)>period) {
+            if kept>0 && (check.last_success==0 || self.now()<check.last_success || self.now().saturating_sub(check.last_success)>period) {
                 warnings.push(format!("RECOVERY VERIFICATION OVERDUE: {label} check needs an unlocked authorized device"));
             } else if check.checked_at>0 && !check.success && !check.skipped {
                 warnings.push(format!("RECOVERY VERIFICATION FAILED: {label} check needs attention"));

@@ -435,7 +435,8 @@ impl<'a> Content<'a> {
     /// The app's: a write is stored as best it can be and protected after
     /// (maintain_recovery), never refused for want of protection
     pub fn set_store_first(&mut self){self.store_first=true;}
-    pub fn recovery_protected(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
+    pub fn recovery_protected(&self)->bool{commonty_storage::protection::ON && self.recovery_protected_somewhere()}
+    fn recovery_protected_somewhere(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
     /// the access record (Write at the entry's ordered position). None for a
@@ -581,6 +582,11 @@ impl<'a> Content<'a> {
         let mut disks=BTreeSet::new();let mut homes=BTreeSet::new();
         let distinct:Vec<_>=self.boxes.iter().filter(|b|disks.insert(b.disk)).collect();
         if distinct.is_empty(){return Err("shared content needs a reachable storage disk".into());}
+        // off: three homes when there are, as pieces of a member's own files
+        if !commonty_storage::protection::ON {
+            let apart:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h))).take(3).collect();
+            return Ok(if apart.len()==3{apart}else{distinct.into_iter().cycle().take(3).collect()});
+        }
         let protected=self.recovery_protected();
         let independent:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h)) && b.store.retention_capability().unwrap_or(false)).take(3).collect();
         if independent.len()==3{return Ok(independent);}

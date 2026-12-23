@@ -240,7 +240,8 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // Fresh signup is allowed on one home, but never reports protected mail.
     // Queue handoff occurs only after its immutable recovery commit exists.
     assert!(!ann.with_client(|c|Ok(c.protection_established())).unwrap());
-    assert!(l["protectionWarning"].as_str().unwrap().contains("Best effort"));
+    let warned = l["protectionWarning"].as_str().is_some_and(|w| w.contains("Best effort"));
+    assert_eq!(warned, commonty_storage::protection::ON);
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob
@@ -562,6 +563,10 @@ fn mail_on_a_box_of_0_46_is_taken_in() {
 
 #[test]
 fn a_protected_account_keeps_the_mail_services_copy_until_protection_covers_it() {
+    // no box can say an account is protected in a build without it
+    if !commonty_storage::protection::ON {
+        return;
+    }
     mail_taken_in_on(Kind::Retaining, true);
 }
 

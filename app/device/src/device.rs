@@ -418,6 +418,7 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            protects: commonty_storage::protection::ON,
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),

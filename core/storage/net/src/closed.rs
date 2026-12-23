@@ -15,11 +15,13 @@
 //! erase nothing: the space waits. A restore before the expiry leaves the
 //! close's note inert; a later close starts its own.
 //!
-//! With retention (storage-retention-protocol.md) both holding is still not
+//! With home-loss protection (storage-retention-protocol.md, storage's
+//! protection.rs) both holding is still not
 //! enough: the retention authority holds the files, and erasing an account
 //! waits for verified retirement evidence, as a removed member's does
 //! (removed.rs). Until then a due close is reported, never erased.
 use crate::wire::{hex, unhex32, Key};
+use commonty_storage::boxes::PieceStore;
 use commonty_storage::time_evidence::{self as time, Evidence, Policy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -131,9 +133,9 @@ impl Closures {
 
     /// One pass over what the checked log says is closed (`closed`, the
     /// whole list): new closes noted and their start asked for; an expired
-    /// one whose signed 90 days are over is refused erasure while retention
-    /// holds it (the module's note). Returns the bytes freed.
-    pub fn pass(&self, _data: &Path, closed: &[Closed]) -> io::Result<u64> {
+    /// one erased from `store` once its signed 90 days are over, or refused
+    /// erasure while retention holds it (the module's note). How many files went.
+    pub fn pass(&self, store: &dyn PieceStore, closed: &[Closed]) -> io::Result<usize> {
         let mut notes = self.notes.lock().unwrap_or_else(|e| e.into_inner());
         // a close no longer in the log as closed or expired was restored:
         // its note goes (a later close is a new one)
@@ -173,6 +175,7 @@ impl Closures {
             self.save(&notes)?;
         }
         // the expired, once signed time says their 90 days are over here
+        let mut gone = 0;
         for c in closed.iter().filter(|c| c.expired) {
             let k = id(&c.storage, c.index);
             let Some(n) = notes.get(&k) else { continue };
@@ -196,17 +199,21 @@ impl Closures {
             if now.lower < from.saturating_add(CLOSE_SECONDS) {
                 continue;
             }
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                "retention blocks account erasure: no verified retirement/expiry evidence"));
+            gone += crate::removed::erase_space(store, &c.storage)?;
+            if let Some(n) = notes.get_mut(&k) {
+                n.erased = true;
+            }
+            self.save(&notes)?;
         }
-        Ok(0)
+        Ok(gone)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_storage::boxes::owner_prefix;
+    use commonty_storage::boxes::{owner_prefix, DirStore};
+    use commonty_storage::protection;
     use commonty_storage::time_evidence::fake;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
@@ -223,12 +230,11 @@ mod tests {
         }
     }
 
-    fn space(data: &Path, owner: &Key) {
-        let d = data.join(owner_prefix(owner)).join("pieces/ab");
-        fs::create_dir_all(&d).unwrap();
-        fs::write(d.join("x.2-1.0"), vec![1; 1000]).unwrap();
-        fs::create_dir_all(data.join("incoming")).unwrap();
-        fs::write(data.join("incoming").join(format!("{}x", owner_prefix(owner).replace('/', "_"))), vec![2; 10]).unwrap();
+    fn space(data: &Path, owner: &Key) -> DirStore {
+        let s = DirStore::create(data).unwrap();
+        s.put(&format!("{}pieces/ab/x.2-1.0", owner_prefix(owner)), &[1; 1000]).unwrap();
+        s.put(&format!("incoming/{}x", owner_prefix(owner).replace('/', "_")), &[2; 10]).unwrap();
+        s
     }
 
     const GONE: Key = [7; 32];
@@ -238,40 +244,49 @@ mod tests {
     fn erased_only_once_expired_and_ninety_days_of_signed_time_passed() {
         let dir = tempfile::tempdir().unwrap();
         space(dir.path(), &GONE);
-        space(dir.path(), &KEPT);
+        let disk = space(dir.path(), &KEPT);
         let t = Arc::new(AtomicU64::new(1_000_000));
         let c = Closures::load(dir.path(), fake::policy(40), Box::new(Clock(t.clone(), 40))).unwrap();
         let closed = Closed { storage: GONE, index: 12, expired: false };
-        assert_eq!(c.pass(dir.path(), &[closed]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[closed]).unwrap(), 0);
         assert!(c.started(&GONE, 12));
         // the log says expired, but signed time is short of 90 days
         let expired = Closed { expired: true, ..closed };
         t.store(1_000_001 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0);
         assert!(dir.path().join(owner_prefix(&GONE)).exists());
-        // and past them: due, and retention still keeps every byte until
-        // verified retirement evidence exists (as for a removed member)
+        // and past them: due
         t.store(1_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert!(c.pass(dir.path(), &[expired]).unwrap_err().to_string().contains("retention blocks"));
-        assert!(dir.path().join(owner_prefix(&GONE)).join("pieces/ab/x.2-1.0").exists());
+        let r = c.pass(&disk, &[expired]);
         assert!(dir.path().join(owner_prefix(&KEPT)).join("pieces/ab/x.2-1.0").exists());
-        assert_eq!(fs::read_dir(dir.path().join("incoming")).unwrap().count(), 2);
+        if protection::ON {
+            // retention still keeps every byte until verified retirement
+            // evidence exists (as for a removed member)
+            assert!(r.unwrap_err().to_string().contains("retention blocks"));
+            assert!(dir.path().join(owner_prefix(&GONE)).join("pieces/ab/x.2-1.0").exists());
+            assert_eq!(fs::read_dir(dir.path().join("incoming")).unwrap().count(), 2);
+        } else {
+            assert_eq!(r.unwrap(), 2, "its piece, and the one that waited for a record");
+            assert_eq!(disk.list(&owner_prefix(&GONE)).unwrap(), Vec::<String>::new());
+            assert_eq!(disk.list("incoming/").unwrap().len(), 1, "the other owner's waits on");
+            assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0, "once");
+        }
         let again = Closures::load(dir.path(), fake::policy(40), Box::new(Clock(t, 40))).unwrap();
-        assert!(!again.erased(&GONE, 12) && again.started(&GONE, 12));
+        assert!(again.erased(&GONE, 12) != protection::ON && again.started(&GONE, 12));
     }
 
     #[test]
     fn signed_time_alone_never_erases_a_close_the_log_has_not_expired() {
         let dir = tempfile::tempdir().unwrap();
-        space(dir.path(), &GONE);
+        let disk = space(dir.path(), &GONE);
         let t = Arc::new(AtomicU64::new(1_000_000));
         let c = Closures::load(dir.path(), fake::policy(41), Box::new(Clock(t.clone(), 41))).unwrap();
         let closed = Closed { storage: GONE, index: 3, expired: false };
-        c.pass(dir.path(), &[closed]).unwrap();
+        c.pass(&disk, &[closed]).unwrap();
         t.store(u64::MAX / 2, Ordering::SeqCst);
-        assert_eq!(c.pass(dir.path(), &[closed]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[closed]).unwrap(), 0);
         // restored: the note goes; closed again later, it counts from then
-        assert_eq!(c.pass(dir.path(), &[]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[]).unwrap(), 0);
         assert!(!c.started(&GONE, 3));
         assert!(dir.path().join(owner_prefix(&GONE)).exists());
     }
@@ -279,16 +294,16 @@ mod tests {
     #[test]
     fn no_operators_or_the_wrong_ones_erase_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        space(dir.path(), &GONE);
+        let disk = space(dir.path(), &GONE);
         let t = Arc::new(AtomicU64::new(0));
         // nobody answers: no start, so nothing counts
         let c = Closures::load(dir.path(), fake::policy(42), Box::new(Clock(t.clone(), 42))).unwrap();
         let expired = Closed { storage: GONE, index: 5, expired: true };
-        assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0);
         assert!(!c.started(&GONE, 5));
         // operators the policy does not pin: refused, however late they say it is
         let wrong = Closures::load(dir.path(), fake::policy(42), Box::new(Clock(Arc::new(AtomicU64::new(u64::MAX / 2)), 43))).unwrap();
-        assert_eq!(wrong.pass(dir.path(), &[expired]).unwrap(), 0);
+        assert_eq!(wrong.pass(&disk, &[expired]).unwrap(), 0);
         assert!(!wrong.started(&GONE, 5));
         assert!(dir.path().join(owner_prefix(&GONE)).exists());
     }
@@ -298,15 +313,15 @@ mod tests {
     #[test]
     fn counted_from_when_this_box_first_saw_the_close_by_signed_time() {
         let dir = tempfile::tempdir().unwrap();
-        space(dir.path(), &GONE);
+        let disk = space(dir.path(), &GONE);
         let t = Arc::new(AtomicU64::new(5_000_000));
         let c = Closures::load(dir.path(), fake::policy(44), Box::new(Clock(t.clone(), 44))).unwrap();
         // first seen already expired (the box was away): it still waits 90 days from now
         let expired = Closed { storage: GONE, index: 9, expired: true };
-        assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0);
         t.store(5_000_000 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
+        assert_eq!(c.pass(&disk, &[expired]).unwrap(), 0);
         t.store(5_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert!(c.pass(dir.path(), &[expired]).is_err(), "due now (and kept by retention)");
+        assert_eq!(c.pass(&disk, &[expired]).is_err(), protection::ON, "due now (and kept by retention)");
     }
 }

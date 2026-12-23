@@ -373,7 +373,7 @@ impl Client {
         // A partially uploaded catalog cannot be acknowledged. Batch its
         // immutable admission at the last queued bundle instead of repeatedly
         // traversing retained history for an inevitably pending save.
-        if self.waiting_uploads()>0 {return Ok(warnings);}
+        if self.waiting_uploads()>0 || !crate::protection::ON {return Ok(warnings);}
         match self.commit_recovery() {
             Ok(p) if p.current_protected => {},
             Ok(_) => warnings.push("BEST EFFORT: complete home-loss protection is not established".into()),

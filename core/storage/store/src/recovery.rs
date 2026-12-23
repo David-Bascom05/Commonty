@@ -657,6 +657,9 @@ pub fn export_with_policy(paths: &[PathBuf], keys: &Keys, destination: &Path,pol
         }
         Ok(())
     })?;
+    if versions.is_empty() && !crate::protection::ON {
+        return Err(Error::Refused("these disks hold no recovery commits, and this release makes none: set up a device with the recovery key while the boxes run".into()));
+    }
     if versions.values().any(|(_,done)|!*done){return Err(Error::Refused("no surviving placement restored every retained version".into()));}
     Ok(restored)
 }

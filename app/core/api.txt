@@ -282,6 +282,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub offline: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub organisations: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub protects: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub set_up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub settings: Settings
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub shared_protection: Option<SharedProtection>

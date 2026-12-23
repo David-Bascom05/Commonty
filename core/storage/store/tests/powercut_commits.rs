@@ -163,6 +163,7 @@ impl Promises for Commits {
     }
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_power_cut_at_any_moment_keeps_every_commit_answered() {
     let work = Commits::new();
@@ -180,11 +181,13 @@ fn a_power_cut_at_any_moment_keeps_every_commit_answered() {
 /// The faults are held to the boxes' own disk (see the second `known_*`)
 const ON_BOXES: [(Disk, BTreeSet<usize>); 1] = [(Disk::Ordered, BTreeSet::new())];
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_full_or_failing_disk_keeps_every_commit_answered() {
     every_call(&Commits::new(), fault, false, &ON_BOXES);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_box_killed_at_any_call_keeps_every_commit_answered() {
     every_call(&Commits::new(), kill, true, &ON_BOXES);
@@ -193,6 +196,7 @@ fn a_box_killed_at_any_call_keeps_every_commit_answered() {
 /// Found by this file. A power cut on a strict disk can keep a commit's ledger
 /// and lose the directory of its pages, and the box then does not open at all.
 /// Fixed: take `assume_pages` and this test out
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn known_a_box_may_not_open_after_a_commit_and_a_power_cut() {
     let work = Commits { assume_pages: false, ..Commits::new() };
@@ -206,6 +210,7 @@ fn known_a_box_may_not_open_after_a_commit_and_a_power_cut() {
 /// place (here the open of a directory to flush it) is, sent again, answered
 /// Ok as already there, with nothing flushed. Fixed: hold the faults above to
 /// `Disk::Strict` too
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn known_a_commit_sent_again_is_answered_without_a_flush() {
     let work = Commits::new();

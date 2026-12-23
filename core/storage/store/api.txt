@@ -43,6 +43,7 @@ crate: pub mod paged_set
 crate: pub mod piece
 crate: pub mod pin_ledger
 crate: pub mod pipeline
+crate: pub mod protection
 crate: pub mod public
 crate: pub mod purge
 crate: pub mod reader
@@ -208,6 +209,7 @@ crate::boxes: impl DirStore :: pub fn compact_reference_index(&self) -> io::Resu
 crate::boxes: impl DirStore :: pub fn create(root: &Path) -> io::Result<DirStore>
 crate::boxes: impl DirStore :: pub fn create_local(root: &Path) -> io::Result<DirStore>
 crate::boxes: impl DirStore :: pub fn export_retained(&self, name: &str, digest: &str, destination: &Path) -> io::Result<()>
+crate::boxes: impl DirStore :: pub fn finish_purges(&self) -> io::Result<usize>
 crate::boxes: impl DirStore :: pub fn open(root: &Path) -> io::Result<DirStore>
 crate::boxes: impl DirStore :: pub fn read_retained(&self, name: &str, digest: &str) -> io::Result<Vec<u8>>
 crate::boxes: impl DirStore :: pub fn reading(root: &Path) -> io::Result<DirStore>
@@ -1320,6 +1322,8 @@ crate::pipeline: pub struct Prepared :: pub id: Hash
 crate::pipeline: pub struct Prepared :: pub key: Option<Key>
 crate::pipeline: pub struct Prepared :: pub len: usize
 crate::pipeline: pub struct Prepared :: pub sealed: Option<Vec<u8>>
+crate::protection: pub const ON: bool
+crate::protection: pub fn refuse() -> std::io::Error
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub at: Vec<String>
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub hash: String

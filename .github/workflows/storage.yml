@@ -96,6 +96,12 @@ jobs:
     if: needs.changes.outputs.storage == 'true' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # as a release is built, and with home-loss protection, which it has not
+    # yet (core/storage/store/src/protection.rs)
+    strategy:
+      fail-fast: false
+      matrix:
+        protection: [false, true]
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_TERM_COLOR: always
@@ -118,12 +124,16 @@ jobs:
       # a test binary still running after 15 minutes is hung (the
       # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
+        env:
+          FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection,commonty-storage-net/home-loss-protection' || '' }}
         run: |
           # for the transport's path tests (core/transport/tests/paths.rs)
           command -v nft >/dev/null || bash .github/apt-install.sh nftables
           # the power cut tests run the store under strace
           command -v strace >/dev/null || bash .github/apt-install.sh strace >/dev/null
-          cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
+          # two words, or none
+          # shellcheck disable=SC2086
+          cargo test --locked --no-fail-fast $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
           suite=$!
           while kill -0 "$suite" 2>/dev/null; do
             for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
@@ -136,9 +146,15 @@ jobs:
             sleep 20
           done
           wait "$suite"
-      # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
+      # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
+      # it is on, peak heap and time bounded
       - name: Storage scale tests
-        run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
+        env:
+          SCALE: ${{ matrix.protection && '--features home-loss-protection --test scale_pins' || '' }}
+        run: |
+          # words, or none
+          # shellcheck disable=SC2086
+          cargo test --release --locked --no-fail-fast -p commonty-storage $SCALE --test scale_usage -- --ignored --nocapture
 
   # main's dependency cache for the tests above: looked up first, and built
   # (tests compiled, none run) and saved only when its key is new
@@ -191,7 +207,7 @@ jobs:
       - name: The tests built, none run
         run: |
           cargo test --no-run --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
-          cargo test --no-run --release --locked -p commonty-storage --test scale_pins --test scale_usage
+          cargo test --no-run --release --locked -p commonty-storage --test scale_usage
 
   storage-required:
     if: always() && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))

@@ -2,6 +2,7 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use std::process::Command;
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn retained_cli_exports_without_a_device_account_and_preserves_source() {
     let source = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();

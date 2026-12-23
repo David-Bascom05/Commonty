@@ -5,6 +5,7 @@
 use commonty_storage::{Client,boxes::{DirStore,MemStore,PieceStore},keys::Keys,recovery::{self,Envelope},recovery_certificate::Certificate,recovery_list};
 use std::sync::Arc;
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn small_inline_limit_drives_every_list_through_chunks() {
     recovery_list::set_inline_limit_for_tests(256);
