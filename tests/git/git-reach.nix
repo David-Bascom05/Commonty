@@ -23,6 +23,12 @@ let
     says secret cat /run/secrets/test
     says store socat -u /dev/null UNIX-CONNECT:/run/commonty-retention/store.sock
   '';
+  # the site's name, for this VM alone: the links to large files start with it
+  cert = pkgs.runCommand "git-reach-cert" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+    mkdir $out
+    openssl req -x509 -newkey ed25519 -nodes -days 36500 -subj /CN=git.commonty.org \
+      -addext subjectAltName=DNS:git.commonty.org -keyout $out/key.pem -out $out/cert.pem
+  '';
 in
 {
   name = "git-reach";
@@ -81,6 +87,18 @@ in
         "d /var/lib/git-before 0700 commonty-storage commonty-storage -"
         "f /var/lib/git-before/kept-before 0600 commonty-storage commonty-storage - kept"
       ];
+      # in the place of the site's way in (the tunnel), on the box itself
+      networking.hosts."127.0.0.1" = [ "git.commonty.org" ];
+      security.pki.certificateFiles = [ "${cert}/cert.pem" ];
+      services.nginx = {
+        enable = true;
+        virtualHosts."git.commonty.org" = {
+          onlySSL = true;
+          sslCertificate = "${cert}/cert.pem";
+          sslCertificateKey = "${cert}/key.pem";
+          locations."/".proxyPass = "http://127.0.0.1:7490";
+        };
+      };
       systemd.services.git-reach = program asGit;
       systemd.services.git-open = program (
         removeAttrs asGit [ "InaccessiblePaths" "PrivateUsers" ] // { User = "commonty-storage"; Group = "commonty-storage"; }

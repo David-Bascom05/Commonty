@@ -34,7 +34,10 @@ with subtest("what a device pushes into the box's store is cloned from it"):
     box.fail(f"git clone -q {url} /tmp/early")
     box.succeed(f"{env} commonty-cli git public demo")
     box.wait_until_succeeds("curl -sf http://127.0.0.1:7490/api/v1/repos/ann/demo", timeout=120)
-    box.succeed(f"cd /tmp && HOME=/root git clone -q {url} c")
+    # by the site's name, as everybody does: the large file's link says it too
+    box.wait_for_open_port(443)
+    site = "https://git.commonty.org/ann/demo.git"
+    box.succeed(f"cd /tmp && HOME=/root git clone -q {site} c")
     box.succeed("cmp /root/w/README.md /tmp/c/README.md && cmp /root/w/data.bin /tmp/c/data.bin")
     # a second push, taken in by itself
     second = box.succeed(f"cd /root/w && echo two >> README.md && {env} git commit -q -am Second && {env} git push -q origin main && git rev-parse HEAD").strip()
