@@ -148,7 +148,9 @@ fn a_sign_up_whose_first_request_is_refused_still_stores_the_account() {
 
 #[test]
 fn mail_from_outside_reaches_a_new_member() {
-    known("#475", "the mail is in ann's inbox", || {
+    // #475 has the mail arrive, but a box looks for new members only every
+    // 5 minutes, and no open pull request changes that
+    known("#475, and still up to 5 minutes until a box looks for new members", "the mail is in ann's inbox", || {
         let mut w = world(5, "new-mail");
         let mut laptop = david(&w);
         let mut phone = second_member(&w, &mut laptop, "ann");
