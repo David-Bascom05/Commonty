@@ -376,6 +376,16 @@ impl<'r> World<'r> {
     // the person's program writes `c` at `s`
     fn write(&mut self, d: usize, s: &Spot, c: Content) -> Result<bool, Fail<Kind>> {
         let stage = self.stage_content(c);
+        // after a sync a name with nothing staged shows what storage lists
+        // there, also one that was empty when the person last looked
+        let dev = &mut self.devices[d];
+        if dev.mixed && s.root == Root::Own && !dev.stage.pending(s) && !dev.view.files.contains_key(s) {
+            let v = dev.own.listing().files.iter().find(|f| f.path == s.path.as_bytes()).and_then(|f| f.version);
+            if let Some((_, c, _)) = dev.own.files().into_iter().find(|f| f.0 == s.path) {
+                dev.known.insert(c);
+                dev.view.files.insert(s.clone(), (c, v));
+            }
+        }
         let seen = self.devices[d].view.files.get(s).copied();
         let ok = if self.current(d, s) {
             self.record(d, Event::Wrote { at: Target::Store(s.clone()), stage })?
