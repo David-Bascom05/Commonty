@@ -30,8 +30,6 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 env:
-  ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
-  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
   # a theorem may rest on Lean's three standard axioms and nothing else: no
   # sorryAx, no added axiom; every other line of the audit's output fails it
   AXIOMS_OK: "^'[^']+' (does not depend on any axioms|depends on axioms: \\[(propext|Classical\\.choice|Quot\\.sound)(, (propext|Classical\\.choice|Quot\\.sound))*\\])$"
@@ -105,18 +103,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: elan
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: elan-v4.5.0-${{ hashFiles('proofs/model/lean-toolchain') }}
-      - name: elan
-        if: steps.elan.outputs.cache-hit != 'true'
-        run: |
-          curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
-          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
-          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+      - name: elan and Lean, pinned
+        run: bash "$GITHUB_WORKSPACE/.github/lean.sh"
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # our own build, before the packages so the hash does not walk them
       - id: build
@@ -135,11 +123,6 @@ jobs:
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
-      - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: ${{ steps.elan.outputs.cache-primary-key }}
       - if: github.ref == 'refs/heads/main' && steps.build.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -168,18 +151,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: elan
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: elan-v4.5.0-${{ hashFiles('proofs/code/lean/lean-toolchain') }}
-      - name: elan
-        if: steps.elan.outputs.cache-hit != 'true'
-        run: |
-          curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
-          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
-          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+      - name: elan and Lean, pinned
+        run: bash "$GITHUB_WORKSPACE/.github/lean.sh"
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - id: build
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -202,11 +175,6 @@ jobs:
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
-      - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: ${{ steps.elan.outputs.cache-primary-key }}
       - if: github.ref == 'refs/heads/main' && steps.build.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

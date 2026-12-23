@@ -79,6 +79,14 @@ def mark(target):
 
 def restore(target, matched, primary="", prefix=""):
     print(f"cache: {said(matched, primary, prefix)}{': ' + matched if matched else ''}", file=sys.stderr)
+    # cargo never deletes what it no longer uses: what main saves on top of
+    # another lock file's, toolchain's or profile's build would hold both,
+    # and grow at every such change. Main starts those from nothing
+    if matched and prefix and not matched.startswith(prefix) and os.environ.get("GITHUB_REF") == "refs/heads/main":
+        print("cache: main builds afresh, so the cache it saves holds this build alone", file=sys.stderr)
+        shutil.rmtree(target, ignore_errors=True)
+        mark(target)
+        return
     if not matched:
         print("::warning title=no cache::nothing restored for this job: everything is compiled "
               "(docs/design/ci.md, Caches from main)", flush=True)

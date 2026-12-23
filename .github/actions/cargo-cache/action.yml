@@ -43,13 +43,14 @@ runs:
       env:
         JOB: ${{ inputs.job }}
       run: |
-        # the toolchain and the lock file decide what a cache can hold; the
+        # the toolchain, the lock file and the workspace's profiles decide
+        # what a cache can hold ("lock" below is the last two); the
         # Rust sources tell main's caches apart: a merge that changed none
         # saves none
         rustc=$(rustc -V | cut -d' ' -f2)
         py=$(command -v python3 || command -v python)
         echo "py=$py" >> "$GITHUB_OUTPUT"
-        lock=$("$py" -c "import hashlib; print(hashlib.sha256(open('Cargo.lock', 'rb').read()).hexdigest()[:16])")
+        lock=$("$py" -c "import hashlib; print(hashlib.sha256(open('Cargo.lock', 'rb').read() + open('Cargo.toml', 'rb').read()).hexdigest()[:16])")
         # a Mac's image too (ImageOS, macos15, macos26): what a build links
         # against is its Xcode's SDK, and one image's caches never go to another
         os=$RUNNER_OS

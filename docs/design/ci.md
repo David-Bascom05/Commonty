@@ -831,7 +831,7 @@ build against most recent", and "an hour for an app build is insane".
 - The other caches main builds, each only when its key is new: storage's
   dependency cache (Swatinem's `storage-feedback`, looked up by
   `cache-lookup`, built by `cache` with the tests compiled and none run),
-  proofs' elan, `lake build` of the models and of the code, and the Aeneas
+  `lake build` of the models and of the code, and the Aeneas
   package (keys on their Lean sources), and Tauri's command (keyed on its
   version). Per Rust-changing merge: about 7 to 10 minutes on Linux and 20 on
   Windows (measured with the earlier dependency profile); the Macs' caches
@@ -847,6 +847,17 @@ build against most recent", and "an hour for an app build is insane".
   (`.github/tests/test_cache.py`), and `tidy` warns when an entry outgrows
   its line. Every job says whether it got a cache (a warning when it got
   none), how old it was and how many crates it compiled.
+- Cargo never deletes what it no longer uses, so a target built on top of
+  another lock file's, toolchain's or profile's would hold both and grow at
+  each such change. The key's lock part covers `Cargo.lock` and `Cargo.toml`,
+  and on main a cache that differs in it or in the toolchain is thrown away
+  before the build (`cache.py`, `restore`): that save costs a build from
+  nothing. A queue run, which saves nothing, builds on it.
+- The Lean toolchain is not kept in the Actions cache (0.76 GB, and it was
+  there under two keys). `.github/lean.sh` takes elan and the toolchain from
+  their own releases in each proof job (about 30 s), each checked against
+  the hash pinned there; other big, rarely changing things go the same way,
+  never into the cache.
 - Cargo decides what to rebuild of our own crates by file times, and a
   checkout makes every file new: that rebuilt all of them on every run, so
   the old caches held the dependencies alone. The restore now sets each
