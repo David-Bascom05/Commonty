@@ -61,6 +61,14 @@ crate::follow: pub struct FollowerConfig :: pub seal: Key
 crate::follow: pub struct FollowerConfig :: pub sign: Sign
 crate::follow: pub type ReaderSign = Arc<dyn Fn(&str, &[u8]) -> Option<[u8; 64]> + Send + Sync>
 crate::follow: pub type Sign = Arc<dyn Fn(&[u8]) -> [u8; 64] + Send + Sync>
+crate::hub: #[derive(Clone, Debug)] pub struct Asking
+crate::hub: impl Asking
+crate::hub: impl Asking :: pub fn ask(&mut self, now: Instant) -> bool
+crate::hub: impl Asking :: pub fn closed(&mut self, first_asked: Option<Instant>, now: Instant)
+crate::hub: impl Asking :: pub fn is_old(&self, now: Instant) -> bool
+crate::hub: impl Asking :: pub fn kept(&mut self)
+crate::hub: impl Asking :: pub fn want(&mut self)
+crate::hub: impl Default for Asking
 crate::hub: impl Hub
 crate::hub: impl Hub :: pub async fn handle(self: Arc<Self>, conn: Conn)
 crate::hub: impl Hub :: pub async fn keep_links(self: Arc<Self>, transport: Arc<dyn Transport>, boxes: Arc<dyn Fn() -> Vec<NodeAddr> + Send + Sync>)
@@ -79,6 +87,10 @@ crate::hub: impl Hub :: pub fn set_carry(&self, carry: Arc<dyn Carry>)
 crate::hub: impl Hub :: pub fn stored(&self, name: &str, body: &[u8]) -> bool
 crate::hub: impl Hub :: pub fn told(&self, name: &str) -> bool
 crate::hub: impl Out
+crate::hub: pub const AGAIN_EVERY: Duration
+crate::hub: pub const AGAIN_MOST: Duration
+crate::hub: pub const AGAIN_OLD_FOR: Duration
+crate::hub: pub const AGAIN_OLD_WITHIN: Duration
 crate::hub: pub const BARE_EVERY: u64
 crate::hub: pub const FOLLOWS_A_MINUTE: usize
 crate::hub: pub const FORWARDED_FOR: Duration
@@ -89,12 +101,15 @@ crate::hub: pub const QUEUE: usize
 crate::hub: pub const RING: usize
 crate::hub: pub const SEEN_FOR: Duration
 crate::hub: pub struct Hub
+crate::hub: pub struct Hub :: pub asked_again: std::sync::atomic::AtomicU64
+crate::hub: pub struct Hub :: pub links_made: std::sync::atomic::AtomicU64
 crate::hub: pub trait Carry: Send + Sync + 'static
 crate::hub: pub trait Carry: Send + Sync + 'static :: fn all(&self) -> Vec<Vec<u8>>
 crate::hub: pub trait Carry: Send + Sync + 'static :: fn epoch(&self) -> u64
 crate::hub: pub trait Carry: Send + Sync + 'static :: fn for_device(&self, device: &Key) -> Vec<Vec<u8>>
 crate::hub: pub trait Carry: Send + Sync + 'static :: fn stored(&self, _name: &str, _body: &[u8]) -> Vec<Vec<u8>>
 crate::hub: pub trait Carry: Send + Sync + 'static :: fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>>
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn take_from(&self, recs: Vec<Vec<u8>>, _from: &Key) -> (Vec<Vec<u8>>, bool)
 crate::hub: pub trait Gate: Send + Sync + 'static
 crate::hub: pub trait Gate: Send + Sync + 'static :: fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool
 crate::hub: pub trait Gate: Send + Sync + 'static :: fn may_keep(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool
@@ -160,6 +175,7 @@ crate::wake: pub struct Batcher
 crate::wake: pub trait Wake: Send + Sync
 crate::wake: pub trait Wake: Send + Sync :: fn wake(&self, items: Vec<WakeItem>)
 crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Again
 crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Follow(Follow)
 crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Followed { space: SpaceId, ok: bool, run: u64, seq: u64 }
 crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Gap { space: SpaceId, run: u64, seq: u64 }
