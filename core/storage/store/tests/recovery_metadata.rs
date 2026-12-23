@@ -20,7 +20,7 @@ fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
         let path=disk.path().join(name);std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,bytes).unwrap();
     }
     let root_name=recovery::name(&root);
-    let pin_path=disk.path().join(".retained-v1/pins").join(blake3::hash(root_name.as_bytes()).to_hex().to_string());
+    let pin_path=disk.path().join(".retained-v1/pins").join(blake3::hash(root_name.as_bytes()).to_hex().as_str());
     std::fs::create_dir_all(pin_path.parent().unwrap()).unwrap();
     let mut pins=commonty_storage::retention::Pins{name:root_name.clone(),digest:blake3::hash(&root).to_hex().to_string(),dependencies:envelope.metadata_dependencies()};
     std::fs::write(&pin_path,serde_json::to_vec(&pins).unwrap()).unwrap();
