@@ -18,16 +18,13 @@ set -euo pipefail
 
 # the derivations of every crate and engine the tests (or those named) build
 crates() {
-  local names=$* batch list
+  local names=$* n
   [ -n "$names" ] || names=$(nix eval --json .#checks.x86_64-linux \
     --apply 'c: builtins.filter (n: c.${n} ? driver) (builtins.attrNames c)' | jq -r '.[]')
-  # three tests an evaluation: they share nixpkgs, and all at once take more
-  # memory than a runner has
-  tr ' ' '\n' <<<"$names" | xargs -n3 | while read -r batch; do
-    # shellcheck disable=SC2086
-    list=$(printf '"%s" ' $batch)
-    nix eval --json .#checks.x86_64-linux --apply "c: map (n: c.\${n}.driver.drvPath) [ $list ]" |
-      jq -r '.[]' | xargs nix-store -qR
+  # one evaluation a test: the heaviest takes 7 GiB, two in one process more
+  # than a runner should be asked for
+  for n in $names; do
+    nix-store -qR "$(nix eval --raw ".#checks.x86_64-linux.$n.driver.drvPath")"
   done | grep -E '^/nix/store/[a-z0-9]{32}-(rust_|commonty-wrkflw)[^/]*\.drv$' | sort -u
 }
 

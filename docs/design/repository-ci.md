@@ -342,8 +342,8 @@ moved but how many derivations: `tests/prebuilt.sh stale` evaluates today's
 and prints the share the pin does not hold. Once a day on main the workflow
 looks, without building, and remakes the image when the recipe differs and the
 crates when 25% or more are missing (a threshold to tune from its runs'
-summaries). It leaves artifacts; publishing them and committing the pin stay a
-person's step.
+summaries). It leaves artifacts, and its summary the one command that fetches
+and publishes each; that and committing the pin stay a person's step.
 
 GitHub's runners are Hyper-V guests, so a test's machines are the second level
 of virtualization and a VM inside one of them (a CI job, a member's computer)

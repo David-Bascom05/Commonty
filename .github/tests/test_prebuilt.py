@@ -75,8 +75,7 @@ class Take(unittest.TestCase):
         stubs.mkdir()
         hashes = [c * 32 for c in "abcd"]
         drvs = " ".join(f"/nix/store/{h}-rust_x-1.drv" for h in hashes)
-        # asked for the tests' names, then for their drivers' derivations
-        (stubs / "nix").write_text('#!/bin/sh\ncase "$*" in *attrNames*) echo \'["t"]\';; *) echo \'["/nix/store/t.drv"]\';; esac\n')
+        (stubs / "nix").write_text('#!/bin/sh\ncase "$*" in *--json*) echo \'["t"]\';; *) echo /nix/store/t.drv;; esac\n')
         (stubs / "nix-store").write_text(f"#!/bin/sh\nprintf '%s\\n' {drvs} /nix/store/{'e' * 32}-source.drv\n")
         for stub in stubs.iterdir():
             stub.chmod(0o755)
