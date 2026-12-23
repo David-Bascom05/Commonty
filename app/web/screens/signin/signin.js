@@ -15,6 +15,17 @@ function card(...children) {
   return el("div", { className: "card-in" }, ...children);
 }
 
+// while a press waits for its answer, the button says so
+async function trying(control, fn) {
+  if (!control) return fn();
+  const key = control.tagName === "C-BUTTON" ? "label" : "textContent";
+  const was = control[key];
+  control[key] = "Trying…";
+  control.disabled = true;
+  try { return await fn(); }
+  finally { control[key] = was; control.disabled = false; }
+}
+
 // a form whose submit runs `fn` with the button busy and errors shown in it
 function form(fn, ...children) {
   const problem = el("c-notice", { tone: "warn", hidden: true });
@@ -24,7 +35,7 @@ function form(fn, ...children) {
     problem.hidden = true;
     const buttons = [...f.querySelectorAll("c-button")];
     for (const b of buttons) b.disabled = true;
-    try { await fn(); }
+    try { await trying(f.querySelector("c-button[type=submit]"), fn); }
     catch (err) { problem.text = String(err); problem.hidden = false; }
     finally { for (const b of buttons) b.disabled = false; }
   });
@@ -77,10 +88,11 @@ export async function addThis(code, pin, again) {
 }
 
 // the camera, straight away; closing it without a code is not an error
-async function scanIn(problem, pin, again) {
+async function scanIn(button, problem, pin, again) {
   problem.hidden = true;
   try {
-    await addThis(await invoke("scan_code"), pin, again);
+    const code = await invoke("scan_code");
+    await trying(button, () => addThis(code, pin, again));
   } catch (e) {
     if (String(e).includes("nothing was scanned")) return;
     problem.text = String(e);
@@ -126,7 +138,7 @@ export const welcome = {
       el("h1", { text: "Welcome to Commonty" }),
       el("p", { className: "lead", text: "Signed in on a computer? Open Settings, Account, Add a device there, then scan its code." }),
       pinField(),
-      el("c-button", { label: "Scan a code from your computer", icon: "camera", full: true, onclick: () => scanIn(problem, needsPin() ? take("signin-pin") : null, false) }),
+      el("c-button", { label: "Scan a code from your computer", icon: "camera", full: true, onclick: (e) => scanIn(e.currentTarget, problem, needsPin() ? take("signin-pin") : null, false) }),
       el("c-button", { label: "I have a username and password", variant: "secondary", full: true, onclick: () => go("login") }),
       el("c-button", { label: "Join with an invite", variant: "secondary", full: true, onclick: () => go("join") }),
       problem);
@@ -165,16 +177,16 @@ export const login = {
       return n;
     };
     // a way that runs in the app (a passkey)
-    const passkey = async () => {
+    const passkey = async (e) => {
       const n = typed();
       if (!n) return;
       try {
-        await signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } }));
+        await trying(e.currentTarget, async () => signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } })));
       } catch (e) { f.problem(String(e)); }
     };
     // on another device: no username
-    const fromAnother = async () => {
-      try { await addThis(null, needsPin() ? take("signin-pin") : null, p.again); }
+    const fromAnother = async (e) => {
+      try { await trying(e.currentTarget, () => addThis(null, needsPin() ? take("signin-pin") : null, p.again)); }
       catch (e) { f.problem(String(e)); }
     };
     f = form(async () => {

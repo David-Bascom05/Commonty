@@ -1173,7 +1173,10 @@ impl Device {
     fn known_boxes_records(&self, access: &Access) -> Vec<BoxRec> {
         let mut all = self.cfg.boxes.clone();
         if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
+            let (url, key, signer) = (url.clone(), *key, access.signer.clone());
+            // within the sign-in's limit, as every wait of it is
+            let heard = commonty_accounts::budget::wait(move || crate::net::fleet_records(&url, &key, Some(signer)));
+            match heard.unwrap_or_else(|| Err("no answer in time".into())) {
                 Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
                 Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
             }
@@ -1184,13 +1187,7 @@ impl Device {
     // the boxes a device signing in starts from: those it was built with
     // (tests) and the fleet's, as the storage Worker signed them
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
-        let mut all = self.cfg.boxes.clone();
-        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
-                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
-                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
-            }
-        }
+        let all = self.known_boxes_records(access);
         all.iter()
             .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
             .collect()
