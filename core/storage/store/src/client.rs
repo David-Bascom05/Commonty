@@ -328,9 +328,6 @@ pub struct Client {
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
     dir: PathBuf,
-    // this program's hold on `dir` (folder.rs); a read copy writes nothing
-    // there and has none
-    folder: Option<crate::folder::Folder>,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
     device: Arc<dyn DeviceKey>,
@@ -461,6 +458,10 @@ pub struct Client {
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
     pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
+    // this program's hold on `dir` (folder.rs); a read copy has none. The last
+    // field, so the last to go: all else of the client is gone before another
+    // program may open the folder
+    folder: Option<crate::folder::Folder>,
 }
 
 // what a revoked read copy hands out for the generations' keys: none
