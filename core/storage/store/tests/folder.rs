@@ -170,7 +170,7 @@ fn an_upload_under_way_is_the_new_clients_to_finish() {
         first.sync().unwrap();
         let mut d = first.direct_begin().unwrap();
         let up = if direct {
-            first.direct_file(&d, "sent", 4).unwrap();
+            first.direct_file(&mut d, "sent", 4).unwrap();
             assert!(first.direct_add(&mut d, b"sent").unwrap().is_none());
             first.direct_last(&mut d).unwrap()
         } else {
