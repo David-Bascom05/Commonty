@@ -269,7 +269,8 @@ fn stock_git_end_to_end() {
     // said no to, nothing moves
     w.agents.borrow()["laptop"].deny(true);
     let no = w.fails("laptop", &w.p("a"), "git", &["push", "--force", "origin", "main"]);
-    assert!(no.contains("not allowed"), "{no}");
+    assert!(no.contains("a force-push that was not allowed"), "{no}");
+    assert!(w.git("laptop", "a", &["ls-remote", "origin"]).contains(&format!("{theirs}\trefs/heads/main")), "nothing moves");
     w.agents.borrow()["laptop"].deny(false);
     w.git("laptop", "a", &["push", "-q", "--force", "origin", "main"]);
     let asked: Vec<String> = w.agents.borrow()["laptop"].asked().into_iter().filter(|a| a.contains("force")).collect();
@@ -283,7 +284,7 @@ fn stock_git_end_to_end() {
     w.git("laptop", "a", &["push", "-q", "origin", "main:gone"]);
     w.agents.borrow()["laptop"].deny(true);
     let kept = w.fails("laptop", &w.p("a"), "git", &["push", "origin", ":gone"]);
-    assert!(kept.contains("not allowed"), "{kept}");
+    assert!(kept.contains("a delete that was not allowed"), "{kept}");
     assert!(w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/gone"));
     w.agents.borrow()["laptop"].deny(false);
     w.git("laptop", "a", &["push", "-q", "origin", ":gone"]);
@@ -429,7 +430,9 @@ fn stock_git_end_to_end() {
         std::fs::write(journal, b"in the way").unwrap();
     }
     w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
-    assert!(boxes_hold(&w, &secret[1000..1064]));
+    // what a box keeps of the deleted public files waits for the purge; with
+    // home-loss protection off a box keeps nothing of a deleted file
+    assert_eq!(boxes_hold(&w, &secret[1000..1064]), commonty_storage::protection::ON);
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "d"]);
     assert_eq!(w.git("desktop", "d", &["rev-parse", "HEAD"]).trim(), pubpush);
     for b in ["box1", "box2"] {
