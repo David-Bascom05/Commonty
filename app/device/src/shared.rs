@@ -516,7 +516,9 @@ impl Device {
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Default::default(),
             Err(e)=>return Err(e.to_string()),
         };
-        if !cycle.due(now()){return Ok(());}
+        // what waits to be sent goes at every pass: only the look over the
+        // spaces waits for its turn
+        if !cycle.due(now()){return self.shared_outbox();}
         let users = self.users()?;
         match read_limited(&self.dir.join("shared/heads.json"),16*1024*1024) {
             Ok(bytes)=>users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e|e.to_string())?)?,
