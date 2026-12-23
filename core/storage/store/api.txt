@@ -823,6 +823,7 @@ crate::homes: pub fn newest(statements: impl IntoIterator<Item = Statement>, t: 
 crate::homes: pub fn place(copy: &[u8; 32], want: usize, homes: &BTreeMap<Key, String>, fits: &dyn Fn(&Key) -> bool) -> Vec<Key>
 crate::homes: pub type Key = [u8; 32]
 crate::inbox: pub const INBOX: &str
+crate::inbox: pub const INBOX_HELD: &str
 crate::inbox: pub const INBOX_KEY: &str
 crate::inbox: pub fn encode_key(gen: u64, public: &Key) -> Vec<u8>
 crate::inbox: pub fn is_held(name: &str) -> bool

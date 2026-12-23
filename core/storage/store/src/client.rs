@@ -79,7 +79,12 @@ pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
 // the log is folded into a fresh catalog once it grows past this
-pub const LOG_LIMIT: u64 = 8 * 1024 * 1024;
+pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
+// Each save logs its open bundle's whole record, so a bundle takes so many
+// chunks at most; far fewer once that many wait to be sent (an import), where
+// the records of every save add up to the log's size
+const BUNDLE_CHUNKS: usize = 1024;
+const IMPORT_CHUNKS: usize = 192;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -993,11 +998,12 @@ impl Client {
     // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
         let mut n = 0;
+        inbox::set_apart(&self.dir)?;
         for name in inbox::items(&self.dir)? {
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
                 continue;
             }
-            let at = self.dir.join(inbox::INBOX).join(&name);
+            let at = inbox::at(&self.dir, &name);
             let sealed = match fs::read(&at) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 r => r.map_err(Error::from),
@@ -3487,9 +3493,7 @@ impl Client {
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();
         let mut bundles_touched: Vec<Hash> = Vec::new();
-        // bundles whose whole record the log must carry: new to it, or sealed
-        // now. An open bundle already in the log grows by its Chunk entries.
-        let mut whole: Vec<Hash> = Vec::new();
+        let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
         for p in prepared {
             refs.push(ChunkRef {
                 id: p.id,
@@ -3518,9 +3522,6 @@ impl Client {
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
-            if rec.chunks.is_empty() && !whole.contains(&bundle) {
-                whole.push(bundle);
-            }
             cat.chunks.insert(
                 p.id,
                 ChunkLoc {
@@ -3536,11 +3537,10 @@ impl Client {
                 id: p.id,
                 len: sealed.len() as u64,
             });
-            if rec.len >= BUNDLE_TARGET {
+            waiting += 1;
+            let most = if waiting > BUNDLE_CHUNKS { IMPORT_CHUNKS } else { BUNDLE_CHUNKS };
+            if rec.len >= BUNDLE_TARGET || rec.chunks.len() >= most {
                 rec.state = BundleState::Sealed;
-                if !whole.contains(&bundle) {
-                    whole.push(bundle);
-                }
             }
             if let Some(loc) = self.cat.chunks.get(&p.id) {
                 self.pending.push(Entry::Chunk(p.id, *loc));
@@ -3549,7 +3549,10 @@ impl Client {
                 bundles_touched.push(bundle);
             }
         }
-        for b in bundles_touched.into_iter().filter(|b| whole.contains(b)) {
+        // every bundle touched is logged whole: the version before this one
+        // takes a bundle to be as long as its last whole record, and cuts the
+        // cache file to that when it opens the folder
+        for b in bundles_touched {
             if let Some(rec) = self.cat.bundles.get(&b) {
                 self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
@@ -3978,7 +3981,7 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
-        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset + loc.sealed as u64)
+        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
     // the kept chunks over their bound: the least recently read go
@@ -4041,7 +4044,7 @@ impl Client {
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
-            if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
+            if f.metadata()?.len() >= loc.offset.saturating_add(loc.sealed as u64) {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
@@ -4163,7 +4166,7 @@ impl Client {
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
         let cache = self.cache_path(bundle);
         if let Ok(mut f) = File::open(&cache) {
-            if f.metadata()?.len() >= offset + len {
+            if f.metadata()?.len() >= offset.saturating_add(len) {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0u8; len as usize];
                 f.read_exact(&mut out)?;
@@ -4174,6 +4177,10 @@ impl Client {
             .stripe
             .as_ref()
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
+        // nothing to rebuild a bundle for
+        if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
+            return Err(Error::Corrupt("chunk beyond its bundle"));
+        }
         if let Ok(b) = self.fetch_range(stripe, offset, len) {
             return Ok(b);
         }
@@ -4366,10 +4373,11 @@ impl Client {
     // When it is not (it is far, or nobody holds it), the same range of the
     // k nearest pieces is read and decoded; if that fails, the data piece.
     pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        // where the catalog says a chunk is may not fit the bundle it names
         let plen = stripe.piece_len;
         let mut parts = Vec::new();
         let mut pos = offset;
-        let end = offset + len;
+        let end = offset.checked_add(len).filter(|end| *end <= stripe.len && plen > 0).ok_or(Error::Corrupt("chunk beyond its bundle"))?;
         while pos < end {
             let piece = (pos / plen) as u32;
             let within = pos % plen;
