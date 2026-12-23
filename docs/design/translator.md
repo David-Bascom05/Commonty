@@ -61,7 +61,7 @@ on the phone). What closes the gap is in Custom work.
 | Nemotron 3.5 ASR streaming 0.6B | recognition | 742 MB (Q8) | OpenMDW-1.1 | Truly streaming, 80 ms to 1.12 s chunks; about 20% character errors on Mandarin by its card. Needs NeMo-Speech.cpp (a new library) or our own port |
 | VoxNexus-ASR 24M and 28M | recognition | tens of MB | non-commercial | Very fast on phones. Ruled out by its licence |
 | Voxtral Realtime 4B | recognition | 4B parameters | Apache-2.0 (secondary source) | Streaming in llama.cpp. Too large beside a translator on a phone |
-| Hy-MT2-1.8B | translation | 1.13 GB (Q4_K_M) | Apache-2.0, read in the repository | Best small translator found that everyone may use. Its 2-bit (601 MB) and 1.25-bit (462 MB) files do not load in llama.cpp as it is |
+| Hy-MT2-1.8B | translation | 1.01 GB (Q4_K, all weights) | Apache-2.0, read in the repository | Best small translator found that everyone may use. Its 2-bit (601 MB) and 1.25-bit (462 MB) files do not load in llama.cpp as it is |
 | HY-MT1.5-1.8B | translation | as above | excludes the EU, UK and South Korea | Ruled out by its licence |
 | TranslateGemma 4B | translation | 4B parameters | Gemma terms | More than twice the compute for each word |
 | Qwen3-TTS-0.6B | voice, cloning | 0.6B parameters | Apache-2.0 | Runs in llama.cpp; no phone timing found |

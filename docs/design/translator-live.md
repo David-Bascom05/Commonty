@@ -44,6 +44,56 @@ repository; taking either in is David's decision. Part of the live translator
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
 
+## The plan for one second
+
+From a word said to its translation on the screen, live on the phone, ten
+minutes of the talk, with the new cutter and all weights in 4 bits. These are
+medians of each step, so their sum is not exactly the median of the whole:
+
+| Step | Now | At best | What it would take |
+| --- | --- | --- | --- |
+| 1. The listener writes the word | 0.44 s | 0.28 s | Its 160 ms version. It hears a little worse (7.6 to 8.5%, 41.3 to 44.8%, 25.0 to 26.7% on three meetings) and needs 0.9 instead of 0.34 to 0.4 s of a core a second |
+| 2. It computes that | 0.12 s | not known | A second core; not tried |
+| 3. Waiting for the words that confirm it | 0.48 s | 0.02 s | Knowing at once which words will stay |
+| 4. The translator's step | 0.31 s | 0.18 s | One batch and no token after it; 0.18 s is that batch as measured with today's larger weights |
+| Sum | 1.35 s | 0.60 s or less | |
+
+Microphone and screen come on top, 0.1 to 0.2 s estimated; a shell cannot
+measure them.
+
+- **Step 3 is the largest and is caution, not computing.** A word is shown when
+  two translations in a row agree, and the next one is only made when the
+  listener writes again, every 480 ms. The right word already stood there a
+  median 0.46 s earlier (1,616 words); for 24% of them no earlier.
+- **It is also the slowest tenth** (1.8 s and more after the word was written).
+  96% of those words waited for two translations to agree; the piece's end
+  accounts for 4%, and the piece is hardly longer (18 characters against 16).
+  They needed three more blocks of sound, 1.44 s, where the others needed one:
+  70% of them became solid at the fourth translation or later.
+- **No simple rule finds the words that stay.** Showing all but the last word
+  at once is 0.40 s faster, but 18% of those words differ from what stands
+  there in the end. Holding back two gains nothing. The translator's own
+  certainty (`--sure`) was faster and clearly worse.
+- **Shorter steps alone cost quality.** On read sentences today's rule at
+  240 ms instead of 480 is 0.5 to 0.8 s faster and loses 3 to 4 COMET, because
+  two translations so close together agree too easily.
+
+In this order, each measured on the talk by COMET and by the slowest tenth:
+
+1. **A limit on the disagreement**: after the third translation the word is
+   shown as it stands. It should bring the slowest tenth from 1.8 to about
+   1.4 s and hardly move the median. No new model.
+2. **Confirm sooner, but not more easily**: the 160 ms listener, with agreement
+   counted over 480 ms of sound and not over two translations. It gives step
+   1's 0.16 s. With the old rule and cutter the phone did 0.28 + 0.89 = 1.17 s,
+   with the GPU at 85%, so heat over 30 minutes has to be shown.
+3. **A small judge of which words stay**, trained on our own logs: each
+   translation and what became of it. Half of step 3's gain is 0.23 s.
+4. **The translator's step**: one token less after the batch, about 0.06 s.
+
+If 2, 3 and 4 all give this, 1.35 becomes about 0.9 s, before microphone and
+screen. None of it is certain; 3 needs training and is the one that decides.
+
 ## A translator trained for unfinished sentences
 
 An adapter on the same model (piece by piece, then rewarded by COMET less a
@@ -95,8 +145,9 @@ laptop GPU with the same layout):
   yet.
 - **The fast layout costs 214 MB.** It keeps 6-bit weights in 9 bits (364 to
   499 MB) and 4-bit ones in 5 (711 to 790 MB).
-- **So all weights in 4 bits would save about 222 MB**, not only the 120 MB by
-  which its file is smaller. On 60 sentences each way it costs little or
+- **All weights are in 4 bits from now on** (`llama-quantize --pure`, decided
+  2026-12-23). It should save about 222 MB, not only the 120 MB by which its
+  file is smaller; worked out, not measured. On 60 sentences each way it costs little or
   nothing (whole sentences: COMET 86.7 against 86.5 into English, 90.2 against
   90.3 into Mandarin; MetricX, lower is better, 1.49 against 1.46 and 1.30
   against 1.27; live, 1.97 against 1.84 and 2.50 against 2.22). Ten minutes of
