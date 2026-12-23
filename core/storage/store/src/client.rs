@@ -2661,6 +2661,42 @@ impl Client {
             .collect();
     }
 
+    /// An upload that failed: where a box holds other content under one of its
+    /// piece names, the bundle goes under a new name, to be sent again.
+    pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error> {
+        if name_taken(why) {
+            self.move_bundle(&p.bundle())?;
+        }
+        Ok(())
+    }
+
+    // The bundle `id` holds here, under a new name, waiting to be sent. The new
+    // name's copy is on the disk and in the catalog before the old one goes.
+    // Nothing on a box is deleted: the pieces under the old name stay, and the
+    // notes of an attempt at it are dropped so clean_strays leaves them
+    fn move_bundle(&mut self, id: &Hash) -> Result<(), Error> {
+        let Some(mut rec) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).cloned() else {
+            return Ok(());
+        };
+        let old = self.cache_path(id);
+        let bytes = fs::read(&old)?;
+        let bytes = bytes.get(..rec.len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
+        rec.id = random_bytes()?;
+        atomic_write(&self.dir.join("cache"), &hex(&rec.id), bytes, self.faults.as_deref())?;
+        rec.state = BundleState::Sealed;
+        rec.stripe = None;
+        rec.old = None;
+        for loc in self.cat.chunks.values_mut().filter(|l| l.bundle == *id) {
+            loc.bundle = rec.id;
+        }
+        self.cat.bundles.remove(id);
+        self.cat.bundles.insert(rec.id, rec);
+        self.cat.strays.retain(|x| x.bundle != *id);
+        self.save()?;
+        let _ = fs::remove_file(old);
+        Ok(())
+    }
+
     fn cache_path(&self, bundle: &Hash) -> PathBuf {
         self.dir.join("cache").join(hex(bundle))
     }
@@ -4589,7 +4625,15 @@ impl Client {
             if eff != target {
                 report.warnings.push(shortfall(eff, target));
             }
-            let warning = self.upload(&id, eff)?;
+            let warning = match self.upload(&id, eff) {
+                // the next flush sends it, under its new name
+                Err(e) if name_taken(&e) => {
+                    self.move_bundle(&id)?;
+                    report.more = true;
+                    continue;
+                }
+                sent => sent?,
+            };
             report.warnings.extend(warning);
             report.uploaded += 1;
             self.save()?;
@@ -5258,6 +5302,23 @@ impl Client {
                     theirs.insert(c.device, c);
                 }
             }
+        }
+        // another device's record of a bundle not sent from here: where it
+        // does not hold all of this one's, this one's goes under a new name
+        let taken_names: Vec<Hash> = theirs
+            .values()
+            .filter(|c| !self.cat.retired.contains(&c.device))
+            .flat_map(|c| c.bundles.values())
+            .filter(|b| {
+                b.state == BundleState::Stored
+                    && self.cat.bundles.get(&b.id).is_some_and(|mine| {
+                        mine.state != BundleState::Stored && !(b.len >= mine.len && b.chunks.starts_with(&mine.chunks))
+                    })
+            })
+            .map(|b| b.id)
+            .collect();
+        for id in taken_names {
+            self.move_bundle(&id)?;
         }
         // a retired device's catalog is not taken in any more
         for c in theirs.values() {
@@ -6804,4 +6865,9 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
         out.insert(key, h.to_string());
     }
     Some(out)
+}
+
+// a box's refusal to put other content under a piece's name
+fn name_taken(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.to_string().contains(crate::stripe::OTHER_PIECE))
 }

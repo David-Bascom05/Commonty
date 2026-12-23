@@ -204,7 +204,10 @@ impl Device {
                 if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }
-                p.send().map_err(|e| e.to_string())?;
+                if let Err(e) = p.send() {
+                    self.with_client_mut_bg(|c| c.upload_failed(&p, &e).map_err(|e| e.to_string()))?;
+                    return Err(e.to_string());
+                }
                 for w in self.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
                     eprintln!("upload: {w}");
                 }

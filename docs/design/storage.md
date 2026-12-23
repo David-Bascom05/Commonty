@@ -179,6 +179,11 @@ independent expiry evidence.
   name, the other beside it, marked as a conflict.
 - After an unlock a device takes in what the others' catalogs hold before it
   uploads anything of its own: its folder may be older than they are.
+- A box keeps a sound piece it holds: other content under its name is refused,
+  whoever sends it (a piece that no longer matches its own header can be
+  replaced). The device then puts what it holds under a new bundle name, keeps
+  its copy until that is on the boxes, and deletes nothing. It does the same
+  when another device's record of an unsent bundle does not hold all of its own.
 
 ## Keys
 

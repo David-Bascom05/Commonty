@@ -1827,13 +1827,23 @@ mod tests {
         d.lock(Why::Asked);
         fs::remove_dir_all(&live).unwrap();
         copy_folder(&kept, &live);
-        d.unlock(Some("654321")).unwrap();
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // saved before the first sync: into the bundle the folder had open
+        save("three.txt", b"three");
         d.sync_steps().unwrap().unwrap();
+        d.sync_steps().unwrap().unwrap();
+        d.with_client_mut(|c| {
+            c.save().map_err(|e| e.to_string())?;
+            c.get("two.txt").map_err(|e| e.to_string())?;
+            c.get("three.txt").map_err(|e| e.to_string())
+        })
+        .unwrap();
 
         // a device with nothing cached reads from the box
         let tablet = another("tablet");
         assert_eq!(tablet.get("two.txt").map_err(|e| e.to_string()), Ok(b"two".to_vec()));
         assert_eq!(tablet.get("one.txt").map_err(|e| e.to_string()), Ok(b"one".to_vec()));
+        assert_eq!(tablet.get("three.txt").map_err(|e| e.to_string()), Ok(b"three".to_vec()));
     }
 
     #[test]
