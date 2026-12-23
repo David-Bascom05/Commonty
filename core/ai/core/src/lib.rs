@@ -32,5 +32,6 @@ pub mod route;
 pub mod rules;
 pub mod sdk;
 pub mod search;
+pub mod wallet;
 
 pub use commonty_ai_runtime as runtime;

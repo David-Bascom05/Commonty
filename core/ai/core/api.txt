@@ -16,6 +16,7 @@ crate: pub mod route
 crate: pub mod rules
 crate: pub mod sdk
 crate: pub mod search
+crate: pub mod wallet
 crate: pub use commonty_ai_runtime as runtime
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class :: Base = 0
@@ -552,3 +553,17 @@ crate::search: pub const MOST_HITS: usize
 crate::search: pub fn check_source(page: &str, quote: &str) -> Checked
 crate::search: pub fn domain_of(url: &str) -> Option<String>
 crate::search: pub fn parse_results(bytes: &[u8]) -> Vec<Hit>
+crate::wallet: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Wallet
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub bytes: Vec<u8>
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub earned: bool
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub month: u32
+crate::wallet: #[derive(Debug, PartialEq, Eq)] pub enum Short
+crate::wallet: #[derive(Debug, PartialEq, Eq)] pub enum Short :: NotEnough { have: usize }
+crate::wallet: impl Wallet
+crate::wallet: impl Wallet :: pub fn add(&mut self, t: Token)
+crate::wallet: impl Wallet :: pub fn change(&mut self, tokens: Vec<Token>)
+crate::wallet: impl Wallet :: pub fn end_of_month(&mut self, now_month: u32)
+crate::wallet: impl Wallet :: pub fn have(&self, earned: bool, month: u32) -> usize
+crate::wallet: impl Wallet :: pub fn merge(a: &Wallet, b: &Wallet) -> Wallet
+crate::wallet: impl Wallet :: pub fn spend(&mut self, units: usize, earned: bool, month: u32) -> Result<Vec<Token>, Short>
