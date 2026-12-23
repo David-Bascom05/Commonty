@@ -19,8 +19,13 @@ people's homes, so private things open only in code installed on the device.
   start. iPhone has no private access for now: every way onto an iPhone needs a
   paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
   the same code when there is one.
-- Private pages show in the app's own window. There is no local web server:
-  nothing for a website, a browser extension or another user to reach.
+- Private pages show in the app's own window. There is no local web server
+  for the window: nothing for a website or another user to reach. The one
+  exception is Passwords' server for the Bitwarden apps (passwords.md, The
+  in-app server): on loopback only, every address under a secret only this
+  device's Bitwarden apps are given, the other end's user checked where the
+  system tells, web pages' origins refused. It answers nothing of the
+  window's and is off until the person sets Passwords up.
 - The pages are part of the app. Boxes send only encrypted data. The page
   never holds a key: it asks the app to decrypt what it shows.
 - The device's key is kept where the system allows: the TPM on Windows and
@@ -45,6 +50,12 @@ people's homes, so private things open only in code installed on the device.
   device holds (storage.md, Reading on the device), the network refreshes it
   behind, and the screen is told when something changed. A walk check
   holds every screen to drawing before any box answers.
+- The users service away, dropping or late is a normal state: the account
+  shows as the users log kept on this device last had it, and a question
+  that failed never reads as "there is none". It is asked again after 2 s,
+  doubling to 5 minutes, until it answers or the app locks; the answer is
+  drawn with no lock and unlock, and locks the app if it says removed
+  (`app/device/src/e2e_unlock.rs`).
 - Idle, the app leaves storage alone (2026-12-09: a 30-second loop on one
   idle desktop, public CI's look at every pull request, listed and read
   David's whole space on two boxes, about 23,000 Cloudflare requests a day).

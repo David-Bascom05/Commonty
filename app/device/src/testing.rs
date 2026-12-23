@@ -7,7 +7,7 @@
 //! (`cargo build -p commonty` first).
 use crate::device::Device;
 use crate::signin::Config;
-use commonty_accounts::transport::Http;
+use commonty_accounts::transport::{Http, Transport};
 use commonty_accounts_core::log::Key;
 use commonty_app_authn::{Authenticator, Fake, Unlocked};
 use commonty_app_keystore::FileStore;
@@ -52,12 +52,17 @@ pub struct World {
 
 impl World {
     pub fn device(&self, name: &str) -> Device {
+        self.device_over(name, Arc::new(Http::new(&self.url)))
+    }
+
+    /// A device that reaches the users service through `transport`
+    pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
             Box::new(FileStore::new(dir.join("keys"))),
             Config {
-                transport: Arc::new(Http::new(&self.url)),
+                transport,
                 owner: Some(self.owner),
                 admins: self.admins.clone(),
                 boxes: self.boxes.clone(),
@@ -139,4 +144,66 @@ pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
     let out = sign.wait_with_output().unwrap();
     assert!(out.status.success());
     u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], serde_json::json!({})).unwrap();
+}
+
+// a box as the end-to-end tests of shared saves and mail run one
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// a box of 0.46: a call it does not know is answered "bad request"
+    V046,
+    /// with the retention service, as os/services/storage runs a box
+    Retaining,
+    /// without one
+    Plain,
+}
+
+/// A box of its own on the loopback network, taking `owner`'s account and
+/// gating shared spaces by the users service at `gate`; its spec
+#[cfg(unix)]
+pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
+    use commonty_storage::boxes::DirStore;
+    use commonty_storage_net::remote::{spec, Route};
+    use std::sync::Arc;
+    let old = matches!(kind, Kind::V046);
+    let store = match kind {
+        Kind::Retaining => {
+            let authority = Arc::new(DirStore::create_local(dir).unwrap());
+            let socket = dir.with_extension("sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            std::thread::spawn(move || {
+                commonty_storage::retention_rpc::serve_listener(listener, vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority, 0)))]).unwrap()
+            });
+            DirStore::remote(dir, &socket, 0)
+        }
+        Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap(),
+    };
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+    let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))])
+}
+
+pub use commonty_storage_net::config::place_id;
+
+pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate {
+    commonty_storage_net::shared::SharedGate::new(me, owner, names_key, std::sync::Arc::new(commonty_accounts::transport::Http::new(users_url))).remembering_for(0)
+}
+
+pub fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+// A stand-in for a box of 0.46: it answers a call added since (wire.rs, Op
+// 12 and up) as that release answers one it does not know
+struct OldBox(std::sync::Arc<commonty_storage_net::server::PieceServer>);
+
+impl commonty_storage_net::disks::Handle for OldBox {
+    fn handle(&self, frame: &[u8]) -> Vec<u8> {
+        match commonty_storage_net::wire::Request::open(frame) {
+            Ok((request, _)) if request.op as u8 > 11 => self.0.handle(&[]),
+            _ => self.0.handle(frame),
+        }
+    }
 }

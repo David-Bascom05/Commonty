@@ -194,21 +194,47 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     assert sum(1 for p in held.values() if p) >= 3, held
     fresh_read()
 
-with subtest("where a box is, the Worker says, never the box"):
+with subtest("regions are the Worker's, homes are what the boxes saw of each other"):
     key_of = {n: boxes[n]["key"] for n in named}
     out = fleet("where")
     at = {s["box"]: s for s in out["statements"]}
     assert all(key_of[n] in at for n in named), out
     assert at[key_of["a1"]]["region"] == at[key_of["a2"]]["region"] == "NA-US-northeast", out
     assert at[key_of["b1"]]["region"] == at[key_of["b2"]]["region"] == "EU-DE", out
-    # one address, one home: an opaque id, not the address
-    assert at[key_of["a1"]]["home"] == at[key_of["a2"]]["home"], out
-    assert at[key_of["b1"]]["home"] == at[key_of["b2"]]["home"], out
-    assert at[key_of["a1"]]["home"] != at[key_of["b1"]]["home"], out
+    # the Worker names no home, and holds no name for one
+    assert all(s["home"] == "unknown" for s in out["statements"]), out
+    assert out["named"] == [], out
     said = json.dumps(out)
     assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
+    # the boxes of each home saw each other on their house network, but the
+    # homes meet here only through the relay, so no box of the other home
+    # ever saw them directly: a group is a home of its own only once a box
+    # outside it saw it (colluding boxes cannot pass for two homes), so all
+    # four are in the shared unknown home, as the laptop reads them from the
+    # boxes' book. Two NAT homes that do see each other come out as two
+    # homes in tests/transport/copies.py.
+    def homes_listed():
+        listing = laptop.succeed("commonty-storage boxes")
+        ids = {}
+        for n in named:
+            line = next(l for l in listing.splitlines() if key_of[n][:16] in l or n in l)
+            ids[n] = next(w for w in line.split() if w.startswith(("obs:", "owner:", "unknown")))
+        return listing, ids
+    def one_unknown_home():
+        listing, ids = homes_listed()
+        # the boxes did see each other in their houses: statements are there
+        return all(ids[n].startswith("unknown") for n in named)
+    until("the shared unknown home", one_unknown_home, 300)
+    # and what the boxes saw in their houses is in their book: statements
+    # signed by the observer, with no address in them
+    def statements():
+        book = json.loads(named["a1"].succeed("cat /var/lib/storage-key/reach-book"))
+        return book.get("homes", [])
+    until("the boxes' statements of each other", lambda: len(statements()) > 0, 300)
+    said = json.dumps(statements())
+    assert all(ip not in said for ip in ("10.1.0.", "10.2.0.")), said
+    listing, ids = homes_listed()
     # every box said it was in "claimed": the laptop shows what was signed
-    listing = laptop.succeed("commonty-storage boxes")
     assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
     # and the files went to both regions, every stripe of them
     stripes: dict[str, set[int]] = {}
@@ -216,13 +242,14 @@ with subtest("where a box is, the Worker says, never the box"):
         for p in held[n]:
             stripes.setdefault(p.rsplit(".", 1)[0], set()).add(boxes[n]["home"])
     assert stripes and all(h == {1, 2} for h in stripes.values()), stripes
-    # the owner names a home itself, and that wins; an empty name gives it back
-    fleet("home", f"--box {key_of['b2']} --home garage")
-    listing = laptop.succeed("commonty-storage boxes")
-    assert "owner:garage" in listing, listing
-    fleet("home", f"--box {key_of['b2']} --home ''")
-    listing = laptop.succeed("commonty-storage boxes")
-    assert "owner:garage" not in listing, listing
+    # a name for a home counts only from a device of the box's own owner:
+    # these boxes have none (they serve the users log's members), so every
+    # box refuses a member's name and the homes stay as the boxes saw them
+    # (an owner's name taken and handed back: core/storage/net/tests/net.rs)
+    out = laptop.fail(f"commonty-storage fleet home --worker {relay} --box {key_of['b2']} --home garage 2>&1")
+    assert "no box took the name" in out, out
+    listing, ids = homes_listed()
+    assert all(ids[n].startswith("unknown") for n in named) and "garage" not in listing, listing
 
 with subtest("a second owner's files live apart on the same boxes"):
     def space(name, who):
@@ -311,6 +338,7 @@ with subtest("it comes back: one copy of each stays in the records once the lapt
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
     liar = max(rest, key=lambda n: len(pieces(n)))
     m = named[liar]
+    since = {n: named[n].succeed("date +%s").strip() for n in named}
     # half its pieces get changed bytes, the other half keep only the header
     m.succeed(
         "systemctl stop commonty-storage",
@@ -344,16 +372,21 @@ EOF""".replace("OWNER", owner),
         f"test $(journalctl -u storage-worker | grep -c 'connected {boxes[liar]['key'][:12]}') -ge 2"
     )
 
-    def caught():
-        fleet("check", "--count 10")
-        key = boxes[liar]["key"]
-        return fleet("status")["boxes"][key]["fail"] > 0
+    # the Worker checks only copies it leased for a rebuild (it never learns
+    # which pieces are siblings, docs/design/addresses.md, Repair); the other
+    # boxes' rounds read the liar's copies against the owner's fingerprints,
+    # count the wrong ones as missing and rebuild them elsewhere
+    def rebuilt_elsewhere():
+        return any(
+            named[n].succeed(f"journalctl -u commonty-storage --since @{since[n]} -o cat | grep -c 'rebuilt [1-9]' || true").strip() not in ("", "0")
+            for n in named
+            if n != liar
+        )
 
-    until("the Worker's checks catch it", caught, timeout=120)
-    cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
-    # honest boxes are not blamed
+    until("the other boxes rebuild what it holds wrong", rebuilt_elsewhere, timeout=240)
+    # nobody honest is blamed
     for n in named:
-        if n != liar and fleet("status")["boxes"][boxes[n]["key"]]["fail"] != 0:
+        if n != liar and fleet("status")["boxes"].get(boxes[n]["key"], {}).get("fail", 0) != 0:
             print("leases", json.dumps(fleet("status")["leases"]))
             for b in named:
                 print(b, "place", boxes[b].get("place"), named[b].succeed(

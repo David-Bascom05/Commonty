@@ -11,6 +11,7 @@
 //! that record (movies.md, Shared libraries). Its objects are the shared
 //! namespace's files; what each person watched stays in their own storage.
 #[allow(unused_imports)]
+use commonty_storage::merged;
 use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
@@ -147,6 +148,15 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
+    // read, changed and written with the client held, so nothing arrives between
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| {
+            let now = merged::update(c, name, join, change)?;
+            c.save().map_err(|e| e.to_string())?;
+            Ok(now)
+        })
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
@@ -212,6 +222,9 @@ impl Blobs for Own<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name).map_err(|e| e.to_string()) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).delete(name).map(|_| ()).map_err(|e| e.to_string()) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
@@ -847,9 +860,9 @@ impl MoviesExt for Device {
     }
 }
 
-// Movies' share of "Keep recently viewed" (one budget with Photos and the map)
+// Movies' share of "Space for recent things" (one budget for all, recent.rs)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(commonty_app_device::hooks::held_except(device, &["movies"]))
+    commonty_app_device::recent::share(device, "movies")
 }
 
 /// What Movies' recent caches hold now, every library open here.
@@ -858,7 +871,7 @@ pub fn recent_held(device: &Device) -> u64 {
     libs.iter().map(|l| l.read().unwrap_or_else(|e| e.into_inner()).recent_bytes()).sum()
 }
 
-/// "Keep recently viewed" changed: every open library's cache follows.
+/// "Space for recent things" changed: every open library's cache follows.
 pub fn recap(device: &Device) {
     let libs: Vec<_> = open().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == device.dir).map(|(_, o)| o.lib.clone()).collect();
     for l in libs { l.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
@@ -1090,6 +1103,8 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
         "converts": converts,
+        // entries the last refresh could not read (tried again by the page)
+        "unread": m.unread(),
         "space": space,
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
         "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted },

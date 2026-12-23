@@ -173,6 +173,10 @@ pub enum Request {
         #[serde(default)]
         default_branch: Option<String>,
     },
+    /// issues, pull requests and the merge queue (git.md, Programs):
+    /// one of the app's actions, only those `talk` names
+    #[serde(rename = "git.talk")]
+    GitTalk { action: serde_json::Value },
     #[serde(rename = "git.delete")]
     GitDelete { repo: String },
     /// the repository's CI runs (docs/design/ci.md, Logs)
@@ -245,6 +249,32 @@ pub enum Request {
         repo: String,
         #[serde(default)]
         key: Option<String>,
+    },
+    /// a repository's CI secrets, without their values (ci.md, Secrets)
+    #[serde(rename = "git.secrets")]
+    GitSecrets { repo: String },
+    #[serde(rename = "git.secretSet")]
+    GitSecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        /// the branches whose runs get it; empty, any
+        #[serde(default)]
+        branches: Vec<String>,
+        /// the workflow files whose runs get it; empty, any
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    #[serde(rename = "git.secretDelete")]
+    GitSecretDelete { repo: String, name: String },
+    /// what a failed job does to a run's other jobs, unless the workflow
+    /// says (ci.md, Failing at once): "finish", "stop" or "default" to set
+    /// it, nothing to read it
+    #[serde(rename = "git.onFailure")]
+    GitOnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
     },
     /// the actions the repository's workflows use, pinned (ci.md, Actions)
     #[serde(rename = "git.actions")]
@@ -415,6 +445,9 @@ pub enum Risk {
     /// going private without the Git LFS objects no box gives back
     PrivateLosing { repo: String },
     DeleteRepo { repo: String },
+    /// a pull request merged or queued, or the queue's setting changed
+    /// (`number` 0)
+    Merge { repo: String, number: u64 },
     /// a CI run with its log and artifacts
     DeleteRun { repo: String, run: String },
     DeleteRelease { repo: String, tag: String },
@@ -422,6 +455,8 @@ pub enum Risk {
     DeletePackage { repo: String, registry: String, name: String, version: String },
     /// `key`: one key's caches, or every cache
     DeleteCaches { repo: String, key: Option<String> },
+    /// a secret set or deleted: what the repository's jobs can reach changes
+    ChangeSecret { repo: String, name: String },
     /// an action's pin moved to another commit: other code runs in the jobs
     UpdateAction { repo: String, uses: String, to: String },
     /// an action pinned; GitHub's copied into a new public repository first
@@ -440,8 +475,8 @@ impl Risk {
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
-            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
-            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. }
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::Merge { repo, .. } | Self::DeleteRun { repo, .. }
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::UpdateAction { repo, .. }
             | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
@@ -461,6 +496,8 @@ impl Risk {
                 format!("make {repo} private, losing for good any Git LFS object no box gives back")
             }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
+            Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),
+            Risk::Merge { repo, number } => format!("merge pull request #{number} of {repo}, now or by the queue"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
@@ -475,6 +512,7 @@ impl Risk {
             }
             Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
             Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
+            Risk::ChangeSecret { repo, name } => format!("change the CI secret {name} of {repo}"),
             Risk::UpdateAction { repo, uses, to } => {
                 format!("run {uses} at commit {} in {repo}'s workflows from now on", to.get(..12).unwrap_or(to))
             }
@@ -626,6 +664,39 @@ pub fn file_name(n: &str) -> Result<(), String> {
     Ok(())
 }
 
+// what a `git.talk` action is: its repository and number, whether it changes
+// anything, whether it merges
+struct Talk {
+    repo: String,
+    number: u64,
+    writes: bool,
+    merges: bool,
+}
+
+fn talk(action: &serde_json::Value) -> Result<Talk, String> {
+    let s = |k: &str| action.get(k).and_then(serde_json::Value::as_str);
+    let what = s("do").ok_or("not an action")?;
+    let (writes, merges) = match what {
+        "issues" | "issue" | "pullDiff" => (false, false),
+        "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
+        "merge" | "queueSetting" => (true, true),
+        _ => return Err(format!("{what:?} is not something programs do")),
+    };
+    let r = s("repo").ok_or("which repository?")?;
+    repo(r)?;
+    if action.to_string().len() > 128 * 1024 {
+        return Err("too long".into());
+    }
+    // another member's repository is named for reading and talking only
+    if let Some(owner) = s("owner") {
+        if !plain(owner, 39) || merges || matches!(what, "queue" | "queuePass") {
+            return Err("not an owner for this".into());
+        }
+    }
+    Ok(Talk { repo: r.into(), number: action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0), writes, merges })
+}
+
 impl Request {
     pub fn in_owner(self, owner: Option<&str>) -> Self {
         match owner { Some(owner) => Self::GitAt { owner: owner.into(), request: Box::new(self) }, None => self }
@@ -635,9 +706,9 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
-            | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
+            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
@@ -657,13 +728,14 @@ impl Request {
             GitAt { request, .. } => request.writes(),
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
-            | GitPackageDownload { .. } | GitCaches { .. } | GitActions { .. } | GitActionUpdates { .. }
+            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey => false,
+            GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
-            | GitCacheDelete { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
+            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } => true,
@@ -684,6 +756,7 @@ impl Request {
             GitPublic { .. } => "git.public",
             GitPrivate { .. } => "git.private",
             GitDescribe { .. } => "git.describe",
+            GitTalk { .. } => "git.talk",
             GitDelete { .. } => "git.delete",
             GitRuns { .. } => "git.runs",
             GitChecks { .. } => "git.checks",
@@ -699,6 +772,10 @@ impl Request {
             GitPackageDownload { .. } => "git.packageDownload",
             GitPackageDelete { .. } => "git.packageDelete",
             GitCacheDelete { .. } => "git.cacheDelete",
+            GitSecrets { .. } => "git.secrets",
+            GitSecretSet { .. } => "git.secretSet",
+            GitOnFailure { .. } => "git.onFailure",
+            GitSecretDelete { .. } => "git.secretDelete",
             GitActions { .. } => "git.actions",
             GitActionUpdates { .. } => "git.actionUpdates",
             GitActionUpdate { .. } => "git.actionUpdate",
@@ -744,10 +821,15 @@ impl Request {
         match self {
             Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
+            // merging, now or by the queue, and the rules the queue sets
+            Request::GitTalk { action } => talk(action).ok().filter(|t| t.merges).map(|t| Risk::Merge { repo: t.repo, number: t.number }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
             Request::GitCacheDelete { repo, key } => Some(Risk::DeleteCaches { repo: repo.clone(), key: key.clone() }),
+            Request::GitSecretSet { repo, name, .. } | Request::GitSecretDelete { repo, name } => {
+                Some(Risk::ChangeSecret { repo: repo.clone(), name: name.clone() })
+            }
             Request::GitActionAdd { repo, uses } => Some(Risk::AddAction { repo: repo.clone(), uses: uses.clone() }),
             Request::GitActionUpdate { repo, uses, to } => {
                 Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
@@ -780,6 +862,7 @@ impl Request {
                 request.check()
             }
             GitRepos => Ok(()),
+            GitTalk { action } => talk(action).map(drop),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
             | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } | GitActions { repo: r }
             | GitActionUpdates { repo: r } | GitPackages { repo: r } => repo(r),
@@ -858,6 +941,28 @@ impl Request {
             GitReleaseDelete { repo: r, tag: t } => {
                 repo(r)?;
                 tag(t)
+            }
+            GitSecrets { repo: r } => repo(r),
+            GitOnFailure { repo: r, choice } => {
+                repo(r)?;
+                if !matches!(choice.as_deref(), None | Some("finish" | "stop" | "default")) {
+                    return Err("finish, stop or default".into());
+                }
+                Ok(())
+            }
+            GitSecretDelete { repo: r, name } => {
+                repo(r)?;
+                if !plain(name, 100) {
+                    return Err("not a secret's name".into());
+                }
+                Ok(())
+            }
+            GitSecretSet { repo: r, name, value, branches, workflows } => {
+                repo(r)?;
+                if !plain(name, 100) || value.len() > 48 * 1024 || branches.iter().chain(workflows).any(|p| !plain(p, 1024)) || branches.len() > 32 || workflows.len() > 32 {
+                    return Err("a secret is a name, at most 48 KiB, and at most 32 branches and workflows".into());
+                }
+                Ok(())
             }
             GitCacheDelete { repo: r, key } => {
                 repo(r)?;

@@ -486,6 +486,37 @@ fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
+/// Before a running server's VM goes off for an order (a stop, a delete, a
+/// resize, a rebuild): the runner stops the game with its world backed up,
+/// and the newest backup is copied out, so the world can be taken from a
+/// server that is off and carried to another box. An older copy is removed
+/// first: what is listed is this stop's, or nothing
+pub(crate) fn before_power_off(c: &Config, r: &Record) {
+    let id = &r.settings.id;
+    if let Err(e) = stop_and_copy(c, id, |req, limit| ask(c, r, req, limit, LINE_MAX)) {
+        eprintln!("game server {id}: not stopped and copied out before it went off: {e}");
+    }
+}
+
+/// `before_power_off` through `fetch`, a runner request and how long it may take
+pub fn stop_and_copy(c: &Config, id: &str, mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String> {
+    forget_copy(c, id);
+    let stop = json!({"do": "stop"});
+    fetch(&stop, deadline(&stop))?;
+    let until = Instant::now() + COPY_TIME;
+    let list = fetch(&json!({"do": "backups"}), STATUS_WAIT)?;
+    let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
+    let key = sealing_key(c, id)?;
+    take_out(&key, id, newest, &host::dirs(c, id).disks, until, fetch)
+}
+
+/// The copy taken out at the last power off
+pub(crate) fn forget_copy(c: &Config, id: &str) {
+    let dir = host::dirs(c, id).disks;
+    let _ = fs::remove_file(dir.join(ASLEEP_META));
+    let _ = fs::remove_file(dir.join(ASLEEP_COPY));
+}
+
 /// Copied out, then off, marked asleep
 fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
     let id = r.settings.id.clone();
@@ -1105,6 +1136,37 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("changed"), "{e}");
         assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // before an order powers a server off: the game stopped first, then its
+    // newest backup copied out; what an earlier power off left is never shown
+    // as this one's
+    #[test]
+    fn before_power_off_the_game_stops_and_this_stop_s_world_is_copied_out() {
+        let cfg = scratch_config("poweroff");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(cfg.state.join("keys")).unwrap();
+        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        fs::write(dir.join(ASLEEP_META), r#"{"save":1,"at":1,"bytes":1}"#).unwrap();
+        fs::write(dir.join(ASLEEP_COPY), b"old").unwrap();
+        let mut asked = vec![];
+        stop_and_copy(&cfg, id, |req, _| {
+            asked.push(req["do"].as_str().unwrap().to_string());
+            Ok(match req["do"].as_str().unwrap() {
+                "backups" => json!({"backups": [{"save": 2, "at": 5}, {"save": 3, "at": 9}]}),
+                "backup-read" => json!({"total": 5, "end": true, "bytes_b64": qmp::b64(b"world")}),
+                _ => json!({}),
+            })
+        })
+        .unwrap();
+        assert_eq!(asked, ["stop", "backups", "backup-read"]);
+        assert_eq!(asleep_meta(&cfg, id).unwrap()["save"], 3);
+        // a runner that does not stop: nothing is listed, not the last copy
+        assert!(stop_and_copy(&cfg, id, |_, _| Err("no answer".into())).is_err());
+        assert!(asleep_meta(&cfg, id).is_none() && !dir.join(ASLEEP_COPY).exists());
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 

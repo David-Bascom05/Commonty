@@ -98,6 +98,8 @@ impl Users {
             .map_err(|f| Error::RustError(f.message()))?;
         s.set_mail(mail_side(&self.env));
         s.set_tmdb(self.env.secret("TMDB_TOKEN").ok().map(|t| t.to_string()));
+        s.set_allowance(hex32_of(self.env.secret("ALLOWANCE_SEED").ok().map(|v| v.to_string())), hex32_of(self.env.var("STORAGE_WORKER_KEY").ok().map(|v| v.to_string())));
+        s.set_allowance_storage(self.env.var("STORAGE_URL").ok().map(|v| v.to_string()));
         s.set_root_ask(self.env.var("ROOT_ASK").map(|v| v.to_string() == "open").unwrap_or(false));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
@@ -150,6 +152,53 @@ impl Users {
             for chunk in w.delete.chunks(128) { transaction.delete_multiple(chunk.to_vec()).await?; }
             Ok(())
         }).await
+    }
+
+    // once a day: the rows of things never saved go (content.rs, sweep)
+    async fn sweep(&self, now: u64) -> Result<()> {
+        use crate::content::{READERS, REFS, STORED, SWEPT, UNSAVED};
+        if !self.service.borrow_mut().as_mut().is_some_and(|s| s.content.look(now)) {
+            return Ok(());
+        }
+        let version = self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default();
+        let stored = self.state.storage().get::<String>(SWEPT).await?;
+        match crate::content::sweep_due(stored.as_deref(), &version, now) {
+            crate::content::Due::No => return Ok(()),
+            crate::content::Due::Later(value) => return self.state.storage().put(SWEPT, value).await,
+            crate::content::Due::Now => {}
+        }
+        // every key, a page at a time: of the values only the lists' are kept
+        let mut rows = std::collections::BTreeMap::new();
+        for prefix in [STORED, READERS, REFS, UNSAVED] {
+            let mut end = prefix.to_string();
+            end.push('\u{10ffff}');
+            let mut start = prefix.to_string();
+            loop {
+                let map = self.state.storage().list_with_options(ListOptions::new().start(&start).end(&end).limit(256)).await?;
+                let mut got = 0;
+                for key in map.keys() {
+                    let key = key?;
+                    let k = key.as_string().ok_or_else(|| Error::RustError("a key is not text".into()))?;
+                    let v = if prefix == UNSAVED { map.get(&key).as_string().unwrap_or_default() } else { String::new() };
+                    start = format!("{k}\0");
+                    rows.insert(k, v);
+                    got += 1;
+                }
+                if got < 256 {
+                    break;
+                }
+            }
+        }
+        let (writes, done) = crate::content::sweep(&rows, &version, now);
+        console_log!("content sweep: {done:?}");
+        if let Some(s) = self.service.borrow_mut().as_mut() {
+            s.content.swept(&writes);
+        }
+        if let Err(e) = self.store(writes).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
+        }
+        Ok(())
     }
 
     // what is due for the mail Worker, sent now; the alarm for what waits
@@ -206,6 +255,13 @@ impl Users {
         }
         Ok(())
     }
+}
+
+// 64 hex digits, or nothing
+fn hex32_of(v: Option<String>) -> Option<[u8; 32]> {
+    let mut k = [0u8; 32];
+    hex::decode_to_slice(v?.trim(), &mut k).ok()?;
+    Some(k)
 }
 
 fn seed(env: &Env, name: &str) -> Option<ed25519_dalek::SigningKey> {
@@ -272,6 +328,28 @@ impl DurableObject for Users {
             *self.service.borrow_mut() = None;
             return Err(e);
         }
+        // an allowance check needs the storage Worker's current boxes list
+        let due = self.service.borrow().as_ref().and_then(|s| s.allowance_boxes_due(url.path(), now));
+        if let Some(list_url) = due {
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post).with_body(Some("{}".into()));
+            let asked = Request::new_with_init(&list_url, &init)?;
+            // through the STORAGE service binding when there is one (a
+            // Worker's fetch of another Worker on the same zone may not
+            // reach it), else at STORAGE_URL
+            let answer = match self.env.service("STORAGE") {
+                Ok(storage) => storage.fetch_request(asked).await,
+                Err(_) => Fetch::Request(asked).send().await,
+            };
+            if let Ok(mut answer) = answer {
+                if answer.status_code() == 200 {
+                    let text = answer.text().await?;
+                    if let Some(s) = self.service.borrow_mut().as_mut() {
+                        s.set_allowance_boxes(&text, now);
+                    }
+                }
+            }
+        }
         let mut rng = rand_core::OsRng;
         // an answer may first ask for what a cold start does not load (an
         // access record's snapshot, a listing): read, handed over, asked again
@@ -293,8 +371,8 @@ impl DurableObject for Users {
             if reply.need.is_empty() && reply.list.is_none() {
                 break;
             }
-            if tries >= 3 {
-                reply = crate::service::Reply::error(503, "busy: try again");
+            if tries >= crate::service::MOST_ASKS {
+                reply = crate::service::Reply::asked_too_much();
                 break;
             }
             tries += 1;
@@ -343,6 +421,12 @@ impl DurableObject for Users {
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
         }
+        // after the answer's own writes, which the sweep then sees
+        if url.path().starts_with("/v1/content/") {
+            if let Err(e) = self.sweep(now).await {
+                console_error!("the content sweep: {e}");
+            }
+        }
         let body = match &reply.page {
             Some(p) => self.page(p).await?,
             None => reply.body,
@@ -354,6 +438,9 @@ impl DurableObject for Users {
             }
         } else {
             headers.set("content-type", "application/json")?;
+        }
+        if let Some(wait) = reply.retry_after {
+            headers.set("Retry-After", &wait.to_string())?;
         }
         Ok(Response::ok(body)?
             .with_status(reply.status)

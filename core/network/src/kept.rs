@@ -37,7 +37,7 @@ use commonty_storage::account::Account;
 use commonty_transport::NodeKey;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 
@@ -249,6 +249,31 @@ struct Log {
 /// log records held past the newest signed head, waiting for it, at most
 const MOST_PENDING: usize = 20_000;
 
+/// records that came before what they need (an account chain before the
+/// signed head counting its account, an invite list before its server's
+/// placement), held to be taken when it comes, at most: in all, from one
+/// sender, and copies of one account's chain or one server's list. Only a
+/// chain valid by its own keys or a list its signer speaks for is held; a
+/// sender at its share drops its own oldest, never another's; with all held
+/// full nothing more is held, and the sender is asked for everything again
+pub const MOST_EARLY: usize = 512;
+pub const MOST_EARLY_PER_SENDER: usize = 32;
+pub const MOST_EARLY_COPIES: usize = 4;
+/// and in bytes (512 records of MOST could take 24 MiB): in all, and from
+/// one sender
+pub const MOST_EARLY_BYTES: usize = 4 << 20;
+pub const MOST_EARLY_BYTES_PER_SENDER: usize = 256 << 10;
+/// a record held this long is let go. A signed head follows the change it
+/// counts within seconds, and a placement follows its server's records
+/// within the controller's round (minutes), so an hour is past any real
+/// wait; a record that will never fit (an account the log will never
+/// count) frees its sender's share. A box linked again gets it all anew
+pub const EARLY_FOR: u64 = 3600;
+
+/// who sent a record: a box or device key, or `LOCAL` for this node's own
+pub type Sender = Key;
+pub const LOCAL: Sender = [0; 32];
+
 struct Held {
     log: Log,
     // by the chain's owner (the account's storage key)
@@ -268,6 +293,36 @@ struct Held {
     // placement runs out and on disk, never lowered, so an older placement
     // said again (after a move or a tombstone ran out) is still stale
     marks: BTreeMap<(String, String), u64>,
+    // records refused as early that may be held (MOST_EARLY): tried again
+    // after each take, since the one that sent them never sends them again
+    early: Vec<Early>,
+}
+
+struct Early {
+    from: Sender,
+    of: Of,
+    rec: Vec<u8>,
+    // when it was held (EARLY_FOR)
+    at: u64,
+}
+
+// What an early record waits for, checked as far as it could be when held
+// and never checked again: a chain valid by its own keys, for its account;
+// an invite list whose signature checked, for its server
+#[derive(Clone)]
+enum Of {
+    Chain(Account),
+    Invites { list: Invites, owner: Key, device: Key, rec: Rec },
+}
+
+impl Of {
+    fn same(&self, other: &Of) -> bool {
+        match (self, other) {
+            (Of::Chain(a), Of::Chain(b)) => a.owner == b.owner,
+            (Of::Invites { list: a, .. }, Of::Invites { list: b, .. }) => a.thing == b.thing,
+            _ => false,
+        }
+    }
 }
 
 /// What a node keeps: checked records only, on disk beside it.
@@ -306,6 +361,38 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+// Holds an early record from `from`, within MOST_EARLY and its bytes: a
+// newer one from the same sender for the same thing replaces its own; a
+// sender at its share drops its own oldest; a thing with its copies, or all
+// held full, holds nothing more. False when it is not held.
+fn hold(early: &mut Vec<Early>, from: Sender, of: Of, rec: &[u8], now: u64) -> bool {
+    let bytes = |e: &[Early]| e.iter().map(|x| x.rec.len()).sum::<usize>();
+    let mine = |e: &[Early]| e.iter().filter(|x| x.from == from).map(|x| x.rec.len()).sum::<usize>();
+    // each sender's own copy: one sender cannot stand in for another's and
+    // then push its own out
+    if early.iter().any(|e| e.from == from && e.rec == rec) {
+        return true;
+    }
+    if rec.len() > MOST_EARLY_BYTES_PER_SENDER {
+        return false;
+    }
+    if let Some(at) = early.iter().position(|e| e.from == from && e.of.same(&of)) {
+        early.remove(at);
+    } else if early.iter().filter(|e| e.of.same(&of)).count() >= MOST_EARLY_COPIES {
+        return false;
+    }
+    // the sender's own oldest make room for it, never another's
+    while early.iter().filter(|e| e.from == from).count() >= MOST_EARLY_PER_SENDER || mine(early) + rec.len() > MOST_EARLY_BYTES_PER_SENDER {
+        let Some(oldest) = early.iter().position(|e| e.from == from) else { break };
+        early.remove(oldest);
+    }
+    if early.len() >= MOST_EARLY || bytes(early) + rec.len() > MOST_EARLY_BYTES {
+        return false;
+    }
+    early.push(Early { from, of, rec: rec.to_vec(), at: now });
+    true
+}
+
 impl Keeper {
     /// Keeps nothing yet; `file` is read (every record checked again) and
     /// written as records are taken.
@@ -337,6 +424,7 @@ impl Keeper {
                 invite_marks: BTreeMap::new(),
                 placements: BTreeMap::new(),
                 marks: BTreeMap::new(),
+                early: Vec::new(),
             }),
             signers,
             file: None,
@@ -367,6 +455,17 @@ impl Keeper {
         Keeper { file: Some(path), ..k }
     }
 
+    /// How many early records wait (`MOST_EARLY` at most).
+    pub fn early_held(&self) -> usize {
+        self.held().early.len()
+    }
+
+    /// How many early records from `from` wait.
+    pub fn early_held_from(&self, from: &Sender) -> usize {
+        self.held().early.iter().filter(|e| e.from == *from).count()
+    }
+
+
     fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
         self.held.read().unwrap_or_else(|e| e.into_inner())
     }
@@ -374,10 +473,21 @@ impl Keeper {
     /// Takes what came: each record checked, kept when it is newer. Returns
     /// the ones kept (as they came), and why each other was refused.
     pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>) {
+        let (kept, refused, _) = self.take_from(recs, now, LOCAL);
+        (kept, refused)
+    }
+
+    /// The same, from `from`: an early record is held for it (MOST_EARLY).
+    /// The last is whether one came early that is not held (a log or access
+    /// page past what is held, or no room): its sender is to be asked for
+    /// everything again.
+    pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool) {
         let mut parsed: Vec<(usize, Option<Rec>)> = recs.iter().map(|b| Rec::decode(b)).enumerate().collect();
         parsed.sort_by_key(|(i, r)| (r.as_ref().map(|r| r.rank()).unwrap_or(9), *i));
         let mut kept = vec![];
         let mut refused = vec![];
+        let mut again = false;
+        let (mut log_moved, mut placed) = (false, false);
         let evicted;
         {
             let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
@@ -386,9 +496,52 @@ impl Keeper {
                     refused.push(Refused::Malformed);
                     continue;
                 };
-                match self.one(&mut h, r, now) {
-                    Ok(()) => kept.push(recs[i].clone()),
+                // what an early record may wait for: a head or a log page can
+                // count an account, a placement can place a server
+                let moves = matches!(r, Rec::Head { .. } | Rec::Log { .. });
+                let places = matches!(r, Rec::Placement(_));
+                let mut of = None;
+                match self.one(&mut h, r, now, &mut of) {
+                    Ok(()) => {
+                        kept.push(recs[i].clone());
+                        log_moved |= moves;
+                        placed |= places;
+                    }
+                    Err(Refused::Early) => {
+                        refused.push(Refused::Early);
+                        // only a chain or a list checked as far as it can be
+                        // before what it needs: anything else is asked again
+                        if !of.is_some_and(|of| hold(&mut h.early, from, of, &recs[i], now)) {
+                            again = true;
+                        }
+                    }
                     Err(e) => refused.push(e),
+                }
+            }
+            // what waited for what this batch kept, looked up by what it is
+            // for and never checked again; nothing else is looked at
+            h.early.retain(|e| now.saturating_sub(e.at) < EARLY_FOR);
+            if log_moved || placed {
+                let counted: BTreeSet<Key> = if log_moved { h.log.st.signin.accounts.iter().map(|w| w.storage).collect() } else { BTreeSet::new() };
+                let ready: Vec<usize> = (0..h.early.len())
+                    .filter(|&i| match &h.early[i].of {
+                        Of::Chain(a) => counted.contains(&a.owner),
+                        Of::Invites { list, .. } => placed && placed_server(&h, &list.thing, now),
+                    })
+                    .collect();
+                for i in ready.into_iter().rev() {
+                    let e = h.early.remove(i);
+                    let r = match e.of.clone() {
+                        Of::Chain(a) => self.keep_chain(&mut h, a),
+                        Of::Invites { list, owner, device, rec } => self.keep_invites(&mut h, list, owner, device, rec, now),
+                    };
+                    match r {
+                        // another sender's copy of what is kept now goes out once
+                        Ok(()) if !kept.contains(&e.rec) => kept.push(e.rec),
+                        Ok(()) => {}
+                        Err(Refused::Early) => h.early.push(e),
+                        Err(_) => {}
+                    }
                 }
             }
             // a list whose server is no longer placed (a tombstone, run out) goes
@@ -403,10 +556,71 @@ impl Keeper {
             self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save();
         }
-        (kept, refused)
+        (kept, refused, again)
     }
 
-    fn one(&self, h: &mut Held, r: Rec, now: u64) -> Result<(), Refused> {
+    // An account chain valid by its own keys: kept when the log counts its
+    // account at the root the chain has, early before
+    fn keep_chain(&self, h: &mut Held, a: Account) -> Result<(), Refused> {
+        // only an account the log holds, at the root it holds
+        let Some(w) = h.log.st.signin.accounts.iter().find(|w| w.storage == a.owner) else {
+            return Err(Refused::Early);
+        };
+        if a.root() != w.root {
+            return Err(Refused::Forged);
+        }
+        match h.chains.get(&a.owner) {
+            // the chain held already is nothing new: kept, it would be
+            // passed on again, and back, without end
+            Some(held) if held.head() == a.head() || !a.replaces_valid(held) => Err(Refused::Stale),
+            Some(_) => {
+                h.chains.insert(a.owner, a);
+                Ok(())
+            }
+            None if h.chains.len() >= MOST_CHAINS => Err(Refused::Stale),
+            None => {
+                h.chains.insert(a.owner, a);
+                Ok(())
+            }
+        }
+    }
+
+    // An invite list whose signature checked: kept when its signer speaks for
+    // the owner and the server is placed, early before the placement
+    fn keep_invites(&self, h: &mut Held, list: Invites, owner: Key, device: Key, rec: Rec, now: u64) -> Result<(), Refused> {
+        // signed by a device the owner's newest chain lists, or one of an
+        // account that manages the owning organisation
+        if !self.speaks_for(h, &owner, &device) {
+            return Err(Refused::Forged);
+        }
+        // only for a game server the controller has placed now: a list for
+        // anything else waits for its placement
+        if !placed_server(h, &list.thing, now) {
+            return Err(Refused::Early);
+        }
+        if h.invite_marks.get(&list.thing).is_some_and(|m| *m >= list.version) {
+            return Err(Refused::Stale);
+        }
+        if !h.invite_marks.contains_key(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
+            return Err(Refused::Stale);
+        }
+        match h.invites.get(&list.thing) {
+            Some((held, _)) if held.version >= list.version => return Err(Refused::Stale),
+            // each owner's servers have their own room: one owner filling
+            // theirs keeps nobody else's out
+            None if h.invites.keys().filter(|t| commonty_accounts_guests::thing_owner(t) == Some(owner)).count() >= MOST_LISTS_PER_OWNER => {
+                return Err(Refused::Stale)
+            }
+            _ => {}
+        }
+        h.invite_marks.insert(list.thing.clone(), list.version);
+        h.invites.insert(list.thing.clone(), (list, rec));
+        Ok(())
+    }
+
+    // One record checked and kept. An early chain or invite list says what it
+    // waits for in `of`, checked as far as it could be
+    fn one(&self, h: &mut Held, r: Rec, now: u64, of: &mut Option<Of>) -> Result<(), Refused> {
         match r {
             Rec::Head { head } => {
                 let Some(names) = &self.names else { return Err(Refused::Stale) };
@@ -500,27 +714,11 @@ impl Keeper {
                 if !a.valid() {
                     return Err(Refused::Forged);
                 }
-                // only an account the log holds, at the root it holds
-                let Some(w) = h.log.st.signin.accounts.iter().find(|w| w.storage == a.owner) else {
-                    return Err(Refused::Early);
-                };
-                if a.root() != w.root {
-                    return Err(Refused::Forged);
+                let r = self.keep_chain(h, a.clone());
+                if r == Err(Refused::Early) {
+                    *of = Some(Of::Chain(a));
                 }
-                match h.chains.get(&a.owner) {
-                    // the chain held already is nothing new: kept, it would be
-                    // passed on again, and back, without end
-                    Some(held) if held.head() == a.head() || !a.replaces_valid(held) => Err(Refused::Stale),
-                    Some(_) => {
-                        h.chains.insert(a.owner, a);
-                        Ok(())
-                    }
-                    None if h.chains.len() >= MOST_CHAINS => Err(Refused::Stale),
-                    None => {
-                        h.chains.insert(a.owner, a);
-                        Ok(())
-                    }
-                }
+                r
             }
             Rec::Access { id, from, changes } => {
                 let id = unhex(&id).ok_or(Refused::Malformed)?;
@@ -586,34 +784,12 @@ impl Keeper {
                     return Err(Refused::Malformed);
                 }
                 let owner = commonty_accounts_guests::thing_owner(&list.thing).ok_or(Refused::Malformed)?;
-                // signed by a device the owner's newest chain lists, or one
-                // of an account that manages the owning organisation
-                if !self.speaks_for(h, &owner, &device) {
-                    return Err(Refused::Forged);
+                let rec = Rec::Invites { body, by, sig };
+                let r = self.keep_invites(h, list.clone(), owner, device, rec.clone(), now);
+                if r == Err(Refused::Early) {
+                    *of = Some(Of::Invites { list, owner, device, rec });
                 }
-                // only for a game server the controller has placed now: a
-                // list for anything else waits for its placement
-                if !placed_server(h, &list.thing, now) {
-                    return Err(Refused::Early);
-                }
-                if h.invite_marks.get(&list.thing).is_some_and(|m| *m >= list.version) {
-                    return Err(Refused::Stale);
-                }
-                if !h.invite_marks.contains_key(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
-                    return Err(Refused::Stale);
-                }
-                match h.invites.get(&list.thing) {
-                    Some((held, _)) if held.version >= list.version => return Err(Refused::Stale),
-                    // each owner's servers have their own room: one owner
-                    // filling theirs keeps nobody else's out
-                    None if h.invites.keys().filter(|t| commonty_accounts_guests::thing_owner(t) == Some(owner)).count() >= MOST_LISTS_PER_OWNER => {
-                        return Err(Refused::Stale)
-                    }
-                    _ => {}
-                }
-                h.invite_marks.insert(list.thing.clone(), list.version);
-                h.invites.insert(list.thing.clone(), (list, Rec::Invites { body, by, sig }));
-                Ok(())
+                r
             }
             Rec::Placement(s) => {
                 // the controller's, and not run out
@@ -980,6 +1156,11 @@ impl Records for Keeper {
 impl commonty_feed::hub::Carry for Keeper {
     fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
         Keeper::take(self, &recs, now()).0
+    }
+
+    fn take_from(&self, recs: Vec<Vec<u8>>, from: &Key) -> (Vec<Vec<u8>>, bool) {
+        let (kept, _, again) = Keeper::take_from(self, &recs, now(), *from);
+        (kept, again)
     }
 
     fn all(&self) -> Vec<Vec<u8>> {

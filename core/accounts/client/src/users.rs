@@ -21,6 +21,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 // a key that signs: a device's (in its key store), a way's, the recovery
@@ -89,6 +90,8 @@ pub struct Users {
     copies: Mutex<Vec<std::sync::Arc<dyn LogCopy>>>,
     // when the Worker was last read to its end, on this device's clock
     read_at: Mutex<Option<u64>>,
+    // how many reads of the Worker itself have answered
+    answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
@@ -146,6 +149,7 @@ impl Users {
             file: None,
             copies: Mutex::new(Vec::new()),
             read_at: Mutex::new(None),
+            answered: AtomicU64::new(0),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
             content_seen: Mutex::new(std::collections::BTreeMap::new()),
@@ -233,6 +237,13 @@ impl Users {
         }
     }
 
+    // How many reads the Worker itself has answered: `state` also answers
+    // from what is held while the Worker is out of reach, and whoever waits
+    // to hear from it asks here
+    pub fn answered(&self) -> u64 {
+        self.answered.load(Ordering::SeqCst)
+    }
+
     // How many entries of the log were last fetched and checked
     pub fn count(&self) -> u64 {
         self.lock().records.len() as u64
@@ -283,6 +294,7 @@ impl Users {
         match worker {
             Ok(_) => {
                 *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+                self.answered.fetch_add(1, Ordering::SeqCst);
                 Ok(self.lock().st.clone())
             }
             // the Worker out of reach: the copy, or what was checked before,
@@ -510,10 +522,11 @@ impl Users {
                 out.push(b'\n');
             }
         }
-        let wrote = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+        // a first run reads the log before anything else made the folder: a
+        // record not written there leaves a gap the next start cannot replay
+        let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let wrote = folder
+            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(path))
             .and_then(|mut f| f.write_all(&out).and_then(|_| f.sync_data()));
         if let Err(e) = wrote {
             eprintln!("users log not kept at {}: {e}", path.display());
@@ -1226,6 +1239,55 @@ impl Users {
         let mut t = [0u8; 64];
         hex::decode_to_slice(v["ticket"].as_str().unwrap_or(""), &mut t).map_err(|_| "the counter gave no ticket")?;
         Ok((n, t))
+    }
+
+    // The month's allowance key as the Worker publishes it to anyone
+    // (commonty_accounts_worker::allowance)
+    pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String> {
+        let v = self.call("GET", &format!("/v1/allowance/key?month={month}"), b"")?;
+        let mut k = [0u8; 32];
+        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no allowance key")?;
+        Ok(k)
+    }
+
+    // The account's month of allowance tokens, asked with `pending`'s blinded
+    // elements and signed by one of its devices. `witness` is the month's key
+    // as a box of the fleet read it (commonty-storage-net allowance.rs): the
+    // Worker could hand each account a key of its own and so tell its tokens
+    // apart, but not without the boxes seeing another. Tokens are made only
+    // when the key the Worker publishes here, the key it answers with and
+    // the witness are one, and its proof shows that key made them.
+    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
+        use commonty_accounts_worker::allowance as al;
+        let published = self.allowance_key(pending.month)?;
+        if &published != witness {
+            return Err("the users service publishes another allowance key to this device than the boxes saw".into());
+        }
+        let v = self.timed(&|time| {
+            let sig = by.sign(&al::issue_bytes(account, &by.public(), time, pending.month, &pending.blinded));
+            self.call(
+                "POST",
+                "/v1/allowance/issue",
+                json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "month": pending.month,
+                        "blinded": pending.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig) })
+                .to_string()
+                .as_bytes(),
+            )
+        })?;
+        if v["key"].as_str() != Some(hex::encode(published).as_str()) {
+            return Err("the users service evaluated under a key it does not publish".into());
+        }
+        let evaluated: Vec<[u8; 32]> = v["evaluated"]
+            .as_array()
+            .ok_or("no tokens in the answer")?
+            .iter()
+            .map(|e| {
+                let mut b = [0u8; 32];
+                hex::decode_to_slice(e.as_str().unwrap_or(""), &mut b).map(|_| b).map_err(|_| "a token is not hex".to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        let proof = hex::decode(v["proof"].as_str().unwrap_or("")).map_err(|_| "no proof in the answer")?;
+        al::finish(pending, &published, &evaluated, &proof)
     }
 
     // A guest step (games.md, Guests): a member's invite link to a game

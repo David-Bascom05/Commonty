@@ -11,6 +11,7 @@ pub mod content;
 pub mod codes;
 pub mod ownership;
 pub mod strength;
+pub mod tokens;
 pub mod transport;
 pub mod users;
 pub mod ways;

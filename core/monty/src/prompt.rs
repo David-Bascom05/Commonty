@@ -1,0 +1,173 @@
+//! The decision prompt, in the fixed order of monty.md (What it reads): the
+//! start is the same for many messages so the engine can keep it computed.
+//! Text of foreign origin is only ever inside an escaped, tagged data block.
+
+use crate::codes::CodeTable;
+use crate::persona::{FORMAT, PERSONA};
+use crate::types::{AppState, ItemRef, Origin, Registry, Share};
+use std::fmt::Write;
+
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub from_member: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutineLine {
+    pub id: String,
+    pub step_title: String,
+    pub paused: bool,
+}
+
+pub struct PromptInput<'a> {
+    pub registry: &'a Registry,
+    pub codes: &'a CodeTable,
+    pub state: &'a AppState,
+    pub memory: &'a [String],
+    pub history: &'a [Turn],
+    pub routine: Option<&'a RoutineLine>,
+    /// an extra line for this answer only (see extras)
+    pub hint: Option<&'a str>,
+    pub message: &'a str,
+}
+
+#[derive(Debug)]
+pub struct Built {
+    pub text: String,
+    /// bytes of the start that does not change between messages in a space
+    pub cached_prefix: usize,
+    /// foreign text is in this prompt: a change or risky action must ask
+    pub tainted: bool,
+}
+
+/// Every `&`, `<` and `>` escaped, and control characters flattened, so
+/// nothing inside a block can close it or open another.
+pub fn escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            c if c.is_control() => o.push(' '),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+fn origin_name(o: Origin) -> &'static str {
+    match o {
+        Origin::App => "app",
+        Origin::Member => "member",
+        Origin::Foreign => "foreign",
+    }
+}
+
+fn clip(s: &str, chars: usize) -> String {
+    s.chars().take(chars).collect()
+}
+
+const HISTORY_TURNS: usize = 3;
+const HISTORY_CHARS: usize = 800; // about 200 tokens
+const MEMORY_NOTES: usize = 5;
+const MEMORY_CHARS: usize = 1200; // about 300 tokens
+
+pub fn build(i: &PromptInput) -> Built {
+    let mut p = String::new();
+    p.push_str(PERSONA);
+    p.push_str("\n\n");
+    p.push_str(FORMAT);
+    p.push_str("\n\nPLACES, ROUTINES AND ACTIONS\n");
+    for (c, ix) in &i.codes.place_order {
+        let x = &i.registry.places[*ix];
+        let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+    }
+    for (c, ix) in &i.codes.routine_order {
+        let x = &i.registry.routines[*ix];
+        let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+    }
+    for (c, ix) in &i.codes.action_order {
+        let x = &i.registry.actions[*ix];
+        let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+    }
+    let cached_prefix = p.len();
+
+    let mut tainted = false;
+
+    if !i.memory.is_empty() {
+        p.push_str("\nTHINGS THE MEMBER TOLD YOU EARLIER\n<data origin=\"memory\">\n");
+        let mut left = MEMORY_CHARS;
+        for n in i.memory.iter().take(MEMORY_NOTES) {
+            let t = clip(n, left);
+            left = left.saturating_sub(t.chars().count());
+            let _ = writeln!(p, "- {}", escape(&t));
+            if left == 0 {
+                break;
+            }
+        }
+        p.push_str("</data>\n");
+    }
+
+    p.push_str("\nSCREEN\n");
+    let _ = writeln!(p, "app {} / place {} / {}", escape(&i.state.app), escape(&i.state.place), escape(&i.state.title));
+    let _ = writeln!(p, "{}", escape(&i.state.summary));
+    let mut data = String::new();
+    let put = |data: &mut String, label: &str, it: &ItemRef| {
+        let _ = writeln!(data, "{label} {} [{}] {}", escape(&it.id), escape(&it.kind), escape(&it.title));
+        it.origin == Origin::Foreign
+    };
+    for it in &i.state.selection {
+        tainted |= put(&mut data, "selected", it);
+    }
+    for it in &i.state.visible {
+        tainted |= put(&mut data, "visible", it);
+    }
+    for f in &i.state.fields {
+        if f.share == Share::Never {
+            continue; // the caller sanitises; this is the second lock
+        }
+        let _ = writeln!(data, "{}={} ({})", escape(&f.name), escape(&f.value), origin_name(f.origin));
+        tainted |= f.origin == Origin::Foreign;
+    }
+    if !data.is_empty() {
+        let _ = write!(p, "<data origin=\"screen\">\n{data}</data>\n");
+    }
+
+    if !i.codes.item_order.is_empty() {
+        p.push_str("\nITEMS YOU MAY CHOOSE\n<data origin=\"items\">\n");
+        for (c, ix) in &i.codes.item_order {
+            let it = &i.codes.items[c];
+            let _ = ix;
+            let _ = writeln!(p, "{c} [{}] {} ({})", escape(&it.kind), escape(&it.title), origin_name(it.origin));
+            tainted |= it.origin == Origin::Foreign;
+        }
+        p.push_str("</data>\n");
+    }
+
+    let start = i.history.len().saturating_sub(HISTORY_TURNS);
+    if !i.history[start..].is_empty() {
+        p.push_str("\nEARLIER\n<data origin=\"history\">\n");
+        for t in &i.history[start..] {
+            let who = if t.from_member { "member" } else { "monty" };
+            let _ = writeln!(p, "{who}: {}", escape(&clip(&t.text, HISTORY_CHARS)));
+        }
+        p.push_str("</data>\n");
+    }
+
+    if let Some(r) = i.routine {
+        let _ = writeln!(
+            p,
+            "\nROUTINE IN PROGRESS {} step \"{}\" {}",
+            escape(&r.id),
+            escape(&r.step_title),
+            if r.paused { "paused" } else { "running" }
+        );
+    }
+    if let Some(h) = i.hint {
+        let _ = writeln!(p, "\n{h}");
+    }
+    let _ = write!(p, "\nMESSAGE\n{}\n", escape(i.message));
+    Built { text: p, cached_prefix, tainted }
+}

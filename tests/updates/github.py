@@ -1,11 +1,13 @@
 """GitHub's REST API as the release gate asks it: main is protected and
-requires the check `required`; any commit asked about is on main, and every
-workflow of the release gate's floor (core/cli/src/releases/checks.rs) passed on
-its push to main, with its gate job, storage's tests and `required`. /tmp/github-checks
-changes that: failure, pending, missing, skipped (storage's `tests` skipped
-while its gate passed), branch (the runs were on another
-branch), foreign (another repository's runs), off-main, unprotected or
-tag-main (a tag named main exists). Each commit whose runs are asked about
+requires the check `required`; any commit asked about is on main, a merge the
+queue made (its two parents BASE and HEAD, the tree of the queue's commit
+QUEUE built from them), and every workflow of the release gate's floor
+(core/cli/src/releases/checks.rs) passed in the queue's run of QUEUE, with
+its gate job, storage's tests and `required`. /tmp/github-checks changes
+that: failure, pending, missing, skipped (storage's `tests` skipped while its
+gate passed), branch (the runs were on another branch), foreign (another
+repository's runs), off-main, unprotected, tag-main (a tag named main
+exists) or admin (a commit the queue did not make). Each commit asked about
 goes in /tmp/github-asked."""
 import json
 import os
@@ -16,8 +18,9 @@ from urllib.parse import parse_qs, urlparse
 REPO = "David-Bascom05/Commonty"
 # the floor's workflows and the jobs the gate asks of each
 WORKFLOWS = {"app": ["app-required"], "os": ["os-required"], "proofs": ["proofs-required"],
-             "deps": ["cargo-deny"], "storage": ["storage-required", "tests"]}
+             "deps": ["cargo-deny"], "storage": ["storage-required", "tests"], "vm": ["vm-required", "vm (boot)"]}
 MAIN = "f" * 40
+BASE, HEAD, QUEUE, TREE = "a" * 40, "b" * 40, "e" * 40, "d" * 40
 
 
 def outcome():
@@ -28,14 +31,23 @@ def outcome():
 
 
 def runs(sha, state):
+    if sha == BASE:
+        # main before: fully tested, every floor workflow dispatched by hand
+        # on main at that commit with no base, where the gate's chain ends
+        return [dict(r, head_sha=BASE, head_branch="main", display_title=r["path"].split("/")[-1].removesuffix(".yml"),
+                     triggering_actor={"login": "David-Bascom05"}, head_commit={"id": BASE, "tree_id": "c" * 40},
+                     id=r["id"] + 100, check_suite_id=r["check_suite_id"] + 1000)
+                for r in runs(QUEUE, "success")]
     out = []
     for number, name in enumerate(WORKFLOWS, 1):
         if state == "missing" and name == "storage":
             continue
         done = state != "pending" or name != "os"
         out.append({
-            "path": f".github/workflows/{name}.yml", "head_sha": sha, "event": "push",
-            "head_branch": "storage-retention" if state == "branch" else "main",
+            "path": f".github/workflows/{name}.yml", "head_sha": sha, "event": "workflow_dispatch",
+            "head_branch": "storage-retention" if state == "branch" else "queue/7",
+            "triggering_actor": {"login": "github-actions[bot]"}, "display_title": f"{name} queue/base {BASE}",
+            "head_commit": {"id": sha, "tree_id": TREE},
             "head_repository": {"full_name": "someone/Commonty" if state == "foreign" else REPO},
             "id": number, "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
             "status": "completed" if done else "in_progress",
@@ -73,10 +85,28 @@ class GitHub(BaseHTTPRequestHandler):
             return self.answer([{"ref": "refs/tags/main"}] if state == "tag-main" else [])
         if path.startswith("/compare/"):
             return self.answer({"status": "diverged" if state == "off-main" else "ahead"})
-        if path == "/actions/runs":
-            sha = parse_qs(url.query).get("head_sha", [""])[0]
+        found = re.fullmatch(r"/git/commits/([0-9a-f]+)", path)
+        if found:
+            sha = found.group(1)
+            if sha == BASE:
+                return self.answer({"sha": BASE, "tree": {"sha": "c" * 40}, "parents": [{"sha": "9" * 40}],
+                                    "committer": {"date": "2026-12-21T00:00:00Z"}, "message": "a fully tested commit"})
+            if sha == QUEUE:
+                return self.answer({"sha": QUEUE, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}],
+                                    "committer": {"date": "2026-12-22T00:00:00Z"},
+                                    "message": f"queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\n"
+                                               f"Queue-At: 2026-12-22T00:00:00Z\nQueue-Base: {BASE}\n"})
             with open("/tmp/github-asked", "a") as asked:
                 asked.write(sha + "\n")
+            parents = [{"sha": BASE}] if state == "admin" else [{"sha": BASE}, {"sha": HEAD}]
+            return self.answer({"sha": sha, "tree": {"sha": TREE}, "parents": parents,
+                                "committer": {"date": "2026-12-22T00:10:00Z"}, "message": "Merge pull request #7"})
+        found = re.fullmatch(r"/actions/workflows/([a-z]+)\.yml/runs", path)
+        if found:
+            listed = [r for r in runs(QUEUE, state) if r["path"] == f".github/workflows/{found.group(1)}.yml"]
+            return self.answer({"total_count": len(listed), "workflow_runs": listed})
+        if path == "/actions/runs":
+            sha = parse_qs(url.query).get("head_sha", [""])[0]
             listed = runs(sha, state)
             return self.answer({"total_count": len(listed), "workflow_runs": listed})
         found = re.fullmatch(r"/commits/([0-9a-f]+)/check-runs", path)
@@ -92,7 +122,8 @@ class GitHub(BaseHTTPRequestHandler):
                 return self.send_error(404)
             listed = [{"id": c["id"], "name": c["name"], "conclusion": c["conclusion"], "status": c["status"],
                        "runner_name": "GitHub Actions 1", "steps": [{"started_at": "2026-12-22T00:00:00Z"}]}
-                      for c in checks(MAIN, state) if c["check_suite"]["id"] == run_id * 10]
+                      for c in checks(QUEUE, state) + checks(BASE, state)
+                      if c["check_suite"]["id"] in (run_id * 10, (run_id - 100) * 10 + 1000)]
             return self.answer({"total_count": len(listed), "jobs": listed})
         self.send_error(404)
 

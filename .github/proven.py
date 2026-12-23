@@ -7,9 +7,10 @@
 # - the tree is one main itself had (its first-parent history: a merged
 #   branch's own commits are ancestors of main too, and were never main);
 # - a run of <workflow>.yml of this repository's own code, succeeded, whose
-#   head commit has that tree, and which is either main's own (a push, a
-#   dispatch or the schedule, its head on main's first-parent history) or the
-#   queue's dispatch on a queue branch (the same tree, so the same workflows);
+#   head commit has that tree, and which is the queue's dispatch on a queue
+#   branch (the same tree, so the same workflows). Main runs no CI
+#   (docs/design/ci.md), so main's own runs prove nothing; vm.yml's, which
+#   another change brings under that rule, still count until it does;
 # - in that run's latest attempt, the gate job's "proven <job>" step ran.
 # Needs origin/main with its history.
 import json
@@ -47,7 +48,7 @@ def counts(r, tree, wf, main):
     if (r.get("head_commit") or {}).get("tree_id") != tree:
         return False
     branch, event = r.get("head_branch") or "", r.get("event")
-    if branch == "main" and event in ("push", "workflow_dispatch", "schedule"):
+    if wf == "vm" and branch == "main" and event in ("push", "workflow_dispatch", "schedule"):
         # a tag can be named main: the commit is what counts
         return r.get("head_sha") in main
     return (branch.startswith("queue/") and event == "workflow_dispatch"

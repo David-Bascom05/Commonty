@@ -18,6 +18,8 @@ export const catalog = [
     about: "Your photos and videos, backed up and in albums" },
   { key: "movies", name: "Movies", icon: "film", tile: "movies", screen: "movies", service: "Movies",
     about: "Your films and shows, on every device and your TV" },
+  { key: "pages", name: "Pages", icon: "file", tile: "pages", screen: "pages", service: "Pages",
+    about: "Notes, documents and databases, in pages that nest" },
   { key: "git", name: "Git", icon: "branch", tile: "git", screen: "git", service: "Git",
     about: "Code, repositories and pull requests" },
   { key: "ai", name: "AI", icon: "spark", tile: "ai", screen: "ai", service: "AI",
@@ -28,6 +30,8 @@ export const catalog = [
     about: "Computers on your boxes, reached from anywhere" },
   { key: "sites", name: "Sites", icon: "globe", tile: "sites", screen: "sites", service: "Sites",
     about: "Websites served from your boxes" },
+  { key: "passwords", name: "Passwords", icon: "password", tile: "passwords", screen: "passwords", service: "Passwords",
+    about: "Your passwords, filled in by the Bitwarden apps" },
 ];
 
 export const byKey = (key) => catalog.find((a) => a.key === key);
@@ -35,7 +39,8 @@ export const byKey = (key) => catalog.find((a) => a.key === key);
 // the apps this build has, as the app says
 export function built() {
   const has = status?.apps ?? [];
-  return catalog.filter((a) => has.includes(a.key));
+  // Passwords is shown on a device where it was turned on (Settings, Passwords)
+  return catalog.filter((a) => has.includes(a.key) && (a.key !== "passwords" || status?.settings?.passwords));
 }
 
 // the person's choices changed here, until the app has them

@@ -438,12 +438,18 @@ for w in app vm storage; do
   fake mark "$id" "$w-required" "proven $w"
   [ "$(isproven "$(tree "$u")" "$w" "$w")" = true ] || fail "the queue's own $w run does not prove its tree"
 done
-id=$(fake run app.yml main push owner success "$u")
+# main runs no CI: its own app or storage run proves nothing, however marked
+for w in app storage; do
+  id=$(fake run "$w.yml" main push owner success "$u")
+  fake mark "$id" "$w-required" "proven linux"
+  [ "$(isproven "$(tree "$u")" linux "$w")" = false ] || fail "main's own $w run proves its tree: main runs no CI"
+done
+id=$(fake run app.yml queue/97 workflow_dispatch github-actions[bot] success "$u")
 fake mark "$id" app-required "proven linux"
-[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "app.yml's own run on main does not prove its tree"
+[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "the queue's app run does not prove its tree for linux"
 [ "$(isproven "$(tree "$u")" walk)" = false ] || fail "one job's step proves another"
 (cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
-ok "main's own run and the queue's dispatch of a tree main had prove it, job by job"
+ok "the queue's dispatch of a tree main had proves it, job by job; main's own runs prove nothing"
 
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If

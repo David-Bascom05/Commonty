@@ -658,6 +658,7 @@
    },
    "game": 105600,
    "id": "terraria-tshock",
+   "startup": "./TShock.Server -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -world saves/Worlds/{{WORLD_NAME}}.wld -autocreate {{WORLD_SIZE}}",
    "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
    "memory_mib": 1024,
    "mods": {

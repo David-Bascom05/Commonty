@@ -37,8 +37,12 @@ crate::content: impl Prepared
 crate::content: impl Prepared :: pub fn reader(&self) -> &Zeroizing<Key>
 crate::content: impl Read for ContentReader<'_, '_>
 crate::content: impl SharedFile
+crate::content: impl SharedFile :: pub fn chunks(&self) -> Vec<(Key, u64)>
+crate::content: impl SharedFile :: pub fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>
+crate::content: impl SharedFile :: pub fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, String>
 crate::content: impl SharedFile :: pub fn size(&self) -> u64
+crate::content: impl SharedFile :: pub fn version(&self) -> Key
 crate::content: impl Speaker for ReaderKey
 crate::content: impl<'a> Content<'a>
 crate::content: impl<'a> Content<'a> :: pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String>
@@ -64,6 +68,7 @@ crate::content: impl<'a> Content<'a> :: pub fn recovery_protected(&self) -> bool
 crate::content: impl<'a> Content<'a> :: pub fn reencrypt(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn remove(&mut self, name: &str) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn reseal(&mut self) -> Result<Receipt, String>
+crate::content: impl<'a> Content<'a> :: pub fn set_store_first(&mut self)
 crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key
