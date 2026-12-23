@@ -16,6 +16,9 @@ pub struct Stored {
     /// a second version kept by storage beside the first (two devices
     /// changed it at once): the device that wrote it
     pub conflict: Option<String>,
+    /// which version of the file this is, in the store's own words: what an
+    /// edit is made on and a delete is of. None from a store that has none
+    pub version: Option<String>,
 }
 
 /// Where the records live: the app's storage client, or memory in tests
@@ -23,6 +26,16 @@ pub trait Store: Send + Sync {
     fn load(&self) -> Result<Vec<Stored>, String>;
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&self, name: &str) -> Result<(), String>;
+    /// Written on top of the version it was made from (None: a new file), or
+    /// beside what replaced that since, never over it. The new version
+    fn put_on(&self, name: &str, bytes: &[u8], _made_from: Option<&str>) -> Result<Option<String>, String> {
+        self.put(name, bytes).map(|()| None)
+    }
+    /// That very version deleted; false, and nothing done, if another took
+    /// its place or it is gone already
+    fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String> {
+        self.delete(name).map(|()| true)
+    }
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     /// Several writes and deletes (`None` deletes) as one: a store whose every
@@ -182,10 +195,11 @@ fn valid_id(s: &str) -> bool {
     s.len() == 36 && s.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
 }
 
-/// A conflict copy's id: stable for the same copy, never a real item's
-fn conflict_id(name: &str, device: &str) -> String {
+/// A conflict copy's id: stable for the same copy, never a real item's nor
+/// another copy's (`which`: its version, or the device that wrote it)
+fn conflict_id(name: &str, which: &str) -> String {
     use sha2::Digest;
-    let h = sha2::Sha256::digest(format!("conflict\0{name}\0{device}").as_bytes());
+    let h = sha2::Sha256::digest(format!("conflict\0{name}\0{which}").as_bytes());
     let mut b: [u8; 16] = h[..16].try_into().expect("16");
     b[6] = (b[6] & 0x0f) | 0x80;
     b[8] = (b[8] & 0x3f) | 0x80;
@@ -198,6 +212,8 @@ pub enum VaultError {
     NotFound,
     /// the app's copy is older than the record (Bitwarden's own refusal)
     Stale,
+    /// what was to be deleted is not what storage has by now
+    Changed,
     /// a conflict copy is chosen between in the Passwords screen, not edited
     Conflict,
     Bad(String),
@@ -209,6 +225,7 @@ impl std::fmt::Display for VaultError {
         match self {
             VaultError::NotFound => f.write_str("Resource not found."),
             VaultError::Stale => f.write_str("The client copy of this cipher is out of date. Resync the client and try again."),
+            VaultError::Changed => f.write_str("It was changed on another device. Nothing was deleted: look at it again first."),
             VaultError::Conflict => f.write_str("This is a conflict copy: choose between the versions in the Commonty app."),
             VaultError::Bad(e) => f.write_str(e),
             VaultError::Storage(e) => write!(f, "Not saved: {e}"),
@@ -223,6 +240,7 @@ pub struct Copy {
     /// the file it is a copy of, and the device that wrote it
     pub of: String,
     pub device: String,
+    version: Option<String>,
 }
 
 /// The index of the member's records while Passwords is open
@@ -231,6 +249,8 @@ pub struct Vault {
     pub items: BTreeMap<String, Value>,
     pub folders: BTreeMap<String, Value>,
     pub copies: BTreeMap<String, Copy>,
+    // the version of each item as read or last saved, by its id
+    versions: BTreeMap<String, String>,
     /// Sends made here or in an app (`sends/<id>.json`, plain)
     pub sends: BTreeMap<String, Value>,
     /// Emergency access grants made by this member (`emergency/<id>.json`)
@@ -261,18 +281,20 @@ impl Vault {
             match (kind, &s.conflict) {
                 ("items", None) => match parse_record(&s, "items") {
                     Some(r) => {
-                        v.items.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                        let id = r["id"].as_str().unwrap_or_default().to_string();
+                        v.versions.extend(s.version.clone().map(|ver| (id.clone(), ver)));
+                        v.items.insert(id, r);
                     }
                     None => v.skipped.push(s.name.clone()),
                 },
                 ("items", Some(device)) => match parse_record(&s, "items") {
                     Some(mut r) => {
-                        let id = conflict_id(&s.name, device);
+                        let id = conflict_id(&s.name, s.version.as_deref().unwrap_or(device));
                         let date = r.get("revisionDate").and_then(Value::as_str).unwrap_or("").get(..10).unwrap_or("").to_string();
                         let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                         r["id"] = id.clone().into();
                         r["name"] = format!("{name} (conflict, {device}, {date})").into();
-                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone() });
+                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone(), version: s.version.clone() });
                     }
                     None => v.skipped.push(s.name.clone()),
                 },
@@ -306,6 +328,25 @@ impl Vault {
         Ok(v)
     }
 
+    /// Whether `other` was read from the very same versions
+    pub fn same_versions(&self, other: &Vault) -> bool {
+        self.versions == other.versions && self.copies.keys().eq(other.copies.keys())
+    }
+
+    /// Read again from storage; whether it could be. The revision only goes on
+    pub fn reread(&mut self, store: &dyn Store) -> bool {
+        let Ok(mut fresh) = Vault::load(store) else { return false };
+        fresh.revision = now_ms().max(self.revision + 1);
+        *self = fresh;
+        true
+    }
+
+    // whether another version of `item` still names its file `att`
+    fn named_by_a_copy(&self, item: &str, att: &str) -> bool {
+        let of = format!("items/{item}.json");
+        self.copies.values().any(|c| c.of == of && attachments(&c.record).iter().any(|a| a["id"] == att))
+    }
+
     fn touch(&mut self) -> i64 {
         // strictly later than before, so an app that missed a change sees it
         self.revision = now_ms().max(self.revision + 1);
@@ -317,7 +358,11 @@ impl Vault {
         let now = self.touch();
         record["revisionDate"] = iso(now).into();
         let bytes = serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?;
-        store.put(&format!("items/{id}.json"), &bytes).map_err(VaultError::Storage)?;
+        let made_from = self.versions.get(&id).map(String::as_str);
+        match store.put_on(&format!("items/{id}.json"), &bytes, made_from).map_err(VaultError::Storage)? {
+            Some(v) => self.versions.insert(id.clone(), v),
+            None => self.versions.remove(&id),
+        };
         self.items.insert(id, record.clone());
         Ok(record)
     }
@@ -393,22 +438,37 @@ impl Vault {
         self.save_item(store, r)
     }
 
-    /// Gone: the file is deleted (storage keeps its history under its retention)
+    /// Gone: the file is deleted (storage keeps its history under its
+    /// retention). Only the version that was read: one changed since on another
+    /// device stays, and is read again
     pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
         if let Some(c) = self.copies.get(id) {
             // a conflict copy deleted from an app: the copy goes, the item stays
-            let of = c.of.clone();
-            store.delete(&format!("{of}#conflict:{}", c.device)).map_err(VaultError::Storage)?;
+            let version = c.version.clone().unwrap_or_default();
+            if !store.delete_version(&c.of, &version).map_err(VaultError::Storage)? {
+                self.reread(store);
+                return Err(VaultError::Changed);
+            }
             self.copies.remove(id);
             self.touch();
             return Ok(());
         }
         let Some(gone) = self.items.get(id).cloned() else { return Err(VaultError::NotFound) };
-        store.delete(&format!("items/{id}.json")).map_err(VaultError::Storage)?;
+        let name = format!("items/{id}.json");
+        let gone_now = match self.versions.get(id) {
+            Some(v) => store.delete_version(&name, v),
+            None => store.delete(&name).map(|()| true),
+        };
+        if !gone_now.map_err(VaultError::Storage)? {
+            self.reread(store);
+            return Err(VaultError::Changed);
+        }
         self.items.remove(id);
+        self.versions.remove(id);
         // its files with it (storage keeps its history under its retention)
         for a in attachments(&gone) {
-            if let Some(att) = a["id"].as_str() {
+            // but those a copy that stays still names
+            if let Some(att) = a["id"].as_str().filter(|att| !self.named_by_a_copy(id, att)) {
                 let _ = store.delete(&file_name(id, att));
             }
         }
@@ -457,7 +517,9 @@ impl Vault {
         let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
         r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
         let saved = self.save_item(store, r)?;
-        let _ = store.delete(&file_name(item, att));
+        if !self.named_by_a_copy(item, att) {
+            let _ = store.delete(&file_name(item, att));
+        }
         Ok(saved)
     }
 
@@ -576,7 +638,7 @@ pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std:
 
 impl Store for MemoryStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None }).collect();
+        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None, version: None }).collect();
         v.extend(self.1.lock().unwrap().iter().cloned());
         Ok(v)
     }
@@ -587,11 +649,14 @@ impl Store for MemoryStore {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".to_string())
     }
+    // the copies have versions here, the files themselves none
+    fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
+        let mut copies = self.1.lock().unwrap();
+        let had = copies.len();
+        copies.retain(|s| !(s.name == name && s.version.as_deref() == Some(version)));
+        Ok(copies.len() < had)
+    }
     fn delete(&self, name: &str) -> Result<(), String> {
-        if let Some((of, device)) = name.split_once("#conflict:") {
-            self.1.lock().unwrap().retain(|s| !(s.name == of && s.conflict.as_deref() == Some(device)));
-            return Ok(());
-        }
         self.0.lock().unwrap().remove(name);
         Ok(())
     }
@@ -731,7 +796,7 @@ mod tests {
         let id = made["id"].as_str().unwrap().to_string();
         let mut theirs = made.clone();
         theirs["login"]["password"] = "from the phone".into();
-        store.1.lock().unwrap().push(Stored { name: format!("items/{id}.json"), bytes: theirs.to_string().into_bytes(), conflict: Some("phone".into()) });
+        store.1.lock().unwrap().push(Stored { name: format!("items/{id}.json"), bytes: theirs.to_string().into_bytes(), conflict: Some("phone".into()), version: Some("p:1".into()) });
         let v = Vault::load(&store).unwrap();
         let all = v.all_items();
         assert_eq!(all.len(), 2);
