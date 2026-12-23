@@ -28,6 +28,8 @@ LAYERS = {
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # what each service may say of itself (docs/design/uptime.md)
+    "core/status": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,

@@ -1,4 +1,9 @@
-# Workflows
+---
+title: Workflows
+section: Git
+order: 3
+description: Run the workflow files in your repository on your own computers.
+---
 
 Commonty runs the workflow files in your repository, in GitHub's format.
 
