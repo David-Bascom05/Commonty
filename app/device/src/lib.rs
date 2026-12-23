@@ -42,6 +42,8 @@ pub mod testing;
 pub mod thread_cpu;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
+mod buggy_app;
+#[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_adding;

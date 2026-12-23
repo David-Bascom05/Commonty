@@ -118,6 +118,8 @@ let
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
+    # the device's calls, which the buggy app's test goes through
+    ./device/api.txt
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 

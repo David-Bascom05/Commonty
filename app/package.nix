@@ -94,6 +94,8 @@ let
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
+    # the device's calls, which the buggy app's test goes through
+    ./device/api.txt
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
   ];

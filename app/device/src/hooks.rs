@@ -117,6 +117,10 @@ const FORGET: &str = "forget";
 
 /// The most a lock waits for its services to forget; past it the app ends
 pub const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// The most a change to storage goes on after a lock (a long film being put
+/// in is one); past it the app ends
+#[cfg(not(test))]
+const CHANGE_WAIT: Duration = Duration::from_secs(600);
 
 /// Time given to somebody else to come to an end, counted in short waits: one
 /// that took far longer than it should (a lid closed, the app frozen, a
@@ -178,6 +182,11 @@ fn lanes() -> std::sync::MutexGuard<'static, Lanes> {
 
 std::thread_local! {
     static CLIENT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether this thread has the client: whatever waits for it waits for ever
+pub(crate) fn client_out_here() -> bool {
+    CLIENT_OUT.with(|c| c.get()) > 0
 }
 
 /// While it lives, this thread has the client: no service is waited for
@@ -462,12 +471,27 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
             })
             .map(|(name, _)| name)
             .collect();
+        // a change to storage under way has the keys until its end
+        if !patience.until(|most| device.change_ended(most)) {
+            let d = device.clone();
+            #[cfg(not(test))]
+            let most = CHANGE_WAIT;
+            std::thread::spawn(move || {
+                if !Patience::new(most).until(|most| d.change_ended(most)) {
+                    unclean(&d, &["files"]);
+                }
+            });
+        }
         given_back();
         if !not.is_empty() {
-            let f = *UNCLEAN.read().unwrap_or_else(|e| e.into_inner());
-            f(&device, &not);
+            unclean(&device, &not);
         }
     }
+}
+
+fn unclean(device: &Device, not: &[&'static str]) {
+    let f = *UNCLEAN.read().unwrap_or_else(|e| e.into_inner());
+    f(device, not);
 }
 
 // What was let go leaves the process too: the C library keeps freed memory
@@ -485,6 +509,10 @@ fn given_back() {
 /// next start
 pub type Unclean = fn(&Device, &[&'static str]);
 static UNCLEAN: RwLock<Unclean> = RwLock::new(end_app);
+// the devices whose lock found a service that did not forget, for the tests
+// whose `on_unclean` keeps the app running
+#[cfg(test)]
+pub(crate) static UNCLEAN_SAID: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 pub const UNCLEAN_NOTE: &str = "lock-failed";
 
 pub fn on_unclean(f: Unclean) {

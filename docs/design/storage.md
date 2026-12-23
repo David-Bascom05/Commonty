@@ -1206,7 +1206,10 @@ sync). Three rules, each a test:
    a grant or a record of who may do what goes into the catalog on the disk
    before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s
    for the client, which the sync hands back between its steps, then say
-   "storage is busy syncing, try again". Every wait on the window's path has
+   "storage is busy syncing, try again". A change has the client while it
+   runs, not the device's state, so a slow one holds up no status, read or
+   lock; a lock then waits for its end, ten minutes at most, before the app
+   ends. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
 3. One box. A piece is read from the nearest box that holds it, by the

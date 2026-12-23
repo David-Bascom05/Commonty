@@ -1650,20 +1650,6 @@ impl Device {
         self.client_change(None, f)
     }
 
-    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner(wait)?;
-        let unlocked = inner.lock.is_unlocked();
-        let epoch = inner.lock.epoch();
-        let out = match inner.client.as_mut() {
-            Some(c) if unlocked => f(c),
-            _ => return Err("locked".into()),
-        };
-        if let Some(c) = inner.client.as_ref() {
-            self.views.changed(c, epoch);
-        }
-        out
-    }
-
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
         let b = self
             .bound()
