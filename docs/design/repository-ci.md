@@ -323,9 +323,8 @@ workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
-retried. A queue run leaves out only what main's nightly run passed as the
-very same derivation ([ci.md](ci.md), VM tests of this repository); the
-nightly run runs every test and opens an issue when it fails. [check.yml](../../.github/workflows/check.yml)
+retried. A queue run leaves out only what is the very same derivation at
+main's head ([ci.md](ci.md), VM tests of this repository). [check.yml](../../.github/workflows/check.yml)
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
@@ -435,12 +434,9 @@ egress rules; storage access from a computer.
 
 What changes in coverage:
 
-- A queue run may leave such a test out on the nightly's result like any
-  other, though the runner's image may have changed since: no change under
-  test can alter it, GitHub does so for every pull request alike, and the
-  next nightly tests it. The signed list records the image, kernel and ZFS
-  module the nightly's containers ran on; a run that leaves one out prints
-  them beside its own.
+- A queue run may leave such a test out like any other, though the runner's
+  image may have changed since main's head was tested: no change under test
+  can alter it, and GitHub does so for every pull request alike.
 - The box's kernel is the runner's (Ubuntu's, 7.0 in December 2026), not
   the box's NixOS kernel, and its ZFS module is Ubuntu's (2.4.1 under the
   box's 2.4.3 tools). The box's own kernel, initrd, boot and kernel
