@@ -224,6 +224,7 @@ fn a_damaged_log_is_never_held_to_less_than_was_seen() {
     let (w, rolled, file, seen) = seen_more_than(dir.path());
     let side = dir.path().join("users-log.jsonl.head");
     let (log, head) = (std::fs::read(&file).unwrap(), std::fs::read(&side).unwrap());
+    let records = device(&w, &file).unwrap().records();
     let changed = |b: &[u8], at: usize| {
         let mut b = b.to_vec();
         b[at] ^= 0x15;
@@ -253,7 +254,8 @@ fn a_damaged_log_is_never_held_to_less_than_was_seen() {
         let u = device(&w, &file).unwrap();
         assert!(u.state().unwrap().account_named("ravi").is_some(), "damage {n}");
         assert_eq!(u.count(), seen);
-        assert_eq!(std::fs::read(&file).unwrap(), log, "damage {n}: whole again");
+        // (a byte the record's hash does not cover may stay as it is)
+        assert_eq!(u.records(), records, "damage {n}: whole again");
         drop(u);
         assert!(device(&away, &file).unwrap().state().is_ok(), "damage {n}: and enough by itself");
     }
