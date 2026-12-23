@@ -796,6 +796,43 @@ in
   # versions, checksums and each crate's features (a rebase that kept another
   # branch's Cargo.nix dropped features once and only a build found it).
   # crate2nix is nixpkgs' (the flake's pin), the crates Cargo.lock's, vendored.
+  # No binary a box ships is built with a feature that is for tests alone
+  # (core/rust.nix, testOnly), nor any feature named for tests: each box
+  # program and every crate it is built from
+  shipped-features =
+    let
+      inherit (pkgs) lib;
+      rust = import ../core/rust.nix { inherit pkgs lib; };
+      members = (rust.workspace { }).workspaceMembers;
+      # what os/ installs on a box
+      shipped = [
+        "commonty"
+        "commonty-ci-executor"
+        "commonty-compute-box"
+        "commonty-control-agent"
+        "commonty-git-box"
+        "commonty-mail-box"
+        "commonty-movies-convert"
+        "commonty-storage-net"
+      ];
+      crates = lib.unique (
+        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) shipped
+      );
+      named = f: builtins.match "(.*[-_])?(test|tests|testing|test-util|test-utils)([-_].*)?" f != null;
+      bad = lib.concatMap (
+        c:
+        map (f: "${c.crateName} ${c.version}: ${f}") (
+          lib.filter (f: named f || lib.elem f (rust.testOnly.${c.crateName} or [ ])) (c.crateFeatures or [ ])
+        )
+      ) crates;
+    in
+    pkgs.runCommand "shipped-features" { } (
+      if bad == [ ] then
+        "echo '${toString (builtins.length crates)} crates, no feature for tests' > $out"
+      else
+        "echo 'a box binary is built with features for tests:'; printf '  %s\\n' ${lib.escapeShellArgs bad}; exit 1"
+    );
+
   cargo-nix =
     let
       vendor = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
