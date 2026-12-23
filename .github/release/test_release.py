@@ -90,6 +90,15 @@ class Gate(unittest.TestCase):
         self.assertIn("attempt 1 failed", gate.judge(attempts(facts(), "cut short", "green"), REV))
         self.assertIn("attempt 2 failed", gate.judge(attempts(facts(), "no machine", "cut short", "green"), REV))
 
+    def test_no_runs_at_all_refuses(self):
+        # main runs no CI (docs/design/ci.md): until the gate reads the
+        # queue's runs, a commit has no push runs, and nothing is released
+        f = facts()
+        f["runs"], f["check_runs"], f["jobs"] = [], [], {}
+        why = gate.judge(f, REV)
+        for path in gate.FLOOR:
+            self.assertIn(f"{path.rsplit('/', 1)[-1]}: no run", why)
+
     def test_a_missing_attempt_refuses(self):
         f = attempts(facts(), "no machine", "green")
         del f["jobs"][(1, 1)]
