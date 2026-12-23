@@ -1,0 +1,119 @@
+# PROPOSAL: keeps what the slow VM tests take by hash fresh
+# (docs/design/repository-ci.md, VM tests' builds). Once a day on main it looks,
+# without building, whether the published parts still serve: the image's by
+# its recipe, the crates by how many of today's derivations they hold. What no
+# longer does is made again and left as this run's artifact, with its
+# stored.json or prebuilt.json. Publishing as release assets and committing the
+# pin stay a person's step: nothing here can write to the repository
+name: ci inputs
+run-name: ci inputs ${{ github.sha }}
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: make both, whatever the look says
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-inputs
+  cancel-in-progress: false
+
+env:
+  # the share of crate derivations the pin must miss before they are remade:
+  # below it a test builds little, above it most of a crate's dependants
+  STALE_PERCENT: "25"
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      crates: ${{ steps.look.outputs.crates }}
+      image: ${{ steps.look.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - id: look
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          missing=$(bash tests/prebuilt.sh stale tests/prebuilt.json)
+          here=core/ci/images/ubuntu-full
+          recipe=$(nix eval --impure --raw --expr "((import (builtins.getFlake (toString ./.)).inputs.nixpkgs { system = \"x86_64-linux\"; }).callPackage ./$here { }).recipe")
+          pinned=$(jq -r .recipe "$here/stored.json" 2>/dev/null || true)
+          crates=false; image=false
+          if [ "$FORCE" = true ] || [ "$missing" -ge "$STALE_PERCENT" ]; then crates=true; fi
+          if [ "$FORCE" = true ] || [ "$recipe" != "$pinned" ]; then image=true; fi
+          echo "crates: $missing% of today's derivations are not in the pin: remake $crates" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "image: recipe $recipe, pinned ${pinned:-none}: remake $image" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "crates=$crates"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
+
+  crates:
+    needs: look
+    if: needs.look.outputs.crates == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+      - run: time bash tests/prebuilt.sh make "$RUNNER_TEMP/crates"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crates
+          path: |
+            ${{ runner.temp }}/crates/crates.tar.part-*
+            ${{ runner.temp }}/crates/prebuilt.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  image:
+    needs: look
+    if: needs.look.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: KVM for the build users
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/powershell /usr/share/swift
+          sudo docker image prune -af > /dev/null
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+      - run: time bash core/ci/images/ubuntu-full/stored.sh make "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image
+          path: |
+            ${{ runner.temp }}/image/github.qcow2.part-*
+            ${{ runner.temp }}/image/stored.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

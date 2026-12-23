@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import pathlib
+import os
 import subprocess
 import tarfile
 import tempfile
@@ -67,6 +68,28 @@ class Take(unittest.TestCase):
                        check=True, timeout=30)
         self.assertEqual(sorted(p.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file()),
                          ["nar/shared", "ours.narinfo"])
+
+    def test_how_much_of_today_s_crates_a_pin_holds(self):
+        # a stand-in nix: one test, four crates
+        stubs = self.tmp / "bin"
+        stubs.mkdir()
+        hashes = [c * 32 for c in "abcd"]
+        drvs = " ".join(f"/nix/store/{h}-rust_x-1.drv" for h in hashes)
+        # asked for the tests' names, then for their drivers' derivations
+        (stubs / "nix").write_text('#!/bin/sh\ncase "$*" in *attrNames*) echo \'["t"]\';; *) echo \'["/nix/store/t.drv"]\';; esac\n')
+        (stubs / "nix-store").write_text(f"#!/bin/sh\nprintf '%s\\n' {drvs} /nix/store/{'e' * 32}-source.drv\n")
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        pin = self.tmp / "pin.json"
+        env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}")
+
+        def stale():
+            return subprocess.run(["bash", str(ROOT / "tests/prebuilt.sh"), "stale", str(pin)], env=env,
+                                  capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+
+        self.assertEqual(stale(), "100", "nothing published")
+        pin.write_text(json.dumps({"drvs": hashes[:3]}))
+        self.assertEqual(stale(), "25")
 
 
 if __name__ == "__main__":

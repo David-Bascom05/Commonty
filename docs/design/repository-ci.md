@@ -334,6 +334,17 @@ Threats, each with its test:
 - the cache reaching a release, a box or a member: only the VM test jobs
   read it; releases are built elsewhere and boxes never name it.
 
+**Keeping them fresh (proposed: [ci-inputs.yml](../../.github/workflows/ci-inputs.yml)).**
+The two go stale for different reasons. The image's stages are the recipe's:
+no Rust source reaches them, and `stored.json` names the recipe it was made
+from. The crates follow the sources, so what counts is not how many lines
+moved but how many derivations: `tests/prebuilt.sh stale` evaluates today's
+and prints the share the pin does not hold. Once a day on main the workflow
+looks, without building, and remakes the image when the recipe differs and the
+crates when 25% or more are missing (a threshold to tune from its runs'
+summaries). It leaves artifacts; publishing them and committing the pin stay a
+person's step.
+
 GitHub's runners are Hyper-V guests, so a test's machines are the second level
 of virtualization and a VM inside one of them (a CI job, a member's computer)
 the third, which on AMD takes most of the CPU for the guest's timer alone.
