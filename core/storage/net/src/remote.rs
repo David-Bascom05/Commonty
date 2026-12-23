@@ -289,27 +289,48 @@ impl RemoteStore {
         Ok(answer)
     }
 
-    // Through the Cloudflare relay, within the budget: a refusal here sends
-    // nothing; a refusal or failure from the Worker stops the relay a while.
-    // A refusal either way is WouldBlock: the box was not asked
-    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
-        let url = route.url(&self.key);
-        let budget = match &self.budget {
+    fn budget_for(&self, url: &str) -> Option<Arc<RelayBudget>> {
+        match &self.budget {
             Some(b) => Some(b.clone()),
-            None if crate::relay_budget::counted(&url) => Some(crate::relay_budget::global()),
+            None if crate::relay_budget::counted(url) => Some(crate::relay_budget::global()),
             None => None,
-        };
-        let urgency = crate::relay_budget::effective(self.urgency);
-        if let Some(b) = &budget {
-            if let Some(wait) = self.box_backoff.waiting(now()) {
+        }
+    }
+
+    // A frame's turn at the Cloudflare relay, within the budget; a refusal is
+    // WouldBlock, nothing sent and the box not asked. It may wait minutes for
+    // its turn (relay_budget::wait_out), so a frame is signed only after it:
+    // a box refuses one signed two minutes ago
+    fn turn(&self, at: usize) -> io::Result<()> {
+        let Some(route @ Route::Relay(_)) = self.routes.get(at) else { return Ok(()) };
+        let Some(b) = self.budget_for(&route.url(&self.key)) else { return Ok(()) };
+        if let Some(wait) = self.box_backoff.waiting(now()) {
+            return Err(crate::relay_budget::refusal(wait));
+        }
+        while let Err(wait) = b.take(crate::relay_budget::effective(self.urgency), now()) {
+            if !crate::relay_budget::wait_out(wait) {
                 return Err(crate::relay_budget::refusal(wait));
             }
-            while let Err(wait) = b.take(urgency, now()) {
-                if !crate::relay_budget::wait_out(wait) {
-                    return Err(crate::relay_budget::refusal(wait));
-                }
-            }
         }
+        Ok(())
+    }
+
+    // `req` at its turn on route `at`: the id it went under, when, the answer
+    fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
+        self.turn(at)?;
+        let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
+        let id = request_id(&frame).map_err(other)?;
+        let sent = Instant::now();
+        Ok((id, sent, self.send(at, &frame)?))
+    }
+
+    // Through the Cloudflare relay, a frame whose turn it is; a refusal or
+    // failure from the Worker stops the relay a while. A refusal is
+    // WouldBlock: the box was not asked
+    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let url = route.url(&self.key);
+        let budget = self.budget_for(&url);
+        let urgency = crate::relay_budget::effective(self.urgency);
         let mut resp = self
             .agent
             .post(&url)
@@ -419,34 +440,31 @@ impl RemoteStore {
             if relay_only && !relayed(at) {
                 continue;
             }
-            let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-            let mut id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
-            let mut sent = self.send(at, &frame);
+            let mut sent = self.sign_and_send(at, req, time);
             // A busy box has not taken the request: wait and ask it again,
             // doubling the pause, for at most BUSY_RETRY. It is never an answer
             // and never a missing piece.
             let mut pause = Duration::from_millis(50);
-            while sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) && started.elapsed() < BUSY_RETRY {
+            let busy = |s: &io::Result<([u8; 32], Instant, Vec<u8>)>| s.as_ref().is_ok_and(|(_, _, b)| b == crate::wire::BUSY);
+            while busy(&sent) && started.elapsed() < BUSY_RETRY {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_secs(2));
-                let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-                id = request_id(&frame).map_err(other)?;
-                sent = self.send(at, &frame);
+                sent = self.sign_and_send(at, req, time);
             }
-            if sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) {
+            if busy(&sent) {
                 last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");
                 continue;
             }
             match sent {
-                Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
+                Ok((id, went, bytes)) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
                         // only small exchanges say how far the box is
                         if let (true, true, Some((place, l))) =
                             (small, a.body.len() < 64 * 1024, &self.latency)
                         {
-                            l.note(*place, started.elapsed().as_micros() as u64);
+                            l.note(*place, went.elapsed().as_micros() as u64);
                         }
                         return Ok(a);
                     }
