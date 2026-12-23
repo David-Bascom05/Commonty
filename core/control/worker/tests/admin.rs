@@ -2,12 +2,13 @@
 // current admin's device, fresh, for this exact action, each order once; a
 // member, a demoted admin, a removed device, a replay or a names log that is
 // not there are all refused (admin.rs).
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action as LogAction, Entry};
-use commonty_accounts_worker::fleet::{admin_bytes, AdminCommand};
-use commonty_accounts_worker::service::{Service as Worker, State};
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::fleet::{admin_bytes, AdminCommand};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_wire::state::State;
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_control_worker::{
     admin::{scope, Action, Order},
     contracts::*,

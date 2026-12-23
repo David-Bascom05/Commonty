@@ -15,7 +15,7 @@
 //! waits for that, and a service that does not come to it ends the app
 use crate::device::Device;
 use crate::sitting::Sitting;
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};

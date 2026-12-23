@@ -7,11 +7,11 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-accounts-wire = { path = "../../core/accounts/wire" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-storage = { path = "../../core/storage/store" }
 hex = "0.4"
 ring = "0.17"
@@ -20,6 +20,7 @@ serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }

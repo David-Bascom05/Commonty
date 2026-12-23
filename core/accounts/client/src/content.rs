@@ -2,7 +2,7 @@
 //! mandatory; a transport cannot replace or omit a head with an old reply.
 use crate::{Speaker, Users};
 use commonty_accounts_core::{content::{Head, Operation}, log::Key};
-use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Read, ReaderPost, Receipt, RefsPost, Request, Ticket, TicketAsk, Version, View};
+use commonty_accounts_wire::content::{Gate, GateQuery, Namespace, Read, ReaderPost, Receipt, RefsPost, Request, Ticket, TicketAsk, Version, View};
 use serde_json::json;
 
 impl Users {
@@ -175,7 +175,7 @@ impl Users {
     pub fn content_namespaces(&self, record: &Key, service: commonty_accounts_core::access::Service,
         account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
         use commonty_accounts_core::access::{self, Rung, Where};
-        use commonty_accounts_worker::{content::{List, Listing}, orgs::service_name};
+        use commonty_accounts_wire::{content::{List, Listing}, orgs::service_name};
         let chain = self.access_read(record, account, by)?;
         let namespace = |thing: Key| Namespace { record: hex::encode(record), service: service_name(service).into(), thing: hex::encode(thing) };
         if !access::allows(&chain.access, account, &Where::Service(service), Rung::Read) {

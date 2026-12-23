@@ -8,7 +8,7 @@ use commonty_accounts::transport::Transport;
 use commonty_accounts::Speaker;
 use commonty_accounts_core::access::Where;
 use commonty_accounts_core::log::Key;
-use commonty_accounts_worker::mls::{behind_payload, place_bytes, post_payload, publish_payload, request_bytes, take_payload};
+use commonty_accounts_wire::mls::{behind_payload, place_bytes, post_payload, publish_payload, request_bytes, take_payload};
 use serde_json::{json, Value};
 
 pub struct Mls<'a> {
@@ -76,7 +76,7 @@ impl Mls<'_> {
     pub fn take(&self, record: &Key, at: &Where, ways: &[Key]) -> Result<Vec<(Key, Vec<u8>)>, String> {
         let mut out = Vec::new();
         let place = place_bytes(at);
-        for chunk in ways.chunks(commonty_accounts_worker::mls::TAKE_MAX) {
+        for chunk in ways.chunks(commonty_accounts_wire::mls::TAKE_MAX) {
             let body = json!({ "record": hex::encode(record), "place": hex::encode(&place),
                                "ways": chunk.iter().map(hex::encode).collect::<Vec<_>>() });
             let payload = take_payload(record, &place, chunk);

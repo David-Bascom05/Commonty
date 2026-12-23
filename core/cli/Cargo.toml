@@ -5,11 +5,11 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+commonty-accounts-wire = { path = "../accounts/wire" }
 anyhow = "1"
 base64 = "0.22"
 commonty-accounts = { path = "../accounts/client" }
 commonty-accounts-core = { path = "../accounts/core" }
-commonty-accounts-worker = { path = "../accounts/worker" }
 commonty-updates-core = { path = "../updates/core" }
 commonty-provenance = { path = "../updates/provenance" }
 hex = "0.4"
@@ -21,4 +21,5 @@ serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../accounts/worker" }
 tempfile = "3"

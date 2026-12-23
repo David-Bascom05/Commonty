@@ -60,10 +60,11 @@ fn contract() -> ServiceContract {
 }
 
 /// The names log: "ann", whose device is key 3 (the device fixture's)
-fn names(fleet: [u8; 32]) -> (commonty_accounts_worker::service::State, u64, String) {
-    use commonty_accounts::{transport::Local, Speaker, Users};
+fn names(fleet: [u8; 32]) -> (commonty_accounts_wire::state::State, u64, String) {
+    use commonty_accounts_local::Local;
+    use commonty_accounts::{Speaker, Users};
     use commonty_accounts_core::log::{Action, Entry};
-    use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+    use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
     let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
     let admins = vec![admin.public_key().to_openssh().unwrap()];
     let local = Local::new(commonty_accounts_worker::service::Service::new(fleet, admins.clone()));

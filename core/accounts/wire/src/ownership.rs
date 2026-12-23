@@ -8,7 +8,7 @@
 //! record to the new set.
 
 use commonty_accounts_core::log::Key;
-use crate::service::State;
+use crate::state::State;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +60,7 @@ fn verify(device: &Key, bytes: &[u8], sig: &str) -> Result<(), String> {
 pub fn state_at(fleet: Key, admins: &[String], records: &[crate::wire::Record], count: u64) -> Result<State, String> {
     let count = usize::try_from(count).map_err(|_| "names count")?;
     if count == 0 || count > records.len() { return Err("ownership record is from a log position not yet seen".into()); }
-    crate::service::check_log(fleet, admins, &records[..count]).map_err(|e| e.message())
+    crate::state::check_log(fleet, admins, &records[..count]).map_err(|e| e.message())
 }
 
 // `device` is one of `account`'s device ways in `state` (not its recovery

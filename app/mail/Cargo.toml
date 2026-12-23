@@ -7,11 +7,11 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-accounts-wire = { path = "../../core/accounts/wire" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-mail = { path = "../../core/mail/seal" }
 commonty-mail-box = { path = "../../core/mail/box" }
 commonty-storage = { path = "../../core/storage/store" }
@@ -26,6 +26,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-storage-net = { path = "../../core/storage/net" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }

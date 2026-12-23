@@ -4,7 +4,7 @@ use crate::{
     scheduler::{JobScope, State},
     wire::digest,
 };
-use commonty_accounts_worker::service::State as Accounts;
+use commonty_accounts_wire::state::State as Accounts;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

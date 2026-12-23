@@ -2,10 +2,10 @@
 // record a device brings is checked against the names log, what the box
 // kept is never replaced, and changes that conflict or do not check are
 // passed over.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::worker::orgs::Stored;
-use commonty_accounts::worker::service::Service as Worker;
-use commonty_accounts::worker::ssh_key;
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::ssh_key;
 use commonty_accounts::worker::wire::{Act, SSH_NAMESPACE};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{allows, Kind, Rung, Service, Where};

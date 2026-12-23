@@ -30,8 +30,6 @@ STILL_WRONG = {
         "with the CI program",
     ("core/control/worker", "core/ci/core", "ships"):
         "oidc's Facts and may_mint move to core/control/core",
-    ("core/accounts/worker", "core/git/core", "ships"):
-        "the visibility order and number_message move down (after #513)",
     # the app's own core
     ("app/agent", "core/git/core", "ships"):
         "name and oid_ok checks move down; Git's requests become Git's",

@@ -2,12 +2,12 @@
 // founding a name, the access record made and changed by devices, read back
 // and checked whole, a grant that reaches one service only, and a record the
 // Worker shortens refused.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{allows, keys_for, sections, Kind, Rung, Service, Where};
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 
@@ -177,7 +177,7 @@ fn missing_or_changed_names_anchor_never_reuses_an_unattested_prefix() {
     local.service.lock().unwrap().set_names_key(key(77));
     let u = Users::new(Box::new(local), fleet, admins);
     let (d, dev) = fleet_with(&u, &admin());
-    let rec = commonty_accounts_worker::orgs::record_id(&fleet, &d);
+    let rec = commonty_accounts_wire::orgs::record_id(&fleet, &d);
     u.access_change(&rec, 0, &d, &dev, &json!({"do": "create", "kind": "personal", "whose": hex::encode(d)})).unwrap();
     assert!(u.access_read(&rec, &d, &dev).unwrap_err().contains("no pinned users names key"));
     u.set_names_key(Some(Speaker::public(&key(78))));

@@ -17,7 +17,7 @@ use crate::devkey::HeldKey;
 use crate::account::Pending;
 use crate::net::Net;
 use crate::signin::{Config, Users};
-use commonty_accounts_worker::service::State;
+use commonty_accounts_wire::state::State;
 use commonty_app_authn::Authenticator;
 
 pub fn now() -> u64 {

@@ -20,13 +20,13 @@
 //! A member's storage owner key is the public half of its root seed (the
 //! seed `commonty-storage` derives from the recovery key); its invite and
 //! device keys are made from that seed, so every command finds them again.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_worker::local::serve_at;
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use sha2::{Digest, Sha256};

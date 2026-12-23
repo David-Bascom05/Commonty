@@ -1,7 +1,7 @@
 // A box's side of allowance tokens (docs/design/addresses.md, Copies across
 // homes): a member pays for a copy of a service on a box that is not their
 // own with anonymous one-time tokens the users Worker issued their account
-// (commonty_accounts_worker::allowance). The box takes the copy for the
+// (commonty_accounts_wire::allowance). The box takes the copy for the
 // tokens at once and has them checked for reuse every hour, in batches of
 // a fixed size padded with dummies, the real ones in random places: the
 // Worker learns neither which account paid, nor which copy, nor how many
@@ -19,7 +19,7 @@
 // box saw (commonty_accounts::Users::allowance_issue), so the Worker cannot
 // give one account a key of its own to tell its tokens apart.
 use crate::wire::{hex, now, Key};
-use commonty_accounts_worker::allowance::{self as al, Token};
+use commonty_accounts_wire::allowance::{self as al, Token};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

@@ -20,7 +20,7 @@ use commonty_movies_core::library::{self, Incoming, Kind, Planned};
 use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::progress::Place;
 use commonty_accounts_keys::content::{Content, SharedFile};
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_movies_store::{Adding, Blobs, Mine, Movies};
 use serde_json::{json, Value};
 use std::collections::HashMap;

@@ -41,7 +41,7 @@ crate::content: impl SharedFile :: pub fn read_range(&self, at: u64, len: u64) -
 crate::content: impl SharedFile :: pub fn size(&self) -> u64
 crate::content: impl Speaker for ReaderKey
 crate::content: impl<'a> Content<'a>
-crate::content: impl<'a> Content<'a> :: pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String>
+crate::content: impl<'a> Content<'a> :: pub fn admission(&self, path: &str) -> Result<commonty_accounts_wire::content::Admission, String>
 crate::content: impl<'a> Content<'a> :: pub fn author(&self, name: &str) -> Result<Option<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn authorize_creation(&mut self, creation:&Creation) -> Result<(), String>
 crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]

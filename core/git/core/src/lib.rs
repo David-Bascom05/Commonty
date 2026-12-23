@@ -28,5 +28,5 @@ pub mod queue;
 pub mod rules;
 pub mod stack;
 pub mod tips;
-pub mod visibility;
+pub use commonty_accounts_order::visibility;
 pub mod wire;

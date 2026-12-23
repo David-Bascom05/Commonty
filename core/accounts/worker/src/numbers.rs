@@ -10,6 +10,8 @@
 // asked for (a cold start loads nothing of it). Asking takes a device of a
 // member account that may still write, at most RATE numbers an hour.
 
+pub use commonty_accounts_wire::numbers::*;
+
 use crate::service::{Failure, Reply, Service, Writes};
 use crate::wire::{hex32, Malformed};
 use commonty_accounts_core::policy::Purpose;
@@ -20,7 +22,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub const PREFIX: &str = "~g:";
-pub const REQUEST_CONTEXT: &[u8] = b"commonty git number request v1\0";
 // numbers an account may take an hour, across all repositories
 pub const RATE: u32 = 120;
 // how far a request's time may be from the Worker's
@@ -53,16 +54,6 @@ fn rid(s: &str) -> Option<[u8; 16]> {
     Some(b)
 }
 
-// what a device signs to ask for a number
-pub fn request_bytes(rid: &[u8; 16], subject: &[u8; 32], account: &[u8; 32], time: u64) -> Vec<u8> {
-    let mut m = REQUEST_CONTEXT.to_vec();
-    m.extend_from_slice(rid);
-    m.extend_from_slice(subject);
-    m.extend_from_slice(account);
-    m.extend_from_slice(&time.to_be_bytes());
-    m
-}
-
 #[derive(Deserialize)]
 struct Ask {
     rid: String,
@@ -76,7 +67,7 @@ struct Ask {
 impl Service {
     // POST /v1/git/number {rid, subject, account, by, time, signature}:
     // {number, ticket}, the ticket the names key's signature over
-    // commonty_git_core::collab::number_message(rid, number, subject)
+    // commonty_accounts_order::number_message(rid, number, subject)
     pub fn git_number(&mut self, body: &[u8], now: u64) -> Reply {
         match self.git_number_inner(body, now) {
             Ok(r) => r,
@@ -127,7 +118,7 @@ impl Service {
             return Ok(Reply::error(429, "too many issues and pull requests this hour: try again later"));
         }
         let n = self.numbers.last.get(&id).copied().unwrap_or(0) + 1;
-        let ticket = names.sign(&commonty_git_core::collab::number_message(&id, n, &subject));
+        let ticket = names.sign(&commonty_accounts_order::number_message(&id, n, &subject));
         self.numbers.last.insert(id, n);
         self.numbers.rate.insert(account, (hour, used + 1));
         let mut w = Writes::default();
