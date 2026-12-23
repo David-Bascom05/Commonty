@@ -16,14 +16,11 @@ import unread  # noqa: E402
 STILL = {
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/core/src/pages_boxes.rs": 1,
-    "app/device/src/account.rs": 4,
     "app/device/src/control.rs": 1,
-    "app/device/src/device.rs": 1,
     "app/device/src/privnet.rs": 1,
     "app/device/src/signin.rs": 1,
     "app/mail/src/lists.rs": 1,
     "app/tauri/src/drive/bookmarks.rs": 2,
-    "core/accounts/client/src/tokens.rs": 1,
     "core/accounts/client/src/users.rs": 2,
     "core/accounts/keys/src/content_recovery.rs": 1,
     "core/compute/box/src/games.rs": 1,
@@ -44,7 +41,6 @@ STILL = {
     "core/storage/net/src/bin/commonty-storage.rs": 1,
     "core/storage/net/src/copies.rs": 1,
     "core/storage/net/src/listed.rs": 2,
-    "core/storage/net/src/removed.rs": 1,
     "core/storage/store/src/client.rs": 10,
     "core/storage/store/src/recovery_client.rs": 3,
 }

@@ -7,6 +7,7 @@
 //! clock from when it first saw the removal, it erases the owner's space.
 //! What it has seen is kept on disk and only grows: the log never takes a
 //! removal back, and a log that drops one fails its check.
+use crate::roots::{self, Book, Disk, Files, Word};
 use crate::wire::{hex, unhex32, Key};
 use commonty_accounts_core::policy::{self, Purpose};
 use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
@@ -14,6 +15,7 @@ use commonty_accounts_worker::service::{check_more, State, PAGE};
 use commonty_accounts_worker::wire::Record;
 #[cfg(test)]
 use commonty_storage::boxes::owner_prefix;
+use commonty_storage::kept;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -190,7 +192,57 @@ pub struct UsersLog {
     copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>>,
     // the time of the newest signed head taken from the copy
     copy_at: Mutex<Option<u64>>,
+    // the latest this box's clock was seen to say, when the users service
+    // last answered, and where that is kept across restarts
+    latest: Mutex<Latest>,
+    latest_file: Option<PathBuf>,
 }
+
+#[derive(Default)]
+enum Latest {
+    // not read from the disk yet, or not readable
+    #[default]
+    Unread,
+    Known(Looked),
+}
+
+// kept as one line: the clock, then the answer's time, count and hash
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Looked {
+    clock: u64,
+    heard: Option<Heard>,
+}
+
+// When the users service last answered, and the log as it was then. A signed
+// head tells only when the log last changed, which may be weeks ago
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Heard {
+    at: u64,
+    count: u64,
+    hash: Key,
+}
+
+impl Looked {
+    fn read(b: &[u8]) -> Option<Looked> {
+        let words: Vec<&str> = std::str::from_utf8(b).ok()?.split_whitespace().collect();
+        let heard = match words[..] {
+            [_] => None,
+            [_, at, count, hash] => Some(Heard { at: at.parse().ok()?, count: count.parse().ok()?, hash: crate::wire::unhex32(hash)? }),
+            _ => return None,
+        };
+        Some(Looked { clock: words[0].parse().ok()?, heard })
+    }
+
+    fn line(&self) -> String {
+        let heard = self.heard.map(|h| format!(" {} {} {}", h.at, h.count, hex(&h.hash))).unwrap_or_default();
+        format!("{}{heard}", self.clock)
+    }
+}
+
+// how far this box's clock and a signed time, or the clock before, may
+// differ without either being wrong
+const SKEW: u64 = 5 * 60;
+
 
 // where the log a box goes by was read: the Worker, or its own copy (the
 // time of the newest signed head read from it, and whether it moved the log on)
@@ -245,7 +297,95 @@ impl UsersLog {
             clock: crate::wire::now,
             copy: std::sync::OnceLock::new(),
             copy_at: Mutex::new(None),
+            latest: Mutex::default(),
+            latest_file: None,
         }
+    }
+
+    /// Where the latest time of this box's clock is kept (`stands`)
+    pub fn clock_kept_in(mut self, file: PathBuf) -> UsersLog {
+        self.latest_file = Some(file);
+        self
+    }
+
+    // Whether a word signed or read at `at` still counts at `now`: at most
+    // `limit` old by this box's clock. The clock may not make a word newer
+    // than it is: set back before the word, or before what it said itself,
+    // also before a restart, nothing old counts until the users service
+    // answers. What it says is on the disk before anything is served by it
+    fn stands(&self, at: u64, now: u64, limit: u64) -> bool {
+        // looked at first: what the clock says is noted also when it is late
+        let goes_on = self.goes_on(now);
+        goes_on && now.saturating_sub(at) <= limit && at <= now.saturating_add(SKEW)
+    }
+
+    // what is known, read from the disk at first
+    fn seen(&self, latest: &mut Latest) -> std::io::Result<Looked> {
+        if let Latest::Unread = latest {
+            let kept = self.latest_file.as_ref().map_or(Ok(None), |f| kept::read_twice(f, Looked::read))?;
+            *latest = Latest::Known(kept.unwrap_or_default());
+        }
+        Ok(if let Latest::Known(s) = latest { *s } else { Looked::default() })
+    }
+
+    // on the disk first, then held
+    fn see(&self, latest: &mut Latest, new: Looked) -> std::io::Result<()> {
+        if let Some(f) = &self.latest_file {
+            kept::write_twice(f, new.line().as_bytes())?;
+        }
+        *latest = Latest::Known(new);
+        Ok(())
+    }
+
+    fn goes_on(&self, now: u64) -> bool {
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = match self.seen(&mut latest) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("users log: when this box last looked is not known: {e}");
+                return false;
+            }
+        };
+        if now.saturating_add(SKEW) < seen.clock {
+            return false;
+        }
+        // written each SKEW, not at each request
+        if now >= seen.clock.saturating_add(SKEW) {
+            if let Err(e) = self.see(&mut latest, Looked { clock: now, ..seen }) {
+                eprintln!("users log: the time is not kept: {e}");
+                return false;
+            }
+        }
+        true
+    }
+
+    // the users service answered: from now on all counts from here, whatever
+    // the clock said before. `log`: how far its log went and its hash, once
+    // the box's own copy goes that far; without it the answer before stands.
+    // Written each SKEW: a note a little old only makes the day shorter
+    fn heard_now(&self, now: u64, log: Option<(u64, Key)>) {
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let new = |t: u64| t <= now && now < t.saturating_add(SKEW);
+        let was = self.seen(&mut latest);
+        let old = was.as_ref().ok().copied().unwrap_or_default();
+        if was.is_ok() && new(old.clock) && (log.is_none() || old.heard.is_some_and(|h| new(h.at))) {
+            return;
+        }
+        let heard = log.map(|(count, hash)| Heard { at: now, count, hash }).or(old.heard.filter(|h| h.at <= now));
+        let ready = match (was, &self.latest_file) {
+            (Err(_), Some(f)) => kept::give_up_damaged(f, Looked::read),
+            _ => Ok(()),
+        };
+        if let Err(e) = ready.and_then(|_| self.see(&mut latest, Looked { clock: now, heard })) {
+            eprintln!("users log: the time is not kept: {e}");
+        }
+    }
+
+    // when the service last answered, if the log now known goes at least as
+    // far as its answer did
+    fn heard(&self, known: &(State, [u8; 32], u64)) -> Option<u64> {
+        let h = self.seen(&mut self.latest.lock().unwrap_or_else(|e| e.into_inner())).ok()?.heard?;
+        (known.2 > h.count || (known.2 == h.count && known.1 == h.hash)).then_some(h.at)
     }
 
     /// The seconds a wait after a failure is measured in (tests)
@@ -388,7 +528,7 @@ impl UsersLog {
         let copy = |known: &mut (State, [u8; 32], u64), e: String| {
             let n = known.2;
             match self.read_copy(known) {
-                Some(at) => Ok((known.0.clone(), From::Copy { at, moved: known.2 > n })),
+                Some(at) => Ok((known.0.clone(), From::Copy { at: self.heard(known).map_or(at, |h| h.max(at)), moved: known.2 > n })),
                 None => Err(e),
             }
         };
@@ -398,6 +538,8 @@ impl UsersLog {
         match self.fetch_on(&mut known) {
             Ok(st) => {
                 self.backoff.ok();
+                let copied = self.copy.get().and_then(|c| c.log_after(known.2)).is_some_and(|(_, h)| h.count >= known.2);
+                self.heard_now(now, copied.then_some((known.2, known.1)));
                 *fetched = Some(std::time::Instant::now());
                 Ok((st, From::Worker))
             }
@@ -416,8 +558,8 @@ impl UsersLog {
     fn roots_now(&self) -> Result<BTreeMap<Key, Key>, String> {
         let (st, from) = self.read()?;
         if let From::Copy { at, .. } = from {
-            if (self.clock)().saturating_sub(at) > ROOTS_FROM_COPY {
-                return Err("the users service cannot be read, and the boxes' copy is more than a day old".into());
+            if !self.stands(at, (self.clock)(), ROOTS_FROM_COPY) {
+                return Err("the users service cannot be read, and the boxes' copy is more than a day old, or this box's clock was set back".into());
             }
         }
         Ok(roots_by_storage(&st))
@@ -472,7 +614,7 @@ impl UsersLog {
                 };
                 let read = *self.read_at.lock().unwrap_or_else(|e| e.into_inner());
                 let at = read.max(copied).ok_or_else(|| other.as_ref().err().cloned().unwrap_or_default())?;
-                if now.saturating_sub(at) > limit {
+                if !self.stands(at, now, limit) {
                     return Err(match other {
                         Err(e) => e,
                         Ok(_) => "the users service cannot be read, and the boxes' copy is too old for this".into(),
@@ -571,23 +713,36 @@ pub enum RootSays {
 }
 
 struct Gate {
-    // when the roots were read, and them
+    // when the log was last read
     at: u64,
-    roots: Option<BTreeMap<Key, Key>>,
     // when a read last failed
     failed: Option<u64>,
-    // roots the log held, and those it then moved on from: a root it moved
-    // on from never comes back (a root it never held may come later)
-    held: std::collections::BTreeSet<(Key, Key)>,
-    gone: std::collections::BTreeSet<(Key, Key)>,
-    // when membership was first asked of this gate: the roots held count for
-    // members only until PROVISIONAL after it, while no read has come
-    since: Option<u64>,
+    // what is known of each account's roots, and every decision on them
+    book: Book,
 }
 
-// how long after a start the roots held on disk stand for members while the
-// log cannot be read: past it, nobody is served until a read comes
-pub const PROVISIONAL: u64 = 10 * 60;
+fn known(file: &Path) -> PathBuf {
+    let mut p = file.as_os_str().to_owned();
+    p.push(".known");
+    PathBuf::from(p)
+}
+
+// the three lists as they lie on the disk
+fn files(file: &Path) -> Files {
+    let list = |read: io::Result<Option<Vec<u8>>>| match read {
+        Ok(None) => Disk::Nothing,
+        Ok(Some(b)) => Disk::Bytes(b),
+        Err(e) => {
+            eprintln!("roots: {e}");
+            if e.kind() == io::ErrorKind::InvalidData { Disk::Damaged } else { Disk::Unreadable }
+        }
+    };
+    Files {
+        ours: list(kept::read_twice(&known(file), |b| roots::rows(b).map(|_| b.to_vec()))),
+        gone: list(kept::read(file)),
+        held: list(kept::read(&file.with_extension("held"))),
+    }
+}
 
 pub struct RootGate {
     source: Box<dyn RootSource>,
@@ -613,66 +768,53 @@ impl RootGate {
             every,
             gate: Mutex::new(Gate {
                 at: 0,
-                roots: None,
                 failed: None,
-                held: std::collections::BTreeSet::new(),
-                gone: std::collections::BTreeSet::new(),
-                since: None,
+                book: Book::default(),
             }),
             reading: std::sync::atomic::AtomicBool::new(false),
             file: None,
         }
     }
 
-    // the roots the log held and those it moved on from, kept in `file` and
-    // `file`.held (64 bytes each: the storage name, then the root) and read
-    // back at start, as the storage Worker keeps roots-held and roots-gone
+    // What is known of the roots kept beside `file` and read back at start,
+    // as the storage Worker keeps roots-held and roots-gone (roots.rs).
+    //
+    // `file` and `file`.held are the lists of releases up to 0.46. This one
+    // keeps its own (`file`.known, twice, with a hash) and writes theirs too,
+    // so a box that goes back a release finds what is known now, and coming
+    // forward again takes in what that release added
     pub fn kept_in(mut self, file: std::path::PathBuf) -> RootGate {
-        let read = |f: &std::path::Path| -> Vec<(Key, Key)> {
-            std::fs::read(f)
-                .map(|bytes| {
-                    bytes
-                        .chunks_exact(64)
-                        .filter_map(|pair| {
-                            let (s, r) = pair.split_at(32);
-                            Some((<Key>::try_from(s).ok()?, <Key>::try_from(r).ok()?))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        {
-            let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-            g.gone.extend(read(&file));
-            g.held.extend(read(&file.with_extension("held")));
+        let g = self.gate.get_mut().unwrap_or_else(|e| e.into_inner());
+        g.book = Book::start(&files(&file));
+        if g.book.owed() {
+            eprintln!("roots: {} may not be all this box knew: no root is taken until the users log is read", file.display());
         }
         self.file = Some(file);
         self
     }
 
-    // written whole to a new file, synced, then moved over the old
-    fn keep(&self, g: &Gate) {
-        let Some(f) = &self.file else { return };
-        let write = |to: &std::path::Path, set: &std::collections::BTreeSet<(Key, Key)>| {
-            use std::io::Write;
-            let bytes: Vec<u8> = set.iter().flat_map(|(s, r)| s.iter().chain(r.iter()).copied()).collect();
-            let tmp = to.with_extension("new");
-            let done = std::fs::File::create(&tmp).and_then(|mut file| {
-                file.write_all(&bytes)?;
-                file.sync_all()
-            });
-            if done.is_ok() {
-                let _ = std::fs::rename(&tmp, to);
-            }
+    // a table read from the log, and what is then known put on the disk
+    // before anything is answered from it
+    fn heard(&self, g: &mut Gate, table: BTreeMap<Key, Key>) {
+        let on_disk = || self.file.as_deref().map_or(Files::NONE, files);
+        let Some(lists) = g.book.heard(table, on_disk) else { return };
+        let Some(f) = &self.file else { return g.book.kept() };
+        let write = || -> io::Result<()> {
+            kept::give_up_damaged(&known(f), roots::rows)?;
+            kept::write_twice(&known(f), &lists.ours)?;
+            kept::write(f, &lists.gone)?;
+            kept::write(&f.with_extension("held"), &lists.held)
         };
-        write(f, &g.gone);
-        write(&f.with_extension("held"), &g.held);
+        match write() {
+            Ok(()) => g.book.kept(),
+            Err(e) => eprintln!("roots: not kept beside {}: {e}", f.display()),
+        }
     }
 
     // a table read within `every`: the cached word may stand for it
     pub fn fresh(&self, now: u64) -> bool {
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        g.roots.is_some() && now < g.at.saturating_add(self.every.max(1))
+        g.book.read_since_start() && now < g.at.saturating_add(self.every.max(1))
     }
 
     // Check before spawning a refresh thread, including the same failure
@@ -682,25 +824,7 @@ impl RootGate {
         if self.reading.load(std::sync::atomic::Ordering::Acquire) { return false; }
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         !g.failed.is_some_and(|at| now < at.saturating_add(self.every.min(RETRY)))
-            && !(g.roots.is_some() && now < g.at.saturating_add(self.every.max(1)))
-    }
-
-    // Whether `storage` names a current member, by what is known now: the
-    // last table read (a removed account's root is all zeros there), or with
-    // none read since a start, the roots held as kept on disk. None: not known
-    fn member_known(g: &Gate, storage: &Key) -> Option<bool> {
-        match &g.roots {
-            Some(t) => Some(t.get(storage).is_some_and(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r)))),
-            None => {
-                let mut held = g.held.range((*storage, [0; 32])..=(*storage, [0xff; 32])).map(|(_, r)| r);
-                let first = held.next()?;
-                Some(
-                    *first != [0; 32]
-                        && !g.gone.contains(&(*storage, *first))
-                        && held.all(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r))),
-                )
-            }
-        }
+            && !(g.book.read_since_start() && now < g.at.saturating_add(self.every.max(1)))
     }
 
     // A current member: the users log holds an account by this storage name
@@ -708,22 +832,19 @@ impl RootGate {
     // known is served by the table known, which every read moves on (root
     // checks, records, and each repair round: `refresh`), so no request
     // starts a read for it. A name not known asks the log again once the
-    // table is RETRY seconds old (one read at a time); never a member when no
-    // word was ever had.
+    // table is RETRY seconds old (one read at a time).
     //
-    // Until a read comes after a start, nothing is taken from the roots held
-    // on disk without trying the log first (a member removed while the box
-    // was off is refused as soon as the log answers), and they stand alone
-    // only for PROVISIONAL, for members they already named: never a new one.
+    // After a start nobody is a member until a table is read: with the users
+    // service away, from the box's own signed copy of the log, for a day from
+    // its last word (`UsersLog::roots_now`). A restart gives no time of its own
     pub fn member(&self, storage: &Key, now: u64) -> bool {
         {
-            let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-            g.since.get_or_insert(now);
-            if g.roots.is_some() {
-                match Self::member_known(&g, storage) {
-                    Some(true) => return true,
-                    _ if now < g.at.saturating_add(self.every.min(RETRY)) => return false,
-                    _ => {}
+            let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if g.book.read_since_start() {
+                match g.book.member(storage) {
+                    true => return true,
+                    false if now < g.at.saturating_add(self.every.min(RETRY)) => return false,
+                    false => {}
                 }
             }
         }
@@ -732,11 +853,7 @@ impl RootGate {
         // already be in `gone` after recovery, which would short-circuit
         // `check(storage, storage)` before reading current membership.
         let _ = self.check(&[0; 32], &[0; 32], now);
-        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        if g.roots.is_none() && now >= g.since.unwrap_or(now).saturating_add(PROVISIONAL) {
-            return false;
-        }
-        Self::member_known(&g, storage) == Some(true)
+        self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.member(storage)
     }
 
     // The log read again when the table is older than `every`: members
@@ -749,23 +866,16 @@ impl RootGate {
 
     // The members known now, without reading the log
     pub fn members(&self) -> Vec<Key> {
-        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        match &g.roots {
-            Some(t) => t.keys().filter(|s| Self::member_known(&g, s) == Some(true)).copied().collect(),
-            None => {
-                let mut out: Vec<Key> = g.held.iter().map(|(s, _)| *s).collect();
-                out.dedup();
-                out.retain(|s| Self::member_known(&g, s) == Some(true));
-                out
-            }
-        }
+        self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.members()
     }
 
-    fn says(roots: &BTreeMap<Key, Key>, storage: &Key, root: &Key) -> RootSays {
-        match roots.get(storage) {
-            Some(r) if r == root => RootSays::Holds,
-            Some(_) => RootSays::Not,
-            None => RootSays::Absent,
+    fn says(book: &Book, storage: &Key, root: &Key) -> RootSays {
+        match book.root(storage) {
+            _ if book.gone(storage, root) => RootSays::Not,
+            Word::Root(r) if r == *root => RootSays::Holds,
+            Word::Root(_) => RootSays::Not,
+            Word::Absent => RootSays::Absent,
+            Word::Unread => RootSays::Unread,
         }
     }
 
@@ -777,45 +887,21 @@ impl RootGate {
     // moved on from it (now, or ever: a root never comes back), or, the log
     // unreadable or busy, the last table read says so
     pub fn refuses(&self, storage: &Key, root: &Key, now: u64) -> bool {
-        match self.check(storage, root, now) {
-            RootSays::Not => true,
-            // an account the log does not name has its first root only
-            RootSays::Absent => root != storage,
-            // the log unreadable or busy: the last table read decides, and
-            // with none (or an account it does not name) the first root only
-            RootSays::Unread => {
-                let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-                if g.gone.contains(&(*storage, *root)) {
-                    return true;
-                }
-                match g.roots.as_ref().map(|t| Self::says(t, storage, root)) {
-                    Some(RootSays::Not) => true,
-                    Some(RootSays::Holds) => false,
-                    _ => root != storage,
-                }
-            }
-            _ => false,
-        }
+        // the log read when it is due; then what is known decides
+        let _ = self.check(storage, root, now);
+        self.refuses_cached(storage, root)
     }
 
     // As `refuses`, from what is known now, never reading the log: for the
     // paths every request takes
     pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool {
-        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        if g.gone.contains(&(*storage, *root)) {
-            return true;
-        }
-        match g.roots.as_ref().map(|t| Self::says(t, storage, root)) {
-            Some(RootSays::Not) => true,
-            Some(RootSays::Holds) => false,
-            _ => root != storage,
-        }
+        self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.refuses(storage, root)
     }
 
     pub fn check(&self, storage: &Key, root: &Key, now: u64) -> RootSays {
         {
             let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-            if g.gone.contains(&(*storage, *root)) {
+            if g.book.gone(storage, root) {
                 return RootSays::Not;
             }
             if let Some(f) = g.failed {
@@ -823,8 +909,8 @@ impl RootGate {
                     return RootSays::Unread;
                 }
             }
-            if let Some(roots) = &g.roots {
-                let says = Self::says(roots, storage, root);
+            if g.book.read_since_start() {
+                let says = Self::says(&g.book, storage, root);
                 let good = if says == RootSays::Holds { self.every } else { self.every.min(RETRY) };
                 if now < g.at.saturating_add(good) {
                     return says;
@@ -848,30 +934,11 @@ impl RootGate {
         let read = self.source.roots();
         let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         match read {
-            Ok(roots) => {
-                let says = Self::says(&roots, storage, root);
-                // every root this table moves on from, of any account, is gone
-                let moved: Vec<(Key, Key)> =
-                    g.held.iter().filter(|(s, r)| roots.get(s).is_some_and(|now| now != r)).copied().collect();
-                let mut changed = !moved.is_empty();
-                for m in moved {
-                    g.held.remove(&m);
-                    g.gone.insert(m);
-                }
-                for (s, r) in &roots {
-                    changed |= g.held.insert((*s, *r));
-                }
-                // a name the log no longer lists is held for nobody
-                let before = g.held.len();
-                g.held.retain(|(s, _)| roots.contains_key(s));
-                changed |= g.held.len() != before;
-                if changed {
-                    self.keep(&g);
-                }
+            Ok(table) => {
+                self.heard(&mut g, table);
                 g.at = now;
-                g.roots = Some(roots);
                 g.failed = None;
-                says
+                Self::says(&g.book, storage, root)
             }
             Err(e) => {
                 eprintln!("roots: {e}");
@@ -1017,6 +1084,83 @@ mod tests {
         assert!(l.checked_state().is_err() && l.roots().is_err());
     }
 
+    // With the users service away a box goes on for a day from its last
+    // signed word, however often it starts again in that day; a clock set
+    // back, before or after a start, does not give it more; and once the
+    // service answers all counts from there
+    #[test]
+    fn a_day_from_the_last_word_whatever_the_clock_and_the_restarts() {
+        static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        const HOUR: u64 = 3600;
+        let (u, fleet, admins) = a_log();
+        let (records, head) = (u.records(), u.signed_head().unwrap());
+        let storage = u.state().unwrap().signin.accounts[0].storage;
+        let dir = tempfile::tempdir().unwrap();
+        let start_in = |dir: &Path| {
+            let l = UsersLog::new("http://127.0.0.1:9", fleet, admins.clone()).clock(|| CLOCK.load(std::sync::atomic::Ordering::SeqCst)).clock_kept_in(dir.join("clock-seen"));
+            l.set_copy(std::sync::Arc::new(Copy(Some((records.clone(), head.clone())), false)));
+            l
+        };
+        // served: its members and roots known, and reading allowed
+        let served = |l: &UsersLog, hours: f64| {
+            let now = (head.at as f64 + hours * HOUR as f64) as u64;
+            CLOCK.store(now, std::sync::atomic::Ordering::SeqCst);
+            let (roots, reads) = (l.roots().is_ok(), l.allows(&storage, Purpose::ReadExisting, now) == Ok(true));
+            assert_eq!(roots, reads);
+            assert!(!l.allows(&storage, Purpose::ContentWrite, now).is_ok_and(|w| w) || hours < 0.1, "saving ends after five minutes");
+            reads
+        };
+        // a start each hour
+        for hour in 0..24 {
+            assert!(served(&start_in(dir.path()), hour as f64 + 0.5), "hour {hour}");
+        }
+        assert!(!served(&start_in(dir.path()), 24.1));
+        // set back, in the same run and after a start; and before the word itself
+        let l = start_in(dir.path());
+        assert!(!served(&l, 2.0) && !served(&start_in(dir.path()), 2.0) && !served(&start_in(dir.path()), -2.0));
+        // going back within the day gives nothing until it is that late again
+        let other = tempfile::tempdir().unwrap();
+        assert!(served(&start_in(other.path()), 20.0) && !served(&start_in(other.path()), 3.0) && served(&start_in(other.path()), 20.0));
+        // a few minutes are no clock set back
+        assert!(served(&start_in(other.path()), 20.0 - 0.05));
+        // the note damaged or not to be read: nothing old counts
+        for f in kept::twins(&other.path().join("clock-seen")) {
+            std::fs::write(f, b"x").unwrap();
+        }
+        assert!(!served(&start_in(other.path()), 21.0));
+        // the service answered: from there on
+        let l = start_in(other.path());
+        let hash = commonty_accounts::users::hex32(&head.hash).unwrap();
+        l.heard_now(head.at + 2 * HOUR, None);
+        assert!(served(&l, 2.0) && served(&start_in(other.path()), 2.1));
+        // a log with nothing new for weeks: the day is from the answer
+        let quiet = tempfile::tempdir().unwrap();
+        start_in(quiet.path()).heard_now(head.at + 500 * HOUR, Some((head.count, hash)));
+        assert!(served(&start_in(quiet.path()), 500.5) && served(&start_in(quiet.path()), 523.9) && !served(&start_in(quiet.path()), 524.1));
+        // a clock far ahead for once, with the service there or away, then
+        // right again: refused, and from the next answer a full day again
+        for there in [true, false] {
+            let fast = tempfile::tempdir().unwrap();
+            let l = start_in(fast.path());
+            l.heard_now(head.at, Some((head.count, hash)));
+            if there {
+                l.heard_now(head.at + 90_000 * HOUR, Some((head.count, hash)));
+            } else {
+                assert!(!served(&l, 90_000.0));
+            }
+            assert!(!served(&l, 1.0) && !served(&start_in(fast.path()), 1.0));
+            let l = start_in(fast.path());
+            l.heard_now(head.at + HOUR, Some((head.count, hash)));
+            assert!(served(&l, 2.0) && served(&start_in(fast.path()), 24.9) && !served(&start_in(fast.path()), 25.1));
+        }
+        // a copy that lacks what the service had said then is as old as it says
+        for (count, hash) in [(head.count + 1, hash), (head.count, [9; 32])] {
+            let behind = tempfile::tempdir().unwrap();
+            start_in(behind.path()).heard_now(head.at + 500 * HOUR, Some((count, hash)));
+            assert!(!served(&start_in(behind.path()), 500.5));
+        }
+    }
+
     // A member who signed up after the box last read the log is served at
     // once, not up to `every` later; strangers' names cause only a few reads
     #[test]
@@ -1100,7 +1244,7 @@ mod tests {
 
     // A box serves the members the log holds with a root in force: a new one
     // from the next read, a removed one (its root all zeros) never; with no
-    // table read since a start, the roots held as kept on disk decide
+    // table read since a start, nobody
     #[test]
     fn members_are_the_accounts_the_log_holds_with_a_root() {
         let dir = std::env::temp_dir().join(format!("roots-members-{}", std::process::id()));
@@ -1123,17 +1267,15 @@ mod tests {
         assert!(!g.member(&bob, 300));
         assert!(!g.member(&eve, 300));
         assert_eq!(g.members(), vec![ann]);
-        // restarted with the log unreadable: what was held decides
+        // restarted with the log unreadable, and no copy of it: nobody
         *t.lock().unwrap() = None;
         let again = std::sync::Arc::new(RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone()));
-        assert!(again.member(&ann, 400));
-        assert!(!again.member(&bob, 400));
-        assert!(!again.member(&eve, 400));
-        assert_eq!(again.members(), vec![ann]);
-        // only for a while: past it, nobody until the log answers
-        assert!(!again.member(&ann, 400 + PROVISIONAL));
+        for who in [ann, bob, eve] {
+            assert!(!again.member(&who, 400));
+        }
+        assert!(again.members().is_empty());
         *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann)]));
-        assert!(again.member(&ann, 401 + PROVISIONAL + RETRY));
+        assert!(again.member(&ann, 401 + RETRY));
         // a box that never read the log serves no one
         *t.lock().unwrap() = None;
         let none = std::sync::Arc::new(RootGate::new(Box::new(Table(t.clone())), 10));
@@ -1257,5 +1399,108 @@ mod tests {
         assert!(hours[0] <= 8, "first hour: {hours:?}");
         assert!(hours[1] <= 3 && hours[2] <= 3, "later hours: {hours:?}");
         assert!(hours[0] >= 2, "it does ask again: {hours:?}");
+    }
+
+    // an account whose root the log moved on from, its roots, and another account
+    const MOVED: Key = [1; 32];
+    const SECOND: Key = [2; 32];
+    const OTHER: Key = [9; 32];
+    fn table(r: Key) -> Option<BTreeMap<Key, Key>> {
+        Some(BTreeMap::from([(MOVED, r), (OTHER, OTHER)]))
+    }
+    type Said = std::sync::Arc<Mutex<Option<BTreeMap<Key, Key>>>>;
+    fn gate(log: &Said, file: &Path) -> RootGate {
+        RootGate::new(Box::new(Table(log.clone())), 10).kept_in(file.to_path_buf())
+    }
+    // a box that saw the log move on, its users service then away
+    fn moved_on(dir: &Path) -> (Said, PathBuf) {
+        let file = dir.join("roots-gone");
+        let log: Said = std::sync::Arc::new(Mutex::new(table(MOVED)));
+        let g = gate(&log, &file);
+        assert!(!g.refuses(&MOVED, &MOVED, 100));
+        *log.lock().unwrap() = table(SECOND);
+        assert!(g.refuses(&MOVED, &MOVED, 200) && !g.refuses(&MOVED, &SECOND, 201));
+        *log.lock().unwrap() = None;
+        (log, file)
+    }
+
+    // However the kept roots are damaged, with the users log away: the root
+    // the log moved on from is never taken again, and a read of the log puts
+    // everything right
+    #[test]
+    fn kept_roots_that_are_damaged_are_not_no_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, file) = moved_on(dir.path());
+        let ours = kept::twins(&known(&file));
+        let whole = std::fs::read(&ours[0]).unwrap();
+        for bad in kept::every_damage(&whole) {
+            for (one, two) in [(&bad, &whole), (&whole, &bad), (&bad, &bad)] {
+                std::fs::write(&ours[0], one).unwrap();
+                std::fs::write(&ours[1], two).unwrap();
+                let g = gate(&log, &file);
+                assert!(g.refuses_cached(&MOVED, &MOVED) && !g.member(&MOVED, 300));
+                // another account's first root stands only where all is known
+                assert_eq!(g.refuses_cached(&OTHER, &OTHER), one == two);
+            }
+        }
+        *log.lock().unwrap() = table(SECOND);
+        let g = gate(&log, &file);
+        g.refresh(400);
+        assert!(!g.refuses(&OTHER, &OTHER, 401) && g.refuses(&MOVED, &MOVED, 401));
+        *log.lock().unwrap() = None;
+        let g = gate(&log, &file);
+        assert!(g.refuses_cached(&MOVED, &MOVED) && !g.refuses_cached(&OTHER, &OTHER));
+    }
+
+    // The lists of a release up to 0.46 have no hash: whatever is there, whole
+    // or cut or empty, no root is taken on them until the log is read
+    #[test]
+    fn an_older_releases_lists_owe_a_read_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, file) = moved_on(dir.path());
+        let whole = std::fs::read(&file).unwrap();
+        assert_eq!(whole, [MOVED, MOVED].concat(), "as that release reads and writes it");
+        for bad in kept::every_damage(&whole).chain([whole.clone()]) {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("roots-gone");
+            std::fs::write(&file, &bad).unwrap();
+            let g = gate(&log, &file);
+            assert!(g.refuses_cached(&MOVED, &MOVED));
+        }
+        // back a release: it finds the lists as they are now, and adds to them
+        let third = [3; 32];
+        let gone = [whole, [MOVED, SECOND].concat()].concat();
+        std::fs::write(&file, &gone).unwrap();
+        std::fs::write(file.with_extension("held"), [MOVED, third, OTHER, OTHER].concat()).unwrap();
+        // forward again: what it added is known, and owes a read
+        let g = gate(&log, &file);
+        assert!(g.refuses_cached(&MOVED, &SECOND) && g.refuses_cached(&OTHER, &OTHER));
+        *log.lock().unwrap() = table(third);
+        g.refresh(500);
+        *log.lock().unwrap() = None;
+        let g = gate(&log, &file);
+        assert!(g.refuses_cached(&MOVED, &MOVED) && g.refuses_cached(&MOVED, &SECOND) && !g.refuses_cached(&OTHER, &OTHER));
+    }
+
+    #[test]
+    fn kept_roots_that_cannot_be_read_now_are_left_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, file) = moved_on(dir.path());
+        let ours = &kept::twins(&known(&file))[0];
+        let held = dir.path().join("held-back");
+        std::fs::rename(ours, &held).unwrap();
+        std::fs::create_dir(ours).unwrap();
+        *log.lock().unwrap() = table(SECOND);
+        let g = gate(&log, &file);
+        assert!(g.refuses_cached(&OTHER, &OTHER));
+        g.refresh(300);
+        assert!(ours.is_dir(), "not written over");
+        assert!(!g.refuses(&OTHER, &OTHER, 301), "the log was read");
+        std::fs::remove_dir(ours).unwrap();
+        std::fs::rename(&held, ours).unwrap();
+        g.refresh(400);
+        *log.lock().unwrap() = None;
+        let g = gate(&log, &file);
+        assert!(g.refuses_cached(&MOVED, &MOVED) && !g.refuses_cached(&OTHER, &OTHER));
     }
 }
