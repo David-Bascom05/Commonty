@@ -635,6 +635,9 @@ in
     assert big.commonty.compute.enable;
     assert big.commonty.compute.capacity == { cpuMillis = 6000; memory = 10 * gib; };
     assert builtins.elem "compute-memory:10240" big.commonty.control.capabilities;
+    # and the whole machine, hosting computers or not (the allowance)
+    assert builtins.elem "box-cpu:8000" big.commonty.control.capabilities;
+    assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
     assert map (g: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { cpus = 8; memoryGiB = g; }) [ 12 16 32 64 ]
       == map (g: { cpuMillis = 6000; memoryMiB = 1024 * g; }) [ 6 10 24 48 ];
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
