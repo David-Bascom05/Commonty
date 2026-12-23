@@ -211,6 +211,19 @@ impl PieceStore for Counted {
     fn free(&self) -> io::Result<u64> {
         self.0.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((self.free()?, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 #[test]

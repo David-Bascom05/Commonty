@@ -20,7 +20,7 @@ import urllib.request
 
 # the rule the release gates use too, kept in gate.py: it runs alone elsewhere
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
-from gate import classify, unstarted  # noqa: E402
+from gate import advisory, classify, unstarted  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
@@ -53,11 +53,8 @@ QUEUE_ACTORS = {"github-actions[bot]"}
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
          "storage.yml": "storage-required", "vm.yml": "vm-required"}
-# jobs with continue-on-error: their failure does not fail their run, and
-# GitHub's job data does not say so, so it is said here (by job id; a matrix
-# job's name is "<id> (<values>)"). .github/tests/test_workflows.py holds
-# this to every job-level continue-on-error in .github/workflows
-ADVISORY = {"vm.yml": ["vm-windows"]}
+# jobs with continue-on-error (ADVISORY, advisory()): kept in gate.py, which
+# the release gates read too
 # the workflows whose run on main builds the caches queue runs read, and
 # runs no test (main runs no CI, docs/design/ci.md)
 CACHES = ("app.yml", "storage.yml", "proofs.yml")
@@ -225,12 +222,6 @@ def branches():
 def parse_time(s):
     from datetime import datetime
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-
-
-def advisory(wf, job):
-    """A job whose failure does not fail its run (ADVISORY)"""
-    name = job.get("name") or ""
-    return any(name == a or name.startswith(f"{a} (") for a in ADVISORY.get(wf, []))
 
 
 def broken(wf, job):
@@ -437,8 +428,9 @@ class Queue:
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
         # a job that got a machine and failed or timed out decides at once,
-        # whether its run is over or not: the combination failed, and its
-        # other runs are stopped rather than left to use machines. A job
+        # whether its run is over or not (app.yml's stop job cancels its own
+        # run once a job fails): the combination failed, and its other runs are
+        # stopped rather than left to use machines. A job
         # GitHub never gave a machine is no failure (asked for again below),
         # the gate job only reports, a job left out or skipped ran nothing,
         # and a job the queue cancelled is no result.
@@ -448,8 +440,7 @@ class Queue:
         # of any such run on this combination decides, named or not: a later
         # pass never hides it
         every = [(wf, r) for wf in GATES for r in by_id.values() if self.genuine(r, wf, sha, n, base)]
-        seen = {r["id"]: self.jobs(r) for _, r in every
-                if r["status"] != "completed" or r["conclusion"] not in ("success", "cancelled")}
+        seen = {r["id"]: self.jobs(r) for _, r in every if r.get("conclusion") != "success"}
         jobs = {wf: seen[r["id"]] for wf, r in latest.items() if r["id"] in seen}
         broke = [(wf, r, j) for wf, r in every for j in seen.get(r["id"], []) if broken(wf, j)]
         if broke:

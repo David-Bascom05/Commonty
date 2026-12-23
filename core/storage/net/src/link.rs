@@ -106,7 +106,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None, None, None).await
+    serve_all(transport, server, role, feed, None, None, None, None, None, Vec::new()).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -124,8 +124,11 @@ pub async fn serve_all(
     network: Option<Arc<commonty_network::Router>>,
     compute_now: Option<Other>,
     game: Option<Other>,
+    observer: Option<Arc<crate::observe::Observer>>,
+    // other protocols, each answered by its own (copies: replica.rs, front.rs)
+    extra: Vec<(&'static [u8], Other)>,
 ) {
-    serve_all_budget(transport, server, role, feed, convert, network, compute_now, game, crate::resource::network().clone()).await
+    serve_all_budget(transport, server, role, feed, convert, network, compute_now, game, observer, extra, crate::resource::network().clone()).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -138,6 +141,8 @@ async fn serve_all_budget(
     network: Option<Arc<commonty_network::Router>>,
     compute_now: Option<Other>,
     game: Option<Other>,
+    observer: Option<Arc<crate::observe::Observer>>,
+    extra: Vec<(&'static [u8], Other)>,
     budget: crate::resource::Budget,
 ) {
     while let Some(conn) = transport.accept().await {
@@ -195,6 +200,10 @@ async fn serve_all_budget(
             }
             continue;
         }
+        if let Some((_, answer)) = extra.iter().find(|(a, _)| *a == conn.alpn()) {
+            tokio::spawn(answer(conn));
+            continue;
+        }
         if conn.alpn() == crate::relay_check::CHECK_ALPN && conn.peer().kind == Kind::Box {
             if let Some(r) = &role {
                 tokio::spawn(crate::relay_check::answer(conn, r.clone()));
@@ -210,6 +219,7 @@ async fn serve_all_budget(
             continue;
         };
         let server = server.clone();
+        let observer = observer.clone().filter(|_| conn.peer().kind == Kind::Box);
         let budget = budget.clone();
         tokio::spawn(async move {
             let _connection_permit = connection_permit;
@@ -221,6 +231,13 @@ async fn serve_all_budget(
                         let Ok(mut s) = stream else { break; };
                         let Ok(local) = per_connection.clone().try_acquire_owned() else { continue; };
                         let server = server.clone();
+                        // where another box's requests come from, for homes: only a
+                        // request the box took from that box (Handle::handle_seen),
+                        // only over a direct path, kept in memory only (observe.rs)
+                        let seen_from = match (&observer, conn.path()) {
+                            (Some(o), commonty_transport::Path::Direct(a)) => Some((o.clone(), conn.key().0, a)),
+                            _ => None,
+                        };
                         let (frames, busy_wait) = (budget.frames.clone(), budget.busy_wait);
                         tasks.spawn(async move {
                             // Wait for a slot before reading: the request stays in
@@ -235,9 +252,15 @@ async fn serve_all_budget(
                             let Ok(Ok(frame)) = tokio::time::timeout(crate::resource::FRAME_TIME, read_frame(&mut s.recv)).await else { return; };
                             // The blocking task owns permits: cancellation cannot free
                             // admission while disk work is still running.
-                            let Ok((answer, _budget, _local)) = tokio::task::spawn_blocking(move || {
-                                (server.handle(&frame), budget, local)
+                            let Ok(((answer, seen), _budget, _local)) = tokio::task::spawn_blocking(move || {
+                                (server.handle_seen(&frame), budget, local)
                             }).await else { return; };
+                            if let (Some((o, key, a)), Some(signer)) = (seen_from, seen) {
+                                // the request's signer is the connection's own key
+                                if signer == key {
+                                    o.note(key, a, crate::wire::now());
+                                }
+                            }
                             if answer.len() > MOST { return; }
                             let _ = tokio::time::timeout(crate::resource::FRAME_TIME, async {
                                 s.send.write_all(&answer).await?;
@@ -390,7 +413,7 @@ mod admission_tests {
         let client = hub.node(a, roster, vec![]);
         let sink = Arc::new(Sink(AtomicUsize::new(0)));
         let budget = crate::resource::Budget::new(1, 1);
-        let task = tokio::spawn(serve_all_budget(server, sink.clone(), None, None, None, None, None, None, budget.clone()));
+        let task = tokio::spawn(serve_all_budget(server, sink.clone(), None, None, None, None, None, None, None, Vec::new(), budget.clone()));
         let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
         let mut first = conn.open().await.unwrap();
         // Larger than MemTransport's pipe, so completion proves the reader is active.
@@ -429,7 +452,7 @@ mod admission_tests {
         let (started, wait_started) = tokio::sync::oneshot::channel();
         let (finish, wait_finish) = std::sync::mpsc::channel();
         let budget = crate::resource::Budget::new(1, 1);
-        let task = tokio::spawn(serve_all_budget(server, Arc::new(Blocking { started:Mutex::new(Some(started)), finish:Mutex::new(wait_finish) }), None,None,None,None,None,None,budget.clone()));
+        let task = tokio::spawn(serve_all_budget(server, Arc::new(Blocking { started:Mutex::new(Some(started)), finish:Mutex::new(wait_finish) }), None,None,None,None,None,None,None,Vec::new(),budget.clone()));
         let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
         let mut stream = conn.open().await.unwrap();
         stream.send.write_all(b"signed request placeholder").await.unwrap(); stream.send.shutdown().await.unwrap();

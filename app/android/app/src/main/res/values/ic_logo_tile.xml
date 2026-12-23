@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- made by app/logo/generate.py from app/logo/logo.svg: do not edit -->
+<resources>
+    <color name="ic_logo_tile">#1D4470</color>
+</resources>

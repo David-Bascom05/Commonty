@@ -1,0 +1,48 @@
+# commonty-vmm: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Engine
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Engine :: CloudHypervisor
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Engine :: Qemu
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Engines
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Engines :: pub linux: Engine
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Engines :: pub windows: Engine
+crate: impl Default for Engines
+crate: impl Engine
+crate: impl Engine :: pub fn label(self) -> &'static str
+crate: impl Engines
+crate: impl Engines :: pub fn pick(&self, windows: bool, image: &[Engine], installed: &[Engine]) -> Engine
+crate: pub fn qemu_only() -> Vec<Engine>
+crate: pub fn safe(path: &Path) -> Result<&str, String>
+crate: pub mod ch
+crate: pub mod passt
+crate::ch: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Format
+crate::ch: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Format :: Qcow2 { backing: bool }
+crate::ch: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Format :: Raw
+crate::ch: impl Machine<'_>
+crate::ch: impl Machine<'_> :: pub fn args(&self) -> Result<Vec<String>, String>
+crate::ch: pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String>
+crate::ch: pub struct Disk<'a>
+crate::ch: pub struct Disk<'a> :: pub format: Format
+crate::ch: pub struct Disk<'a> :: pub path: &'a Path
+crate::ch: pub struct Disk<'a> :: pub readonly: bool
+crate::ch: pub struct Disk<'a> :: pub serial: Option<&'a str>
+crate::ch: pub struct Machine<'a>
+crate::ch: pub struct Machine<'a> :: pub api: Option<&'a Path>
+crate::ch: pub struct Machine<'a> :: pub balloon: bool
+crate::ch: pub struct Machine<'a> :: pub cpus: u64
+crate::ch: pub struct Machine<'a> :: pub disks: Vec<Disk<'a>>
+crate::ch: pub struct Machine<'a> :: pub firmware: &'a Path
+crate::ch: pub struct Machine<'a> :: pub memory_mib: u64
+crate::ch: pub struct Machine<'a> :: pub nested: bool
+crate::ch: pub struct Machine<'a> :: pub net: Option<Net<'a>>
+crate::ch: pub struct Machine<'a> :: pub reads: Vec<&'a Path>
+crate::ch: pub struct Machine<'a> :: pub serial: Option<&'a Path>
+crate::ch: pub struct Machine<'a> :: pub vsock: Option<Vsock<'a>>
+crate::ch: pub struct Net<'a>
+crate::ch: pub struct Net<'a> :: pub mac: &'a str
+crate::ch: pub struct Net<'a> :: pub socket: &'a Path
+crate::ch: pub struct Vsock<'a>
+crate::ch: pub struct Vsock<'a> :: pub cid: u32
+crate::ch: pub struct Vsock<'a> :: pub socket: &'a Path
+crate::passt: pub const GATEWAY: &str
+crate::passt: pub const GUEST: &str
+crate::passt: pub fn command(passt: &Path, socket: &Path) -> Result<Command, String>

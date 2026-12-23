@@ -137,7 +137,7 @@ impl FilePlan {
     fn cached(&self, c: &PlanChunk) -> Option<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
         let mut f = File::open(self.ctx.cache.join(hex(&c.bundle))).ok()?;
-        if f.metadata().ok()?.len() < c.offset + c.sealed as u64 {
+        if f.metadata().ok()?.len() < c.offset.saturating_add(c.sealed as u64) {
             return None;
         }
         f.seek(SeekFrom::Start(c.offset)).ok()?;

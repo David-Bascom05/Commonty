@@ -121,10 +121,24 @@ function player(video, source, url) {
 
   // the opening range: fetched ahead from the grid, else asked for at once,
   // while the MediaSource opens
-  const range = (at) => fetch(url, { headers: { Range: `bytes=${at}-${at + CHUNK - 1}` } }).then(taken);
+  const range = (at) => {
+    const next = Math.min(Infinity, ...kept.map((x) => x.at).filter((a) => a > at));
+    return fetch(url, { headers: { Range: `bytes=${at}-${Math.min(at + CHUNK, next) - 1}` } }).then(taken);
+  };
   let first = (early.get(url) ?? Promise.resolve(null)).then((got) => got ?? range(0));
   early.delete(url);
   first.catch(() => {});
+
+  // What was read before the index was, kept: a file whose index comes after
+  // its media (a phone's) is read from its start, then from its index at the
+  // end, then from its start again, and its last range would run over the
+  // index. Those bytes come from here, not from the scheme again: a request
+  // and the bytes of a range that were already here.
+  const kept = [];
+  const fromKept = (at) => {
+    const k = total !== Infinity && kept.find((x) => at >= x.at && at < x.at + x.ab.byteLength);
+    return k ? { status: 206, range: `bytes ${at}-${k.at + k.ab.byteLength - 1}/${total}`, ab: k.ab.slice(at - k.at) } : null;
+  };
 
   async function pump() {
     if (fetching || stopped || failed || next >= total) return;
@@ -134,8 +148,12 @@ function player(video, source, url) {
     fetching = true;
     const at = next;
     try {
-      const r = await (at === 0 && first ? first : range(at));
+      const r = await (at === 0 && first ? first : fromKept(at) ?? range(at));
       if (at === 0) phase("bytes");
+      // before the index is known, what is read is kept (at most the opening range and the index)
+      if (!ready && r.status === 206 && kept.length < 3 && !kept.some((x) => x.at === at)) kept.push({ at, ab: r.ab });
+      // the opening range is let go once the index is read and the reading is past it
+      if (ready && kept[0]?.at === 0 && at >= kept[0].ab.byteLength) kept.shift();
       first = null;
       if (r.status !== 206) throw new Error(`the video's bytes did not come (${r.status})`);
       const whole = /\/(\d+)$/.exec(r.range ?? "");

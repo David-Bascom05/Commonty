@@ -30,7 +30,7 @@ class UnlockedService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val note = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle("Commonty is unlocked")
             .setContentText("It locks once you have been away a while")
             .setContentIntent(open)

@@ -24,6 +24,7 @@ pub mod glob;
 pub mod lfs;
 pub mod name;
 pub mod protect;
+pub mod queue;
 pub mod rules;
 pub mod stack;
 pub mod tips;

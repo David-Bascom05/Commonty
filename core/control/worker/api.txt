@@ -413,6 +413,8 @@ crate::engine: impl Engine :: pub fn busy(&self, now: u64) -> bool
 crate::engine: impl Engine :: pub fn busy_reason(&self, now: u64) -> Option<&'static str>
 crate::engine: impl Engine :: pub fn client(&mut self, config: &Config, req: &ClientRequest, accounts: Option<(&Accounts, u64)>, home: &str, now: u64, signer: &SigningKey) -> Result<Envelope, String>
 crate::engine: impl Engine :: pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, now: u64) -> Result<(), String>
+crate::engine: impl Engine :: pub fn fleet_takes(&self, box_key: &str) -> bool
+crate::engine: impl Engine :: pub fn fronts(&self, service: u64) -> Vec<(u64, Option<&crate::scheduler::Assignment>, String)>
 crate::engine: impl Engine :: pub fn has_work_for(&self, id: u64) -> bool
 crate::engine: impl Engine :: pub fn heartbeat_only(&self, box_id: u64, payload: &str) -> bool
 crate::engine: impl Engine :: pub fn mailbox(&self, box_key: &str) -> Result<String, String>
@@ -455,7 +457,7 @@ crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept
 crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept :: pub deleted: Vec<String>
 crate::enrollment: #[derive(Debug, Default, PartialEq, Eq)] pub struct Swept :: pub failed: Vec<String>
 crate::enrollment: impl Engine
-crate::enrollment: impl Engine :: pub fn register(&mut self, deployment: &Deployment, request: &ClientRequest, home: &str, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Envelope, String>
+crate::enrollment: impl Engine :: pub fn register(&mut self, deployment: &Deployment, request: &ClientRequest, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Envelope, String>
 crate::enrollment: impl Metadata
 crate::enrollment: impl Metadata :: pub fn scope(&self) -> Result<String, String>
 crate::enrollment: pub async fn sweep(api: &mut impl Cloudflare, keep: &std::collections::BTreeSet<String>, domain: &str) -> Swept
@@ -464,6 +466,7 @@ crate::enrollment: pub const PER_PAGE: u64
 crate::enrollment: pub fn box_host(key: &str, domain: &str) -> Result<String, String>
 crate::enrollment: pub fn stale_box_resources(tunnels: &[(String, String)], records: &[(String, String)], keep: &std::collections::BTreeSet<String>, domain: &str) -> (Vec<String>, Vec<String>)
 crate::enrollment: pub fn tunnel_keep(engine: &Engine) -> std::collections::BTreeSet<String>
+crate::enrollment: pub fn tunnel_port(engine: &Engine, box_key: &str) -> u16
 crate::enrollment: pub trait Cloudflare
 crate::enrollment: pub trait Cloudflare :: fn delete(&mut self, what: Listing, id: &str) -> impl std::future::Future<Output = Result<(), String>>
 crate::enrollment: pub trait Cloudflare :: fn page(&mut self, what: Listing, page: u64) -> impl std::future::Future<Output = Result<(Vec<(String, String)>, u64), String>>
@@ -628,6 +631,7 @@ crate::glue: impl<'a> SqlStore<'a>
 crate::glue: pub struct Controller
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub reports: Vec<JobReport>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub stop: std::collections::BTreeSet<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub transport: Option<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub waiting: Vec<JobNotice>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail
@@ -638,6 +642,7 @@ crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub transport: Option<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub waiting: Vec<PublicNotice>
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub assignment: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub box_key: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub delivery: ObjectRef
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub job: String
@@ -678,6 +683,7 @@ crate::jobs: impl BoxMail
 crate::jobs: impl BoxMail :: pub fn expire(&mut self, now: u64)
 crate::jobs: impl BoxMail :: pub fn report(&mut self, mut report: JobReport, now: u64) -> Result<(), String>
 crate::jobs: impl BoxMail :: pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String>
+crate::jobs: impl BoxMail :: pub fn stop(&mut self, job: &str, now: u64) -> Result<(), String>
 crate::jobs: impl JobReport
 crate::jobs: impl JobReport :: pub fn valid(&self) -> bool
 crate::jobs: impl ObjectRef
@@ -1135,10 +1141,10 @@ crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Nod
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub endpoint: Option<String>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub epoch: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub headroom: ResourceRequest
-crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub home: String
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub id: u64
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub installed: BTreeMap<u64, String>
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub key: String
+crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub legacy_home: serde::de::IgnoredAny
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub lifecycle: Lifecycle
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub name: String
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Node :: pub observed: crate::protocol::Observed
@@ -1183,6 +1189,8 @@ crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Sta
 crate::scheduler: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct State :: pub withdrawals: BTreeSet<u64>
 crate::scheduler: impl JobScope
 crate::scheduler: impl JobScope :: pub fn permits(&self, assignment: &JobAssignment) -> bool
+crate::scheduler: impl Node
+crate::scheduler: impl Node :: pub fn places_copies(&self) -> bool
 crate::scheduler: impl Service
 crate::scheduler: impl Service :: pub fn admin_bounds(&self) -> Option<(u64, u64)>
 crate::scheduler: impl Service :: pub fn bounds(&self) -> (u64, u64)
@@ -1203,6 +1211,7 @@ crate::scheduler: impl State :: pub fn satisfies(&self, node: &Node, needs: &[cr
 crate::scheduler: impl State :: pub fn stopped(&mut self, box_id: u64, epoch: u64, id: u64) -> Result<(), String>
 crate::scheduler: impl State :: pub fn traffic(&mut self, id: u64, now: u64) -> Result<(), String>
 crate::scheduler: impl State :: pub fn transaction<T>(&mut self, f: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String>
+crate::scheduler: pub const PLACES_COPIES: &str
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub box_key: String
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub owner_key: String

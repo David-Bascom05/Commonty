@@ -30,6 +30,19 @@ impl PieceStore for Once {
     fn delete(&self, n: &str) -> io::Result<()> { self.0.delete(n) }
     fn list(&self, p: &str) -> io::Result<Vec<String>> { self.0.list(p) }
     fn free(&self) -> io::Result<u64> { self.0.free() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((self.free()?, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 fn try_open(dir: &Path, who: u8, gens: u64) -> Result<Db, String> {

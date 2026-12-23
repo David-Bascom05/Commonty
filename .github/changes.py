@@ -20,8 +20,10 @@ import units
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt",
+          ".github/tests/test_apt.py", ".github/units.py", ".github/tests/test_units.py",
           ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
+          ".github/actions/cargo-unify",
           ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
@@ -83,7 +85,7 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
-                                  ".github/proven.py"],
+                                  ".github/proven.py", ".github/test-run.py", ".github/tests/test_test_run.py"],
     "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test
@@ -96,11 +98,16 @@ JOBS = {
     # what evaluating a box reads: every Nix file, the fleet, the os, the
     # lock files and the few files the os modules read while evaluating
     # Cargo.nix is what crate2nix makes from the manifests and the lock: a
-    # dependency added without regenerating it breaks every Nix build
-    "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix",
-                           ".github/workflows/os.yml"],
+    # dependency added without regenerating it breaks every Nix build; with
+    # it, no box binary built with a feature for tests (core/rust.nix).
+    # The same job checks the icons (tests/default.nix, logo): the logo, its
+    # script and every folder that holds what the script makes
+    "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix", "core/rust.nix",
+                           ".github/workflows/os.yml", "app/logo", "app/tauri/icons", "app/android/app/src/main/res",
+                           "app/web/kit", "os/installer", "workers/site", "workers/status"],
     "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
-                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
+                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/full-image.py",
+              ".github/workflows/os.yml"],
 }
 
 # Notes, never read by the app's builds or tests: no app job for them
@@ -287,6 +294,26 @@ def plan(files, reasons_of):
     return out
 
 
+# core/ci's crates that are also built for Windows (the Windows guest,
+# core/ci/windows): os.yml checks them for x86_64-pc-windows-gnu
+CI_WINDOWS = ["core/ci/executor", "core/ci/client", "core/ci/core", "core/ci/workflow"]
+
+
+def ci_windows(files, deps):
+    """Whether a change reaches those crates: one of them or what they depend
+    on, the lock, the workspace's manifest, the toolchain or os.yml"""
+    if files is None:
+        return True
+    seen, todo = set(), list(CI_WINDOWS)
+    while todo:
+        d = todo.pop()
+        if d not in seen:
+            seen.add(d)
+            todo += deps.get(d, ())
+    roots = ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".github/workflows/os.yml", ".github/changes.py"]
+    return any(f in roots or any(f.startswith(d + "/") for d in seen) for f in files)
+
+
 def main():
     base, head = sys.argv[1], sys.argv[2]
     files = None if main_push(os.environ) else changed(base, head)
@@ -310,6 +337,7 @@ def main():
     names, deps = units.graph()
     u = units.plan(files, names, deps)
     out["app"] = out["app"] or bool(u["units"]) or u["walk"]
+    out["ci_windows"] = ci_windows(files, deps)
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
     # what Windows and the Macs test: the app's crates and the loopback servers
     app_crates = sorted(names[d] for d in deps if d.startswith("app/") or d == "core/loopback")

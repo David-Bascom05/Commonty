@@ -92,7 +92,7 @@ pub fn install() {
 // where the repository is. A public repository is written only on a view
 // known current (repo::Fresh)
 pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String> {
-    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
     let (meta, public) = repo::locate(c, repo);
     if let Some((_, m)) = &meta {
         let _ = Settings::remember(&local.dir, repo, m.seq);

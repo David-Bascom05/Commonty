@@ -13,6 +13,7 @@ class MainActivity : TauriActivity() {
         super.onCreate(savedInstanceState)
         current = WeakReference(this)
         Crash.install(applicationContext)
+        Phone.opened(intent)
         Phone.secure(this)
         // the page sits between the system bars and above the keyboard
         val content = findViewById<View>(android.R.id.content)
@@ -23,6 +24,11 @@ class MainActivity : TauriActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        Phone.opened(intent)
     }
 
     override fun onStart() {

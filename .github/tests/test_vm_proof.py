@@ -1,15 +1,17 @@
-"""vm.yml's gate on a proven tree, and the order its tests start in.
+"""vm.yml's gate, and the order its tests start in.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
 
@@ -27,59 +29,36 @@ def gate_script():
 
 
 class Gate(unittest.TestCase):
-    def gate(self, **env):
-        base = {"CHANGES": "success", "NEEDED": "true", "PROVEN": "false", "BASE_PROVEN": "false",
-                "MAIN": "false", "BASE": "c0ffee", "LIST": "success", "PLAN": "success", "EARLY": "success",
-                "VM": "success", "TOTAL": '["a","b","c"]', "EARLY_RAN": '["a"]',
-                "REST": '[{"check":"b","drv":"d"}]', "SKIPPED": '{"c":"url"}'}
+    def gate(self, passed=("a", "b"), **env):
+        base = {"CHANGES": "success", "NEEDED": "true", "VM": "success", "TOTAL": '["a","b"]',
+                "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
         with tempfile.TemporaryDirectory() as d:
-            out = os.path.join(d, "out")
-            open(out, "w").close()
+            gh = pathlib.Path(d, "gh")
+            gh.write_text("#!/bin/sh\nprintf '%s' \"$PASSED\"\n")
+            gh.chmod(0o755)
             r = subprocess.run(["bash", "-e", "-c", gate_script()], capture_output=True, text=True,
-                               env={**os.environ, **base, **env, "GITHUB_OUTPUT": out, "RUNNER_TEMP": d})
-            proved = "prove=true" in open(out).read()
-        return r.returncode == 0, proved
+                               env={**os.environ, **base, "PASSED": "".join(f"vm ({c})\n" for c in passed), **env,
+                                    "PATH": f"{d}{os.pathsep}{os.environ['PATH']}"})
+        return r.returncode == 0
 
-    ALL = {"EARLY_RAN": '["a","b","c"]', "REST": "[]", "SKIPPED": "{}", "VM": "skipped", "BASE": ""}
-    NONE = {"PLAN": "skipped", "EARLY": "skipped", "VM": "skipped", "BASE": ""}
+    def test_every_test_needs_a_job_that_passed(self):
+        self.assertTrue(self.gate())
+        self.assertFalse(self.gate(passed=("a",)))
+        self.assertFalse(self.gate(passed=()))
+        # a name is the whole of it
+        self.assertFalse(self.gate(passed=("a", "bb")))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate(VM=result), result)
 
-    def test_main_on_a_proven_tree_passes_without_running_and_proves_nothing_new(self):
-        self.assertEqual(self.gate(MAIN="true", PROVEN="true", **self.NONE), (True, False))
+    def test_no_list_is_no_pass(self):
+        for total in ("", "[]", "nonsense"):
+            self.assertFalse(self.gate(TOTAL=total), total)
 
-    def test_a_merge_the_queue_did_not_test_runs_everything_on_main(self):
-        self.assertEqual(self.gate(MAIN="true", **self.NONE)[0], False)
-        self.assertEqual(self.gate(MAIN="true", **dict(self.ALL, EARLY="success")), (True, True))
-        self.assertEqual(self.gate(MAIN="true", **dict(self.ALL, EARLY="failure"))[0], False)
-
-    def test_only_main_may_pass_on_a_proof(self):
-        self.assertEqual(self.gate(MAIN="false", PROVEN="true", **self.NONE)[0], False)
-
-    def test_the_queue_proves_what_it_ran_and_what_did_not_change(self):
-        self.assertEqual(self.gate(), (True, True))
-        for name in ("VM", "EARLY"):
-            for result in ("failure", "cancelled", "skipped"):
-                self.assertEqual(self.gate(**{name: result})[0], False, (name, result))
-        self.assertEqual(self.gate(LIST="failure", PLAN="skipped", VM="skipped")[0], False)
-        self.assertEqual(self.gate(PLAN="failure", VM="skipped")[0], False)
-
-    def test_every_test_is_accounted_for_exactly_once(self):
-        self.assertEqual(self.gate(TOTAL='["a","b","c","d"]')[0], False)
-        self.assertEqual(self.gate(SKIPPED='{"c":"url","a":"url"}')[0], False)
-        self.assertEqual(self.gate(SKIPPED="{}")[0], False)
-        self.assertEqual(self.gate(REST="", VM="skipped")[0], False)
-        self.assertEqual(self.gate(TOTAL="")[0], False)
-
-    def test_only_a_queue_run_leaves_a_test_out(self):
-        # no commit to compare with, so nothing can have been left out
-        self.assertEqual(self.gate(BASE="")[0], False)
-
-    def test_a_change_no_vm_test_reads_proves_its_tree_only_on_a_proven_base(self):
-        skipped = dict(NEEDED="false", LIST="skipped", PLAN="skipped", EARLY="skipped", VM="skipped")
-        self.assertEqual(self.gate(**skipped), (True, False))
-        self.assertEqual(self.gate(**skipped, BASE_PROVEN="true"), (True, True))
+    def test_a_change_no_vm_test_reads(self):
+        self.assertTrue(self.gate(NEEDED="false", VM="skipped", passed=(), TOTAL=""))
 
     def test_a_failed_changes_job_fails(self):
-        self.assertEqual(self.gate(CHANGES="failure")[0], False)
+        self.assertFalse(self.gate(CHANGES="failure"))
 
 
 class Order(unittest.TestCase):
@@ -94,31 +73,67 @@ class Order(unittest.TestCase):
         self.assertEqual(out, ["new", "b", "c", "d", "a"])
         self.assertEqual(sorted(out), sorted(checks))
 
-    def test_a_passed_job_counts_whatever_became_of_its_run(self):
-        def job(name, conclusion, end):
-            return {"name": f"vm ({name})", "conclusion": conclusion,
-                    "started_at": "2026-12-22T00:00:00Z", "completed_at": end}
-
-        def api(path):
-            if "/workflows/vm.yml/runs?" in path:
-                self.assertNotIn("status=", path)
-                return {"workflow_runs": [{"id": 2, "conclusion": "cancelled"}, {"id": 1, "conclusion": "failure"}]}
-            if "/runs/2/" in path:
-                return {"jobs": [job("a", "success", "2026-12-22T00:01:00Z"),
-                                 job("b", "cancelled", "2026-12-22T00:09:00Z")]}
-            return {"jobs": [job("a", "success", "2026-12-22T00:05:00Z"), job("b", "success", "2026-12-22T00:02:00Z")]}
-
-        self.m.api = api
-        self.assertEqual(self.m.durations(), {"a": 60, "b": 120})
-
     def test_no_times_keeps_the_order(self):
         self.assertEqual(self.m.order(["x", "a", "m"], {}), ["x", "a", "m"])
 
-    def test_the_times_given_order_it_without_a_token(self):
+    def test_a_test_s_time_is_its_longest_successful_job_in_the_last_runs(self):
+        # vm.yml's times job, its jq as the workflow runs it
+        import shutil
+        if not shutil.which("jq"):
+            self.skipTest("no jq")
+        text = (GITHUB / "workflows/vm.yml").read_text()
+        prog = "\n".join(line[10:] for line in text[text.index("<<'JQ'\n") + 7:text.index("          JQ\n")].splitlines())
+
+        def job(name, minutes, conclusion="success"):
+            return {"name": name, "conclusion": conclusion,
+                    "started_at": "2026-12-23T01:00:00Z", "completed_at": f"2026-12-23T01:{minutes:02d}:00Z"}
+        jobs = [job("vm (a)", 20), job("vm (b)", 2), job("changes", 1), job("vm-required", 0),
+                # b the same as main in one run, built in another; a failed there; c cancelled
+                job("vm (a)", 50, "failure"), job("vm (b)", 30), job("vm (c)", 5, "cancelled"), job("vm (d (x))", 4)]
+        out = subprocess.run(["jq", "-cs", prog], input="\n".join(json.dumps(j) for j in jobs),
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), {"a": 20 * 60, "b": 30 * 60, "d (x)": 4 * 60})
+        self.assertEqual(json.loads(subprocess.run(["jq", "-cs", prog], input="", capture_output=True, text=True,
+                                                   check=True).stdout), {})
+
+    def test_times_from_the_times_job_over_the_file_s(self):
+        with unittest.mock.patch.dict(os.environ, {"VM_TIMES": '{"a": 1200, "bad": "x", "neg": -1}'}):
+            self.assertEqual(self.m.from_env(), {"a": 1200})
+        for junk in ("", "not json", "[1, 2]"):
+            with unittest.mock.patch.dict(os.environ, {"VM_TIMES": junk}):
+                self.assertEqual(self.m.from_env(), {}, junk)
+        # the job's seconds over the file's minutes; the file's where it has none
+        self.assertEqual(self.m.times_of({"a": 1200}, {"a": 5, "z": 3}), {"a": 1200, "z": 180})
+
+    def test_vm_yml_uses_sixteen_machines_and_the_token_meets_no_code(self):
+        text = (GITHUB / "workflows/vm.yml").read_text()
+        self.assertIn("max-parallel: 16", text)
+        times = text[text.index("\n  times:\n"):text.index("\n  changes:\n")]
+        self.assertIn("actions: read", times)
+        self.assertNotIn("checkout", times)
+        changes = text[text.index("\n  changes:\n"):text.index("\n  vm:\n")]
+        self.assertIn("VM_TIMES: ${{ needs.times.outputs.times }}", changes)
+        self.assertNotIn("token", changes)
+        # the queue dispatches vm.yml last, so the other workflows' jobs start first
+        import ast
+        tree = ast.parse((GITHUB / "queue.py").read_text())
+        gates = next(ast.literal_eval(n.value) for n in tree.body
+                     if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "GATES")
+        self.assertEqual(list(gates)[-1], "vm.yml")
+
+    def test_every_vm_test_once_in_the_file_s_order(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
-        r = subprocess.run([sys.executable, "-I", str(GITHUB / "vm-order.py"), '["a","b"]', '{"a":1,"b":9}'],
-                           capture_output=True, text=True, env=env, check=True)
-        self.assertEqual(r.stdout.strip(), '["b","a"]')
+        out = dict(line.split("=", 1) for line in subprocess.run(
+            [sys.executable, "-I", str(GITHUB / "vm-order.py")], capture_output=True, text=True, env=env,
+            check=True).stdout.splitlines())
+        checks, windows = json.loads(out["checks"]), json.loads(out["windows"])
+        read = self.m.checks((GITHUB.parent / "tests/default.nix").read_text())
+        self.assertEqual(sorted(checks + windows), sorted(n for n, vm in read.items() if vm))
+        self.assertEqual(len(set(checks)), len(checks))
+        times = {n: m * 60 for n, m in json.loads((GITHUB / "vm-times.json").read_text()).items()}
+        self.assertEqual(checks, self.m.order(sorted(checks, key=list(read).index), times))
+        # a name that is no test any more goes from the file
+        self.assertLessEqual(set(times), set(checks))
 
 
 if __name__ == "__main__":
