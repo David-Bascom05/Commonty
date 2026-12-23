@@ -234,3 +234,26 @@ fn the_only_copy_of_a_disk_is_cleared_only_for_a_newer_placement() {
     assert!(!disk.exists() && h.state.computers.is_empty() && h.take_due().is_empty());
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// The box's record as v0.46 wrote it is read whole: nothing is lost, what it
+/// left running waits for the controller, and nothing new is written into it
+#[test]
+fn a_record_saved_by_the_last_release_is_read_and_held() {
+    use commonty_compute_box::host::State;
+    let old = include_str!("fixtures/state-v0.46.json");
+    let state: State = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), serde_json::from_str::<serde_json::Value>(old).unwrap());
+    let d = std::env::temp_dir().join(format!("compute-old-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("state")).unwrap();
+    std::fs::write(d.join("state/state.json"), old).unwrap();
+    let config: Config = serde_json::from_value(json!({
+        "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 4, "uids": [60000, 60001],
+        "state": d.join("state"), "run": d.join("run"), "qemu": "false", "qemu_img": "false", "images": d, "nested": false,
+        "attach": "/a", "systemd_run": "false", "systemctl": "false", "mkfs_fat": "false", "mcopy": "false", "cpu_millis": 8000, "memory": 16 * GIB,
+    }))
+    .unwrap();
+    let h = Host::open(config).unwrap();
+    assert!(h.held("0123456789abcdef") && !h.held("1123456789abcdef") && h.wanted().is_empty());
+    let _ = std::fs::remove_dir_all(d);
+}

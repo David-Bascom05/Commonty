@@ -137,7 +137,7 @@ it expired, was answered "expired", which reads as never done.
 |---|------|-------------------|------|------|
 | 1 | Simulator of computers' orders (**built**) | the first five, hole 2 | done | queue, under 2 s; more seeds on demand (`SIM_RUNS`) |
 | 2 | Simulator of scheduler, agent v2 and a fake runner (**built**): no attempt started twice, an accepted result stays, capacity held, everything ends and the alarm rests once faults stop | the panic above | done | queue, about 10 s |
-| 3 | Saved state and messages from the last release, kept as files: new code must read old, and old must read new or the change says so | hole 3, changed pins | half a day | queue, under 1 s |
+| 3 | Saved state and messages from the last release, kept as files: new code must read old, and old must read new or the change says so (**the computers' and the box's state from v0.46 are in**; refresh them at each release, and add the engine's state and messages) | hole 3, changed pins | the rest: 3 h | queue, under 1 s |
 | 4 | Alarm and row counts from the simulator over a week of fleet time, held to budget figures | the 30 s alarm | half a day after 2 | queue |
 | 5 | Property tests (proptest, already used) on the parsers of what boxes and guests send | crashes, over-long input | half a day | queue |
 | 6 | Mutation testing of `order.rs`, `scheduler.rs`, `compute.rs` | tests that pass with the code wrong | tool needed, see 5 | on demand |
