@@ -48,6 +48,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass + 1)); echo "ok - $*"; }
 # the gates each combination is judged by (GATES in queue.py)
 g=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('GATES = ',1)[1].split('}',1)[0]+'}')))" "$driver")
+# the cache builds main's run is asked for after a merge (CACHES in queue.py)
+caches=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('CACHES = ',1)[1].split(')',1)[0]+')')))" "$driver")
 [ "$g" = 6 ] || fail "expected 6 gates in queue.py, got $g"
 q() { (cd "$tmp/driver" && python3 "$driver" once 2>>"$tmp/driver.log"); }
 get() { fake get "$1"; }
@@ -99,9 +101,10 @@ landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
 [ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
 get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
 get statuses | jq -e '[.[] | select(.context == "queue-tested" and .state == "success" and (.target_url | test("/actions/runs/")))] | length == 3' >/dev/null || fail "no queue-tested status, linking the run, on the heads"
-get runs | jq -e --arg b "$base" --argjson g "$g" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's runs not dispatched once, against the old main"
+get runs | jq -e --arg b "$base" --argjson g "$caches" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's cache builds not dispatched once, against the old main"
+get runs | jq -e '[.[] | select(.head_branch == "main") | .path | split("/") | last] - ["app.yml", "storage.yml", "proofs.yml"] | length == 0' >/dev/null || fail "a test workflow dispatched on main"
 [ "$(labels 1)" = "" ] || fail "#1 keeps its label"
-ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
+ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's cache builds asked for once, no test"
 
 # 2. A failing pull request is taken out, and the ones behind it are tested
 # again without it; nothing retried
@@ -435,12 +438,18 @@ for w in app vm storage; do
   fake mark "$id" "$w-required" "proven $w"
   [ "$(isproven "$(tree "$u")" "$w" "$w")" = true ] || fail "the queue's own $w run does not prove its tree"
 done
-id=$(fake run app.yml main push owner success "$u")
+# main runs no CI: its own app or storage run proves nothing, however marked
+for w in app storage; do
+  id=$(fake run "$w.yml" main push owner success "$u")
+  fake mark "$id" "$w-required" "proven linux"
+  [ "$(isproven "$(tree "$u")" linux "$w")" = false ] || fail "main's own $w run proves its tree: main runs no CI"
+done
+id=$(fake run app.yml queue/97 workflow_dispatch github-actions[bot] success "$u")
 fake mark "$id" app-required "proven linux"
-[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "app.yml's own run on main does not prove its tree"
+[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "the queue's app run does not prove its tree for linux"
 [ "$(isproven "$(tree "$u")" walk)" = false ] || fail "one job's step proves another"
 (cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
-ok "main's own run and the queue's dispatch of a tree main had prove it, job by job"
+ok "the queue's dispatch of a tree main had proves it, job by job; main's own runs prove nothing"
 
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If
@@ -798,5 +807,39 @@ fake set midway '{}'
 fake ci
 q
 ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
+
+# 26. The run cancelled itself once a job failed (app.yml's stop job) before
+# the driver looked: the failed job is still a failure
+app_run() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and (.path | endswith("app.yml")))] | last | .id'; }
+cancel() { fake api -X POST "repos/owner/repo/actions/runs/$1/cancel" >/dev/null; }
+pr 99 ninetynine u99.txt
+fake label 99 queue
+q
+midway_app() { fake set midway "$(jq -n --argjson j "$1" '{"app.yml": $j}')"; }
+midway_app '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+fake ci
+cancel "$(app_run "$(ref queue/99)")"
+fake set midway '{}'
+q
+[ "$(labels 99)" = queue-failed ] || fail "#99 not taken out for a failed job in a cancelled run: $(labels 99)"
+comments 99 | grep -q 'linux in app.yml failure at step "Tests"' || fail "#99's comment does not name the job: $(comments 99)"
+ok "a failed job in a run already cancelled is a failure"
+
+# 27. A cancelled run with no failed job is no result: asked for again
+pr 100 hundred u100.txt
+fake label 100 queue
+q
+midway_app '[{"name": "linux", "conclusion": "success"}, {"name": "walk", "conclusion": null}]'
+fake ci
+cancel "$(app_run "$(ref queue/100)")"
+fake set midway '{}'
+d=$(dispatches)
+q
+[ "$(labels 100)" = queue ] || fail "#100 taken out for a cancelled run with no failed job: $(labels 100) $(comments 100)"
+[ "$(dispatches)" = $((d + 1)) ] || fail "the cancelled run not asked for again: $(( $(dispatches) - d ))"
+fake ci
+q
+[ "$(state 100)" = merged ] || fail "#100 not merged: $(state 100) $(labels 100)"
+ok "a cancelled run with no failed job is asked for again"
 
 echo "$pass passed"

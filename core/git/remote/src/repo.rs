@@ -8,6 +8,7 @@ use commonty_git_core::name::{is_branch, ref_ok, repo_ok};
 use commonty_git_core::tips::{self, Id, Mark, Tip};
 use commonty_git_core::visibility::{self, Head, Newest, Refused};
 use crate::storage::Storage;
+use commonty_storage::kept;
 use commonty_storage::keys::Signers;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -263,24 +264,31 @@ impl Loaded {
     }
 }
 
-// what a device saw of each ref, kept in a file: "<seq> <id> <ref>" a line
-pub fn read_marks(file: &Path) -> BTreeMap<String, Mark> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let mut p = l.splitn(3, ' ');
-            let seq = p.next()?.parse().ok()?;
-            let id = unhex32(p.next()?)?;
-            Some((p.next()?.to_string(), Mark { seq, id }))
-        })
-        .collect()
+// what a device saw of each ref, kept in a file: "<seq> <id> <ref>" a line.
+// Kept twice; damaged in both it is an error, never nothing seen
+pub fn read_marks(file: &Path) -> Result<BTreeMap<String, Mark>, String> {
+    let line = |l: &str| {
+        let mut p = l.splitn(3, ' ');
+        let seq = p.next()?.parse().ok()?;
+        let id = unhex32(p.next()?)?;
+        Some((p.next()?.to_string(), Mark { seq, id }))
+    };
+    let marks = kept::read_twice(file, |b| std::str::from_utf8(b).ok()?.lines().map(line).collect::<Option<BTreeMap<_, _>>>());
+    marks.map(Option::unwrap_or_default).map_err(|e| kept_error("what this device saw of the repository", file, &e))
+}
+
+// said with the file's name: whoever uses git here can move it away
+pub(crate) fn kept_error(what: &str, file: &Path, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::InvalidData {
+        let f = file.display();
+        return format!("{what} is damaged, so an old answer could not be told from a new one. To begin again from what your boxes say now, move {f} and {f}.twin away.");
+    }
+    format!("{what} cannot be read now: {e}")
 }
 
 pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String> {
     let text: String = marks.iter().map(|(r, m)| format!("{} {} {r}\n", m.seq, hex(&m.id))).collect();
-    let dir = file.parent().ok_or("no folder")?;
-    let name = file.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
-    commonty_storage::boxes::atomic_write(dir, name, text.as_bytes(), None).map_err(|e| e.to_string())
+    kept::write_twice(file, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 // The newest repository record of the two places, and which it names.
@@ -1448,7 +1456,7 @@ fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
 /// Every purge written down and not yet taken by every box, tried now;
 /// `seen` gives the newest record number this device has seen of a
 /// repository (device::Settings::seen)
-pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> u64) {
+pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>) {
     let held: Vec<Pending> = [purges_dir(c), purges_dir(c).join("history")]
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
@@ -1462,8 +1470,10 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> u64) {
         })
         .collect();
     for p in held {
-        let s = seen(&p.repo);
-        try_purge(c, p, false, s);
+        match seen(&p.repo) {
+            Ok(s) => try_purge(c, p, false, s),
+            Err(e) => eprintln!("git: {} waits: {e}", p.repo),
+        }
     }
 }
 
@@ -1742,7 +1752,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets", "ci-settings"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1782,6 +1792,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     if let (Some((_, m)), _) = locate(c, to) {
         return Err(format!("{} is there already", m.repo));
     }
+    // read while the old name still has its record
+    let secrets = crate::secrets::held(c, repo)?;
+    let on_failure = crate::secrets::on_failure(c, repo);
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     if public {
@@ -1868,6 +1881,10 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         let mut a = area(c, to, false);
         a.put_all(None, &private_runs)?;
         a.done()?;
+    }
+    crate::secrets::renamed(c, repo, to, secrets)?;
+    if on_failure.is_some() {
+        crate::secrets::set_on_failure(c, to, on_failure)?;
     }
     delete(c, repo)?;
     Ok(m)

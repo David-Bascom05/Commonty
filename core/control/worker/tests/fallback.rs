@@ -27,7 +27,7 @@ fn contract(id: u64, adapter: Adapter, mode: Mode, data: DataClass, verifier: Ou
 fn node(id: u64, seen: u64) -> Node {
     Node {
         id, epoch: 1, key: hex::encode([id as u8; 32]), name: format!("home{id}"), endpoint: None, origins: BTreeMap::new(),
-        home: format!("home{id}"), architecture: "x86_64".into(), capabilities: vec![], capacity: resources(),
+        legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: resources(),
         headroom: ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 0, named: vec![] },
         installed: BTreeMap::new(), release: String::new(), release_counter: 0, lifecycle: Lifecycle::Active,
         sequence: 0, seen, admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,

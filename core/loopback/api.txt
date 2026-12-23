@@ -123,6 +123,7 @@ crate::server: pub trait Duplex: std::io::Read + std::io::Write + Send
 crate::server: pub trait Duplex: std::io::Read + std::io::Write + Send :: fn set_timeout(&self, d: Option<Duration>)
 crate::server: pub trait Handler: Send + Sync + 'static
 crate::server: pub trait Handler: Send + Sync + 'static :: fn handle(&self, req: &Request, ctx: &Ctx) -> Response
+crate::server: pub trait Handler: Send + Sync + 'static :: fn most_body(&self) -> usize
 crate::tls: #[derive(Clone)] pub struct Made
 crate::tls: #[derive(Clone)] pub struct Made :: pub ca: Vec<u8>
 crate::tls: #[derive(Clone)] pub struct Made :: pub cert: Vec<u8>

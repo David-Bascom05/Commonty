@@ -98,9 +98,12 @@ impl Shown {
         (shown, fresh, begin)
     }
 
-    /// A read's answer; never one read before what is held
-    fn done(&self, epoch: u64, changes: u64, v: Result<ShownView, String>) {
+    /// A read's answer; never one read before what is held, and none once `still` is over
+    fn done(&self, epoch: u64, changes: u64, still: impl Fn() -> bool, v: Result<ShownView, String>) {
         let mut h = guard(&self.held);
+        if !still() {
+            return;
+        }
         if h.reading == Some((epoch, changes)) {
             h.reading = None;
         }
@@ -261,7 +264,8 @@ impl Backend for AppBackend {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
         // allowed again: its count of originals starts again
-        commonty_app_photos::photos_agent::originals().allowed(&q.program().key());
+        let device = self.app.state::<Device>();
+        if let Some(o) = device.this_sitting().and_then(|s| commonty_app_photos::photos_agent::originals(&s)) { o.allowed(&q.program().key()); }
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 
@@ -278,7 +282,8 @@ impl Backend for AppBackend {
                     return device.shared_git_agent(&owner, *request, input, confirm);
                 }
                 let me = self.username().ok_or("this device is not signed in to an account")?;
-                let local = commonty_app_git::git::local(&device.dir.join("git"), &me);
+                let local = commonty_app_git::git::local(&device, &device.dir.join("git"), &me);
+                device.order_ready();
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
                     device.with_client_mut(|c| {
                         f(c);
@@ -495,6 +500,8 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
         Request::MailList { unread, sent, spam, label, text, limit } => {
             let filter = MailFilter { unread, sent, spam, label, text, ..Default::default() };
+            // a program asks once: new mail is taken in first, if it can be
+            let _ = device.mail(&Mail::TakeIn);
             let mut v = device.mail(&Mail::List { filter })?;
             if let (Some(n), Some(list)) = (limit, v["entries"].as_array_mut()) {
                 list.truncate(n as usize);
@@ -562,11 +569,11 @@ impl Agent {
                 let changes = self.kept.changes();
                 let (shown, fresh, begin) = self.shown.look(epoch, changes);
                 if begin {
-                    let app = app.clone();
+                    let (app, sitting) = (app.clone(), device.this_sitting());
                     std::thread::spawn(move || {
                         let agent = app.state::<Agent>();
                         let v = agent.read_shown(&app);
-                        agent.shown.done(epoch, changes, v);
+                        agent.shown.done(epoch, changes, || sitting.as_ref().is_some_and(|s| s.now()), v);
                         tell(&app);
                     });
                 }
@@ -617,10 +624,10 @@ impl Agent {
     /// a change the person just made (it waited on the client already)
     pub fn state_now(&self, app: &AppHandle) -> Value {
         let device = app.state::<Device>();
-        if let (Some(epoch), true) = (device.session(), device.settings().developer) {
+        if let (Some(epoch), Some(sitting), true) = (device.session(), device.this_sitting(), device.settings().developer) {
             let changes = self.kept.changes();
             let v = self.read_shown(app);
-            self.shown.done(epoch, changes, v);
+            self.shown.done(epoch, changes, || sitting.now(), v);
         } else {
             self.shown.clear();
         }
@@ -809,7 +816,7 @@ mod tests {
             let s = s.clone();
             std::thread::spawn(move || {
                 rx.recv().unwrap();
-                s.done(1, 0, Ok((Vec::new(), vec!["git".into()])));
+                s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
             })
         };
         let t = std::time::Instant::now();
@@ -826,13 +833,13 @@ mod tests {
         // a change: the last read shown while the next is under way
         let (shown, fresh, begin) = s.look(1, 1);
         assert!(shown.is_some() && !fresh && begin);
-        s.done(1, 1, Ok((Vec::new(), Vec::new())));
-        s.done(1, 0, Ok((Vec::new(), vec!["git".into()])));
+        s.done(1, 1, || true, Ok((Vec::new(), Vec::new())));
+        s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
         assert!(s.look(1, 1).0.unwrap().unwrap().1.is_empty(), "an older read never over a newer");
         // a failed read is said
         let (_, _, begin) = s.look(1, 2);
         assert!(begin);
-        s.done(1, 2, Err("no box answered".into()));
+        s.done(1, 2, || true, Err("no box answered".into()));
         assert_eq!(s.look(1, 2).0.unwrap().unwrap_err(), "no box answered");
         // another sitting: nothing from this one
         let (shown, fresh, begin) = s.look(2, 2);

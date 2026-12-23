@@ -1,0 +1,13 @@
+[package]
+name = "commonty-monty-w5"
+description = "Monty's side of Files, Photos and Movies: manifests, state, index providers, routines and phrasings (docs/design/monty.md, W5)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-monty-api = { path = "../api" }
+commonty-photos-core = { path = "../../photos/core" }
+commonty-movies-core = { path = "../../movies/core" }
+serde_json = "1"

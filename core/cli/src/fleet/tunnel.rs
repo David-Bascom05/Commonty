@@ -202,14 +202,15 @@ fn record(found: &[Value], target: &str) -> Result<bool> {
     }
 }
 
-/// SSH at the box's SSH name, the box's own origin for the services the
-/// control Worker places on it (public git, at git-<box>.<domain>), which
-/// the Worker reaches and checks before it sends anyone there, and its relay
+/// SSH at the box's SSH name, the box's front door for public sites (public
+/// git, at git-<box>.<domain>: it serves them or forwards to a box holding a
+/// copy, docs/design/addresses.md), which the control Worker reaches and
+/// checks before it sends anyone there, and its relay
 /// for the transport (relay-<box>.<domain>, docs/design/transport.md)
 fn ingress(host: &str, git: &str, relay: &str) -> Value {
     json!({ "config": { "ingress": [
         { "hostname": host, "service": "ssh://localhost:22" },
-        { "hostname": git, "service": "http://127.0.0.1:7490" },
+        { "hostname": git, "service": "http://127.0.0.1:7495" },
         { "hostname": relay, "service": "http://127.0.0.1:7482" },
         { "service": "http_status:404" },
     ] } })
@@ -451,7 +452,7 @@ mod tests {
             "ssh://localhost:22"
         );
         assert_eq!(config["config"]["ingress"][1]["hostname"], "git-one.example.org");
-        assert_eq!(config["config"]["ingress"][1]["service"], "http://127.0.0.1:7490");
+        assert_eq!(config["config"]["ingress"][1]["service"], "http://127.0.0.1:7495");
         assert_eq!(config["config"]["ingress"][2]["hostname"], "relay-one.example.org");
         assert_eq!(config["config"]["ingress"][2]["service"], "http://127.0.0.1:7482");
         assert_eq!(config["config"]["ingress"][3]["service"], "http_status:404");

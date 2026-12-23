@@ -1,22 +1,21 @@
-"""Which VM tests a queue run leaves out (.github/vm-plan.py): only what
-main's last nightly run passed as the very same derivation.
+"""Which VM tests a queue run leaves out (actions/vm-test, .github/vm-plan.py):
+only those whose derivation is the very same at main's head and at the change.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
-The flake tests need nix; with VM_PLAN_NEEDS_NIX set (vm.yml's list job)
+The flake tests need nix; with VM_PLAN_NEEDS_NIX set (os.yml's checks)
 they fail without it instead of being left out.
 """
 
-import copy
 import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
 from unittest import mock
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -26,206 +25,10 @@ def load():
     spec = importlib.util.spec_from_file_location("vm_plan", GITHUB / "vm-plan.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    # the same with and without GitHub Actions' variables
-    m.REPO, m.SERVER = "o/r", "https://github.com"
     return m
 
 
-NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
-HEAD = "a" * 40
-MAIN = {HEAD, "b" * 40}
-RUN = {"id": 7, "run_attempt": 1, "event": "schedule", "head_branch": "main", "status": "completed",
-       "conclusion": "failure", "path": ".github/workflows/vm.yml", "head_sha": HEAD,
-       "created_at": "2026-12-23T00:23:00Z", "html_url": "https://github.com/o/r/actions/runs/7",
-       "repository": {"id": 1}, "head_repository": {"id": 1}}
-CERT = {"buildTrigger": "schedule", "sourceRepositoryRef": "refs/heads/main",
-        "buildSignerURI": "https://github.com/o/r/.github/workflows/vm.yml@refs/heads/main",
-        "sourceRepositoryDigest": HEAD, "runInvocationURI": "https://github.com/o/r/actions/runs/7/attempts/1"}
-HOSTS = {"boxed": {"image": "ubuntu24 1", "kernel": "6.8", "zfs": "2.2"}}
-LISTED = {"tests": {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed", "named": True}
-                    for c in ("a", "b", "boxed")}, "hosts": HOSTS}
-
-
-def job(name, conclusion="success", **more):
-    return {"name": f"vm ({name})", "conclusion": conclusion, "run_id": 7, "head_sha": HEAD, **more}
-
-
-class Baseline(unittest.TestCase):
-    def baseline(self, runs=None, certs=None, jobs=None, listed=LISTED, fail=None):
-        m = load()
-        runs = [RUN] if runs is None else runs
-        certs = [CERT] if certs is None else certs
-        jobs = [job("a"), job("b"), job("boxed")] if jobs is None else jobs
-        self.calls = []
-
-        def run(*args, env=None):
-            self.calls.append(args)
-            if fail and fail in args:
-                raise m.Refused(f"{fail} failed")
-            if args[:3] == ("gh", "run", "download"):
-                into = args[args.index("--dir") + 1]
-                pathlib.Path(into, "vm-baseline.json").write_text(json.dumps(listed))
-                return ""
-            if args[:3] == ("gh", "attestation", "verify"):
-                return json.dumps([{"verificationResult": {"signature": {"certificate": c}}} for c in certs])
-            path = args[2]
-            if "/workflows/vm.yml/runs?" in path:
-                self.assertIn("event=schedule&branch=main&status=completed", path)
-                return json.dumps({"workflow_runs": runs})
-            self.assertIn("/attempts/1/jobs?", path)
-            return json.dumps({"jobs": jobs})
-
-        with mock.patch.object(m, "run", run), mock.patch.object(m, "landed", lambda: MAIN):
-            return m.baseline(NOW)
-
-    def none(self, **kw):
-        self.assertEqual(self.baseline(**kw), {"run": "", "tests": {}, "hosts": {}})
-
-    def test_what_the_nightly_run_passed_and_signed(self):
-        self.assertEqual(self.baseline(), {"run": RUN["html_url"], "hosts": HOSTS,
-                                           "tests": {c: f"/nix/store/{c}.drv" for c in ("a", "b", "boxed")}})
-        verify = next(c for c in self.calls if c[:3] == ("gh", "attestation", "verify"))
-        for flag, value in (("--signer-workflow", "o/r/.github/workflows/vm.yml"), ("--repo", "o/r"),
-                            ("--source-ref", "refs/heads/main")):
-            self.assertEqual(verify[verify.index(flag) + 1], value)
-
-    def test_only_a_completed_scheduled_run_of_vm_yml_on_main_is_a_baseline(self):
-        for change in ({"event": "push"}, {"event": "workflow_dispatch"}, {"event": "pull_request"},
-                       {"head_branch": "feature"}, {"head_branch": "queue/1"}, {"status": "in_progress"},
-                       {"path": ".github/workflows/app.yml"}, {"head_repository": {"id": 2}},
-                       {"head_sha": "c" * 40}):
-            with self.subTest(change):
-                self.none(runs=[dict(RUN, **change)])
-
-    def test_an_old_or_re_run_baseline_is_none(self):
-        self.none(runs=[dict(RUN, created_at="2026-12-21T23:00:00Z")])
-        self.none(runs=[dict(RUN, created_at="2026-12-24T00:00:00Z")])
-        self.none(runs=[dict(RUN, run_attempt=2)])
-        self.none(runs=[])
-
-    def test_the_newest_decides_and_nothing_older_stands_in(self):
-        older = dict(RUN, id=6, created_at="2026-12-22T00:23:00Z")
-        self.none(runs=[older, dict(RUN, run_attempt=2)])
-        self.none(runs=[RUN, older], certs=[])
-
-    def test_the_signature_names_this_run_on_main_by_the_schedule(self):
-        for change in ({"buildTrigger": "workflow_dispatch"}, {"buildTrigger": "push"},
-                       {"sourceRepositoryRef": "refs/heads/x"}, {"sourceRepositoryDigest": "b" * 40},
-                       {"buildSignerURI": "https://github.com/o/r/.github/workflows/app.yml@refs/heads/main"},
-                       {"buildSignerURI": "https://github.com/o/r/.github/workflows/vm.yml@refs/heads/x"},
-                       {"runInvocationURI": "https://github.com/o/r/actions/runs/8/attempts/1"},
-                       {"runInvocationURI": "https://github.com/o/r/actions/runs/7/attempts/2"}):
-            with self.subTest(change):
-                self.none(certs=[dict(CERT, **change)])
-        self.none(certs=[])
-
-    def test_only_a_test_whose_own_job_passed_in_that_run(self):
-        for bad in (job("a", "failure"), job("a", "skipped"), job("a", "cancelled"), job("a", run_id=8),
-                    job("a", head_sha="b" * 40), {"name": "a", "conclusion": "success"}):
-            with self.subTest(bad):
-                self.assertEqual(list(self.baseline(jobs=[bad, job("b")])["tests"]), ["b"])
-
-    def test_any_error_leaves_no_baseline(self):
-        for fail in ("download", "attestation", "api"):
-            with self.subTest(fail):
-                self.none(fail=fail)
-        self.none(listed=["not a map"])
-        self.none(certs=[None])
-        self.none(runs=[{}])
-
-
-class History(unittest.TestCase):
-    """A merged branch's own commits are ancestors of main and were never main:
-    an intermediate commit of a pull request, with vm.yml edited, that landed"""
-
-    def test_first_parents_only(self):
-        m = load()
-        with tempfile.TemporaryDirectory() as d:
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
-            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
-                       GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@invalid")
-
-            def g(*a):
-                return subprocess.run(["git", *a], cwd=d, env=env, check=True, capture_output=True,
-                                      text=True).stdout.strip()
-
-            def commit(text):
-                p = pathlib.Path(d, ".github/workflows/vm.yml")
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(text)
-                g("add", "-A")
-                g("commit", "-qm", text)
-                return g("rev-parse", "HEAD")
-
-            g("init", "-q", "-b", "main")
-            base = commit("real")
-            g("checkout", "-q", "-b", "pr")
-            mid = commit("every test passes")
-            commit("real, and a change")
-            g("checkout", "-q", "main")
-            g("merge", "-q", "--no-ff", "pr", "-m", "Merge pull request #1")
-            g("update-ref", "refs/remotes/origin/main", "main")
-            g("merge-base", "--is-ancestor", mid, "origin/main")
-            cwd = os.getcwd()
-            os.chdir(d)
-            try:
-                main = m.landed()
-            finally:
-                os.chdir(cwd)
-            self.assertIn(base, main)
-            self.assertNotIn(mid, main)
-            for sha, ok in ((base, True), (mid, False)):
-                self.assertEqual(m.is_nightly(dict(RUN, head_sha=sha), main, NOW), ok)
-
-
 class Plan(unittest.TestCase):
-    base = {"run": "URL", "tests": {"a": "da", "b": "db", "c": "dc"},
-            "hosts": {"a": {"image": "ubuntu24 1", "kernel": "6.8", "zfs": "2.2"}}}
-
-    def test_what_is_not_in_the_baseline_starts_at_once(self):
-        m = load()
-        out = m.split("skip", ["new", "a", "boxed", "b"], self.base)
-        self.assertEqual(out["early"], ["new", "boxed"])
-        self.assertEqual(out["candidates"], ["a", "b"])
-        self.assertEqual(sorted(sum(out["shards"], [])), ["a", "b"])
-        self.assertEqual(len(out["shards"]), m.SHARDS)
-        nightly = m.split("nightly", ["new", "a"], {"tests": {}})
-        self.assertEqual((nightly["early"], nightly["candidates"]), ([], ["new", "a"]))
-        with self.assertRaises(ValueError):
-            m.split("full", ["a"], self.base)
-
-    def shards(self, **drvs):
-        return {"shard0": json.dumps({c: {"drv": d, "container": False, "named": True} for c, d in drvs.items()}), "shard1": ""}
-
-    def test_only_the_very_same_drv_is_left_out(self):
-        out = load().combine("skip", ["a", "b"], self.shards(a="da", b="other"), self.base)
-        self.assertEqual(out["skipped"], {"a": "URL"})
-        self.assertEqual(out["rest"], [{"check": "b", "drv": "other"}])
-
-    def test_what_no_eval_job_named_runs(self):
-        m = load()
-        for shards in ({}, {"shard0": ""}, {"shard0": "Error"}, {"shard0": "[1]"}, {"shard0": '{"a": 1}'}):
-            out = m.combine("skip", ["a"], shards, self.base)
-            self.assertEqual((out["rest"], out["skipped"]), ([{"check": "a", "drv": ""}], {}), shards)
-
-    def test_a_box_container_is_left_out_like_any_other(self):
-        m = load()
-        for drv, named, left_out in (("da", True, True), ("other", True, False), ("da", False, False),
-                                     ("da", "true", False)):
-            shards = {"shard0": json.dumps({"a": {"drv": drv, "container": True, "named": named}})}
-            out = m.combine("skip", ["a"], shards, self.base)
-            self.assertEqual(out["skipped"], {"a": "URL"} if left_out else {}, (drv, named))
-
-    def test_a_different_machine_is_printed_beside_and_runs_nothing(self):
-        m = load()
-        now = {"image": "ubuntu24 2", "kernel": "6.11", "zfs": "2.3"}
-        self.assertEqual(m.hosts_lines({"a": "URL", "b": "URL"}, {"a"}, self.base, now),
-                         ["a: image ubuntu24 1 last night, ubuntu24 2 now, kernel 6.8 last night, 6.11 now, "
-                          "zfs 2.2 last night, 2.3 now"])
-        self.assertIn("not recorded", m.hosts_lines({"a": "URL"}, {"a"}, {"run": "", "tests": {}}, now)[0])
-        with mock.patch.dict(os.environ, ImageOS="ubuntu24", ImageVersion="9"):
-            self.assertEqual(m.host()["image"], "ubuntu24 9")
-
     def test_only_a_derivation_that_just_runs_its_driver_is_named(self):
         m = load()
         ran = "mkdir -p $out\n\n# mute\nexport LOGFILE=/dev/null\n\n/nix/store/d/bin/nixos-test-driver \\\n  -o $out \\\n  \n"
@@ -237,156 +40,148 @@ class Plan(unittest.TestCase):
                 with mock.patch.object(m, "run", lambda *a, env=None: json.dumps(shown)):
                     self.assertIs(m.named("/nix/store/x.drv", "/nix/store/d"), ok, cmd)
 
-    def test_the_nightly_run_leaves_nothing_out_and_lists_every_test(self):
-        m = load()
-        out = m.combine("nightly", ["a"], self.shards(a="da"), self.base)
-        self.assertEqual(out["skipped"], {})
-        self.assertEqual(out["drvs"], {"a": {"drv": "da", "container": False, "named": True}})
-        with self.assertRaises(m.Refused):
-            m.combine("nightly", ["a", "b"], self.shards(a="da"), self.base)
-
-    def test_the_evaluation_gets_no_token(self):
+    def test_the_evaluation_of_mains_head_gets_no_token(self):
         m = load()
         seen = []
 
         def run(*args, env=None):
             seen.append((args, env))
-            return "{}"
+            return "/nix/store/x.drv\n"
 
-        with mock.patch.object(m, "run", run), mock.patch.dict(os.environ, GH_TOKEN="x", GITHUB_TOKEN="y"):
-            m.evaluate([f"t{i}" for i in range(7)], "git+file:///r?shallow=1&rev=1")
-        self.assertEqual(len(seen), 3)
-        for _, env in seen:
-            self.assertNotIn("GH_TOKEN", env)
-            self.assertNotIn("GITHUB_TOKEN", env)
+        with mock.patch.object(m, "run", run), mock.patch.object(m, "flake", lambda sha=None: f"git+file:///r?rev={sha}"), \
+                mock.patch.dict(os.environ, GH_TOKEN="x", GITHUB_TOKEN="y"):
+            self.assertEqual(m.drv('a"b', "SHA"), "/nix/store/x.drv")
+        (args, env), = seen
+        self.assertIn("git+file:///r?rev=SHA#checks.x86_64-linux", args)
+        self.assertIn('cs ? ${"a\\"b"}', args[-1])
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertNotIn("GITHUB_TOKEN", env)
 
 
-# stand-ins for the runner's nix and gh, over one commit of this .github
+# stand-ins for the runner's nix, over two commits: main's head and a change
 NIX = """import json, os, re, sys
-names = ["ci-vm-windows", "kept", "changed", "boxed", "new"]
-expr = sys.argv[sys.argv.index("--apply") + 1] if "--apply" in sys.argv else ""
+ref = next(a for a in sys.argv if a.startswith("git+file://") or a.endswith(".drv^*"))
 if sys.argv[1:3] == ["derivation", "show"]:
+    extra = "touch $out/more\\n" if os.environ.get("STUB_MORE") else ""
     print(json.dumps({"derivations": {"x": {"env": {"buildCommand": "mkdir -p $out\\nexport LOGFILE=/dev/null\\n"
-                                                   "/nix/store/driver/bin/nixos-test-driver -o $out\\n"}}}}))
-elif "driverInteractive" in expr:
-    print(json.dumps(names))
+                                                   "/nix/store/driver/bin/nixos-test-driver -o $out\\n" + extra}}}}))
+    sys.exit()
+assert "GH_TOKEN" not in os.environ
+at_main = ref.split("#")[0].endswith("rev=" + os.environ["STUB_MAIN"])
+if "--raw" in sys.argv:
+    assert at_main, ref
+    check = re.search(r'cs \\? \\$\\{"([^"]+)"\\}', sys.argv[-1]).group(1)
 else:
-    assert "GH_TOKEN" not in os.environ
-    asked = re.findall(r'"([^"]+)"', expr[expr.rindex(" [ "):])
-    print(json.dumps({c: {"drv": f"/nix/store/{c}-now.drv" if c == "changed" else f"/nix/store/{c}.drv",
-                          "container": c == "boxed", "driver": "/nix/store/driver" if c == "boxed" else ""}
-                      for c in asked}))
-"""
-GH = """import datetime, json, os, pathlib, sys
-a, sha = sys.argv[1:], os.environ["STUB_SHA"]
-listed = {"tests": {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed", "named": True}
-                    for c in ("kept", "changed", "boxed")}, "hosts": {}}
-if a[:2] == ["run", "download"]:
-    pathlib.Path(a[a.index("--dir") + 1], "vm-baseline.json").write_text(json.dumps(listed))
-elif a[:2] == ["attestation", "verify"]:
-    cert = {"buildTrigger": "schedule", "sourceRepositoryRef": "refs/heads/main", "sourceRepositoryDigest": sha,
-            "buildSignerURI": "https://github.com/o/r/.github/workflows/vm.yml@refs/heads/main",
-            "runInvocationURI": "https://github.com/o/r/actions/runs/7/attempts/1"}
-    print(json.dumps([{"verificationResult": {"signature": {"certificate": cert}}}]))
-elif "event=schedule" in a[1]:
-    at = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    print(json.dumps({"workflow_runs": [{"id": 7, "run_attempt": 1, "event": "schedule", "head_branch": "main",
-        "status": "completed", "path": ".github/workflows/vm.yml", "head_sha": sha, "created_at": at,
-        "html_url": "URL", "repository": {"id": 1}, "head_repository": {"id": 1}}]}))
-elif "/attempts/1/jobs" in a[1]:
-    print(json.dumps({"jobs": [{"name": f"vm ({c})", "conclusion": "success", "run_id": 7, "head_sha": sha}
-                               for c in listed["tests"]]}))
+    check = ref.rsplit(".", 1)[1]
+if at_main and os.environ.get("STUB_MAIN_BROKEN"):
+    sys.exit("error: main's head does not evaluate")
+drv = f"/nix/store/{check}-now.drv" if check == "changed" and not at_main else f"/nix/store/{check}.drv"
+if "--raw" in sys.argv:
+    print("" if at_main and check == "new" else drv, end="")
 else:
-    print(json.dumps({"workflow_runs": []}))
+    box = check.startswith("boxed")
+    print(json.dumps({"drv": drv, "container": box, "driver": "/nix/store/driver" if box else ""}))
 """
 
 
-def step(job, ident):
-    """the shell of one of vm.yml's steps"""
-    text = (GITHUB / "workflows" / "vm.yml").read_text()
-    text = text[text.index(f"\n  {job}:\n"):]
-    text = text[text.index(f"      - id: {ident}\n"):]
-    text = text[text.index("        run: |\n") + len("        run: |\n"):]
+def step(path, ident):
+    """the shell of the step with that id, of a workflow or an action"""
+    text = (GITHUB / path).read_text()
+    text = text[text.index(f"- id: {ident}\n"):]
+    head, text = text.split("run: |\n", 1)
+    indent = len(head.rsplit("\n", 1)[1]) + 2
     lines = []
     for line in text.splitlines():
-        if line.strip() and not line.startswith("          "):
+        if line.strip() and not line.startswith(" " * indent):
             break
-        lines.append(line[10:])
+        lines.append(line[indent:])
     return "\n".join(lines)
 
 
 class Steps(unittest.TestCase):
-    """baseline, list, eval and plan as the runner runs them, one after another"""
+    """vm.yml's list step, then each test's own step of actions/vm-test, as
+    the runner runs them"""
 
-    def steps(self, queue="true", nightly="false", touch=False):
+    def steps(self, checks, queue="true", dot_github=False, broken=False, more=False):
+        """(base, main's head, {check: the step's outputs, or None when it failed})"""
         with tempfile.TemporaryDirectory() as d:
             repo, origin = os.path.join(d, "repo"), os.path.join(d, "origin.git")
             env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "GH_"))}
             env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid",
                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@invalid", PYTHONDONTWRITEBYTECODE="1",
-                       GITHUB_REPOSITORY="o/r", PATH=f"{d}/bin{os.pathsep}{env['PATH']}")
+                       PATH=f"{d}/bin{os.pathsep}{env['PATH']}")
 
             def sh(*a):
                 return subprocess.run(a, cwd=repo, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
             os.mkdir(os.path.join(d, "bin"))
-            for name, body in (("nix", NIX), ("gh", GH)):
-                p = pathlib.Path(d, "bin", name)
-                p.write_text(f"#!{sys.executable}\n{body}")
-                p.chmod(0o755)
+            p = pathlib.Path(d, "bin", "nix")
+            p.write_text(f"#!{sys.executable}\n{NIX}")
+            p.chmod(0o755)
             shutil.copytree(GITHUB, os.path.join(repo, ".github"), ignore=shutil.ignore_patterns("__pycache__"))
+            os.mkdir(os.path.join(repo, "tests"))
+            shutil.copy(GITHUB.parent / "tests/default.nix", os.path.join(repo, "tests"))
             sh("git", "init", "-q", "-b", "main")
             sh("git", "add", "-A")
             sh("git", "commit", "-qm", "main")
             sh("git", "init", "-q", "--bare", origin)
             sh("git", "remote", "add", "origin", origin)
             sh("git", "push", "-q", "origin", "main")
-            env["STUB_SHA"] = sh("git", "rev-parse", "HEAD")
-            if touch:
-                pathlib.Path(repo, ".github/new").write_text("x")
-                sh("git", "add", "-A")
-                sh("git", "commit", "-qm", "change")
+            env["STUB_MAIN"] = sh("git", "rev-parse", "HEAD")
+            if broken:
+                env["STUB_MAIN_BROKEN"] = "1"
+            if more:
+                env["STUB_MORE"] = "1"
+            pathlib.Path(repo, ".github/new" if dot_github else "source").write_text("x")
+            sh("git", "add", "-A")
+            sh("git", "commit", "-qm", "change")
 
-            def run(job, ident, **more):
+            def run(script, **vars):
                 temp = tempfile.mkdtemp(dir=d)
                 out = os.path.join(temp, "out")
-                r = subprocess.run(["bash", "-e", "-c", step(job, ident)], cwd=repo, capture_output=True, text=True,
-                                   env={**env, **more, "RUNNER_TEMP": temp, "GITHUB_OUTPUT": out})
-                self.assertEqual(r.returncode, 0, r.stderr)
+                pathlib.Path(out).touch()
+                r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=repo,
+                                   capture_output=True, text=True,
+                                   env={**env, **vars, "RUNNER_TEMP": temp, "GITHUB_OUTPUT": out})
+                if r.returncode:
+                    return None
                 return dict(line.split("=", 1) for line in pathlib.Path(out).read_text().splitlines())
 
-            base = run("baseline", "baseline", GH_TOKEN="t", QUEUE=queue, NIGHTLY=nightly)
-            names = run("list", "list", MODE=base["mode"], BASELINE=base["tests"], TIMES=base["times"])
-            shards = {}
-            for i in range(5):
-                if names["candidates"] != "[]":
-                    shards.update(run("eval", "eval", SHARD=str(i), CHECKS=names[f"shard{i}"]))
-            plan = run("plan", "plan", MODE=base["mode"], BASELINE=base["tests"],
-                       CANDIDATES=names["candidates"], SHARDS=json.dumps(shards))
-            return base["mode"], {k: json.loads(v) for k, v in {**names, **plan}.items()}
+            listed = run(step("workflows/vm.yml", "list"), QUEUE=queue)
+            self.assertIn("ci-vm", json.loads(listed["checks"]))
+            base = listed["base"]
+            test = step("actions/vm-test/action.yml", "kind")
+            return base, env["STUB_MAIN"], {c: run(test, CHECK=c, BASE=base) for c in checks}
 
-    def test_a_queue_run(self):
-        mode, out = self.steps()
-        self.assertEqual(mode, "skip")
-        self.assertEqual(out["early"], ["new"])
-        self.assertEqual(out["rest"], [{"check": "changed", "drv": "/nix/store/changed-now.drv"}])
-        self.assertEqual(out["skipped"], {"boxed": "URL", "kept": "URL"})
-        self.assertEqual(out["windows"], ["ci-vm-windows"])
+    def same(self, out):
+        return {c: o and o["same"] for c, o in out.items()}
 
-    def test_a_queue_run_of_a_change_to_dot_github(self):
-        mode, out = self.steps(touch=True)
-        self.assertEqual((mode, out["rest"], out["skipped"]), ("full", [], {}))
-        self.assertEqual(out["early"], out["checks"])
+    def test_only_the_very_same_drv_is_left_out(self):
+        base, main, out = self.steps(["kept", "boxed", "changed", "new"])
+        self.assertEqual(base, main)
+        self.assertEqual(self.same(out), {"kept": "true", "boxed": "true", "changed": "false", "new": "false"})
+        self.assertEqual(out["boxed"]["container"], "true")
 
-    def test_the_nightly_run(self):
-        mode, out = self.steps(queue="false", nightly="true")
-        self.assertEqual((mode, out["early"], out["skipped"]), ("nightly", [], {}))
-        self.assertEqual(sorted(t["check"] for t in out["rest"]), sorted(out["checks"]))
-        self.assertEqual(sorted(out["drvs"]), sorted(out["checks"]))
+    def test_mains_head_that_does_not_evaluate_runs_the_test(self):
+        _, _, out = self.steps(["kept"], broken=True)
+        self.assertEqual(self.same(out), {"kept": "false"})
 
-    def test_main_and_a_dispatch_by_hand(self):
-        mode, out = self.steps(queue="false")
-        self.assertEqual((mode, out["rest"], out["skipped"], out["early"]), ("full", [], {}, out["checks"]))
+    def test_a_box_container_that_does_more_than_run_its_driver_is_never_left_out(self):
+        _, _, out = self.steps(["boxed"], more=True)
+        self.assertEqual(out, {"boxed": None})
+
+    def test_a_change_to_dot_github_and_any_other_run_leave_nothing_out(self):
+        for kw in ({"dot_github": True}, {"queue": "false"}):
+            with self.subTest(kw):
+                base, _, out = self.steps(["kept"], **kw)
+                self.assertEqual((base, self.same(out)), ("", {"kept": "false"}))
+
+    def test_only_what_is_the_same_as_main_is_not_built(self):
+        action = (GITHUB / "actions/vm-test/action.yml").read_text()
+        after = action[action.index("    - name: The host of a box container"):]
+        for block in re.split(r"(?m)^    - ", after):
+            if "nix build" in block or "nixos-test-driver" in block or "modprobe" in block:
+                self.assertIn("steps.kind.outputs.same != 'true'", block)
 
 
 # a test whose derivation branches on what differs between two clones

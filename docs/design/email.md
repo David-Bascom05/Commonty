@@ -56,7 +56,32 @@ later. What is and is not yet is listed at the end.
   mail waits in the hold.
 - Mail is kept in Commonty only. Forwarding to an outside inbox may come later.
 
+## Which boxes collect
+
+Nothing is set by hand. A box with the mail service takes mail for the members
+of the users log (not removed) whose space it holds. The hold answers it only
+once the member's device has named it: after each sync that changes them, at
+once on a removal, and once a day besides, the device says every box of the
+account with when it was added or removed. The hold keeps the newest word per
+box, so two devices with different views come to one list and neither brings a
+removed box back. A list set before stays; only a removal takes a key out. At
+most 16 boxes may collect: those already named stay, further ones are left out
+(the device notes it in its log).
+
+A removed box is refused at its next request and its socket is closed as soon
+as a device says so: at once if the removing device is online, else at its
+next sync.
+
+Threats, each with a test (`workers/mail/worker.test.mjs`,
+`app/mail/src/e2e_mail.rs`): a stale device brings a removed box back; the
+first list from a device cuts off a box that collects now; a removed box keeps
+collecting; a new member's mail waits for an admin.
+
 ## Reading
+
+Opening Mail draws the list this device already has and waits for neither the
+network nor the recovery step: new mail is taken in behind it (`takeIn`) and
+appears. Replies to outside addresses are not built yet; the message says so.
 
 - One inbox, in the app (app.md), with filters. Mail from members is marked as
   end to end.
@@ -80,6 +105,45 @@ later. What is and is not yet is listed at the end.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
+
+## The list and the filter on several devices
+
+The inbox list (`mail/index.json`) and the spam filter (`mail/filter.json`)
+are one synced file each, and every device writes them. Two that write before
+syncing leave a current version and a conflict copy.
+
+Threats, each with a test (`core/storage/store/tests/merged.rs`,
+`core/mail/seal/tests/merge.rs`, `app/mail/src/lists/tests.rs`):
+
+- Another device's change is lost because only the current version is read:
+  every live version is merged.
+- A mark taken off comes back, or a new mark is taken for a stale one: the
+  merge is three-way, from what each copy was made from (the storage
+  history), so only a change counts.
+- A crash mid-merge loses a copy: the merged file and the removal of the
+  copies are one commit.
+- A file that cannot be read is taken as empty and written over: it is an
+  error, and the file is kept.
+- A release before this one writes beside: the files' format is unchanged,
+  and what it writes is merged like any copy.
+- A deleted message returns: an entry whose message file was deleted is not
+  shown, and the repair only lists stored messages.
+- Entries an earlier release already lost: a repair lists stored messages no
+  list holds, as older versions of the list had them, else from the message
+  (shown unverified, as nothing vouches for its sender any more), all as
+  read, without notifying.
+
+Where history has let a common version go, the copies are joined without
+one: every message and label of both, read if read on either, "not spam"
+over "spam". Releases before this one cannot delete a list entry, so a
+message missing from one copy is never a deletion.
+
+When the newest list is not readable on a device yet (it is still only on the
+other one), it shows the last list it had, with one quiet line saying so, and
+holds new mail until the list can be written; box copies stay until then. That
+copy is sealed to the device's key. A person is never shown a file name or a
+hash. A device that has never read the list shows it empty, with the same line.
+
 
 ## "You have mail" on phones
 
@@ -205,7 +269,7 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
 - The three proofs above, in the model (`proofs/model/Mail`), and the
   directory's steps, the hold's drop rule and the pieces' order on the Rust
   (`proofs/code/mail-lean`).
-- Reading in the app (`app/tauri/src/mail.rs`): what the boxes keep taken in
+- Reading in the app (`app/mail/src/mail.rs`): what the boxes keep taken in
   at each listing, opened, kept as the member's own files with the index;
   one inbox with filters (unread, from members, an address, a label, spam);
   member mail marked end to end with the sender's username; outside mail

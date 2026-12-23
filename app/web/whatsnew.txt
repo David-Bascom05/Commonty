@@ -1,0 +1,2 @@
+0.13.0
+The notes for each release are on commonty.org, with its download. This list is bundled with the app and names the version it is for.

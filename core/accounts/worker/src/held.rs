@@ -129,7 +129,7 @@ fn escape(s: &str) -> String {
 }
 
 fn page(status: u16, body: String) -> Reply {
-    Reply { status, body, writes: Writes::default(), events: Vec::new(), page: None, need: Vec::new(), list: None }
+    Reply { status, body, writes: Writes::default(), events: Vec::new(), page: None, need: Vec::new(), list: None, retry_after: None }
 }
 
 pub fn at_utc(t: u64) -> String {

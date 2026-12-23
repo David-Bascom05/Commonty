@@ -19,6 +19,7 @@ def of(src, extra=None):
         with open(os.path.join(d, "src", "lib.rs"), "w") as f:
             f.write(src)
         for name, text in (extra or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(d, "src", name)), exist_ok=True)
             with open(os.path.join(d, "src", name), "w") as f:
                 f.write(text)
         old = api.ROOT
@@ -68,6 +69,25 @@ class Api(unittest.TestCase):
         self.assertIn("crate::a: pub fn in_a()", lines)
         self.assertIn("crate::b: pub fn in_b()", lines)
         self.assertFalse(any("fn t()" in x for x in lines))
+
+    def test_a_module_named_by_path_is_followed(self):
+        # as rustc finds them: a #[path] beside its file, or in the inline
+        # module's folder; a file so named keeps its own modules beside it
+        lines = of("mod c;\n", {
+            "c.rs": '#[path = "up.rs"]\nmod upload;\nmod n { #[path = "deep.rs"] mod d; }\n',
+            "up.rs": "pub fn take_upload() {}\nmod part;\n",
+            "part.rs": "pub fn in_part() {}\n",
+            "c/n/deep.rs": "pub fn deep() {}\n",
+        })
+        self.assertEqual(lines, ["crate::c::n::d: pub fn deep()", "crate::c::upload: pub fn take_upload()",
+                                 "crate::c::upload::part: pub fn in_part()"])
+
+    def test_a_module_without_its_file_fails_by_name(self):
+        for src, where in (("mod gone;", "src/gone/mod.rs"), ('#[path = "x.rs"] mod gone;', "src/x.rs")):
+            with self.assertRaises(SystemExit) as e:
+                of(src)
+            self.assertIn("crate::gone", str(e.exception))
+            self.assertIn(where, str(e.exception))
 
     def test_cfg_is_kept(self):
         self.assertEqual(of("#[cfg(desktop)]\npub fn f() {}"), ["crate: #[cfg(desktop)] pub fn f()"])

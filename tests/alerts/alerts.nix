@@ -29,6 +29,9 @@ in
           # every failing check said at once, and services mailed (by
           # default they wait eight minutes and go only to the app)
           GRACE = "0";
+          # a mailed check is mailed as mended once it stayed well this long
+          # (by default an hour: one that comes and goes is one problem)
+          SETTLE = "15";
           ALERT_PREFS = builtins.toJSON { service = "email"; };
         };
         serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/alerts/serve.mjs";

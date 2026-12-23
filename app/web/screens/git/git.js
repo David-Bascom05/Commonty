@@ -14,6 +14,7 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
+import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses
 
@@ -993,6 +994,8 @@ function actions(p, host, root) {
       catch (e) { host.fail(e); }
     };
     const draw = () => list.replaceChildren(...(runs.length ? runs.map((run) => {
+      const commitLink = run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null;
+      if (run.live) return liveRun(run, commitLink);
       const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
       const outs = (run.outputs ?? []).map((o) => (o.url
@@ -1002,9 +1005,10 @@ function actions(p, host, root) {
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
           el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
-          el("span", { className: "by" }, run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null,
+          el("span", { className: "by" }, commitLink,
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
-          outs.length ? el("div", { className: "outs" }, ...outs) : null),
+          outs.length ? el("div", { className: "outs" }, ...outs) : null,
+          ...(mine ? summaryOf(p, host, run) : [])),
         mine ? askDelete("Delete", "run", async () => {
           try { await host.data.deleteRun(p.repo, run.run); runs = runs.filter((x) => x !== run); host.toast("Run deleted"); draw(); }
           catch (e) { host.fail(e); }
@@ -1332,6 +1336,7 @@ function settings(p, host, root) {
     main.append(
       el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
       el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
+      ...ciSettings(p, host),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
   });
 }
@@ -1910,6 +1915,7 @@ export function appData(call, me, onChange) {
     readNotifications: (upto) => call({ do: "notificationsRead", upto }),
     watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
     fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
+    ...ciData(call, wrote),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
