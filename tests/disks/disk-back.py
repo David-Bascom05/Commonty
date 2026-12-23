@@ -33,7 +33,12 @@ def poke():
 
 
 with subtest("what happens without the mend: the pool stays suspended with its disk back"):
-    box.succeed("systemctl stop commonty-disk-back.timer && systemctl mask --runtime commonty-disk-back.service")
+    # held off by a condition: a runtime mask does not reach a unit in /etc
+    box.succeed(
+        "mkdir -p /run/systemd/system/commonty-disk-back.service.d",
+        "printf '[Unit]\\nConditionPathExists=/run/mend\\n' > /run/systemd/system/commonty-disk-back.service.d/held.conf",
+        "systemctl daemon-reload",
+    )
     unplug(0)
     poke()
     plug(1)
@@ -42,7 +47,7 @@ with subtest("what happens without the mend: the pool stays suspended with its d
 
 with subtest("with it, the disk is taken back and served again"):
     before = box.succeed("systemctl show -p InvocationID --value serves.service")
-    box.succeed("systemctl unmask --runtime commonty-disk-back.service")
+    box.succeed("touch /run/mend")
     box.succeed("systemctl start commonty-disk-back.service")
     print(box.succeed("journalctl -u commonty-disk-back -u commonty-disk-clear-data0 -o cat; zpool status -v data0"))
     box.succeed("grep -qx ONLINE /proc/spl/kstat/zfs/data0/state")
