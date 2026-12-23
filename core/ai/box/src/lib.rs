@@ -7,6 +7,7 @@
 //! - `queue`: classes, fairness, abuse limits, the owner's cap, slot pinning
 //! - `shape`: the fixed shape every request is rewritten into
 
+pub mod front;
 pub mod owner;
 pub mod probe;
 pub mod queue;

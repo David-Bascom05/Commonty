@@ -1,8 +1,21 @@
 # commonty-ai-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod front
 crate: pub mod owner
 crate: pub mod probe
 crate: pub mod queue
 crate: pub mod shape
+crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
+crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: BadWire
+crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Queue(QueueRefused)
+crate::front: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Request(ShapeRefused)
+crate::front: impl Front
+crate::front: impl Front :: pub fn finish(&mut self, id: u64, output: u32)
+crate::front: impl Front :: pub fn held(&self) -> usize
+crate::front: impl Front :: pub fn intake(&mut self, class: Class, wire: &[u8], now: u64, hour: u32) -> Result<u64, Refusal>
+crate::front: impl Front :: pub fn new(queue: Queue) -> Front
+crate::front: impl Front :: pub fn start(&mut self, hour: u32) -> Option<(Start, Value)>
+crate::front: pub struct Front
+crate::front: pub struct Front :: pub queue: Queue
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub struct Owner
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub struct Owner :: pub share: Cap
 crate::owner: impl Default for Owner
