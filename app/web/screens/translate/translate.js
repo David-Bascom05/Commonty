@@ -158,7 +158,7 @@ function draw() {
   const now = JSON.stringify([seen.choices, seen.models, seen.running, seen.talk, seen.rev, seen.error, seen.behind, seen.lost, seen.voice, lines.size]);
   if (now === drawn) return;
   drawn = now;
-  page.className = `tr-screen${talking ? " talking" : ""} size-${seen.choices.textSize}`;
+  page.className = `tr-screen${talking ? " talking" : ""}${seen.running ? " running" : ""} size-${seen.choices.textSize}`;
   page.replaceChildren(...(talking ? talk() : seen.models.ready && seen.models.enoughMemory ? setup() : download(seen.models)).filter(Boolean));
   // the newest line in view, in both panes
   for (const p of page.querySelectorAll(".tr-pane")) p.scrollTop = p.scrollHeight;

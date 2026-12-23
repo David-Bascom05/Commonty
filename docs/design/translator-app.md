@@ -12,14 +12,16 @@ modes.
 - **Before a talk.** Your language and theirs, with one button to swap them;
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person.
-- **Talking.** Two panes, theirs turned to face them. Committed words are
+- **Talking.** While a talk runs the screen is the talk's: no header and no
+  bar above it, only the panes and the row between them; they are back after
+  Stop. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
 - **The files.** Before the first download the screen says how much it is. A
-  phone with under 7 GB of memory is told before it. Wi-Fi only unless mobile
+  phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
   data is chosen; a cut download goes on from where it stopped; each file is
   checked against the pack's sha256 before it is used. Settings, Translate,
   deletes them. The address is one constant, `models::ADDRESS`, still empty.

@@ -16,6 +16,9 @@
 .tr-screen.talking { max-width: none; padding: 0; gap: 0; }
 /* the other person reads there: nothing floats over their words */
 body:has(.tr-screen.talking) #monty { display: none; }
+/* while a talk runs the screen is the talk's: no header, no bar above it */
+body:has(.tr-screen.running) #header, body:has(.tr-screen.running) #banner, body:has(.tr-screen.running) #offline { display: none; }
+.tr-screen.running { padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .tr-pane { flex: 1; min-height: 0; overflow-y: auto; background: var(--paper); padding: 16px 18px; }
 .tr-pane.theirs { transform: rotate(180deg); }
 .tr-lines { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; gap: 10px; }

@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 use voice::{Out, Voice};
 use zeroize::Zeroize;
 
-/// The least memory a phone needs: the models take about 2 GB beside
-/// everything else, so one sold as 8 GB
-pub const MEMORY: u64 = 7_000_000_000;
+/// The least memory a phone needs, as it reports it: on one sold as 12 GB
+/// the engine's 1.9 GB and the voice beside it only just fit
+pub const MEMORY: u64 = 11_000_000_000;
 
 /// What the phone does for the translator
 pub trait Host: Send + Sync {

@@ -19,6 +19,8 @@ use zeroize::Zeroize;
 type Behind = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
 
 struct Phone {
+    /// the emulator test's: it has less memory than the real models need
+    test: bool,
     behind: Behind,
     sitting: Box<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -36,7 +38,11 @@ fn plain(e: String) -> String {
 
 impl Host for Phone {
     fn memory(&self) -> Option<u64> {
-        android::memory()
+        if self.test {
+            Some(crate::MEMORY)
+        } else {
+            android::memory()
+        }
     }
     fn metered(&self) -> bool {
         android::metered()
@@ -110,7 +116,7 @@ pub(crate) fn with(dir: PathBuf, behind: Behind, sitting: Box<dyn Fn() -> u64 + 
     } else {
         (crate::models::shipped(), Box::new(|folder: &Path| Engine::load(folder, crate::models::OPTIONS)))
     };
-    Translate::new(dir, manifest, load, Box::new(Phone { behind, sitting }))
+    Translate::new(dir, manifest, load, Box::new(Phone { test, behind, sitting }))
 }
 
 /// TranslateService.heard: the next of the microphone's sound
