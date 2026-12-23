@@ -1047,14 +1047,14 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
                 if stopped && device.forked().is_none() {
                     return Err(fail("forgot it was shown two histories".into()));
                 }
-                if !now.starts_with(&held[..sure]) {
-                    if decides {
-                        return Err(fail(format!("decided on {} records, held {}", now.len(), held.len())));
-                    }
+                if decides && !now.starts_with(&held[..sure]) {
+                    return Err(fail(format!("decided on {} records, held {}", now.len(), held.len())));
+                }
+                if !decides {
                     if device.forked().is_some() && !stopped && liar.second.lock().unwrap().is_empty() && !altered {
                         return Err(fail("accused a service that signed one history".into()));
                     }
-                    mended.fetch_add(1, Ordering::Relaxed);
+                    mended.fetch_add(usize::from(!now.starts_with(&held)), Ordering::Relaxed);
                     continue;
                 }
                 held.truncate(now.iter().zip(&held).take_while(|(a, b)| a == b).count());
