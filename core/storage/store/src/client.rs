@@ -990,9 +990,14 @@ impl Client {
             let taken = match sealed.and_then(|b| inbox::open_item(&self.ring, &b)).and_then(|(path, data)| Ok((clean_path(&path)?, data))) {
                 Ok((path, data)) => {
                     // a held one is out of its turn: what was saved there
-                    // since stays the current one, and this goes beside it
-                    let since = inbox::is_held(&name) && self.versions_of(&path).iter().any(|v| v.time >= inbox::saved_at(&name));
-                    match self.put_at(path, &data, if since { Base::On(None) } else { Base::Head }) {
+                    // since stays the current one, and this goes beside it,
+                    // dated when it was made (the newest date has the name)
+                    let made = inbox::saved_at(&name);
+                    let base = match self.heads_of(&path).first() {
+                        Some(h) if inbox::is_held(&name) && h.time >= made => Base::Late(made.min(h.time.saturating_sub(1))),
+                        _ => Base::Head,
+                    };
+                    match self.put_at(path, &data, base) {
                         Err(Error::Io(e)) => return Err(e.into()),
                         done => done,
                     }
@@ -3546,7 +3551,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.now(),
+            time: if let Base::Late(made) = base { made } else { self.now() },
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));

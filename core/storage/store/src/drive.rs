@@ -16,6 +16,9 @@ use crate::staging;
 pub(super) enum Base {
     Head,
     On(Option<VersionId>),
+    /// a save taken in long after it was made, at this time: beside what was
+    /// saved there since, never over it
+    Late(u64),
 }
 
 // a folder's own entry: its path with a slash after it, so it never shares
@@ -66,7 +69,7 @@ impl Client {
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) => None,
+            Base::On(None) | Base::Late(_) => None,
         }
     }
 
@@ -149,7 +152,7 @@ impl Client {
         let src = self.resolve(from)?.clone();
         let target = match base {
             Base::Head => self.live_head(&to),
-            Base::On(_) => self.parent_for(&to, base),
+            Base::On(_) | Base::Late(_) => self.parent_for(&to, base),
         };
         if to.as_bytes() == src.path && target == Some(src.id) {
             return Ok(src.id);

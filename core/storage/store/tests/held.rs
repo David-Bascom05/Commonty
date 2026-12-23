@@ -215,7 +215,8 @@ fn a_save_that_cannot_be_read_holds_back_none_after_it() {
     c.clock = Some(161);
     assert_eq!(c.take_inbox().unwrap(), 1);
     assert_eq!(c.get("notes").unwrap(), b"later");
-    assert_eq!(c.versions_of("notes").len(), 2, "both kept");
+    let heads = c.heads_of("notes");
+    assert_eq!(heads.iter().map(|v| v.time).collect::<Vec<_>>(), [130, 11], "both kept, the old one beside it with its own date");
     assert!(inbox::items(&dir).unwrap().is_empty());
     assert_eq!(inbox::unread(&dir), None);
     drop(c);
