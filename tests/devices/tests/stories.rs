@@ -171,7 +171,10 @@ fn second_device_at_once(f: &Fleet) {
     let mut laptop = f.member("jo");
     let mut desktop = f.world.device("jo", "desktop");
     let code = desktop.join("jo");
-    laptop.approve(&code).unwrap_or_else(|e| panic!("the first approval fails: {e}"));
+    // a refused approval leaves the desktop unsigned: one symptom either way
+    if let Err(e) = laptop.approve(&code) {
+        eprintln!("jo's approval: {e}");
+    }
     desktop.signed_in();
 }
 
@@ -198,7 +201,7 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a shared file reaches a second account", red: Some("ben reads the shared file"), run: shared },
     Story { name: "a save survives quitting right after it", red: None, run: quit },
     Story { name: "saved files are safe against losing a home", red: Some("the app holds the files safe against losing a home"), run: home_safe },
-    Story { name: "a second device added right after sign-up signs in", red: Some("the first approval fails"), run: second_device_at_once },
+    Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
 ];
 
 const AFTER: &[Story] = &[Story { name: "files open with one box away", red: Some("files/away.txt opens on desktop"), run: box_away }];

@@ -134,6 +134,8 @@ fn base64url(b: &[u8]) -> String {
     out
 }
 
+const BOX_NAMES: [&str; 3] = ["a", "b", "c"];
+
 impl World {
     pub fn start(spec: WorldSpec) -> World {
         // the world is its own network: no proxy of this machine's is in it
@@ -207,6 +209,8 @@ impl World {
         let mail_url = format!("http://{host}:{port}");
         pump_forever(service.clone(), mail_url.clone());
 
+        let storage_node = storage_service(&dir, n, &host, &storage, &names_hex, &users_url);
+
         // the admin signs the first invite, as `commonty account first-invite`
         fs::create_dir_all(dir.join("fleet")).unwrap();
         fs::write(dir.join("fleet/fleet.json"), json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
@@ -228,74 +232,28 @@ impl World {
             first_invite,
             host,
             users_for_boxes,
-            _services: vec![mail],
+            _services: vec![mail, storage_node],
             _users: service,
             dir,
             _ground: ground,
         }
     }
 
-    /// The storage service and the three boxes started. An account made
+    /// The three boxes started. An account made
     /// before this is one they know from the start; one made after it is new
     /// to them, as a person who signs up today is
     pub fn start_boxes(&mut self) {
         let n = self.number;
         let host = self.host.clone();
-        let net = format!("10.77.{n}");
         let dir = self.dir.clone();
-        let storage = SigningKey::from_bytes(&STORAGE_SEED);
         let storage_hex = self.storage_key.clone();
         let names_hex = self.names_key.clone();
-        let users_url = self.users_url.clone();
         let users_for_boxes = self.users_for_boxes.clone();
         let admin_public = self.admin_public.clone();
         let mail_url = self.mail_url.clone();
-        // each box's TPM key: the storage service is told it, as fleet/boxes has it
-        let names_of = ["a", "b", "c"];
-        let mut tpms = serde_json::Map::new();
-        for name in names_of {
-            let key = dir.join(format!("{name}.tpm.pem"));
-            sh(&format!("openssl ecparam -name prime256v1 -genkey -noout -out {}", key.display()));
-            let spki = run_out(Command::new("sh").arg("-c").arg(format!("openssl ec -in {} -pubout -outform DER 2>/dev/null | base64 -w0", key.display())));
-            tpms.insert(name.into(), json!({ "tpm": spki }));
-        }
-        // three boxes in three homes, as Cloudflare would see them
-        let seen: serde_json::Map<String, Value> = [("US", "NY", "NA"), ("DE", "BE", "EU"), ("JP", "13", "AS")]
-            .iter()
-            .enumerate()
-            .map(|(i, (country, region, continent))| {
-                (
-                    format!("{net}.{}", 11 + i),
-                    json!({ "cf": { "continent": continent, "country": country, "regionCode": region, "city": region }, "address": format!("198.51.{}.{}", 100 + i, n) }),
-                )
-            })
-            .collect();
-        let storage_port = 21000 + u16::from(n);
-        let storage_url = format!("http://{host}:{storage_port}");
-        let storage_node = Kill(node(
-            worker_dir("storage").join("serve.mjs"),
-            &[
-                ("PORT", storage_port.to_string()),
-                // the fleet owner's storage key is made by the first sign-up:
-                // no status or checks for them here
-                ("OWNER", "0".repeat(64)),
-                ("BOXES", Value::Object(tpms).to_string()),
-                ("WORKER_SEED", hex::encode(storage.to_bytes())),
-                ("WORKER_KEY", storage_hex.clone()),
-                ("USERS_URL", users_url.clone()),
-                ("NAMES_KEY", names_hex.clone()),
-                ("FROM", "storage@commonty.org".into()),
-                ("TO", "owner@example.net".into()),
-                ("MAILBOX", dir.join("storage-mail").display().to_string()),
-                ("FAKE_CF", Value::Object(seen).to_string()),
-            ],
-            log(&dir, "storage"),
-            log(&dir, "storage"),
-        ));
-        until("the storage service listens", Duration::from_secs(20), || std::net::TcpStream::connect((host.as_str(), storage_port)).ok());
-
+        let storage_url = format!("http://{host}:{}", 21000 + u16::from(n));
         let mut boxes = Vec::new();
-        for (i, name) in names_of.into_iter().enumerate() {
+        for (i, name) in BOX_NAMES.into_iter().enumerate() {
             boxes.push(start_box(&dir, n, i, name, &storage_url, &storage_hex, &users_for_boxes, &names_hex, &admin_public, &mail_url));
         }
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(5))).build().into();
@@ -306,7 +264,6 @@ impl World {
         });
 
         self.boxes = boxes;
-        self._services.push(storage_node);
     }
 
     /// A way to the storage service of one device's own, to break
@@ -376,6 +333,54 @@ impl World {
         let b = self.boxes.iter().find(|b| b.name == name).expect("a box");
         sh(&format!("ip link set {} up", b.veth));
     }
+}
+
+// the storage Worker, with the boxes' TPM keys as fleet/boxes has them
+fn storage_service(dir: &Path, n: u8, host: &str, storage: &SigningKey, names_hex: &str, users_url: &str) -> Kill {
+    let net = format!("10.77.{n}");
+    let storage_hex = hex::encode(storage.verifying_key().to_bytes());
+        // each box's TPM key: the storage service is told it, as fleet/boxes has it
+        let mut tpms = serde_json::Map::new();
+    for name in BOX_NAMES {
+        let key = dir.join(format!("{name}.tpm.pem"));
+        sh(&format!("openssl ecparam -name prime256v1 -genkey -noout -out {}", key.display()));
+        let spki = run_out(Command::new("sh").arg("-c").arg(format!("openssl ec -in {} -pubout -outform DER 2>/dev/null | base64 -w0", key.display())));
+        tpms.insert(name.into(), json!({ "tpm": spki }));
+    }
+    // three boxes in three homes, as Cloudflare would see them
+    let seen: serde_json::Map<String, Value> = [("US", "NY", "NA"), ("DE", "BE", "EU"), ("JP", "13", "AS")]
+        .iter()
+        .enumerate()
+        .map(|(i, (country, region, continent))| {
+            (
+                format!("{net}.{}", 11 + i),
+                json!({ "cf": { "continent": continent, "country": country, "regionCode": region, "city": region }, "address": format!("198.51.{}.{}", 100 + i, n) }),
+            )
+        })
+        .collect();
+    let storage_port = 21000 + u16::from(n);
+    let storage_node = Kill(node(
+        worker_dir("storage").join("serve.mjs"),
+        &[
+            ("PORT", storage_port.to_string()),
+            // the fleet owner's storage key is made by the first sign-up:
+            // no status or checks for them here
+            ("OWNER", "0".repeat(64)),
+            ("BOXES", Value::Object(tpms).to_string()),
+            ("WORKER_SEED", hex::encode(storage.to_bytes())),
+            ("WORKER_KEY", storage_hex.clone()),
+            ("USERS_URL", users_url.to_string()),
+            ("NAMES_KEY", names_hex.to_string()),
+            ("FROM", "storage@commonty.org".into()),
+            ("TO", "owner@example.net".into()),
+            ("MAILBOX", dir.join("storage-mail").display().to_string()),
+            ("FAKE_CF", Value::Object(seen).to_string()),
+        ],
+        log(&dir, "storage"),
+        log(&dir, "storage"),
+    ));
+    until("the storage service listens", Duration::from_secs(20), || std::net::TcpStream::connect((host, storage_port)).ok());
+    storage_node
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -483,7 +488,7 @@ fn hex32(s: &str) -> [u8; 32] {
 
 // a world's namespaces and bridge, with every process in them
 fn remove_net(n: u8) {
-    for name in ["a", "b", "c"] {
+    for name in BOX_NAMES {
         let ns = format!("cw{n}{name}");
         let _ = Command::new("sh")
             .arg("-c")
