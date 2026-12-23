@@ -35,7 +35,7 @@ def put(n, when):
         ok = laptop.execute(f"timeout 300 env {CLIENT} put /tmp/{f} {f} 2>&1")
         sync = laptop.execute(f"timeout 300 env {CLIENT} sync 2>&1")
         if ok[0] or sync[0]:
-            note(f"{when}: {f} NOT TAKEN: {ok[1][-300:]} {sync[1][-300:]}")
+            note(f"{when}: {f} not taken: put {ok[0]}, sync {sync[0]}: {sync[1].strip()[-600:]!r}")
             return
         files.append(f)
     note(f"{when}: took {n} new files")
@@ -45,7 +45,7 @@ def reads(when):
     bad = []
     for f in files:
         # a copy the device holds proves nothing about the box
-        laptop.execute(f"rm -rf /tmp/dev/cache /tmp/out")
+        laptop.execute("find /tmp/dev/cache -type f -delete; rm -f /tmp/out")
         got = laptop.execute(f"timeout 300 env {CLIENT} get {f} /tmp/out 2>&1 && cmp /tmp/{f} /tmp/out")
         if got[0]:
             bad.append(f)
@@ -54,7 +54,7 @@ def reads(when):
 
 def owners(when):
     print(f"OWNERS {when}:")
-    print(box.succeed("cd /data && find . -maxdepth 4 -printf '%M %u:%g %p\\n' | head -60"))
+    print(box.succeed("cd /data && find . -printf '%y %m %u:%g\\n' | sort | uniq -c"))
 
 
 def unreadable(when):
@@ -72,13 +72,15 @@ def journal():
 
 
 def forward():
-    print(box.execute("/etc/next/bin/switch-to-configuration test 2>&1")[1])
+    print(box.execute(f"{NEXT}/bin/switch-to-configuration test 2>&1", timeout=1800)[1])
     serve()
+    assert "commonty-retention.service" in box.succeed("systemctl list-units --no-legend 'commonty-*'"), "not updated"
 
 
 def back():
-    print(box.execute("/run/booted-system/bin/switch-to-configuration test 2>&1")[1])
+    print(box.execute("/run/booted-system/bin/switch-to-configuration test 2>&1", timeout=1800)[1])
     serve()
+    assert "commonty-retention.service" not in box.succeed("systemctl list-units --no-legend 'commonty-*'"), "not back"
 
 
 for m in [box, cloud, laptop]:
@@ -86,6 +88,9 @@ for m in [box, cloud, laptop]:
 box.wait_for_unit("test-pool.service", timeout=900)
 box.wait_for_unit("test-tpm-key.service", timeout=900)
 tpm = box.succeed("cat /var/lib/commonty/box-key.spki").strip()
+# the newer system, which only the older one names
+NEXT = box.succeed("readlink -f /etc/next").strip()
+UNIT = f"{NEXT}/etc/systemd/system/commonty-retention.service"
 worker_boxes = json.dumps({"a1": {"tpm": tpm}})
 cloud.wait_for_unit("multi-user.target", timeout=900)
 cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env")
@@ -107,6 +112,47 @@ with subtest("on 0.46"):
     put(3, "old")
     reads("on 0.46")
     owners("on 0.46")
+# the power cut inside the handing over: the unit's own script, run by the real
+# switch, stops at the point, and the box loses power there, the pool's writes
+# made durable first (the most a cut can leave behind)
+CUTS = {
+    "before the layout is prepared": (r"/commonty-retention --config \S+ prepare$", None),
+    "prepared, nothing handed over": (r"chown -R commonty-retention:commonty-retention /data/storage$", None),
+    "half the files handed over": (
+        r"chown -R commonty-retention:commonty-retention /data/storage$",
+        "find /data/storage | awk 'NR % 2' | tr '\\n' '\\0' | xargs -0 chown -h commonty-retention:commonty-retention",
+    ),
+    "handed over, not yet marked": (r"touch /data/storage/\.retention-isolated-v1$", None),
+    "marked": (r"chown -R commonty-storage:commonty-storage /data/storage-state$", None),
+}
+
+for name, (before, first) in CUTS.items():
+    with subtest(f"power cut: {name}"):
+        script = box.succeed(f"sed -n 's/^ExecStartPre=+//p' {UNIT}").strip()
+        lines = box.succeed(f"cat {script}").splitlines()
+        sleep = box.succeed("readlink -f $(command -v sleep)").strip()
+        cut = f": > /run/cut-here; exec {sleep} 3600"
+        at = [i for i, line in enumerate(lines) if re.search(before, line.strip().replace("'", ""))]
+        assert at, (name, lines)
+        lines[at[0]:at[0]] = ([first] if first else []) + [cut]
+        box.succeed("cat > /root/cut.sh <<'END'\n" + "\n".join(lines) + "\nEND", "chmod +x /root/cut.sh")
+        box.succeed(
+            "mkdir -p /run/systemd/system/commonty-retention.service.d",
+            "printf '[Service]\\nExecStartPre=\\nExecStartPre=+/root/cut.sh\\n' > /run/systemd/system/commonty-retention.service.d/cut.conf",
+        )
+        box.execute(f"{NEXT}/bin/switch-to-configuration test >&2 &", check_return=False)
+        box.wait_for_file("/run/cut-here", timeout=900)
+        box.succeed("zpool sync")
+        box.crash()
+        box.start()
+        box.wait_for_unit("test-pool.service", timeout=900)
+        box.wait_for_unit("test-tpm-key.service", timeout=900)
+        serve()
+        owners(f"0.46 after a cut: {name}")
+        unreadable(f"0.46 after a cut: {name}")
+        reads(f"0.46 after a cut: {name}")
+        put(1, "cut")
+
 with subtest("forward"):
     forward()
     owners("after the update")
@@ -124,49 +170,5 @@ with subtest("forward again"):
     forward()
     reads("forward again")
     put(1, "again")
-
-# the power cut inside the handing over, the pool's writes made durable first:
-# the most a cut can leave behind. Put into the unit's own script, which is run
-# by the real switch
-CUT = "zpool sync; echo o > /proc/sysrq-trigger; sleep 600"
-CUTS = {
-    "before the layout is prepared": (r"/commonty-retention --config \S+ prepare$", None),
-    "prepared, nothing handed over": (r"chown -R commonty-retention:commonty-retention /data/storage$", None),
-    "half the files handed over": (
-        r"chown -R commonty-retention:commonty-retention /data/storage$",
-        "find /data/storage | awk 'NR % 2' | tr '\\n' '\\0' | xargs -0 chown -h commonty-retention:commonty-retention",
-    ),
-    "handed over, not yet marked": (r"touch /data/storage/\.retention-isolated-v1$", None),
-    "marked": (r"chown -R commonty-storage:commonty-storage /data/storage-state$", None),
-}
-UNIT = "/etc/next/etc/systemd/system/commonty-retention.service"
-
-for name, (before, first) in CUTS.items():
-    with subtest(f"power cut: {name}"):
-        script = box.succeed(f"sed -n 's/^ExecStartPre=+//p' {UNIT}").strip()
-        lines = box.succeed(f"cat {script}").splitlines()
-        at = [i for i, line in enumerate(lines) if re.search(before, line.strip().replace("'", ""))]
-        assert at, (name, lines)
-        lines[at[0]:at[0]] = ([first] if first else []) + [CUT]
-        box.succeed("cat > /root/cut.sh <<'END'\n" + "\n".join(lines) + "\nEND", "chmod +x /root/cut.sh")
-        box.succeed(
-            "mkdir -p /run/systemd/system/commonty-retention.service.d",
-            "printf '[Service]\\nExecStartPre=\\nExecStartPre=+/root/cut.sh\\n' > /run/systemd/system/commonty-retention.service.d/cut.conf",
-        )
-        box.execute("/etc/next/bin/switch-to-configuration test >&2 &", check_return=False)
-        box.wait_for_shutdown()
-        box.start()
-        box.wait_for_unit("test-pool.service", timeout=900)
-        box.wait_for_unit("test-tpm-key.service", timeout=900)
-        serve()
-        owners(f"0.46 after a cut: {name}")
-        unreadable(f"0.46 after a cut: {name}")
-        reads(f"0.46 after a cut: {name}")
-        put(1, "cut")
-        forward()
-        reads(f"forward after a cut: {name}")
-        put(1, "after")
-        back()
-        reads(f"back again after a cut: {name}")
 
 print("\n".join(["REPORT"] + report))

@@ -179,6 +179,8 @@ let
           if zpool import -f -d /dev data 2>/dev/null; then
             zfs load-key -L file:///var/lib/test-data.key data/enc
             zfs mount data/enc/data
+            # as on a box, whose tmpfiles rules run once the pool is mounted
+            systemd-tmpfiles --create --prefix=/data
             exit 0
           fi
         ''}
@@ -249,6 +251,8 @@ let
         {
           # one name for the box in both its releases
           config.networking.hostName = lib.mkIf (older != [ ]) (lib.mkOverride 40 name);
+          # a test VM has no switch-to-configuration otherwise
+          config.system.switch.enable = lib.mkIf (older != [ ]) (lib.mkForce true);
         }
         (lib.optionalAttrs old {
           environment.etc.next.source = nodes."${name}next".system.build.toplevel;

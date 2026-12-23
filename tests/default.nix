@@ -1091,7 +1091,7 @@ in
   storage-protected = vm "storage" "protected" { timeout = 1200; };
   # boxes of 0.46 and of this release together, under either Worker
   storage-mixed = vm "storage" "mixed" { timeout = 2400; };
-  # one box taken from 0.46 to this release and back, with the power cut on the way (not yet run)
+  # one box taken from 0.46 to this release and back, with the power cut on the way; it reports what it reads and asserts little yet
   storage-goback = vm "storage" "goback" { timeout = 3600; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
