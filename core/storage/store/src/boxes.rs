@@ -567,7 +567,7 @@ impl DirStore {
     /// delete or other locking mutations recursively. Network work belongs
     /// outside this boundary; callbacks recheck state before authorizing it.
     pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact())}
-    pub fn finish_purges(&self)->io::Result<()>{self.with_authority_lock(|store|crate::purge::resume(store.root()))}
+    pub fn finish_purges(&self)->io::Result<usize>{self.with_authority_lock(|store|crate::purge::resume(store.root()))}
     pub fn reconcile_reference_index(&self)->io::Result<bool>{self.with_authority_lock(|store|crate::retention::reconcile_pin_index(store.root()))}
     pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T> {
         if !self.writable || self.remote.is_some() {
