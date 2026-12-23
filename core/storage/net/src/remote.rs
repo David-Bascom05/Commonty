@@ -432,7 +432,9 @@ impl RemoteStore {
                     // request at all. Signed by the box; replayed, it denies
                     // no more than dropping the answer would
                     Err(e) => match Answer::open(&bytes, &self.key, &[0; 32]) {
-                        Ok(a) if a.status == Status::Bad => return Ok(a),
+                        Ok(a) if a.status == Status::Bad => {
+                            return Err(io::Error::new(io::ErrorKind::Unsupported, String::from_utf8_lossy(&a.body).into_owned()))
+                        }
                         _ => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
                     },
                 },
@@ -646,17 +648,16 @@ impl PieceStore for RemoteStore {
         if limit == 0 || limit > 1024 || after.len() > crate::wire::MOST_NAME {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid inventory page"));
         }
-        let ans = self.call(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec())?;
-        let names = match ans.status {
-            Status::Ok => names_of(&ans.body),
+        let names = match self.ok(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec()) {
+            Ok(body) => names_of(&body),
             // a box from before pages (0.46) lists a folder whole
-            Status::Bad => {
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => {
                 let mut all = names_of(&self.ok(Op::List, prefix, 0, 0, vec![])?);
                 all.sort();
                 all.dedup();
                 commonty_storage::boxes::page_of(all, after, limit)?
             }
-            _ => return Err(answered(prefix, ans)),
+            Err(e) => return Err(e),
         };
         if names.len() > limit || names.iter().any(|n| !n.starts_with(prefix) || n.as_str() <= after || !crate::server::name_ok(n))
             || names.windows(2).any(|w| w[0] >= w[1]) {
