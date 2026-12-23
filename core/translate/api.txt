@@ -1,0 +1,125 @@
+# commonty-translate: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(feature = "stand-in")] pub mod standin
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: En
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: Zh
+crate: pub mod engine
+crate: pub mod pack
+crate: pub use engine::
+crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
+crate::audio: impl Default for Noise
+crate::audio: impl Noise
+crate::audio: impl Noise :: pub fn hear(&mut self, pcm: &[i16])
+crate::audio: impl Noise :: pub fn threshold(&self) -> f32
+crate::audio: pub const RATE: usize
+crate::audio: pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize>
+crate::commit: #[derive(Debug, Default)] pub struct Committer
+crate::commit: impl Committer
+crate::commit: impl Committer :: pub fn committed(&self) -> String
+crate::commit: impl Committer :: pub fn offer(&mut self, translation: &str, last: bool)
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Options
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)] pub struct Options :: pub speakers: bool
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk :: pub listen_only: bool
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk :: pub mine: Lang
+crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk :: pub theirs: Lang
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Broke { detail: String }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Busy
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Languages
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Memory { need_mb: u64, free_mb: u64 }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Models { file: String }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: NotLoaded
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Error :: Unsupported
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Behind { ms: u64, lost_ms: u64 }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Done { line: u64 }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Failed { error: Error, say: String }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Heard { line: u64, lang: Lang, solid: String, open: String }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Speaker { line: u64, speaker: u32 }
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String }
+crate::engine: impl Drop for Engine
+crate::engine: impl Engine
+crate::engine: impl Engine :: pub fn feed(&self, pcm: &[i16])
+crate::engine: impl Engine :: pub fn load(folder: &Path, options: Options) -> Result<Engine, Error>
+crate::engine: impl Engine :: pub fn mute(&self, on: bool)
+crate::engine: impl Engine :: pub fn start(&self, talk: Talk) -> Result<Receiver<Event>, Error>
+crate::engine: impl Engine :: pub fn stop(&self)
+crate::engine: impl Engine :: pub fn unload(&self)
+crate::engine: impl std::error::Error for Error
+crate::engine: impl std::fmt::Display for Error
+crate::engine: pub struct Engine
+crate::engine: pub trait Translator: Send
+crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, Error>
+crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
+crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang
+crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub last: bool
+crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub line: u64
+crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub text: String
+crate::listen: impl Follower
+crate::listen: impl Follower :: pub fn hear(&mut self, pcm: &mut[i16], end: bool) -> Result<Option<Phrase>, Error>
+crate::listen: impl Follower :: pub fn into_recogniser(self) -> Box<dyn Recogniser>
+crate::listen: impl Follower :: pub fn new(asr: Box<dyn Recogniser>) -> Self
+crate::listen: pub struct Follower
+crate::listen: pub trait Recogniser: Send
+crate::listen: pub trait Recogniser: Send :: fn finish(&mut self) -> Result<String, Error>
+crate::listen: pub trait Recogniser: Send :: fn hear(&mut self, pcm: &[i16]) -> Result<String, Error>
+crate::listen: pub trait Recogniser: Send :: fn pause(&self) -> bool
+crate::listen: pub trait Voices: Send
+crate::listen: pub trait Voices: Send :: fn hear(&mut self, pcm: &[i16])
+crate::listen: pub trait Voices: Send :: fn line(&mut self) -> Option<u32>
+crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part
+crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Listen
+crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Speakers
+crate::pack: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Translate
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub model: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub name: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub part: Part
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub sha256: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub size: u64
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model :: pub changed: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model :: pub licence: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model :: pub name: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model :: pub notice: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Model :: pub source: String
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub files: Vec<File>
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub models: Vec<Model>
+crate::pack: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub version: u32
+crate::pack: impl File
+crate::pack: impl File :: pub fn check(&self, path: &Path) -> Result<(), Error>
+crate::pack: impl Pack
+crate::pack: impl Pack :: pub fn files(&self, options: Options) -> impl Iterator<Item = &File>
+crate::pack: impl Pack :: pub fn memory_mb(&self, options: Options) -> u64
+crate::pack: impl Pack :: pub fn present(&self, folder: &Path, options: Options) -> Result<(), Error>
+crate::pack: pub fn licence_text(licence: &str) -> Option<&'static str>
+crate::pack: pub fn pack() -> &'static Pack
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
+crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub slow: Duration
+crate::standin: impl Engine
+crate::standin: impl Engine :: pub fn stand_in(options: Options, plan: Plan) -> Result<Engine, Error>
+crate::standin: impl Recogniser for Script
+crate::standin: impl Translator for Phrasebook
+crate::standin: impl Voices for Turns
+crate::standin: pub const SCRIPT: [(u32, &str, &str); 5]
+crate::talk: impl Drop for Held
+crate::talk: impl Running
+crate::talk: impl Running :: pub fn finish(self) -> Option<Models>
+crate::talk: impl Running :: pub fn is_over(&self) -> bool
+crate::talk: impl Running :: pub fn start(models: Models, talk: Talk) -> (Running, Receiver<Event>)
+crate::talk: impl Sound
+crate::talk: impl Sound :: pub fn feed(&self, pcm: &[i16])
+crate::talk: impl Sound :: pub fn mute(&self, on: bool)
+crate::talk: pub struct Running
+crate::talk: pub struct Running :: pub sound: Arc<Sound>
+crate::talk: pub struct Sound
+crate::text: pub fn detect(s: &str) -> Lang
+crate::text: pub fn ends_clause(s: &str) -> bool
+crate::text: pub fn ends_sentence(s: &str) -> bool
+crate::text: pub fn is_han(c: char) -> bool
+crate::text: pub fn key(unit: &str) -> String
+crate::text: pub fn units(s: &str) -> Vec<String>

@@ -803,6 +803,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-translate" = rec {
+      packageId = "commonty-translate";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-translate";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-transport" = rec {
       packageId = "commonty-transport";
       build = internal.buildRustCrateWithFeatures {
@@ -9936,6 +9946,46 @@ rec {
           }
         ];
 
+      };
+      "commonty-translate" = rec {
+        crateName = "commonty-translate";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/translate; };
+        libName = "commonty_translate";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            features = [ "stand-in" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
       };
       "commonty-transport" = rec {
         crateName = "commonty-transport";

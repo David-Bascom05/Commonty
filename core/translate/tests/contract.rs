@@ -1,0 +1,235 @@
+//! What the engine promises the app, through its public API, one promise a
+//! test. The stand-in's words come from the real lines, commits and threads.
+
+use commonty_translate::pack::{self, File, Part};
+use commonty_translate::standin::{Plan, SCRIPT};
+use commonty_translate::{Engine, Error, Event, Lang, Options, Talk};
+use std::collections::BTreeMap;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+const TALK: Talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
+const SECOND: usize = 16_000;
+
+fn engine() -> Engine {
+    Engine::stand_in(Options { speakers: true }, Plan::default()).unwrap()
+}
+
+/// A talk of so many seconds, fed as fast as it goes
+fn talk(engine: &Engine, talk: Talk, seconds: usize) -> Vec<Event> {
+    let events = engine.start(talk).unwrap();
+    for _ in 0..seconds {
+        engine.feed(&[0; SECOND]);
+    }
+    engine.stop();
+    events.iter().collect()
+}
+
+fn whole(events: &[Event], heard: bool) -> BTreeMap<u64, (Lang, String)> {
+    let mut out = BTreeMap::new();
+    for e in events {
+        match e {
+            Event::Heard { line, lang, solid, .. } if heard => drop(out.insert(*line, (*lang, solid.clone()))),
+            Event::Translated { line, lang, solid, .. } if !heard => drop(out.insert(*line, (*lang, solid.clone()))),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn both_sides_are_heard_and_translated_line_by_line() {
+    let events = talk(&engine(), TALK, 28);
+    let (heard, translated) = (whole(&events, true), whole(&events, false));
+    for (i, (_, said, translation)) in SCRIPT.iter().enumerate() {
+        let (from, to) = if i % 2 == 0 { (Lang::Zh, Lang::En) } else { (Lang::En, Lang::Zh) };
+        assert_eq!(heard[&(i as u64)], (from, said.to_string()));
+        assert_eq!(translated[&(i as u64)], (to, translation.to_string()));
+    }
+}
+
+#[test]
+fn solid_words_only_grow() {
+    let events = talk(&engine(), TALK, 25);
+    let mut solid: BTreeMap<(bool, u64), String> = BTreeMap::new();
+    let mut open_seen = false;
+    for e in &events {
+        let (key, new, open) = match e {
+            Event::Heard { line, solid, open, .. } => ((true, *line), solid, open),
+            Event::Translated { line, solid, open, .. } => ((false, *line), solid, open),
+            _ => continue,
+        };
+        open_seen |= !open.is_empty();
+        let before = solid.insert(key, new.clone()).unwrap_or_default();
+        assert!(new.starts_with(&before), "{before:?} became {new:?}");
+    }
+    assert!(open_seen, "words that may still change are given too");
+}
+
+#[test]
+fn a_line_ends_once_with_all_of_it_solid_and_its_speaker_told() {
+    let events = talk(&engine(), TALK, 20);
+    let mut done = Vec::new();
+    let mut speakers = Vec::new();
+    for e in &events {
+        match e {
+            Event::Heard { line, .. } | Event::Translated { line, .. } => assert!(!done.contains(line)),
+            Event::Speaker { line, speaker } => {
+                assert!(!done.contains(line));
+                speakers.push(*speaker);
+            }
+            Event::Done { line } => done.push(*line),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(done, (0..done.len() as u64).collect::<Vec<_>>());
+    assert!(done.len() >= 3);
+    assert_eq!(speakers[..3], [0, 1, 0]);
+}
+
+#[test]
+fn listen_only_never_translates_my_own_words() {
+    let events = talk(&engine(), Talk { listen_only: true, ..TALK }, 25);
+    assert!(whole(&events, true).values().any(|(lang, _)| *lang == Lang::En), "mine are still written down");
+    assert!(whole(&events, false).values().all(|(lang, _)| *lang == Lang::En));
+}
+
+#[test]
+fn feeding_never_waits_and_never_grows_without_end() {
+    let engine = Engine::stand_in(Options::default(), Plan { slow: Duration::from_millis(300), ..Plan::default() }).unwrap();
+    let events = engine.start(TALK).unwrap();
+    let from = Instant::now();
+    for _ in 0..600 {
+        engine.feed(&[0; SECOND]); // ten minutes at once: far more than may wait
+    }
+    assert!(from.elapsed() < Duration::from_secs(5));
+    engine.stop();
+    assert!(events.iter().any(|e| matches!(e, Event::Behind { lost_ms, .. } if lost_ms > 0)), "lost sound is told");
+}
+
+#[test]
+fn feeding_does_not_wait_for_a_talk_that_is_ending() {
+    let engine = std::sync::Arc::new(Engine::stand_in(Options::default(), Plan { slow: Duration::from_millis(1500), ..Plan::default() }).unwrap());
+    let _events = engine.start(TALK).unwrap();
+    engine.feed(&[0; SECOND]);
+    let stopping = std::thread::spawn({
+        let engine = engine.clone();
+        move || engine.stop()
+    });
+    while !stopping.is_finished() {
+        let from = Instant::now();
+        engine.feed(&[0; 160]);
+        assert!(from.elapsed() < Duration::from_millis(1000));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stopping.join().unwrap();
+}
+
+#[test]
+fn what_is_fed_while_muted_is_not_heard() {
+    let engine = engine();
+    let events = engine.start(TALK).unwrap();
+    engine.mute(true);
+    engine.feed(&[0; SECOND * 10]);
+    engine.stop();
+    assert_eq!(events.iter().count(), 0);
+}
+
+#[test]
+fn one_talk_at_a_time_and_another_after_it() {
+    let engine = engine();
+    let first = engine.start(TALK).unwrap();
+    assert_eq!(engine.start(TALK).err(), Some(Error::Busy));
+    engine.stop();
+    drop(first);
+    let events = talk(&engine, TALK, 8);
+    assert_eq!(whole(&events, true)[&0].1, SCRIPT[0].1, "each talk starts afresh, its lines from 0");
+}
+
+#[test]
+fn two_languages_must_differ() {
+    assert_eq!(engine().start(Talk { theirs: Lang::En, ..TALK }).err(), Some(Error::Languages));
+}
+
+#[test]
+fn a_model_that_breaks_ends_the_talk_with_a_sentence() {
+    let engine = Engine::stand_in(Options::default(), Plan { break_after: Some(3), ..Plan::default() }).unwrap();
+    let events: Vec<Event> = {
+        let receiver: Receiver<Event> = engine.start(TALK).unwrap();
+        for _ in 0..20 {
+            engine.feed(&[0; SECOND]);
+        }
+        receiver.iter().collect() // ends though nobody called `stop`
+    };
+    let failed = events.iter().filter(|e| matches!(e, Event::Failed { .. })).count();
+    assert_eq!(failed, 1);
+    let Some(Event::Failed { say, .. }) = events.last() else { panic!("{:?}", events.last()) };
+    assert_eq!(say, "The translator stopped working. Start it again.");
+    engine.stop();
+    assert_eq!(engine.start(TALK).err(), Some(Error::NotLoaded));
+}
+
+#[test]
+fn after_unload_nothing_runs() {
+    let engine = engine();
+    let events = engine.start(TALK).unwrap();
+    engine.unload();
+    assert_eq!(events.iter().count(), 0, "the talk is over");
+    engine.feed(&[0; SECOND]);
+    assert_eq!(engine.start(TALK).err(), Some(Error::NotLoaded));
+}
+
+#[test]
+fn dropping_it_ends_the_talk() {
+    let engine = engine();
+    let events = engine.start(TALK).unwrap();
+    engine.feed(&[0; SECOND * 5]);
+    drop(engine);
+    assert!(matches!(events.iter().last(), Some(Event::Done { .. })), "and what was fed is still translated");
+}
+
+#[test]
+fn nobody_reading_the_events_does_not_stop_it() {
+    let engine = engine();
+    drop(engine.start(TALK).unwrap());
+    engine.feed(&[0; SECOND * 5]);
+    engine.stop();
+    assert!(engine.start(TALK).is_ok());
+}
+
+#[test]
+fn the_events_json_is_as_the_screen_reads_it() {
+    let json = |e: &Event| serde_json::to_string(e).unwrap();
+    let heard = Event::Heard { line: 3, lang: Lang::Zh, solid: "你好".into(), open: String::new() };
+    assert_eq!(json(&heard), r#"{"event":"heard","line":3,"lang":"zh","solid":"你好","open":""}"#);
+    let error = Error::Memory { need_mb: 1930, free_mb: 900 };
+    let failed = Event::Failed { say: error.to_string(), error };
+    assert!(json(&failed).starts_with(r#"{"event":"failed","error":{"kind":"memory","need_mb":1930,"free_mb":900},"say":"Not enough free memory"#));
+    assert_eq!(serde_json::from_str::<Talk>(r#"{"theirs":"zh","mine":"en"}"#).unwrap(), TALK);
+}
+
+#[test]
+fn every_file_of_the_pack_has_a_hash_a_model_and_a_licence_with_its_words() {
+    let pack = pack::pack();
+    for f in &pack.files {
+        assert!(f.size > 0 && f.sha256.len() == 64 && f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(!f.name.contains('/') && !f.name.contains('\\') && !f.name.starts_with('.'), "a name, never a path");
+        let model = pack.models.iter().find(|m| m.name == f.model).expect("its model is listed");
+        assert!(pack::licence_text(&model.licence).is_some_and(|t| t.len() > 500));
+    }
+    assert!(pack.files(Options::default()).all(|f| f.part != Part::Speakers));
+}
+
+#[test]
+fn a_file_that_is_not_the_right_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x");
+    std::fs::write(&path, "abc").unwrap();
+    let file = |sha256: &str, size| File { name: "x".into(), size, sha256: sha256.into(), part: Part::Listen, model: String::new() };
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(file(abc, 3).check(&path), Ok(()));
+    let wrong = Err(Error::Models { file: "x".into() });
+    assert_eq!(file(abc, 4).check(&path), wrong);
+    assert_eq!(file(&abc.replace('b', "c"), 3).check(&path), wrong);
+    assert_eq!(file(abc, 3).check(&dir.path().join("none")), wrong);
+}

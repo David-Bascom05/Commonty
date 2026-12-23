@@ -1,0 +1,257 @@
+//! One talk: a thread listens, another translates, so that a slow translation
+//! never keeps words from being heard. Between them only the newest words of
+//! a line are worth translating.
+
+use crate::audio::RATE;
+use crate::commit::Committer;
+use crate::engine::{Models, Translator};
+use crate::listen::{Follower, Phrase, Recogniser, Voices};
+use crate::{Error, Event, Lang, Talk};
+use std::collections::VecDeque;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use zeroize::Zeroize;
+
+/// Sound heard at once
+const STEP: usize = RATE * 240 / 1000;
+/// Sound that may wait
+const ROOM: usize = RATE * 30;
+/// Late enough to say so, and near enough to say it is over
+const BEHIND: Duration = Duration::from_secs(4);
+const CAUGHT_UP: Duration = Duration::from_secs(2);
+
+/// The microphone's side
+pub struct Sound {
+    held: Mutex<Held>,
+    more: Condvar,
+}
+
+struct Held {
+    pcm: Vec<i16>,
+    /// when the first of `pcm` was fed
+    since: Option<Instant>,
+    lost: usize,
+    muted: bool,
+    over: bool,
+}
+
+impl Sound {
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn feed(&self, pcm: &[i16]) {
+        let mut h = self.held();
+        if h.muted || h.over || pcm.is_empty() {
+            return;
+        }
+        let room = pcm.len().min(ROOM - h.pcm.len());
+        h.pcm.extend_from_slice(&pcm[..room]);
+        h.lost += pcm.len() - room;
+        h.since.get_or_insert_with(Instant::now);
+        self.more.notify_one();
+    }
+
+    pub fn mute(&self, on: bool) {
+        self.held().muted = on;
+    }
+
+    /// Nothing more is coming
+    fn close(&self) {
+        self.held().over = true;
+        self.more.notify_one();
+    }
+
+    /// Nobody will hear what is still here
+    fn abandon(&self) {
+        let mut h = self.held();
+        h.pcm.zeroize();
+        h.over = true;
+        self.more.notify_one();
+    }
+
+    /// Moves the next step's sound into `to`: when it was fed, how much was
+    /// lost before it, and whether it is the last
+    fn take(&self, to: &mut Vec<i16>) -> (Instant, usize, bool) {
+        let mut h = self.held();
+        while h.pcm.len() < STEP && !h.over {
+            h = self.more.wait(h).unwrap_or_else(PoisonError::into_inner);
+        }
+        let n = h.pcm.len().min(STEP);
+        to.extend_from_slice(&h.pcm[..n]);
+        let fed = h.since.unwrap_or_else(Instant::now);
+        let left = h.pcm.len() - n;
+        h.pcm.copy_within(n.., 0);
+        h.pcm[left..].zeroize();
+        h.pcm.truncate(left);
+        // sound comes as fast as it is spoken
+        h.since = (left > 0).then(|| fed + Duration::from_millis((n * 1000 / RATE) as u64));
+        (fed, std::mem::take(&mut h.lost), h.over && left == 0)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.pcm.zeroize();
+    }
+}
+
+#[derive(Default)]
+struct Waiting {
+    phrases: VecDeque<(Phrase, Option<u32>, Instant)>,
+    lost: usize,
+    over: Option<Result<(), Error>>,
+}
+
+type Phrases = Arc<(Mutex<Waiting>, Condvar)>;
+
+fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
+    phrases.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type Ears = (Box<dyn Recogniser>, Option<Box<dyn Voices>>);
+
+pub struct Running {
+    pub sound: Arc<Sound>,
+    ears: JoinHandle<Result<Ears, Error>>,
+    mouth: JoinHandle<Result<Box<dyn Translator>, Error>>,
+}
+
+impl Running {
+    pub fn start(models: Models, talk: Talk) -> (Running, Receiver<Event>) {
+        // the room for all of it from the start, so it never moves in memory and leaves a copy
+        let held = Held { pcm: Vec::with_capacity(ROOM), since: None, lost: 0, muted: false, over: false };
+        let sound = Arc::new(Sound { held: Mutex::new(held), more: Condvar::new() });
+        let phrases = Phrases::default();
+        let (events, receiver) = channel();
+        let (s, p) = (sound.clone(), phrases.clone());
+        let ears = std::thread::spawn(move || {
+            let heard = caught(|| listen(&s, &p, models.recogniser, models.voices));
+            lock(&p).over = Some(heard.as_ref().map(|_| ()).map_err(Clone::clone));
+            p.1.notify_one();
+            heard
+        });
+        let s = sound.clone();
+        // only this thread sends events, so the order holds and `Failed` is the last
+        let mouth = std::thread::spawn(move || {
+            let said = caught(|| translate(&phrases, &events, models.translator, talk));
+            if let Err(error) = &said {
+                s.abandon();
+                let _ = events.send(Event::Failed { error: error.clone(), say: error.to_string() });
+            }
+            said
+        });
+        (Running { sound, ears, mouth }, receiver)
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.ears.is_finished() && self.mouth.is_finished()
+    }
+
+    /// `None`: a model broke, and none is worth keeping
+    pub fn finish(self) -> Option<Models> {
+        self.sound.close();
+        let (ears, mouth) = (self.ears.join(), self.mouth.join());
+        let (Ok(Ok((recogniser, voices))), Ok(Ok(translator))) = (ears, mouth) else { return None };
+        Some(Models { recogniser, translator, voices })
+    }
+}
+
+/// A panic is an error like any other: the other thread must not wait for
+/// this one, and the person must be told
+fn caught<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|p| {
+        let detail = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(ToString::to_string));
+        Err(Error::Broke { detail: detail.unwrap_or_default() })
+    })
+}
+
+fn listen(sound: &Sound, phrases: &Phrases, recogniser: Box<dyn Recogniser>, mut voices: Option<Box<dyn Voices>>) -> Result<Ears, Error> {
+    let mut follower = Follower::new(recogniser);
+    let mut pcm = Vec::with_capacity(STEP);
+    loop {
+        let (fed, lost, end) = sound.take(&mut pcm);
+        if lost > 0 {
+            lock(phrases).lost += lost;
+        }
+        if let Some(v) = &mut voices {
+            v.hear(&pcm);
+        }
+        let phrase = follower.hear(&mut pcm, end);
+        pcm.zeroize();
+        if let Some(phrase) = phrase? {
+            let speaker = voices.as_mut().filter(|_| phrase.last).and_then(|v| v.line());
+            let mut w = lock(phrases);
+            if w.phrases.back().is_some_and(|(p, _, _)| p.line == phrase.line) {
+                w.phrases.pop_back();
+            }
+            w.phrases.push_back((phrase, speaker, fed));
+            phrases.1.notify_one();
+        }
+        if end {
+            return Ok((follower.into_recogniser(), voices));
+        }
+    }
+}
+
+fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn Translator>, talk: Talk) -> Result<Box<dyn Translator>, Error> {
+    // nobody reading any more is no error: the talk goes on until `stop`
+    let send = |e| {
+        let _ = events.send(e);
+    };
+    let mut line = Line::default();
+    let mut behind = false;
+    loop {
+        let ((phrase, speaker, fed), lost) = {
+            let mut w = lock(phrases);
+            loop {
+                if let Some(next) = w.phrases.pop_front() {
+                    break (next, std::mem::take(&mut w.lost));
+                }
+                match &w.over {
+                    Some(Ok(())) => return Ok(translator),
+                    Some(Err(e)) => return Err(e.clone()),
+                    None => {}
+                }
+                w = phrases.1.wait(w).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let n = phrase.line;
+        // a line's language is that of its first words worth translating, or
+        // half a translation would be in the wrong one
+        let lang = *line.lang.get_or_insert(phrase.lang);
+        send(Event::Heard { line: n, lang, solid: phrase.text.clone(), open: String::new() });
+        if !(talk.listen_only && lang == talk.mine) {
+            let to = if lang == talk.mine { talk.theirs } else { talk.mine };
+            let solid = line.committer.committed();
+            let made = translator.translate(lang, to, &phrase.text, &solid, phrase.last)?;
+            line.committer.offer(&made, phrase.last);
+            let solid = line.committer.committed();
+            let open = made.strip_prefix(&solid).unwrap_or_default().to_string();
+            send(Event::Translated { line: n, lang: to, solid, open });
+        }
+        if line.committer.committed().is_empty() {
+            line.lang = None; // nothing is written yet: the next words may still say otherwise
+        }
+        if phrase.last {
+            if let Some(speaker) = speaker {
+                send(Event::Speaker { line: n, speaker });
+            }
+            send(Event::Done { line: n });
+            line = Line::default();
+        }
+        let late = fed.elapsed();
+        if late > BEHIND || (behind && late < CAUGHT_UP) || lost > 0 {
+            behind = late > BEHIND;
+            send(Event::Behind { ms: if behind { late.as_millis() as u64 } else { 0 }, lost_ms: (lost * 1000 / RATE) as u64 });
+        }
+    }
+}
+
+#[derive(Default)]
+struct Line {
+    lang: Option<Lang>,
+    committer: Committer,
+}
