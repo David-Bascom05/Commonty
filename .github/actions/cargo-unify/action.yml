@@ -1,0 +1,25 @@
+name: cargo-unify
+description: >
+  One set of features for every outside crate, whatever the job selects:
+  Cargo's feature-unification = workspace, so a lock file change rebuilds what
+  it changes, not all that stands on a crate whose features it turned on.
+  Cargo has it on nightly only, so a pinned nightly cargo drives the stable
+  rustc the job installed. rustc, build scripts and crates that probe for
+  nightly see stable. For test jobs, never for what is shipped.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # the nightly of stable 1.100's own days
+        NIGHTLY: nightly-2026-11-05
+      run: |
+        rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update
+        # cargo alone, ahead on PATH: that toolchain's rustc stays off it
+        d="$RUNNER_TEMP/cargo-unify"
+        mkdir -p "$d"
+        cp "$(rustup which --toolchain "$NIGHTLY" cargo)" "$d/"
+        if command -v cygpath > /dev/null; then d=$(cygpath -w "$d"); fi
+        echo "$d" >> "$GITHUB_PATH"
+        echo "CARGO_UNSTABLE_FEATURE_UNIFICATION=true" >> "$GITHUB_ENV"
+        echo "CARGO_RESOLVER_FEATURE_UNIFICATION=workspace" >> "$GITHUB_ENV"
