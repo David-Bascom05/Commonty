@@ -318,14 +318,23 @@ signed time evidence), and who may read what beyond the drive's side.
 
 ## Status
 
-Still to do, in order: full disks, torn and lost writes and an old client beside
-a new one (the first two need the client on the simulator's disk); years-deep
-histories, where cost and size must level off; the client behind the
-interfaces below, so the fast mode runs it and not a mirror. The speed target
-of 40 years a second is not met: see A year of traffic.
+Done: the simulator with its faults and operations, shrinking, coverage
+counters and the speed test; the real client on a failing disk, against harmed
+boxes and beside a released client; years of history; and fixes for the four
+full-disk bugs, the shared conflict names and most of the upload slowdown.
 
-The gate asserts only what holds with the bugs above standing. As each is
-fixed, its test in `found.rs` fails: make it `mended` and widen `gate.rs`.
+Not done:
+
+- The speed target of 40 simulated years a second: about 12 on 4 cores. See A
+  year of traffic.
+- The fast mode still mirrors the client's commit rules; the real-client mode
+  compares them. See The client itself in the fast mode.
+- A box that answers falsely over the network, slow disks, space being freed
+  after deletion, and who may read what beyond the drive's side.
+- The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
+  only what holds with them standing: as each is fixed, its test in `found.rs`
+  fails; make it `mended` and widen `gate.rs`. `files-drive` at 2dc4a528 fails
+  one of its own tests (`threat_a_folder_onto_a_name_just_left_loses_nothing`).
 
 ## What the drive could give the simulator
 
