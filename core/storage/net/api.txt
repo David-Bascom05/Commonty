@@ -827,9 +827,10 @@ crate::resource: impl Budget :: pub fn new(frames: usize, connections: usize) ->
 crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) -> Self
 crate::resource: impl Default for PeerCache
 crate::resource: impl PeerCache
+crate::resource: impl PeerCache :: pub const HOLD: Duration
 crate::resource: impl PeerCache :: pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation
 crate::resource: impl PeerCache :: pub fn forget(&self)
-crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
 crate::resource: impl<T> Said<T>
 crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
 crate::resource: pub const BUSY_WAIT: Duration

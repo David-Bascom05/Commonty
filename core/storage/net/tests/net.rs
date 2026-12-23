@@ -3772,6 +3772,32 @@ fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
 }
 
+// What a box remembers of another being away runs on the clock its silence
+// runs on. On two clocks a box back for a while was still taken for away, and
+// when the silence was long enough its pieces were rebuilt though it had them
+// (storage-expiry, 2026-12-23: a second counts for a minute there)
+#[test]
+fn a_box_that_is_back_is_not_remembered_as_away_past_its_silence() {
+    let (mut w, listed) = World::listed(2);
+    let b = &w.boxes[0];
+    let repairer = |scale: u64| {
+        let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+            "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
+            "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "time_scale": scale,
+        })).unwrap();
+        Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone())
+    };
+    let (fast, real) = (repairer(60), repairer(1));
+    let up = |r: &Repairer| r.fleet().places.iter().filter(|p| p.up).count();
+    w.stop(1);
+    assert_eq!((up(&fast), up(&real)), (1, 1));
+    w.start(1);
+    // half a minute of the fast clock, and more
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(up(&fast), 2, "back, and still taken for away");
+    assert_eq!(up(&real), 1, "asked again within half a minute: each disk of a box would");
+}
+
 // An owner whose turn comes when the round is over: its stripes are not begun,
 // and its first is the first of the next round
 #[test]

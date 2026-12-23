@@ -605,12 +605,13 @@ impl Repairer {
     pub fn fleet(&self) -> Fleet {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
+        let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
             if *i == 0 { return (Said::of(st.free()), Said::Silent); }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
-            self.peers.observe((*key, route_id), || self.peers.ask(key, st.as_ref(), members.ways.len(), self.cfg.time_scale))
+            self.peers.observe((*key, route_id), hold, || self.peers.ask(key, st.as_ref(), members.ways.len(), self.cfg.time_scale))
         });
         let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
         let t = now();
