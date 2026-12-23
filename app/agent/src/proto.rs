@@ -453,7 +453,8 @@ pub enum Risk {
     Restack { repo: String, number: u64 },
     /// a repository's commits sent to GitHub
     Mirror { repo: String, to: String },
-    RunWorkflow { repo: String, workflow: String },
+    /// `with`: the branch or tag and the inputs, as the question shows them
+    RunWorkflow { repo: String, workflow: String, with: String },
     /// a pull request merged or queued, or the queue's setting changed
     /// (`number` 0)
     Merge { repo: String, number: u64 },
@@ -511,7 +512,7 @@ impl Risk {
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::Restack { repo, number } => format!("rewrite the branches of the pull requests stacked at #{number} of {repo}"),
             Risk::Mirror { repo, to } => format!("send {repo}'s branches and tags to {to} on GitHub"),
-            Risk::RunWorkflow { repo, workflow } => format!("run the workflow {workflow} of {repo}"),
+            Risk::RunWorkflow { repo, workflow, with } => format!("run the workflow {workflow} of {repo}{with}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
             Risk::DeletePackage { repo, registry, name, version } => {
@@ -688,6 +689,36 @@ struct Talk {
     asks: Option<Risk>,
 }
 
+// a name a program chose, as a question to the person may show it: nothing
+// that could read as more of the question
+fn shown(s: &str) -> Result<String, String> {
+    if (1..=200).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/:".contains(&b)) {
+        Ok(s.into())
+    } else {
+        Err(format!("{s:?}: not a name to ask about"))
+    }
+}
+
+// what a run by hand is run on and with; all of it is in the question, so
+// what does not fit is refused, never cut
+fn run_with(action: &serde_json::Value) -> Result<String, String> {
+    let mut with = match action.get("ref") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(b) => format!(" on {}", shown(b.as_str().ok_or("not a branch or tag")?)?),
+    };
+    if let Some(inputs) = action.get("inputs").and_then(serde_json::Value::as_object) {
+        for (k, v) in inputs {
+            let v = v.as_str().ok_or("an input is text")?;
+            // quoted, its newlines and marks escaped
+            with.push_str(&format!(", {}={v:?}", shown(k)?));
+        }
+    }
+    if with.len() > 600 {
+        return Err("too many inputs to ask about: run it in the app".into());
+    }
+    Ok(with)
+}
+
 fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let s = |k: &str| action.get(k).and_then(serde_json::Value::as_str);
     let what = s("do").ok_or("not an action")?;
@@ -719,8 +750,12 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let number = action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0);
     let asks = match what {
         "restack" => Some(Risk::Restack { repo: r.into(), number }),
-        "mirrorGitHub" => Some(Risk::Mirror { repo: r.into(), to: s("to").ok_or("to which repository?")?.into() }),
-        "runWorkflow" => Some(Risk::RunWorkflow { repo: r.into(), workflow: s("workflow").ok_or("which workflow?")?.into() }),
+        "mirrorGitHub" => Some(Risk::Mirror { repo: r.into(), to: shown(s("to").ok_or("to which repository?")?)? }),
+        "runWorkflow" => Some(Risk::RunWorkflow {
+            repo: r.into(),
+            workflow: shown(s("workflow").ok_or("which workflow?")?)?,
+            with: run_with(action)?,
+        }),
         _ => None,
     };
     if asks.is_some() && action.get("owner").is_some() {
@@ -1254,6 +1289,18 @@ mod tests {
     fn rewriting_a_stack_and_sending_to_github_are_asked_about() {
         let risk = |v: serde_json::Value| Request::GitTalk { action: v }.risk().map(|r| r.words());
         assert_eq!(risk(json!({ "do": "runWorkflow", "repo": "t", "workflow": "release.yml" })).unwrap(), "run the workflow release.yml of t");
+        assert_eq!(
+            risk(json!({ "do": "runWorkflow", "repo": "t", "workflow": "release.yml", "ref": "beta", "inputs": { "to": "prod\nof x" } })).unwrap(),
+            "run the workflow release.yml of t on beta, to=\"prod\\nof x\""
+        );
+        // a name that would read as more of the question is not asked about
+        for bad in [
+            json!({ "do": "runWorkflow", "repo": "t", "workflow": "a.yml of x\nAllow" }),
+            json!({ "do": "runWorkflow", "repo": "t", "workflow": "a.yml", "inputs": { "x": "y".repeat(700) } }),
+            json!({ "do": "mirrorGitHub", "repo": "t", "to": "a/b and nothing else" }),
+        ] {
+            assert!(Request::GitTalk { action: bad.clone() }.check().is_err(), "{bad}");
+        }
         assert_eq!(risk(json!({ "do": "restack", "repo": "t", "number": 3 })).unwrap(), "rewrite the branches of the pull requests stacked at #3 of t");
         assert_eq!(risk(json!({ "do": "mirrorGitHub", "repo": "t", "to": "octo/t" })).unwrap(), "send t's branches and tags to octo/t on GitHub");
         assert!(Request::GitTalk { action: json!({ "do": "restack", "repo": "t", "number": 3, "owner": "bo" }) }.check().is_err());
