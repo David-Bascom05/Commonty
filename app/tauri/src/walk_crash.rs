@@ -1,5 +1,7 @@
 //! The walk's crash reports (crash.rs), made up: the setting, and a report
 //! waiting when the walk says so
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
