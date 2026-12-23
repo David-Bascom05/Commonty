@@ -14,6 +14,7 @@ crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
 crate: pub mod rules
+crate: pub mod sdk
 crate: pub mod search
 crate: pub use commonty_ai_runtime as runtime
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class
@@ -515,6 +516,30 @@ crate::rules: pub const SERVICES: &[&str]
 crate::rules: pub fn check(mode: Mode, member: &Rules, program: Option<&Rules>, r: &Request, in_folder: bool) -> Decision
 crate::rules: pub fn part_glob(p: &str, s: &str) -> bool
 crate::rules: pub fn path_glob(pattern: &str, path: &str) -> bool
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where :: Cloud
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where :: Local
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Chat { messages: Vec<Message>, task: Option<String>, route: Option<String>, tools: Vec<Tool>, stream: bool}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: ContextSearch { query: String, services: Vec<String>, limit: usize}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Embed { texts: Vec<String> }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Models { task: Option<String>}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Provenance { answer: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionEvents { session: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionSend { session: String, message: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStart { where_: Where, folder: Option<String>, repo: Option<String>, mode: Mode}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStop { session: String }
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: AnswersAreTheAppsOwn
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Bounds(&'static str)
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotAnAiRequest
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotJson
+crate::sdk: pub const MOST_MESSAGES: usize
+crate::sdk: pub const MOST_SEARCH: usize
+crate::sdk: pub const MOST_TEXT: usize
+crate::sdk: pub const MOST_TEXTS: usize
+crate::sdk: pub const MOST_TOOLS: usize
+crate::sdk: pub fn parse(bytes: &[u8]) -> Result<Request, Refused>
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub domain: String
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub snippet: String
