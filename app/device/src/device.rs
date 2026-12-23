@@ -1544,7 +1544,10 @@ mod tests {
         assert!(open().is_err());
         keep_settings(dir.path(), &s).unwrap();
         assert_eq!(open().unwrap().unwrap().0, s);
-        assert_eq!(std::fs::read(dir.path().join("settings.json.unreadable-1")).unwrap(), b"x");
+        // each damaged one is still there, the one cut short first
+        for (n, was) in [(1, &b"{\"idle"[..]), (2, b"x")] {
+            assert_eq!(std::fs::read(dir.path().join(format!("settings.json.unreadable-{n}"))).unwrap(), was);
+        }
     }
 
     use commonty_app_keystore::FileStore;
