@@ -381,3 +381,59 @@ fn a_damaged_users_log_and_no_network_leave_the_app_and_its_files() {
         d.lock(Why::Asked);
     }
 }
+
+// The network lost and found again with the app open: said at the next look,
+// not at the hourly ask
+#[test]
+fn a_lost_network_is_said_at_the_next_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    // whether the service answers goes with the network
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let asked_at = format!("http://{}", listener.local_addr().unwrap());
+    let answering = up.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            if answering.load(Ordering::SeqCst) {
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        }
+    });
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let d = w.device_asking("laptop", Arc::new(Http::new(&url)), Some(asked_at));
+    d.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let shown = d.sign_in(&SignIn::Prepare).unwrap();
+    d.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+
+    let home = || Some("home".to_string());
+    assert_eq!(d.watch_online(home()), None, "all answering");
+    up.store(false, Ordering::SeqCst);
+    assert_eq!(d.watch_online(home()), None, "nothing changed that would ask");
+    assert_eq!(d.watch_online(None), Some(true), "the network lost");
+    assert!(d.status().offline);
+    up.store(true, Ordering::SeqCst);
+    assert_eq!(d.watch_online(Some("cafe".into())), Some(false), "back, on another network");
+    assert!(!d.status().offline);
+
+    // and the sitting's own look, told as it happens, ended by the lock
+    let (tx, rx) = std::sync::mpsc::channel();
+    up.store(false, Ordering::SeqCst);
+    d.online.ask_soon(crate::device::now() + 3600);
+    d.look_at_network(move |offline| tx.send(offline).unwrap());
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(true));
+    d.lock(Why::Asked);
+    // the look ends, and lets go of what it was told with
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
+}
