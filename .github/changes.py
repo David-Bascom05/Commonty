@@ -20,7 +20,8 @@ import units
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt",
+          ".github/tests/test_apt.py", ".github/units.py", ".github/tests/test_units.py",
           ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
           ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
@@ -82,7 +83,7 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
-                                  ".github/proven.py"],
+                                  ".github/proven.py", ".github/test-run.py", ".github/tests/test_test_run.py"],
     "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test

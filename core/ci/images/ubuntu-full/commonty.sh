@@ -22,13 +22,14 @@ useradd -m -u 1001 -s /bin/bash -G adm,users,systemd-journal,docker runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 chmod 440 /etc/sudoers.d/runner
 
-# the job's request comes through fw_cfg: its driver, from the kernel's
-# extra modules, for the kernel the image boots
+# the job's request comes through fw_cfg on QEMU: its driver, from the
+# kernel's extra modules, for the kernel the image boots. On Cloud Hypervisor
+# it is on a disk, and the result leaves over vsock
 kernel=$(cat $P/kernel)
 [ -d /lib/modules/$kernel ] || { echo "the image's kernel is not $kernel"; exit 1; }
 install -D -m644 -t /lib/modules/$kernel/kernel/drivers/firmware $P/modules/*
 depmod $kernel
-echo qemu_fw_cfg > /etc/modules-load.d/commonty-ci.conf
+printf 'qemu_fw_cfg\nvmw_vsock_virtio_transport\n' > /etc/modules-load.d/commonty-ci.conf
 
 # a job's disk is larger than the image: the root grows to it at boot
 cat > /etc/systemd/system/commonty-growroot.service <<'EOF'
@@ -46,10 +47,12 @@ EOF
 cat > /etc/systemd/system/commonty-ci-guest.service <<EOF
 [Unit]
 Description=Commonty CI job
-After=local-fs.target network-online.target docker.service commonty-growroot.service
-Wants=network-online.target
-# booted by the executor only: the job's request comes in through fw_cfg
-ConditionPathExists=/sys/firmware/qemu_fw_cfg/by_name/opt/commonty/ci-request/raw
+After=local-fs.target network-online.target docker.service commonty-growroot.service systemd-udev-settle.service
+Wants=network-online.target systemd-udev-settle.service
+# booted by the executor only: the job's request comes in on a disk (Cloud
+# Hypervisor; its name is there once udev has settled) or through fw_cfg (QEMU)
+ConditionPathExists=|/dev/disk/by-id/virtio-cmtci-request
+ConditionPathExists=|/sys/firmware/qemu_fw_cfg/by_name/opt/commonty/ci-request/raw
 [Service]
 Type=oneshot
 ExecStart=$(jq -r .exporter $P/guest.json) guest

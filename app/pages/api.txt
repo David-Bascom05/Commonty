@@ -34,6 +34,45 @@ crate::pages: pub fn unhex(s: &str) -> Option<DocId>
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use sync_::
+crate::pages::comments: impl Pages
+crate::pages::comments: pub const MAX_COMMENT: usize
+crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
+crate::pages::db: impl Pages
+crate::pages::db: pub const MAX_CELL: usize
+crate::pages::db: pub const MAX_COLUMNS: usize
+crate::pages::db: pub const MAX_ROWS: usize
+crate::pages::db: pub fn from_cell(c: &Cell) -> Value
+crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
+crate::pages::sync_: #[derive(Default)] pub struct Syncing
+crate::pages::sync_: impl Chain
+crate::pages::sync_: impl Chain :: pub fn listed_at(&self, d: &DeviceKey, at: u64) -> bool
+crate::pages::sync_: impl Chain :: pub fn position(&self) -> u64
+crate::pages::sync_: impl Chain :: pub fn revoked_at(&self, d: &DeviceKey) -> Option<u64>
+crate::pages::sync_: impl Pages
+crate::pages::sync_: impl Pages :: pub fn after_edit(&mut self, o: &mut dyn Objects, now_ms: u64) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn flush_if_due(&mut self, o: &mut dyn Objects, now_ms: u64, force: bool) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn problems(&self) -> &[String]
+crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
+crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String>
+crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
+crate::pages::sync_: impl Record for Chain
+crate::pages::sync_: pub const ROOT: &str
+crate::pages::sync_: pub trait Objects
+crate::pages::sync_: pub trait Objects :: fn age_secs(&self, _path: &str) -> Option<u64>
+crate::pages::sync_: pub trait Objects :: fn chain(&self) -> Chain
+crate::pages::sync_: pub trait Objects :: fn delete(&mut self, _path: &str) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn device(&self) -> DeviceKey
+crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
+crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Option<Vec<u8>>
+crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
+crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>

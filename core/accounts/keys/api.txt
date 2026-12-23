@@ -77,6 +77,44 @@ crate::content: pub use recovery::
 crate::content: pub use recovery::export_shared as export_recovery
 crate::content: pub use recovery::export_shared_streaming as export_recovery_streaming
 crate::content: pub use stream::StreamingEdit
+crate::content::recovery: #[derive(Clone, Default, Serialize, Deserialize)] pub struct PlainProgress
+crate::content::recovery: #[derive(Clone, Default, Serialize, Deserialize)] pub struct ScrubProgress
+crate::content::recovery: impl AdmissionMemo
+crate::content::recovery: impl Content<'_>
+crate::content::recovery: impl Content<'_> :: pub fn export_recovery_roots(&self) -> Result<Vec<u8>, String>
+crate::content::recovery: impl Content<'_> :: pub fn import_recovery_roots(&mut self, bytes:&[u8]) -> Result<(), String>
+crate::content::recovery: impl Content<'_> :: pub fn maintain_recovery(&mut self) -> Result<bool, String>
+crate::content::recovery: impl Content<'_> :: pub fn scrub_recovery(&mut self) -> Result<bool, String>
+crate::content::recovery: impl Content<'_> :: pub fn scrub_recovery_page(&mut self, previous:Option<&ScrubProgress>, budget:u64) -> Result<ScrubStep, String>
+crate::content::recovery: impl Content<'_> :: pub fn set_recovery_work_budget(&mut self, bytes:u64)
+crate::content::recovery: impl Content<'_> :: pub fn verify_recovery_sample(&self, cursor:usize) -> Result<Option<usize>, String>
+crate::content::recovery: impl Content<'_> :: pub fn verify_recovery_sample_page(&self, cursor:usize, previous:Option<&PlainProgress>, budget:u64) -> Result<PlainStep, String>
+crate::content::recovery: impl Content<'_> :: pub fn verify_synthetic_recovery(&self) -> Result<(), String>
+crate::content::recovery: impl History
+crate::content::recovery: pub fn export_shared(disks:&commonty_storage::recovery::Disks, personal:&[(String, commonty_storage::recovery::Snapshot)], destination:&std::path::Path) -> Result<usize, String>
+crate::content::recovery: pub fn export_shared_streaming(disks:&commonty_storage::recovery::Disks, keys:&commonty_storage::keys::Keys, destination:&std::path::Path) -> Result<usize, String>
+crate::content::recovery: pub struct PlainStep
+crate::content::recovery: pub struct PlainStep :: pub checked_bytes:u64
+crate::content::recovery: pub struct PlainStep :: pub complete:bool
+crate::content::recovery: pub struct PlainStep :: pub cursor:usize
+crate::content::recovery: pub struct PlainStep :: pub next_cursor:Option<usize>
+crate::content::recovery: pub struct PlainStep :: pub progress:Option<PlainProgress>
+crate::content::recovery: pub struct PlainStep :: pub started:u64
+crate::content::recovery: pub struct ScrubStep
+crate::content::recovery: pub struct ScrubStep :: pub checked_bytes:u64
+crate::content::recovery: pub struct ScrubStep :: pub complete:bool
+crate::content::recovery: pub struct ScrubStep :: pub progress:ScrubProgress
+crate::content::recovery: pub struct ScrubStep :: pub started:u64
+crate::content::stream: #[derive(Serialize, Deserialize)] pub struct StreamingEdit
+crate::content::stream: impl Content<'_>
+crate::content::stream: impl Content<'_> :: pub fn append_streaming_edit(&self, progress:&mut StreamingEdit, plain:&[u8]) -> Result<(), String>
+crate::content::stream: impl Content<'_> :: pub fn begin_streaming_edit(&mut self, mut edit:FileEdit, total:u64) -> Result<StreamingEdit, String>
+crate::content::stream: impl Content<'_> :: pub fn finish_streaming_edit(&mut self, progress:&StreamingEdit) -> Result<String, String>
+crate::content::stream: impl Drop for StreamingEdit
+crate::content::stream: impl StreamingEdit
+crate::content::stream: impl StreamingEdit :: pub fn complete(&self) -> bool
+crate::content::stream: impl StreamingEdit :: pub fn namespace(&self) -> &Namespace
+crate::content::stream: impl StreamingEdit :: pub fn offset(&self) -> u64
 crate::net: #[derive(Debug)] pub enum Posted
 crate::net: #[derive(Debug)] pub enum Posted :: At(u64)
 crate::net: #[derive(Debug)] pub enum Posted :: Behind(u64)

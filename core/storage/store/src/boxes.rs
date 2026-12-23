@@ -33,6 +33,28 @@ pub fn says_absent(e: &io::Error) -> bool {
         && (e.raw_os_error().is_some() || e.get_ref().is_some_and(|i| i.is::<Absent>()))
 }
 
+/// This device's or box's own word that it did not ask: its allowance for the
+/// relay is spent (relay_budget.rs in core/storage/net). It says nothing of the
+/// store it was for, which is neither silent nor gone nor full by it
+#[derive(Debug)]
+pub struct NotAsked(pub String);
+impl std::fmt::Display for NotAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotAsked {}
+
+/// WouldBlock, as before the marker; other errors of that kind (a busy box, an
+/// index being rebuilt) are answers and carry none
+pub fn unasked(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, NotAsked(why))
+}
+
+pub fn not_asked(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<NotAsked>())
+}
+
 /// The answers of a store that keeps no retention: every question about
 /// commits, pins, grants and receipts is "no". For stores that really are
 /// none (a directory of join mail, a test's memory); a store that wraps
@@ -307,13 +329,28 @@ fn write_whole(
         .map(u64::from_le_bytes)
         .map_err(|_| io::Error::other("no randomness"))?;
     let tmp = tmp_dir.join(format!("{nonce:016x}"));
+    let done = write_and_rename(&tmp, &dest, bytes, faults, flushed);
+    // (a crash, played by `faults`, takes nothing away)
+    if done.is_err() && !faults.is_some_and(|f| f.crashed()) {
+        let _ = fs::remove_file(&tmp);
+    }
+    done?;
+    step(faults)?;
+    if flushed {
+        sync_dir(&dir)?;
+    }
+    Ok(())
+}
+
+fn write_and_rename(tmp: &Path, dest: &Path, bytes: &[u8], faults: Option<&Faults>, flushed: bool) -> io::Result<()> {
+    let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
     step(faults)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     // readable by this user alone from the first moment: keys go through here
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
+    let mut f = options.open(tmp)?;
     let half = bytes.len() / 2;
     step(faults)?;
     f.write_all(&bytes[..half])?;
@@ -325,13 +362,9 @@ fn write_whole(
     }
     drop(f);
     step(faults)?;
-    fs::rename(&tmp, &dest)?;
-    crate::note_change(&dest);
-    crate::note_change(&tmp);
-    step(faults)?;
-    if flushed {
-        sync_dir(&dir)?;
-    }
+    fs::rename(tmp, dest)?;
+    crate::note_change(dest);
+    crate::note_change(tmp);
     Ok(())
 }
 
