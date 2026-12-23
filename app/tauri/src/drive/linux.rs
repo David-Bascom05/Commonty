@@ -65,6 +65,11 @@ pub(crate) struct Linux {
     spaces: HeldSpaces,
     // the files told as waiting to upload
     waiting: Mutex<std::collections::HashSet<Spot>>,
+    // the files said not to be saved, the retries' random part, and whether
+    // a box answered at the last turn
+    stuck: Mutex<std::collections::HashSet<Spot>>,
+    salt: u64,
+    online: AtomicBool,
 }
 
 static LINUX: OnceLock<Arc<Linux>> = OnceLock::new();
@@ -517,6 +522,16 @@ impl Linux {
     fn commit(&self, device: &Device) {
         let fs = &self.fs;
         let now = commonty_app_device::device::now();
+        {
+            let online = device.net.answering_any();
+            let mut stage = lock(&fs.stage);
+            stage.set_salt(self.salt);
+            if online && !self.online.swap(online, Ordering::SeqCst) {
+                stage.network_changed();
+            }
+            self.online.store(online, Ordering::SeqCst);
+        }
+        tell_stuck(fs, &mut lock(&self.stuck), now);
         let leftovers = lock(&self.leftovers).as_ref().is_some_and(|l| !l.is_empty());
         let due = !lock(&fs.stage).plan(&fs.snap().tree, now).is_empty();
         if !due && !leftovers && self.found.load(Ordering::SeqCst) {
@@ -858,6 +873,20 @@ pub(crate) fn tell_waiting(fs: &Fs, was: &mut std::collections::HashSet<Spot>) {
     *was = now;
 }
 
+/// A save that has failed for this long is said where the person sees it,
+/// once: their file manager told them it was saved
+const SAY_AFTER: u64 = 5 * 60;
+
+pub(crate) fn tell_stuck(fs: &Fs, said: &mut std::collections::HashSet<Spot>, now: u64) {
+    let waiting = lock(&fs.stage).waiting();
+    said.retain(|s| waiting.iter().any(|w| w.0 == *s));
+    for (at, w) in waiting {
+        if now >= w.since + SAY_AFTER && said.insert(at.clone()) {
+            fs.backend().tell(Notice::Refused(at, format!("not uploaded yet, still trying: {}", w.why)));
+        }
+    }
+}
+
 /// Each file closed and not committed yet sealed to the account as a
 /// staged save (storage's staging.rs), so a quit or a crash loses nothing:
 /// taken in at the next unlock. While locked too: it needs no secret
@@ -947,6 +976,10 @@ pub(crate) fn start(app: &AppHandle) {
         told: Mutex::new(Vec::new()),
         spaces: HeldSpaces::default(),
         waiting: Mutex::new(Default::default()),
+        stuck: Mutex::new(Default::default()),
+        // without it, devices that failed together try again together
+        salt: commonty_storage::crypto::random_bytes::<8>().map(u64::from_le_bytes).unwrap_or(0),
+        online: AtomicBool::new(true),
     });
     if LINUX.set(l.clone()).is_err() {
         return;
