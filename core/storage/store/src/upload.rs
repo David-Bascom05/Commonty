@@ -8,6 +8,7 @@
 //! `write_stripe`: a crash anywhere leaves only strays that clean_strays finds.
 //! A sync may run between any two steps, and the client may be closed and
 //! opened again: nothing deletes the pieces of an upload under way.
+use super::whole::Opens;
 use super::*;
 use crate::keys::DeviceKey;
 use crate::pipeline::PieceFile;
@@ -186,6 +187,7 @@ pub struct Upload {
     pub(super) rec: BundleRec,
     pub(super) target: (u64, u64),
     pub(super) source: Source,
+    pub(super) opens: Opens,
     pub(super) device: Arc<dyn DeviceKey>,
     pub(super) signers: Signers,
     pub(super) view: PlaceView,
@@ -308,7 +310,7 @@ impl Client {
     /// Bundles on this device still to go up: sealed, and an open one with
     /// anything in it. Quick: counted in memory.
     pub fn waiting_uploads(&self) -> usize {
-        self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed || (b.state == BundleState::Open && b.len > 0)).count()
+        self.cat.bundles.values().filter(|b| (b.state == BundleState::Sealed && !self.stays_here(b)) || (b.state == BundleState::Open && b.len > 0)).count()
     }
 
     /// The next sealed bundle to go up, if there is one and this device is
@@ -321,7 +323,7 @@ impl Client {
     /// bundle that cannot go up never holds the others back.
     pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload> {
         self.account.member(&self.device.public())?;
-        let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed);
+        let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed && !self.stays_here(b));
         let rec = after
             .and_then(|a| sealed().filter(|b| b.id > *a).min_by_key(|b| b.id))
             .or_else(|| sealed().min_by_key(|b| b.id))?
@@ -330,6 +332,7 @@ impl Client {
         Some(Upload {
             large: self.own_home.is_some() && self.holds_large_file(&rec),
             source: Source::Cache(self.cache_path(&rec.id)),
+            opens: self.opens(&rec),
             direct: None,
             keep: None,
             more: false,
@@ -428,7 +431,8 @@ impl Upload {
     }
 
     /// The boxes' room asked, the ratio settled, the pieces cut and signed,
-    /// their places chosen: slow, and with no client.
+    /// their places chosen: slow, and with no client. Tampered or Corrupt:
+    /// the bytes do not open whole (`Client::set_apart`)
     pub fn prepare(self) -> Result<Prepared, Error> {
         let (mut places, totals) = self.view.places_and_totals();
         if self.view.protected {
@@ -456,6 +460,9 @@ impl Upload {
             Source::Memory(b) if b.len() as u64 >= rec.len => b.clone(),
             Source::Memory(_) => return Err(Error::Corrupt("a bundle shorter than said")),
         };
+        if !self.opens.all(&bytes[..rec.len as usize]) {
+            return Err(Error::Tampered("a chunk in it does not open"));
+        }
         let (plen, files) = pipeline::pieces(&rec.id, &bytes[..rec.len as usize], k as usize, m as usize)?;
         let keep = self.keep.map(|dir| (dir, bytes));
         let mut st = Stripe {

@@ -92,6 +92,8 @@ impl Device {
         let mut failed: Option<[u8; 32]> = None;
         // cached bundles found not whole on the boxes, and when: asked again later
         let mut unsure: std::collections::HashMap<[u8; 32], Instant> = Default::default();
+        // cached bundles that do not read here: they stay
+        let mut kept: std::collections::HashSet<[u8; 32]> = Default::default();
         let mut not_before = Instant::now();
         // the look for pieces missing on the boxes, under way
         let mut look = Look { at: None, not_before: Instant::now() };
@@ -120,7 +122,7 @@ impl Device {
             self.tell_due();
             if !unsent {
                 wait = 0;
-                self.reclaim_cache(&mut unsure);
+                self.reclaim_cache(&mut unsure, &mut kept);
                 self.look_a_while(&mut look, !unsure.is_empty(), || writes.now().count != count);
                 writes.wait(count, Duration::from_secs(5));
                 continue;
@@ -138,7 +140,7 @@ impl Device {
                     self.sender.set(|s| {
                         s.error = None;
                     });
-                    self.reclaim_cache(&mut unsure);
+                    self.reclaim_cache(&mut unsure, &mut kept);
                 }
                 // a sync has the client: its turn first
                 Ok(false) => std::thread::sleep(Duration::from_millis(200)),
@@ -275,7 +277,10 @@ impl Device {
         while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
             let bundle = job.bundle();
             let step = || -> Result<(), String> {
-                let p = job.prepare().map_err(|e| e.to_string())?;
+                let p = match job.prepare() {
+                    Err(commonty_storage::Error::Tampered(_) | commonty_storage::Error::Corrupt(_)) if self.with_client_mut_bg(|c| c.set_apart(&bundle).map_err(|e| e.to_string()))? => return Ok(()),
+                    p => p.map_err(|e| e.to_string())?,
+                };
                 if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }

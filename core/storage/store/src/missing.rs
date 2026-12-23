@@ -201,7 +201,8 @@ impl Client {
 
     /// The files, by the name they are listed under, that two looks at least a
     /// day apart found too short on the boxes to be read, and this device
-    /// cannot send again.
+    /// cannot send again; and those with a chunk here that does not open and
+    /// is on no box.
     pub fn files_not_on_boxes(&self) -> Vec<String> {
         self.files_not_on_boxes_read().unwrap_or_default()
     }
@@ -210,12 +211,13 @@ impl Client {
     /// never "none" for "not known"
     pub fn files_not_on_boxes_read(&self) -> Result<Vec<String>, Error> {
         let f = self.found()?;
-        let lost: HashSet<Hash> = f
+        let mut lost: HashSet<Hash> = f
             .lost
             .iter()
             .filter(|(_, first)| f.looked_at.saturating_sub(**first) >= LOOKS_APART)
             .filter_map(|(id, _)| crate::stripe::unhex(id))
             .collect();
+        lost.extend(self.cat.bundles.values().filter(|b| self.stays_here(b)).map(|b| b.id));
         if lost.is_empty() {
             return Ok(Vec::new());
         }

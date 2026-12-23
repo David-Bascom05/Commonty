@@ -837,6 +837,13 @@ crate::client::upload: impl Upload :: pub fn bundle(&self) -> Hash
 crate::client::upload: impl Upload :: pub fn prepare(self) -> Result<Prepared, Error>
 crate::client::upload: pub struct Prepared
 crate::client::upload: pub struct Upload
+crate::client::whole: impl Client
+crate::client::whole: impl Client :: pub fn opens(&self, rec: &BundleRec) -> Opens
+crate::client::whole: impl Client :: pub fn reads_here(&self, bundle: &Hash) -> bool
+crate::client::whole: impl Client :: pub fn set_apart(&mut self, bundle: &Hash) -> Result<bool, Error>
+crate::client::whole: impl Opens
+crate::client::whole: impl Opens :: pub fn all(&self, bytes: &[u8]) -> bool
+crate::client::whole: pub struct Opens
 crate::codec: #[derive(Default)] pub struct Writer
 crate::codec: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::codec: impl Writer
