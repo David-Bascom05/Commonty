@@ -9,6 +9,11 @@ use commonty_app_core::settings::Settings;
 use tauri::State;
 use zeroize::Zeroizing;
 
+// Every command but those a locked window may call answers only in the
+// sitting it was asked in (`Device::in_one_sitting`): `gated` (lib.rs) has
+// refused it while locked, and this refuses it when a lock came while it ran.
+// A test below holds every command to it
+
 #[tauri::command(async)]
 pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
@@ -20,20 +25,20 @@ pub fn status(device: State<'_, Device>) -> Status {
 }
 
 #[tauri::command(async)]
-pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String> {
+pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String> { device.in_one_sitting(|| {
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
         Some(space) => device.shared_things(&space),
     }
-}
+})}
 
 #[tauri::command(async)]
-pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> {
+pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
     if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
-}
+})}
 
 /// The PIN is taken into memory that is wiped when the call ends
 /// (app/NOTES.md, The device PIN)
@@ -83,10 +88,10 @@ const STANDING_WAIT: std::time::Duration = std::time::Duration::from_millis(1500
 /// The device PIN changed: the current one, then the new; both arrive in
 /// memory that is wiped when the call ends
 #[tauri::command(async)]
-pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String> {
+pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String> { device.in_one_sitting(|| {
     device.activity();
     device.change_pin(&pin, &new_pin)
-}
+})}
 
 /// Off the window's thread: a program's request under way may hold the
 /// state a while, and the window never waits on it
@@ -108,7 +113,7 @@ pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String> {
 }
 
 #[tauri::command(async)]
-pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String> {
+pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String> { device.in_one_sitting(|| {
     device.activity();
     // everything in the account, downloaded into a folder the person picks
     // in the system's dialog (accounts.md, Closing an account): the window
@@ -137,7 +142,7 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
         }
     }
     device.manage(&action)
-}
+})}
 
 #[tauri::command(async)]
 pub fn set_setting(
@@ -156,6 +161,7 @@ pub fn set_setting(
     if crate::livecheck::said(&name, &value) {
         return Ok(device.settings());
     }
+    device.in_one_sitting(|| {
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
     if name.starts_with("crash") {
@@ -164,30 +170,31 @@ pub fn set_setting(
     // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
     if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
     Ok(settings)
+    })
 }
 
 /// Crash reports (docs/design/app.md, Crash reports): the next waiting, to
 /// show as it would go, and Send, Don't send or Always send
 #[tauri::command(async)]
-pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     crate::crash::command(&device, &action)
-}
+})}
 
 /// Monty, the assistant in the corner: words and button ids in, typed
 /// records out (docs/design/monty.md). Nothing while locked.
 #[tauri::command(async)]
-pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
     device.activity();
     crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
-}
+})}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
 /// marking, labels, member mail, aliases
 /// Attaching, saving and opening a link go through the system's own
 /// dialogs and browser, from here: the window never names a file or a URL
 #[tauri::command(async)]
-pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> {
+pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     #[cfg(not(target_os = "android"))]
     use tauri_plugin_dialog::DialogExt;
     use tauri_plugin_opener::OpenerExt;
@@ -232,20 +239,20 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         }
         _ => device.mail(&action),
     }
-}
+})}
 
 /// Settings, Hardware: the member's own boxes ("this box is mine"), each
 /// up or down as this device last reached it
 #[tauri::command(async)]
-pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> {
+pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> { device.in_one_sitting(|| {
     device.activity();
     device.my_boxes()
-}
+})}
 
 /// The control Worker (control.rs): adding a box by the code its screen
 /// shows and its owner's view of it; an admin's key and the fleet's boxes
 #[tauri::command(async)]
-pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let text = |k: &str| action[k].as_str().map(str::to_string).ok_or(format!("{k} is missing"));
     fn json<T: serde::Serialize>(v: Result<T, String>) -> Result<serde_json::Value, String> {
@@ -273,35 +280,35 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "completeClaims" => json(device.complete_claims()),
         other => Err(format!("{other:?}: not a control action")),
     }
-}
+})}
 
 /// A box onto this account, by the name on its screen
 #[tauri::command(async)]
-pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String> {
+pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String> { device.in_one_sitting(|| {
     device.activity();
     device.add_box(&id)
-}
+})}
 
 /// The member's own name for one of its boxes
 #[tauri::command(async)]
-pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String> {
+pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String> { device.in_one_sitting(|| {
     device.activity();
     device.rename_box(&id, &name)
-}
+})}
 
 /// A box taken off the account: nothing new of the member's goes there, and
 /// its pieces on it move to other boxes over the next syncs
 #[tauri::command(async)]
-pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String> {
+pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String> { device.in_one_sitting(|| {
     device.activity();
     device.remove_box(&id)
-}
+})}
 
 /// What the account stores, spares included, against its limit
 #[tauri::command(async)]
-pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> {
+pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> { device.in_one_sitting(|| {
     device.storage_usage()
-}
+})}
 
 /// "Try now" on the offline banner: the services asked again, and a sync
 /// once they answer
@@ -316,17 +323,17 @@ pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::
 
 /// What an admin does for the fleet: members, invites, new admins
 #[tauri::command(async)]
-pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> {
+pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     device.admin(&action)
-}
+})}
 
 /// Git (docs/design/git.md, API): the member's own repositories, private
 /// ones included, mirrored from storage onto this device; other members'
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
+pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
@@ -345,7 +352,7 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
         eprintln!("git: {what} took {took} ms");
     }
     r
-}
+})}
 
 /// The add-a-device code read with this phone's camera, given to the
 /// window as if typed (Settings, Add a device). Not on computers
@@ -380,19 +387,19 @@ pub fn opened_code() -> Option<String> {
 /// action is checked at the window's edge (core's org.rs), and who may do
 /// what is worked out from the checked record (org.rs)
 #[tauri::command(async)]
-pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> {
+pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
     device.activity();
     device.org(&action)
-}
+})}
 
 /// Game servers (docs/design/games.md): the library is part of the page
 /// (screens/games), its covers fetched by games_covers.rs; the servers,
 /// their state and their running are games.rs
 #[tauri::command(async)]
-pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
@@ -409,23 +416,23 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     #[cfg(target_os = "android")]
     let _ = app;
     crate::games::live().handle(std::sync::Arc::new(crate::games::Live::new(&device)), &action)
-}
+})}
 
 /// Guests at game servers (docs/design/games.md, Guests): a link made,
 /// taken back, opened by a guest already here, a server left
 #[tauri::command(async)]
-pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     device.guests(&action)
-}
+})}
 
 /// Remote computers (docs/design/compute.md): made, listed, started,
 /// stopped, to Trash and back, purged
 #[tauri::command(async)]
-pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     device.computers(&action)
-}
+})}
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
@@ -437,7 +444,7 @@ pub fn agent(
     agent: State<'_, crate::agent::Agent>,
     action: serde_json::Value,
     pin: Option<Zeroizing<String>>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     use commonty_app_core::agent::Agent as Do;
     let action = Do::parse(action)?;
     match action {
@@ -473,7 +480,7 @@ pub fn agent(
             Ok(agent.state_now(&app))
         }
     }
-}
+})}
 
 // The time this thread has spent on a CPU (CLOCK_THREAD_CPUTIME_ID), which
 // a busy machine does not stretch: the wall clock counted every moment the
@@ -536,7 +543,7 @@ pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value
 /// Photos (docs/design/photos.md): the library, its views and changes;
 /// pictures come by the `photo:` scheme, not through here
 #[tauri::command(async)]
-pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
+pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     match action["do"].as_str() {
         // answered from this device's records; the month's tiles fetched behind
@@ -655,20 +662,20 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         _ => device.photos(&action),
     }
-}
+})}
 
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)
 #[tauri::command(async)]
-pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let out = device.pages(&action)?;
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
     }
     Ok(out)
-}
+})}
 
 /// A sync in a couple of seconds, one at a time however many saves come
 /// before it: what was just saved leaves the device behind the window's call
@@ -696,7 +703,7 @@ fn sync_soon(app: &tauri::AppHandle) {
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
-pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let later = |f: fn(&Device, &serde_json::Value), action: serde_json::Value| {
         device.behind("movies", move |s| f(s.device(), &action));
@@ -742,20 +749,20 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         _ => device.movies(&action),
     }
-}
+})}
 
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]
-pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     device.apps(&action)
-}
+})}
 
 /// Settings, Passwords (docs/design/passwords.md): the loopback server
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
-pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
@@ -768,7 +775,7 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
         return Ok(serde_json::json!({ "ok": true }));
     }
     device.passwords(&action)
-}
+})}
 
 #[cfg(test)]
 mod registered {
@@ -830,7 +837,7 @@ mod isolation {
 /// device is on, forwards from this computer, and joining through the
 /// system once the person approves it
 #[tauri::command(async)]
-pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let router = device.net.router().map(|r| r.0);
     let p = &device.privnet;
@@ -872,5 +879,24 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             Ok(serde_json::json!({ "ok": true }))
         }
         _ => Err("no such network action".into()),
+    }
+})}
+
+#[cfg(test)]
+mod sitting_tests {
+    use commonty_app_core::commands::{COMMANDS, WHILE_LOCKED};
+
+    // `activity` answers nothing, and `try_now` whether the services answer
+    const NOTHING_TO_HOLD_BACK: &[&str] = &["activity", "try_now"];
+
+    #[test]
+    fn every_command_answers_only_in_the_sitting_it_was_asked_in() {
+        let source = include_str!("commands.rs");
+        for name in COMMANDS.iter().filter(|c| !WHILE_LOCKED.contains(c) && !NOTHING_TO_HOLD_BACK.contains(c)) {
+            let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("no command {name} in commands.rs"));
+            let body = &source[at + 1..];
+            let body = &body[..body.find("\n#[tauri::command").unwrap_or(body.len())];
+            assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
+        }
     }
 }

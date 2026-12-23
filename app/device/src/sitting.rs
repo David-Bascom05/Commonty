@@ -98,6 +98,18 @@ impl Device {
         Some(Sitting { number: self.sitting()?, device: self.clone() })
     }
 
+    /// What `call` answers, if it began and ends in one sitting: a lock
+    /// while it ran (and an unlock after) takes the answer away. What it
+    /// already did stays done
+    pub fn in_one_sitting<T>(&self, call: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let began = self.sitting();
+        let answer = call();
+        if began.is_none() || self.sitting() != began {
+            return Err("locked".into());
+        }
+        answer
+    }
+
     /// Work of the service `name` behind the window, on a thread of its own,
     /// for this sitting: not begun while locked. If the sitting ended while
     /// it ran, the service forgets once more after it. Whether it began
@@ -115,6 +127,27 @@ mod tests {
     use crate::testing::{alone, PIN};
     use commonty_app_core::lock::Why;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn an_answer_is_given_only_in_the_sitting_it_was_asked_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        let ask = |meanwhile: &dyn Fn()| d.in_one_sitting(|| {
+            meanwhile();
+            Ok("content")
+        });
+        assert_eq!(ask(&|| ()), Err("locked".into()), "never unlocked");
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(ask(&|| ()), Ok("content"));
+        assert_eq!(ask(&|| d.lock(Why::Asked)), Err("locked".into()), "locked while it ran");
+        d.unlock(Some(PIN)).unwrap();
+        let again = || {
+            d.lock(Why::Asked);
+            d.unlock(Some(PIN)).unwrap();
+        };
+        assert_eq!(ask(&again), Err("locked".into()), "another sitting by the time it answers");
+        assert_eq!(d.in_one_sitting(|| Err::<(), _>("no such thing".into())), Err("no such thing".into()));
+    }
 
     // an app that never told the device anything of itself
     #[derive(Default)]

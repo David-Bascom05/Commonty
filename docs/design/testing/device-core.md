@@ -155,4 +155,8 @@ Shown to fail: with the check in `gated` taken out it names the calls that
 answer, and with `754e413`'s missing permission put back, every `guests` call.
 
 What it cannot see: a command of `WHILE_LOCKED` that answers more with data
-the run does not make, and a lock that happens while a call is running.
+the run does not make.
+
+A lock while a call runs: every other command answers through
+`Device::in_one_sitting`, which says `locked` if the sitting it was asked in
+is over (tested in `sitting.rs`), and a test holds every command to it.

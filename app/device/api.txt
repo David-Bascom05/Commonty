@@ -655,6 +655,7 @@ crate::signin: pub use commonty_accounts::Users
 crate::sitting: #[derive(Clone)] pub struct Sitting
 crate::sitting: impl Device
 crate::sitting: impl Device :: pub fn behind(&self, name: &'static str, f: impl FnOnce(&Sitting) + Send + 'static) -> bool
+crate::sitting: impl Device :: pub fn in_one_sitting<T>(&self, call: impl FnOnce() -> Result<T, String>) -> Result<T, String>
 crate::sitting: impl Device :: pub fn this_sitting(&self) -> Option<Sitting>
 crate::sitting: impl Memory
 crate::sitting: impl Sitting
