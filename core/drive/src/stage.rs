@@ -940,6 +940,11 @@ impl Stage {
                     }
                 }),
                 Some(Local::File { stage: None, moved: true, .. }) => self.overlay.remove(&s),
+                Some(Local::File { .. }) => self.overlay.set(&s, |l| {
+                    if let Local::File { file, .. } = l {
+                        *file = None;
+                    }
+                }),
                 _ => {}
             }
         }
@@ -1439,6 +1444,12 @@ impl Stage {
             file => {
                 // bytes being written go on being so where the file goes
                 let before = self.overlay.get(&a).and_then(|e| e.writing);
+                // new bytes left at the name of a file another device moved
+                // away: moving them moves them alone, not that file
+                let file = match file {
+                    Local::File { stage: Some(id), file: Some(n), moved: false, .. } if self.overlay.files.get(&n).is_some_and(|f| f.at != a) => Local::File { stage: Some(id), file: None, base: None, moved: false },
+                    f => f,
+                };
                 let n = match &file {
                     Local::File { file, .. } => *file,
                     _ => None,
