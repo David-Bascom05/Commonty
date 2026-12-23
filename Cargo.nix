@@ -1190,9 +1190,9 @@ rec {
       };
       "ammonia" = rec {
         crateName = "ammonia";
-        version = "4.2.5";
+        version = "4.2.7";
         edition = "2021";
-        sha256 = "06ck466fz1jx98b9sdp9lk19rpzmiyzdxi7hafndl1kw82ga8k5k";
+        sha256 = "0mi1acjafckv2h8p5klz771jimmcwpcqbyk1vwx2ywslamnfis26";
         authors = [
           "Michael Howell <michael@notriddle.com>"
         ];
