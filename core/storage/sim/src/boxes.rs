@@ -1,5 +1,5 @@
-//! The real storage client against boxes that rot, lose pieces and are
-//! wiped: three directory boxes, so two data pieces and a spare. While only
+//! The real storage client against boxes that rot, lose pieces, are wiped,
+//! go away for a while and come back with old contents: three directory boxes, so two data pieces and a spare. While only
 //! one box has been harmed since the last full repair, everything saved and
 //! uploaded reads back from the boxes, the device's own copy gone.
 use commonty_sim::{Fail, Model, Rng, Run};
@@ -19,6 +19,13 @@ pub enum Step {
     Wipe { on: u8 },
     /// one piece cut short
     Cut { on: u8, which: u16 },
+    /// the box unreachable until it returns
+    Leave { on: u8 },
+    Return,
+    /// the box's disk as it stands, kept
+    Keep { on: u8 },
+    /// the box back to what was kept, everything since lost
+    Stale { on: u8 },
     Repair,
     Restart,
 }
@@ -66,6 +73,20 @@ fn pieces(root: &Path, on: u8) -> Vec<PathBuf> {
     out
 }
 
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let target = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy(&e.path(), &target)?;
+        } else {
+            std::fs::copy(e.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn bytes(id: u64, len: u32) -> Vec<u8> {
     let mut r = Rng(id);
     (0..len.max(1)).map(|_| r.next_u64() as u8).collect()
@@ -90,8 +111,12 @@ impl Model for Boxes {
                     40..=51 => Step::Rot { on, which },
                     52..=59 => Step::Lose { on, which },
                     60..=65 => Step::Cut { on, which },
-                    66..=70 => Step::Wipe { on },
-                    71..=87 => {
+                    66..=68 => Step::Wipe { on },
+                    69..=72 => Step::Leave { on },
+                    73..=75 => Step::Return,
+                    76..=82 => Step::Keep { on },
+                    83..=89 => Step::Stale { on },
+                    90..=97 => {
                         on = r.below(3) as u8;
                         Step::Repair
                     }
@@ -132,14 +157,19 @@ fn drive(steps: &[Step], run: &mut Run) -> Result<(), Fail<Kind>> {
     // the box harmed since the last repair
     let mut harmed: Option<u8> = None;
     let mut client = Some(c);
+    let mut away: Option<u8> = None;
+    let mut kept: Option<u8> = None;
+    let at = |on: u8| t.path().join(format!("box{on}"));
+    let elsewhere = t.path().join("away");
     for (i, step) in steps.iter().enumerate() {
         run.step(i);
         run.say(|| format!("{step:?}"));
         let c = client.as_mut().expect("open");
         // a script cut down by shrinking may harm two boxes at once: not held
         // against the client, so left out
-        if let Step::Rot { on, .. } | Step::Lose { on, .. } | Step::Cut { on, .. } | Step::Wipe { on } = *step {
-            if harmed.is_some_and(|h| h != on) {
+        if let Step::Rot { on, .. } | Step::Lose { on, .. } | Step::Cut { on, .. } | Step::Wipe { on } | Step::Leave { on } | Step::Stale { on } = *step {
+            // a box that is away is left as it is
+            if harmed.is_some_and(|h| h != on) || away.is_some() {
                 continue;
             }
         }
@@ -178,12 +208,41 @@ fn drive(steps: &[Step], run: &mut Run) -> Result<(), Fail<Kind>> {
                 }
                 run.count("wiped");
             }
+            Step::Leave { on } => {
+                std::fs::rename(at(on), &elsewhere).map_err(|e| refused(&e))?;
+                away = Some(on);
+                harmed = Some(on);
+                run.count("left");
+            }
+            Step::Return => {
+                let Some(on) = away.take() else { continue };
+                // whatever was made in its place meanwhile is not the box
+                let _ = std::fs::remove_dir_all(at(on));
+                std::fs::rename(&elsewhere, at(on)).map_err(|e| refused(&e))?;
+            }
+            Step::Keep { on } => {
+                if away == Some(on) {
+                    continue;
+                }
+                let _ = std::fs::remove_dir_all(t.path().join("kept"));
+                copy(&at(on), &t.path().join("kept")).map_err(|e| refused(&e))?;
+                kept = Some(on);
+            }
+            Step::Stale { on } => {
+                if kept != Some(on) {
+                    continue;
+                }
+                harmed = Some(on);
+                std::fs::remove_dir_all(at(on)).map_err(|e| refused(&e))?;
+                copy(&t.path().join("kept"), &at(on)).map_err(|e| refused(&e))?;
+                run.count("stale");
+            }
             Step::Repair => {
                 run.op();
                 let r = c.repair(false).map_err(|e| refused(&e))?;
                 run.say(|| format!("  rebuilt {} bad {} waiting {} stuck {} no room {}", r.rebuilt, r.bad_pieces, r.waiting, r.stuck, r.no_room));
                 // nothing left over: every piece is whole again
-                if r.waiting == 0 && r.stuck == 0 && r.no_room == 0 {
+                if r.waiting == 0 && r.stuck == 0 && r.no_room == 0 && away.is_none() {
                     harmed = None;
                     run.count("repairs");
                 }

@@ -25,7 +25,7 @@ fn one_harmed_box_at_a_time_loses_nothing() {
         panic!("{}", story(seed, &steps, &outcome));
     }
     let counted = counted.into_inner().unwrap();
-    for what in ["harmed_pieces", "wiped", "repairs"] {
+    for what in ["harmed_pieces", "wiped", "left", "stale", "repairs"] {
         assert!(counted.get(what).is_some_and(|n| *n > 0), "{what} never happened: {counted:?}");
     }
 }

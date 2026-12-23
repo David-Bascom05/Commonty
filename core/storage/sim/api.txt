@@ -22,11 +22,15 @@ crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unre
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Wrong
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Cut { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Keep { on: u8 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Leave { on: u8 }
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Lose { on: u8, which: u16 }
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Put { name: u8, size: u32 }
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Repair
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restart
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Return
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rot { on: u8, which: u16 }
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Stale { on: u8 }
 crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Wipe { on: u8 }
 crate::boxes: impl Default for Boxes
 crate::boxes: impl Model for Boxes

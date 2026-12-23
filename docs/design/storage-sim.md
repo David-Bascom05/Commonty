@@ -308,11 +308,12 @@ would accept anything.
 
 `src/boxes.rs` runs the real client against three directory boxes (two data
 pieces and a spare) while pieces rot, are cut short or go missing and whole
-boxes are wiped, with repairs and restarts between. While only one box has
+boxes are wiped, go away for a while or come back with old contents (the stale
+box), with repairs and restarts between. While only one box has
 been harmed since the last full repair, everything uploaded reads back with
 the device's own copy gone. It holds: 200 runs and the gate and nightly runs
 found nothing. Appending is, to the client and the drive, a save of the longer
-file. Not covered: a box that answers falsely over the network, slow disks,
+file. Not covered: slow disks,
 space used returning after deletion (retention keeps it, and expiry needs
 signed time evidence), and who may read what beyond the drive's side.
 
@@ -329,8 +330,7 @@ Not done:
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
   compares them. See The client itself in the fast mode.
-- A box that answers falsely over the network, slow disks, space being freed
-  after deletion, and who may read what beyond the drive's side.
+- Slow disks, space being freed after deletion, and who may read what beyond the drive's side.
 - The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
   only what holds with them standing: as each is fixed, its test in `found.rs`
   fails; make it `mended` and widen `gate.rs`. `files-drive` at 2dc4a528 fails
