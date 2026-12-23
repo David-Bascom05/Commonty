@@ -3,6 +3,7 @@ of building (docs/design/repository-ci.md, VM tests' builds, Threats)."""
 import hashlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import tarfile
@@ -67,6 +68,79 @@ class Take(unittest.TestCase):
                        check=True, timeout=30)
         self.assertEqual(sorted(p.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file()),
                          ["nar/shared", "ours.narinfo"])
+
+
+class Timed(unittest.TestCase):
+    """`timed`, against a stand-in nix: which derivation it makes, and what it
+    says of it"""
+
+    DRV = "/nix/store/" + "a" * 32 + "-0-ubuntu-slim-root.drv"
+
+    def timed(self, plan, *args):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bin = pathlib.Path(tmp.name)
+        other = "/nix/store/" + "b" * 32 + "-ubuntu-slim-root-helper.drv"
+        (bin / "nix-store").write_text(f"#!/bin/sh\nprintf '%s\\n' {other} {self.DRV}\n")
+        (bin / "nix").write_text(f"""#!/bin/sh
+echo "$@" >> {bin}/calls
+case "$*" in *--dry-run*) echo '{plan}' >&2 ;; esac
+""")
+        for f in ("nix", "nix-store"):
+            (bin / f).chmod(0o755)
+        got = subprocess.run(["bash", str(ROOT / "tests/prebuilt.sh"), "timed", "ref.driver", *args],
+                             env={**os.environ, "PATH": f"{bin}:{os.environ['PATH']}"},
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        return got.stdout, (bin / "calls").read_text().splitlines()
+
+    def test_a_root_to_be_built_is_said_built(self):
+        out, calls = self.timed(f"this derivation will be built: {self.DRV}")
+        self.assertRegex(out, r"Ubuntu slim root built in \d+ s")
+        self.assertIn(f"build -L --no-link {self.DRV}^*", calls)
+
+    def test_a_stored_root_is_said_fetched_from_the_substituter(self):
+        out, calls = self.timed("this path will be fetched", "file:///x?trusted=true")
+        self.assertRegex(out, r"Ubuntu slim root fetched in \d+ s")
+        self.assertIn(f"build -L --no-link {self.DRV}^* --fallback --option extra-substituters "
+                      "file:///x?trusted=true", calls)
+
+
+class Make(unittest.TestCase):
+    """`make`, against a stand-in nix: the crates and the roots, each in its
+    own parts under its own pin"""
+
+    def test_the_slim_roots_are_pinned_apart_from_the_crates(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        top = pathlib.Path(tmp.name)
+        (top / "tests").mkdir()
+        (top / "tests/default.nix").write_text("")
+        h = "/nix/store/" + "a" * 32
+        closure = [f"{h}-rust_x-1.0.drv", f"{h}-0-ubuntu-slim-root.drv", f"{h}-other.drv"]
+        (top / "nix-store").write_text("#!/bin/sh\nprintf '%s\\n' " + " ".join(closure) + "\n")
+        # build says what it was given; copy writes a cache of it
+        (top / "nix").write_text(f"""#!/bin/sh
+case $1 in
+  build) shift 3; printf '%s\\n' "$@" ;;
+  copy) mkdir -p {top}/out/cache/nar; cat > {top}/out/cache/paths ;;
+  *) echo {h}-driver.drv ;;
+esac
+""")
+        for f in ("nix", "nix-store"):
+            (top / f).chmod(0o755)
+        got = subprocess.run(["bash", str(ROOT / "tests/prebuilt.sh"), "make", "out", "some-check"], cwd=top,
+                             env={**os.environ, "PATH": f"{top}:{os.environ['PATH']}"},
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        for pin, name, drv in (("prebuilt.json", "crates", closure[0]),
+                               ("prebuilt-root.json", "ubuntu-root", closure[1])):
+            parts = json.loads((top / "out" / pin).read_text())["parts"]
+            whole = b"".join((top / "out" / p["url"].rsplit("/", 1)[1]).read_bytes() for p in parts)
+            with tarfile.open(fileobj=io.BytesIO(whole)) as tar:
+                self.assertEqual(tar.extractfile("./paths").read().decode(), f"{drv}^*\n")
+            self.assertTrue(all(f"/ci-inputs-vm-{name}-" in p["url"] for p in parts))
+            self.assertIn(f"tests/{pin}", got.stdout)
 
 
 if __name__ == "__main__":

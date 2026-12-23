@@ -443,7 +443,11 @@ size or downloads) and named by their hashes in the tree:
   (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
   Nix takes a path from it only for that very derivation, so it needs no
   renewing to stay correct: what changed since it was made is built as
-  before. `vm-test` passes it to the builds as one more substituter.
+  before. `vm-test` passes it to the builds as one more substituter;
+- the Ubuntu slim roots that `ci-vm-ubuntu` and `ci-ubuntu-root` boot, the
+  same way but pinned apart (`tests/prebuilt-root.json`, made by the same
+  `prebuilt.sh make`), so only those two jobs download them. Each job says
+  whether its root was fetched or built, and in how long.
 
 What it saves, measured on 4 cores as GitHub's runners have (the six
 packages `public-ci-vm` builds, 1,255 crates and engines, 1.0 GiB stored):

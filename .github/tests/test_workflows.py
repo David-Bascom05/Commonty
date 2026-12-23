@@ -31,6 +31,14 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("self-hosted", text, path.name)
             self.assertNotIn("kvm\"]", text, path.name)
 
+    # steps.<id> of a step the action has not is empty, silently: a condition
+    # on it then holds, or not, for nothing
+    def test_every_action_reads_its_own_steps(self):
+        for path in sorted(GITHUB.glob("actions/*/action.yml")):
+            text = path.read_text()
+            ids = set(re.findall(r"(?m)^\s+(?:- )?id: *([\w-]+)", text))
+            self.assertEqual(set(re.findall(r"steps\.([\w-]+)\.", text)) - ids, set(), path.parent.name)
+
     def test_every_vm_test_runs_once_on_its_own_runner(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
         job = js["vm"]
