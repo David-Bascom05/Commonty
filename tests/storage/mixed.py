@@ -17,6 +17,7 @@ relay = str(nix["relay"])
 owner = str(nix["owner"])
 other = str(nix["other_owner"])
 older = set(cast(list[str], nix["older"]))
+direct = bool(nix.get("direct"))
 by_key = {b["key"]: n for n, b in boxes.items()}
 tpm: dict[str, str] = {}
 
@@ -159,10 +160,45 @@ faults: list[str] = []
 known_no_room: list[str] = []
 
 
+# the ends of a box's rounds of repair, seconds since 1970
+def round_ends(name):
+    said = named[name].succeed("journalctl -u commonty-storage --no-pager -o short-unix --since -11min | grep 'repair (disk' || true")
+    return sorted(float(line.split()[0]) for line in said.splitlines())
+
+
+# What the relay saw between a box that rebuilt at `at` and one that held the
+# piece: for the round that rebuilt and the one before, the holder's answers
+# to how much room it has, which a round begins with. (whether both rounds had
+# none, what to print). A box that is off is rebuilt around once two rounds in
+# a row asked in vain (service.rs, silence); one round is no loss, and an
+# answer that came and was not taken is none either
+def two_rounds_missed(by, holder, at):
+    ends = [e for e in round_ends(by) if e < at + 1]
+    after = [e for e in round_ends(by) if e >= at + 1][:1]
+    ends = (ends + after)[-3:]
+    if len(ends) < 3:
+        return False, f"{by} had {len(ends)} rounds to look at"
+    heard = json.loads(cloud.succeed("curl -sf http://127.0.0.1:8787/test/heard"))
+    lines, missed = [], 0
+    for begin, end in zip(ends, ends[1:]):
+        asks = [h for h in heard if h[1] == boxes[by]["ip"] and h[3] == boxes[holder]["key"] and begin * 1000 <= h[0] <= end * 1000]
+        rooms = [h for h in asks if h[2] == 7]
+        good = [h for h in rooms if h[4] == 200 and h[5] == 0 and h[7]]
+        missed += not good
+        lines.append(f"{end - begin:.0f} s to {end - at:+.0f} s: {len(good)} of {len(rooms)} answered, the slowest in {max([h[6] for h in rooms], default=0)} ms;"
+                     f" other frames that failed or were slow: {[h[2:] for h in asks if h[2] != 7][:6]}")
+    return missed == 2, f"{by}'s last two rounds and {holder}: " + " | ".join(lines)
+
+
 # every rebuild since the last look, said once. One of a piece the lost box
 # did not hold (`lost`: the names of those it did), or a second one for one
-# lost box, is a fault, shown with who holds what: a box took a request that
-# failed for a lost piece
+# lost box, is a fault, shown with who holds what and what the relay saw: a
+# box took a request that failed for a lost piece. It is none when the relay
+# saw two rounds in a row ask a holder in vain; in one house the relay sees
+# nothing of it, and it always is
+missed_rounds: list[str] = []
+
+
 def rebuilds(twice, lost=frozenset()):
     for lease, e in leases().items():
         for g in [g for g in e["grants"] if g["gen"] > said_gen.get(lease, 0)]:
@@ -172,9 +208,20 @@ def rebuilds(twice, lost=frozenset()):
             print(f"REBUILT {lease} by {by} ({'0.46' if by in older else 'new'}) onto {place_names.get(int(g['place']), g['place'])} gen {g['gen']}")
             name = lease.split(":")[-1]
             if twice[lease] > 1 or name not in lost:
-                faults.append(f"{name[:8]}{name[64:]} rebuilt by {by} ({'0.46' if by in older else 'new'}) with no loss, or again")
-                print("  " + faults[-1])
-                show(name[:64])
+                what = f"{name[:8]}{name[64:]} rebuilt by {by} ({'0.46' if by in older else 'new'}) with no loss, or again"
+                onto = place_names.get(int(g["place"]))
+                up = [n for n in named if named[n].execute("systemctl is-active commonty-storage")[0] == 0]
+                holds = [n for n in up if n not in (by, onto) and any(p.endswith(name) for who in (owner, other) for p in pieces(n, who))] or [onto]
+                saw = [two_rounds_missed(by, h, g["at"]) for h in holds if h]
+                for _, said in saw:
+                    print(f"  {said}")
+                if not direct and saw and all(ok for ok, _ in saw):
+                    missed_rounds.append(what)
+                    print(f"  {what}: two rounds in a row had no answer")
+                else:
+                    faults.append(what)
+                    print("  " + faults[-1])
+                    show(name[:64])
 
 
 # After a box is back, one of the two copies of each rebuilt piece goes: both
@@ -418,5 +465,6 @@ for unit in ("load0", "load1", "load2", "loadw"):
     print(f"{unit}: {did}")
     assert did > 20, f"{unit} was to keep the boxes busy, and did {did}"
 print("known fault, no room beside a spare:", known_no_room)
+print("rebuilt after two rounds in a row without an answer:", missed_rounds)
 assert not faults, "\n".join(faults)
 assert known_no_room, "the known fault is gone: every piece was rebuilt with no device syncing; make it a fault again"

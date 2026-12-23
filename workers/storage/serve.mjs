@@ -39,6 +39,14 @@ if (ROWS) {
 // and what came back
 const relayed = {};
 const relayedFor = {};
+// of the last ten minutes, each question of how much room a box has (what a
+// round of repair begins with) and each frame that failed or took over a
+// second: [when (ms), by, op, to, status, the box's own word, how long (ms),
+// whether the asker was still there]. The box's word is its signed answer's
+// first byte after the magic (wire.rs, Status), -1 for none
+const FREE = 7;
+const heard = [];
+const HEARD_FOR = 600_000;
 const MOST = 32 * 1024 * 1024;
 const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
@@ -147,6 +155,11 @@ const server = createServer(async (incoming, outgoing) => {
     outgoing.end(JSON.stringify({ frames: relayed, asks: relayedFor }));
     return;
   }
+  if (incoming.method === 'GET' && incoming.url === '/test/heard') {
+    outgoing.writeHead(200);
+    outgoing.end(JSON.stringify(heard));
+    return;
+  }
   if (incoming.url.startsWith('/relay/send/')) {
     const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     relayed[by] = (relayed[by] ?? 0) + 1;
@@ -162,11 +175,19 @@ const server = createServer(async (incoming, outgoing) => {
     },
     body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Buffer.concat(chunks),
   });
+  const asked = Date.now();
   const answer = await worker.fetch(request, env);
   if (incoming.url.startsWith('/relay/send/')) {
     const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     const ask = `${by} ${Buffer.concat(chunks)[12]} ${incoming.url.slice('/relay/send/'.length)} ${answer.status}`;
     relayedFor[ask] = (relayedFor[ask] ?? 0) + 1;
+    const op = Buffer.concat(chunks)[12];
+    const said = answer.status === 200 ? (new Uint8Array(await answer.clone().arrayBuffer())[4] ?? -1) : -1;
+    const took = Date.now() - asked;
+    if (op === FREE || answer.status !== 200 || said !== 0 || took > 1000) {
+      while (heard.length && heard[0][0] < asked - HEARD_FOR) heard.shift();
+      heard.push([asked, by, op, incoming.url.slice('/relay/send/'.length), answer.status, said, took, !incoming.socket.destroyed]);
+    }
   }
   if (!incoming.url.startsWith('/relay/send/') || answer.status !== 200) console.log(incoming.method, incoming.url.slice(0, 60), answer.status);
   outgoing.writeHead(answer.status);
