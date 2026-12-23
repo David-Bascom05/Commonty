@@ -315,7 +315,6 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
 // it a grid picture of its own, made by ffmpeg in its sandbox. On Linux,
 // where the checks have ffmpeg
 #[cfg(target_os = "linux")]
-
 #[test]
 fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     crate::register();
@@ -383,8 +382,6 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
 // video made by ffmpeg, picked as Import picks it, added, listed on Movies'
 // home, and played as the window plays it, by ranges from the `photo:`
 // scheme, every byte the file's own. On Linux, where the checks have ffmpeg
-#[cfg(target_os = "linux")]
-
 // Importing: the old system's Ente files with its records, with the master
 // key's albums, captions and places, and a Takeout folder; a wrong key
 // stops the import before anything is stored
