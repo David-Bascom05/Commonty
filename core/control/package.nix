@@ -20,6 +20,13 @@ let
       commonty-control-core = crate ./core;
       commonty-control-worker = crate ./worker;
       commonty-control-agent = crate ./agent;
+      # the simulator and what it runs beside them (docs/design/testing/control.md)
+      commonty-control-sim = crate ./sim;
+      commonty-sim = crate ../sim;
+      commonty-compute-box = crate ../compute/box;
+      commonty-compute-core = crate ../compute/core;
+      commonty-accounts-core = crate ../accounts/core;
+      commonty-games-core = crate ../games/core;
     }).workspaceMembers;
 in
 if runTests then
@@ -33,6 +40,8 @@ if runTests then
         "commonty-control-core"
         "commonty-control-worker"
         "commonty-control-agent"
+        "commonty-control-sim"
+        "commonty-sim"
       ]
   )
 else

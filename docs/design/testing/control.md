@@ -13,9 +13,10 @@ Covers `core/control`, `core/compute`, `core/ci` and `workers/budget`.
    checked the other way. The saved state refuses unknown fields, so rolling
    the controller Worker back can leave it unable to read its own records.
 
-**Build first:** a simulator of the real controller, agent and box service on
-`core/sim`. It is built (`core/control/sim`) and found five faults in the
-computers' orders, fixed in the same change, and hole 2.
+**Built first:** simulators of the real controller, agent and box service on
+`core/sim` (`core/control/sim`). The first, computers' orders, found five
+faults and hole 2. The second, CI jobs, found that a box taken out panicked
+the controller when it told its last stop. All six are fixed in this change.
 
 ## 1. Promises
 
@@ -40,7 +41,7 @@ Wrong access first, then work done twice or lost.
 | 1, 4 | `ci/executor/tests` (`an_engine_plan_runs_only_the_assigned_job...`, `delivery_and_chunks_are_bound_to_the_assigned_subject...`, `event_text_holding_an_expression...`), ci-lean proofs, `private-ci-vm`, `public-ci-vm` | hostile bytes from a guest beyond the listed shapes |
 | 2 | `a_disk_is_used_only_as_qcow2...`, `what_reaches_qemu_is_checked...`, `a_hosted_vm_reaches_only_public_addresses...`, `compute-egress`, `compute-boot` ("the computer's user can plant nothing root opens") | the guest agent, QMP and 9p/virtio surfaces under random input |
 | 3 | `an_order_is_taken_only_from_the_pinned_controller...`, `compute-boot` ("each once"); now `orders.rs` | the service's socket loop in `main.rs` (the simulator copies it) |
-| 5 | `attempts.rs` (`process_loss_never_reexecutes...`), `scheduling.rs` (`stale`, `lost_attempt`, `unknown_effect`), Lean `stale_cannot_commit` | scheduler and agent together under loss and restart |
+| 5 | `attempts.rs` (`process_loss_never_reexecutes...`), `scheduling.rs` (`stale`, `lost_attempt`, `unknown_effect`), Lean `stale_cannot_commit`; now `jobs.rs` | the real CI executor in that simulation |
 | 6 | box and controller tests, each alone; now `orders.rs` | game servers' orders |
 | 7 | `scheduling.rs` lifecycle tests with chosen times | late or reordered reports at random |
 | 8 | `games.rs` (revocation) | the plain stop: fails today (ignored test) |
@@ -67,8 +68,16 @@ New, found by the simulator. All five passed the existing tests:
 | A successful start ignored when a rebuild or resize was queued behind it: running, shown stopped | 386 |
 | A later rebuild or resize erased a failed start, stop or delete's message | 335 |
 
-The common cause is one of this week's: an answer that never came, or a later
-one, was read as a fact about an earlier order.
+In all five, an answer that never came, or a later one, was read as a fact
+about an earlier order: one of this week's causes.
+
+The second simulator's fault: a box taken out (removed, banned or retired)
+reports its last stop; the controller drops the box's record and then reads it
+again, and panics (`engine.rs`, `report`). Every later report does the same,
+so the stop is never recorded. It needs a release on record, which every
+deployment has and the test that covered departing boxes
+(`departed_box_gets_stops...`) did not. Held now by
+`a_departed_boxs_stop_acknowledgement_is_taken`.
 
 ## 3. How others test this
 
@@ -117,8 +126,8 @@ one, was read as a fact about an earlier order.
 
 | # | What | Would have caught | Cost | Runs |
 |---|------|-------------------|------|------|
-| 1 | Simulator of computers' orders (**built**) | the five above, hole 2 | done | queue, under 2 s; more seeds on demand (`SIM_RUNS`) |
-| 2 | Simulator of scheduler, agent v2 and a fake runner: one result per event, no attempt started twice, capacity held, settles after faults stop | restart and lost-box faults, late reports | 1 to 2 days | queue, seconds |
+| 1 | Simulator of computers' orders (**built**) | the first five, hole 2 | done | queue, under 2 s; more seeds on demand (`SIM_RUNS`) |
+| 2 | Simulator of scheduler, agent v2 and a fake runner (**built**): no attempt started twice, an accepted result stays, capacity held, everything ends and the alarm rests once faults stop | the panic above | done | queue, about 10 s |
 | 3 | Saved state and messages from the last release, kept as files: new code must read old, and old must read new or the change says so | hole 3, changed pins | half a day | queue, under 1 s |
 | 4 | Alarm and row counts from the simulator over a week of fleet time, held to budget figures | the 30 s alarm | half a day after 2 | queue |
 | 5 | Property tests (proptest, already used) on the parsers of what boxes and guests send | crashes, over-long input | half a day | queue |

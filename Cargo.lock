@@ -1980,12 +1980,17 @@ version = "0.1.0"
 name = "commonty-control-sim"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-compute-box",
  "commonty-control-agent",
  "commonty-control-worker",
  "commonty-sim",
  "ed25519-dalek 2.2.0",
+ "hex",
  "serde_json",
+ "ssh-key",
 ]
 
 [[package]]

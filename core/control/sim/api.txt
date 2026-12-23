@@ -1,5 +1,6 @@
 # commonty-control-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod computers
+crate: pub mod jobs
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differ
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: FalseDone
@@ -22,3 +23,35 @@ crate::computers: impl Model for Orders
 crate::computers: impl World
 crate::computers: pub struct Orders
 crate::computers: pub struct Orders :: pub steps: usize
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Accepted
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Ledger
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Overload
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refused
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stuck
+crate::jobs: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Twice
+crate::jobs: #[derive(Clone, Debug)] pub enum Step
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: AgentRestart { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Alarm
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Approve { job: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Cancel { job: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: ControllerRestart
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: DieApplying { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: DieSaving { writes: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Finish { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Lose { b: u64, reached: bool }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Reboot { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Renew { job: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Replay { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Report { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Start { job: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Submit { job: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: TakeOut { b: u64 }
+crate::jobs: #[derive(Clone, Debug)] pub enum Step :: Wait { seconds: u64 }
+crate::jobs: impl Driver for Runner
+crate::jobs: impl Model for Jobs
+crate::jobs: impl Rows
+crate::jobs: impl Store for Rows
+crate::jobs: impl World
+crate::jobs: pub struct Jobs
+crate::jobs: pub struct Jobs :: pub steps: usize

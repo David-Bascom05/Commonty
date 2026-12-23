@@ -14,3 +14,8 @@ commonty-control-agent = { path = "../agent" }
 commonty-compute-box = { path = "../../compute/box" }
 ed25519-dalek = "2"
 serde_json = "1"
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+commonty-accounts-worker = { path = "../../accounts/worker", default-features = false }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519"] }
+hex = "0.4"

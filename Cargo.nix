@@ -7633,6 +7633,19 @@ rec {
         libName = "commonty_control_sim";
         dependencies = [
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "commonty-compute-box";
             packageId = "commonty-compute-box";
           }
@@ -7654,8 +7667,18 @@ rec {
             packageId = "ed25519-dalek 2.2.0";
           }
           {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" ];
           }
         ];
 
