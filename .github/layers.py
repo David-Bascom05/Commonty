@@ -28,6 +28,8 @@ LAYERS = {
     "core/accounts/core": RULES,
     "core/accounts/guests": RULES,
     "core/control/core": RULES,
+    # what CI may do, the controller's rule for its sign-in tokens too
+    "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
     "core/storage": CORE,
@@ -52,15 +54,18 @@ LAYERS = {
     "app/updater": DEVICE,
     "app/org": DEVICE,
     "app/tauri": SHELL,
+    # the box's program for computers, with the games on them
+    "core/compute/program": SHELL,
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
+    "core/accounts/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
-    "core/ci": "ci",
+    "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",
     "core/git": "git",

@@ -1,9 +1,27 @@
 # commonty-app-git: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Service for Git
 crate: pub fn register()
+crate: pub mod ci
 crate: pub mod git
 crate: pub mod gitworld
+crate: pub mod local
 crate: pub mod prelude
+crate: pub mod shared
+crate::ci: impl Ci<'_>
+crate::ci: impl Ci<'_> :: pub fn ask_runner_owners(&self)
+crate::ci: impl Ci<'_> :: pub fn ci_tick(&self, scan: bool) -> Result<(), String>
+crate::ci: impl Ci<'_> :: pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
+crate::ci: impl Ci<'_> :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
+crate::ci: impl CiExt for Device
+crate::ci: impl Offer
+crate::ci: impl std::ops::Deref for Ci<'_>
+crate::ci: pub fn ci_done()
+crate::ci: pub fn ci_due(now: u64) -> bool
+crate::ci: pub trait CiExt
+crate::ci: pub trait CiExt :: fn ask_runner_owners(&self)
+crate::ci: pub trait CiExt :: fn ci_tick(&self, scan: bool) -> Result<(), String>
+crate::ci: pub trait CiExt :: fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
+crate::ci: pub trait CiExt :: fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::git: impl GitExt for Device
 crate::git: impl NamesLog
 crate::git: impl Ordering
@@ -22,7 +40,7 @@ crate::git: pub trait GitExt :: fn git(&self, action: Action) -> Result<Value, S
 crate::git: pub trait GitExt :: fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>
 crate::git: pub trait GitExt :: fn order_git(&self)
 crate::git: pub trait GitExt :: fn order_ready(&self)
-crate::git: pub use commonty_app_device::gitlocal::
+crate::git: pub use crate::local::
 crate::gitworld: #[derive(Default)] pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool)
 crate::gitworld: impl Counter
 crate::gitworld: impl Far
@@ -43,4 +61,13 @@ crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
+crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
+crate::local: pub fn site() -> String
+crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
+crate::prelude: pub use crate::shared::SharedGitExt
+crate::shared: impl SharedGitExt for Device
+crate::shared: pub trait SharedGitExt
+crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
+crate::shared: pub trait SharedGitExt :: fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>

@@ -1,9 +1,9 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
-crate: pub mod cache
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod pmtiles
+crate: pub use commonty_storage_media::cache
 crate: pub use library::
 crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which
 crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Half
@@ -49,47 +49,6 @@ crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFi
 crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
-crate::cache: impl Disk
-crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
-crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
-crate::cache: impl Disk :: pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::cache: impl Disk :: pub fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
-crate::cache: impl Disk :: pub fn new(dir: &Path, key: [u8; 32]) -> Result<Disk, String>
-crate::cache: impl Disk :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::cache: impl Disk :: pub fn remove(&self, name: &str)
-crate::cache: impl Drop for Recent
-crate::cache: impl Held
-crate::cache: impl Held :: pub fn bytes(&self) -> u64
-crate::cache: impl Held :: pub fn cap(&self) -> u64
-crate::cache: impl Held :: pub fn forget(&self, name: &str)
-crate::cache: impl Held :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
-crate::cache: impl Held :: pub fn has(&self, name: &str) -> bool
-crate::cache: impl Held :: pub fn put(&self, name: &str, bytes: &[u8])
-crate::cache: impl Held :: pub fn set_cap(&self, cap: u64)
-crate::cache: impl Held :: pub fn set_safe(&self, safe: Safe)
-crate::cache: impl Held :: pub fn settle(&self)
-crate::cache: impl Held :: pub fn settled(&self) -> bool
-crate::cache: impl Memory
-crate::cache: impl Memory :: pub fn forget(&self, name: &str)
-crate::cache: impl Memory :: pub fn get(&self, name: &str) -> Option<Arc<Vec<u8>>>
-crate::cache: impl Memory :: pub fn has(&self, name: &str) -> bool
-crate::cache: impl Memory :: pub fn new(most: usize) -> Memory
-crate::cache: impl Memory :: pub fn put(&self, name: &str, bytes: Arc<Vec<u8>>)
-crate::cache: impl Recent
-crate::cache: impl Recent :: pub fn flush(&self)
-crate::cache: impl Recent :: pub fn forget(&self, name: &str)
-crate::cache: impl Recent :: pub fn keep(&self, name: &str, bytes: Vec<u8>)
-crate::cache: impl Recent :: pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String>
-crate::cache: impl Recent :: pub fn put(&self, name: &str, bytes: &[u8])
-crate::cache: impl WriteState
-crate::cache: impl std::ops::Deref for Recent
-crate::cache: pub const MOVIES: &[&str]
-crate::cache: pub const PHOTOS: &[&str]
-crate::cache: pub struct Disk
-crate::cache: pub struct Held
-crate::cache: pub struct Memory
-crate::cache: pub struct Recent
-crate::cache: pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
@@ -171,8 +130,6 @@ crate::library: impl<R: std::io::Read> std::io::Read for Checked<R>
 crate::library: impl<R: std::io::Read> std::io::Read for Watched<R>
 crate::library: impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T
 crate::library: pub const BIG: u64
-crate::library: pub const CLOCK_DOUBT: i64
-crate::library: pub const GRACE: i64
 crate::library: pub const LAG: i64
 crate::library: pub const MOST_READ: u64
 crate::library: pub const OPENING_MS: u64
@@ -201,19 +158,9 @@ crate::library: pub struct Upload :: pub from: Option<String>
 crate::library: pub struct Upload :: pub given: Given
 crate::library: pub struct Upload :: pub modified: i64
 crate::library: pub struct Upload :: pub name: String
-crate::library: pub trait Blobs: Sync
-crate::library: pub trait Blobs: Sync :: fn age(&self) -> Option<i64>
-crate::library: pub trait Blobs: Sync :: fn delete(&self, name: &str) -> Result<(), String>
-crate::library: pub trait Blobs: Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
-crate::library: pub trait Blobs: Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
-crate::library: pub trait Blobs: Sync :: fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>
-crate::library: pub trait Blobs: Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::library: pub trait Blobs: Sync :: fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String>
-crate::library: pub trait Blobs: Sync :: fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String>
-crate::library: pub trait Blobs: Sync :: fn sources_done(&self) -> Result<(), String>
-crate::library: pub trait Blobs: Sync :: fn update(&self, name: &str, _join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
+crate::library: pub use commonty_storage_media::
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None

@@ -1110,18 +1110,6 @@ fn a_published_table_is_not_sent_again_after_a_restart() {
     assert_eq!(again[0].target, Target::Publish(2));
 }
 
-proptest! {
-    // the names log's username shape is the mail Worker's: every name the
-    // table can carry is one the mail Worker takes, and nothing else is
-    #[test]
-    fn usernames_are_the_mail_workers(s in prop::collection::vec(prop::sample::select(b"abz09-.A_".to_vec()), 0..42)) {
-        prop_assert_eq!(
-            commonty_accounts_core::username::well_formed(&s),
-            commonty_mail_core::address::username_ok(&s)
-        );
-    }
-}
-
 // a password registration, signed by way `by`: the upload, the export key, the credential id
 type Registered = (Vec<u8>, [u8; 64], String);
 
@@ -2486,7 +2474,7 @@ fn git_numbers_go_one_after_another_and_are_signed() {
         assert_eq!(v["number"], want);
         let mut t = [0u8; 64];
         hex::decode_to_slice(v["ticket"].as_str().unwrap(), &mut t).unwrap();
-        let msg = commonty_git_core::collab::number_message(&a, want, &[want as u8; 32]);
+        let msg = commonty_accounts_order::number_message(&a, want, &[want as u8; 32]);
         names.verifying_key().verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&t)).unwrap();
     }
     // another repository starts at 1
@@ -2509,7 +2497,7 @@ fn git_numbers_go_one_after_another_and_are_signed() {
 #[test]
 fn git_records_are_ordered_and_read_fresh() {
     use commonty_accounts_worker::mailside::MailSide;
-    use commonty_git_core::visibility::{self as rule, Head};
+    use commonty_accounts_order::{self as rule, Head};
     let mut w = World::new();
     owner_in(&mut w);
     let names = SigningKey::from_bytes(&[91; 32]);

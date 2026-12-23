@@ -31,7 +31,7 @@ mod walk_movies;
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, crash, device, net};
+pub(crate) use commonty_app_device::{crash, device, net};
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::{feed, notify, signin};
 #[cfg(target_os = "linux")]
@@ -539,13 +539,13 @@ pub fn run() {
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {
+                if device.with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
                     let h = handle.clone();
                     std::thread::spawn(move || {
                         if let Err(e) = h.state::<Device>().ci_tick(synced) {
                             eprintln!("public CI: {e}");
                         }
-                        control::ci_done();
+                        commonty_app_git::ci::ci_done();
                     });
                 }
                 // the page told when a service stops or starts answering,

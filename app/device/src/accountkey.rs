@@ -23,13 +23,10 @@ impl Device {
             return;
         };
         let (gen, keys) = c.ring().current();
-        let Ok(public) = commonty_mail::keys::mail_public(keys) else {
-            return;
-        };
         let me = c.device_key();
         let r = self
             .users()
-            .and_then(|u| u.publish_mail_key(&account, &crate::signin::Speak(me.as_ref()), gen, &public));
+            .and_then(|u| u.publish_mail_key(&account, &crate::signin::Speak(me.as_ref()), gen, &keys.mail_public()));
         if let Err(e) = r {
             eprintln!("the mail key, not published: {e}");
         }

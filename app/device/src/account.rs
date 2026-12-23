@@ -2058,7 +2058,7 @@ impl Device {
     pub fn test_mail_key(&self) -> ([u8; 32], u64, String) {
         self.with_client(|c| {
             let (g, k) = c.ring().current();
-            Ok((commonty_mail::keys::mail_public(k).unwrap(), g, hex::encode(c.owner())))
+            Ok((k.mail_public(), g, hex::encode(c.owner())))
         })
         .unwrap()
     }
@@ -2092,72 +2092,6 @@ impl Device {
     pub fn test_device_key(&self) -> String {
         self.with_client(|c| Ok(hex::encode(c.device_key().public())))
             .unwrap_or_default()
-    }
-
-    /// what a box does for this account: its hold's mail kept in the
-    /// account's space on the box at `dir`
-    /// A box of the test's own key takes this member's mail into `dir`, as
-    /// the device's own key does in `test_box_fetch`
-    pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String> {
-        let account = self.bound().and_then(|b| b.key()).unwrap();
-        let owner = self.with_client(|c| Ok(c.owner())).unwrap();
-        // a box keeps each owner's blobs under o/<owner>/; this test's boxes
-        // are folders the devices use as that owner's space directly
-        struct Space(DirStore, String);
-        impl PieceStore for Space {
-            fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
-                self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
-            }
-            fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
-                self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
-                self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
-            }
-            fn exists(&self, n: &str) -> std::io::Result<bool> {
-                self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn delete(&self, n: &str) -> std::io::Result<()> {
-                self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
-                let inner = p.strip_prefix(&self.1).unwrap_or(p);
-                Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
-            }
-            fn free(&self) -> std::io::Result<u64> {
-                self.0.free()
-            }
-            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
-                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
-            }
-            fn space(&self) -> std::io::Result<(u64, u64)> {
-                self.free().map(|f| (f, 0))
-            }
-            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
-                Ok(vec![])
-            }
-            fn takes_checkpoints(&self) -> std::io::Result<bool> {
-                Ok(true)
-            }
-            commonty_storage::no_retention!();
-        }
-        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
-        let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
-        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
-    }
-
-    pub fn test_box_fetch(&self, dir: &Path) -> usize {
-        let key = self.with_client(|c| Ok(c.device_key())).unwrap();
-        struct K(Arc<dyn DeviceKey>);
-        impl KeySigner for K {
-            fn public(&self) -> Key {
-                self.0.public()
-            }
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                self.0.sign(m)
-            }
-        }
-        self.test_box_fetch_as(dir, Box::new(K(key))).unwrap()
     }
 }
 

@@ -226,3 +226,35 @@ impl commonty_storage_net::disks::Handle for OldBox {
         }
     }
 }
+
+// `region` run while a sync holds the client, the sync given back only
+// once `region` is done: nothing in it may wait for the client (counted
+// where every wait for it begins, `Device::client_inner`, so a wait that
+// gives up counts too), and one that waits on never finishes while it is
+// out (the sync gives it back after SYNC_HELD at most): both fail by
+// themselves, on any machine. And what `region` did, timed by
+// this thread's time on a CPU, which a busy machine does not stretch: the
+// wall clock also counted every moment the thread waited for a CPU, and an
+// Intel Mac runner, four tests at once beside git pushes, timed 4 ms of
+// work at 168 ms (2026-12-21, photos_an_older_library_upgrades_...)
+const SYNC_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration) {
+    std::thread::scope(|s| {
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            out_tx.send(()).unwrap();
+            done_rx.recv_timeout(SYNC_HELD).is_ok()
+        }));
+        out_rx.recv().unwrap();
+        let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
+        let (cpu, wall) = (crate::thread_cpu::now(), std::time::Instant::now());
+        let out = region();
+        let (cpu, wall) = (crate::thread_cpu::now() - cpu, wall.elapsed());
+        let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
+        let _ = done_tx.send(());
+        assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
+        assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
+        (out, cpu, wall)
+    })
+}

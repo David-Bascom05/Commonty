@@ -1,0 +1,15 @@
+[package]
+name = "commonty-storage-media"
+description = "What Photos' and Movies' libraries share: storage as the app gives it, fingerprints, a kept file's header and the device's own sealed copies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-storage = { path = "../store" }
+blake3 = "1"
+hex = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
