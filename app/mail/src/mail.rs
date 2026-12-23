@@ -21,7 +21,7 @@ use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
+use commonty_app_core::commands::{Alias, DraftFile, Mail, MailEntry, MailFilter, MailList, MailMessage};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
@@ -218,12 +218,12 @@ pub trait MailExt {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
-        with_draft: bool,
+        files: &[Attached],
     ) -> Result<Sent, String>;
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String>;
-    fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
+    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
+    fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
     fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>;
@@ -427,6 +427,12 @@ impl MailExt for Device {
     }
 
     fn mail(&self, op: &Mail) -> Result<Value, String> {
+        // saving works locked: nothing above this needs the key
+        match op {
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_ref()),
+            Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
+            _ => {}
+        }
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let v = match op {
@@ -546,21 +552,35 @@ impl MailExt for Device {
                 })?;
                 json!({ "ok": true })
             }
-            Mail::Send { to, subject, body, confirm } => {
-                match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), true)? {
+            Mail::Send { to, subject, body, confirm, files, draft } => {
+                let attached = crate::drafts::attached(self, files)?;
+                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached)?;
+                if let (Sent::Done(_), Some(draft)) = (&sent, draft) {
+                    // sent is sent: a draft not let go is told in the log
+                    if let Err(e) = crate::drafts::remove(self, &draft.id, &draft.stamp) {
+                        eprintln!("mail: sent, its draft not let go: {e}");
+                    }
+                }
+                match sent {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
                 }
             }
-            Mail::Unattach { index } => {
-                let mut inner = self.inner();
-                if *index < inner.draft.len() {
-                    inner.draft.remove(*index);
-                }
-                json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>())
+            Mail::Drafts => json!(crate::drafts::list(self)?),
+            Mail::DraftOpen { id } => crate::drafts::open(self, id)?,
+            Mail::DraftRemove { draft } => {
+                crate::drafts::remove(self, &draft.id, &draft.stamp)?;
+                json!({ "ok": true })
             }
-            Mail::Attach | Mail::Save { .. } | Mail::OpenLink { .. } => {
+            Mail::DraftPush => {
+                let dir = self.dir.clone();
+                self.with_client_mut(|c| crate::drafts::push(&dir, c))?;
+                json!({ "ok": true })
+            }
+            Mail::DraftLastOpen => crate::drafts::last_open(&self.dir),
+            Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
+            Mail::Attach { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
@@ -573,11 +593,11 @@ impl MailExt for Device {
     }
 
     /// Member mail from a program on this computer (docs/design/agent.md):
-    /// the text alone, never the window's attachments or its draft
+    /// the text alone, never the window's drafts or their files
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, false)? {
+        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[])? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
             Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
@@ -618,7 +638,7 @@ impl MailExt for Device {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
-        with_draft: bool,
+        files: &[Attached],
     ) -> Result<Sent, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
@@ -668,7 +688,6 @@ impl MailExt for Device {
             .map(|b| b.username)
             .unwrap_or_default();
         let date = commonty_app_device::device::now();
-        let files = if with_draft { self.inner().draft.clone() } else { Vec::new() };
         let mut id = [0u8; 16];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let raw = message::compose(
@@ -677,7 +696,7 @@ impl MailExt for Device {
             subject,
             date,
             body,
-            &files,
+            files,
             &hex::encode(id),
         )?;
         let summary = Summary {
@@ -709,9 +728,6 @@ impl MailExt for Device {
                 "the mail service refused it: {}",
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
-        }
-        if with_draft {
-            self.inner().draft.clear();
         }
         // the sender's copy: sent is sent, so a copy not kept is told, not an error
         let copy = Summary { to: me.clone(), sent_to: address, ..summary };
@@ -753,39 +769,39 @@ impl MailExt for Device {
         })
     }
 
-    /// Files for the next message, from where the person picked them
+    /// A draft's files and those the person picked, each kept on this device
     #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String> {
+    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = Vec::new();
+        let mut picked = Vec::new();
         for p in paths {
             let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
             if size > message::MOST {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            files.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
+            picked.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
         }
-        self.attach_files(files)
+        self.attach_files(files, picked)
     }
 
     /// Files to attach as (name, bytes), however they were picked
-    fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
+    fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = self.inner().draft.clone();
+        let mut all = crate::drafts::attached(self, files)?;
+        let mut kept = files.to_vec();
         for (name, bytes) in picked {
             if bytes.len() > message::MOST {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
             let name = message::safe_file_name(&name);
-            files.push(Attached { mime: message::mime_for(&name).into(), name, bytes });
-            if !message::fits(&files, "") {
+            all.push(Attached { mime: message::mime_for(&name).into(), name: name.clone(), bytes });
+            if !message::fits(&all, "") {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
+            kept.push(crate::drafts::keep_file(self, &name, &all[all.len() - 1].bytes)?);
         }
-        let mut inner = self.inner();
-        inner.draft = files;
-        Ok(json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>()))
+        Ok(json!(kept))
     }
 
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {

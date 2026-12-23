@@ -240,7 +240,6 @@ crate::device: pub fn move_storage(dir: &Path)
 crate::device: pub fn now() -> u64
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>
-crate::device: pub struct Inner :: pub draft: Vec<commonty_app_core::message::Attached>
 crate::device: pub struct Inner :: pub lock: Lock
 crate::device: pub struct Inner :: pub synced: u64
 crate::device: pub struct Parts

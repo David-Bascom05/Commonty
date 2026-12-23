@@ -508,7 +508,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             let names: Vec<Value> = v["attachments"].as_array().into_iter().flatten().map(|a| json!({ "name": a["name"] })).collect();
             Ok(Reply::Json(json!({ "entry": v["entry"], "text": v["text"], "attachments": names })))
         }
-        // never the files the window has attached to its own draft
+        // never the window's drafts or their files
         Request::MailSend { to, subject, body, confirm } => device.send_plain(&to, &subject, &body, confirm.as_deref()).map(Reply::Json),
         _ => Err("not a mail request".into()),
     }

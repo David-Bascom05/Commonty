@@ -474,11 +474,24 @@ pub enum Mail {
     /// service alone says whose an alias is
     /// The files attached (`Attach`) go with it, sealed whole; a copy is
     /// kept in the sender's own inbox as sent
-    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String> },
-    /// files for the next message, picked by the person in the system's own
-    /// dialog: the window never names a file
-    Attach,
-    Unattach { index: usize },
+    /// `files` are the draft's; `draft` is done with once it is sent
+    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    /// files picked by the person in the system's own dialog, added to a
+    /// draft's: the window never names a file
+    Attach { #[serde(default)] files: Vec<DraftFile> },
+    /// every draft, the newest first
+    Drafts,
+    DraftOpen { id: String },
+    /// kept on this device before the answer: works locked and offline
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<std::collections::BTreeMap<String, u64>> },
+    /// discarded: what `stamp` stands for, on every device
+    DraftRemove { draft: DraftRef },
+    /// what was saved, on to the other devices
+    DraftPush,
+    /// the draft the window has open (and where in it), or none
+    DraftKeepOpen { open: Option<serde_json::Value> },
+    DraftLastOpen,
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
@@ -488,6 +501,32 @@ pub enum Mail {
     Aliases,
     MakeAlias { name: String },
     SwitchAlias { name: String, on: bool },
+}
+
+/// A draft as it is saved
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DraftText {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    pub files: Vec<DraftFile>,
+}
+
+/// A file attached to a draft, kept by the hash of its bytes
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DraftFile {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub hash: String,
+}
+
+/// A draft and what of it the window has seen
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct DraftRef {
+    pub id: String,
+    pub stamp: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
