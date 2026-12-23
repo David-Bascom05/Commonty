@@ -172,6 +172,54 @@ impl Subscriptions {
     }
 }
 
+/// Another OpenSubsonic server the person added, kept removed (not dropped)
+/// so a device that has not heard of the removal cannot bring it back.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub name: String,
+    pub base: String,
+    pub user: String,
+    pub password: String,
+    pub added: i64,
+    pub at: i64,
+    #[serde(default)]
+    pub removed: bool,
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Source({}, {})", self.name, self.base) }
+}
+
+/// The servers (`music/p/servers`), by a random id; the later word of each stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Servers {
+    pub items: BTreeMap<String, Source>,
+}
+
+pub const MOST_SERVERS: usize = 20;
+
+impl Servers {
+    pub fn merge(&self, other: &Servers) -> Servers {
+        let mut items = self.items.clone();
+        for (id, theirs) in &other.items {
+            match items.get(id) {
+                Some(mine) if (mine.at, &mine.name) >= (theirs.at, &theirs.name) => {}
+                _ => { items.insert(id.clone(), theirs.clone()); }
+            }
+        }
+        Servers { items }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.items.len() <= MOST_SERVERS && self.items.iter().all(|(id, s)| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+            && s.name.len() <= 100 && s.name.chars().all(|c| !c.is_control())
+            && (s.base.starts_with("https://") || s.base.starts_with("http://")) && s.base.len() <= 300 && !s.base.chars().any(|c| c.is_control() || c == ' ')
+            && !s.user.is_empty() && s.user.len() <= 100 && s.password.len() <= 300)
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = (&String, &Source)> { self.items.iter().filter(|(_, s)| !s.removed) }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {

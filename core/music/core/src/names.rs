@@ -126,6 +126,10 @@ impl Personal {
     pub fn podcasts() -> Personal {
         Personal("music/p/podcasts".into())
     }
+    /// Other Subsonic servers the person added (their passwords sealed with the rest of their own records).
+    pub fn servers() -> Personal {
+        Personal("music/p/servers".into())
+    }
     pub fn stations() -> Personal {
         Personal("music/p/radio".into())
     }

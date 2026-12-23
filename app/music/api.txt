@@ -56,4 +56,5 @@ crate::music_remote: pub struct Remote
 crate::music_server: impl Handle
 crate::music_server: impl Library for Handle
 crate::music_server: impl Reach for DeviceReach
+crate::music_servers: impl Ask for Web
 crate::prelude: pub use crate::music::MusicExt

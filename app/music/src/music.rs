@@ -16,6 +16,7 @@ use commonty_music_core::access::Library as Whose;
 use commonty_music_core::entry::{Track, TrackRef};
 use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
+use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
@@ -154,6 +155,8 @@ fn cast_json(c: &Casting) -> Value {
     json!({ "found": c.found.iter().map(|r| json!({ "id": r.id, "name": r.name, "model": r.model, "sonos": r.sonos })).collect::<Vec<_>>(),
         "to": c.cast.as_ref().map(|k| k.renderer.id.clone()) })
 }
+
+fn hex_id() -> Result<String, String> { Ok(hex::encode(commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?)) }
 
 fn player_slot() -> &'static Mutex<Option<Arc<Player>>> {
     static P: OnceLock<Mutex<Option<Arc<Player>>>> = OnceLock::new();
@@ -639,6 +642,46 @@ impl MusicExt for Device {
                 if let Some(k) = c.cast.take() { k.stop(); }
                 Ok(cast_json(&c))
             }
+            // other Subsonic servers: added with a check that the account works, listed without their passwords
+            Some("servers") => {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                Ok(json!({ "servers": m.servers().active().map(|(id, s)| json!({ "id": id, "name": s.name, "http": s.base.starts_with("http://") })).collect::<Vec<_>>() }))
+            }
+            Some("serverAdd") => {
+                let (base, user, password) = (action["base"].as_str().ok_or("no address")?, action["user"].as_str().ok_or("no account")?, action["password"].as_str().unwrap_or_default());
+                let srv = commonty_music_subsonic::client::Server::new(base, user, password)?;
+                // asked once, so a wrong address or password is said now and not at the first song
+                let salt = hex_id()?;
+                commonty_music_subsonic::client::response(&crate::music_servers::Web.get(&srv.url("ping", &salt, &[]))?)?;
+                let name = action["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(base).chars().take(100).collect::<String>();
+                let id = hex_id()?;
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).add_server(&Mine(&store), &id, commonty_music_store::mine::Source { name, base: base.trim().trim_end_matches('/').into(), user: user.into(), password: password.into(), added: 0, at: now() as i64, removed: false })?;
+                Ok(json!({ "id": id }))
+            }
+            Some("serverRemove") => {
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).remove_server(&Mine(&store), action["id"].as_str().ok_or("no server")?, now() as i64)?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("serverBrowse") | Some("serverAlbum") | Some("serverPlay") => {
+                use crate::music_servers as sv;
+                let id = action["id"].as_str().ok_or("no server")?;
+                let src = o.lib.read().unwrap_or_else(|e| e.into_inner()).servers().active().find(|(k, _)| k.as_str() == id).map(|(_, s)| s.clone()).ok_or("that server is not one of yours")?;
+                let srv = sv::server_of(&src)?;
+                match action["do"].as_str() {
+                    Some("serverBrowse") => sv::browse(&sv::Web, &srv, action["query"].as_str()),
+                    Some("serverAlbum") => sv::album(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?),
+                    _ => {
+                        let (a, song) = sv::song_of(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?, action["song"].as_str().ok_or("no song")?)?;
+                        let (r, _) = sv::prepare(id, &srv, &song, &a.name, &|u| crate::music_remote::Remote::open_with(u, true))?;
+                        let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                        let p = player()?;
+                        p.set_queue(queue, 0).map_err(refused)?;
+                        Ok(status_json(&p))
+                    }
+                }
+            }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))
@@ -683,7 +726,7 @@ impl MusicExt for Device {
                 let p = player()?;
                 let s = p.status();
                 let Some(t) = s.track.filter(|t| t.space == crate::music_podcast::SPACE) else { return Ok(json!({ "ok": false })) };
-                let Some(w) = crate::music_podcast::who(&t.id) else { return Ok(json!({ "ok": false })) };
+                let Some(w) = crate::music_podcast::who(&t.id).filter(|w| !w.feed.is_empty()) else { return Ok(json!({ "ok": false })) };
                 let done = s.length_ms.is_some_and(|l| s.position_ms + 30_000 >= l);
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).listened(&Mine(&store), &w.feed, &w.episode, s.position_ms, done, now() as i64)?;

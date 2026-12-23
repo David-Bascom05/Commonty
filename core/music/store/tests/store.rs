@@ -920,3 +920,33 @@ fn subscriptions_merge_by_the_later_word_and_a_stale_device_cannot_bring_one_bac
     assert!(a.subscribe(&mine, "https://e.test/x.xml", &"t".repeat(500), 1).is_err());
     assert!(a.listened(&mine, "https://never.test/x.xml", "e", 1, false, 1).is_err(), "only a feed the person has");
 }
+
+fn src(name: &str, base: &str, user: &str, password: &str, at: i64) -> commonty_music_store::mine::Source {
+    commonty_music_store::mine::Source { name: name.into(), base: base.into(), user: user.into(), password: password.into(), added: 0, at, removed: false }
+}
+
+#[test]
+fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by_a_stale_device() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.add_server(&mine, "s1", src("Home", "http://192.168.1.5:4533", "anna", "sesame", 100)).unwrap();
+    a.add_server(&mine, "s2", src("Friend", "https://music.example.net", "anna", "pw2", 101)).unwrap();
+    t.look(&mut b, 200);
+    assert_eq!(b.servers().active().count(), 2);
+    assert_eq!(b.servers().items["s1"].password, "sesame");
+    // b removes one; a, not having looked, renames it (an older word) and must not bring it back
+    b.remove_server(&mine, "s2", 300).unwrap();
+    a.add_server(&mine, "s2", src("Friend's", "https://music.example.net", "anna", "pw2", 250)).unwrap();
+    t.look(&mut a, 400);
+    assert!(a.servers().active().all(|(id, _)| id != "s2"), "removed stays removed");
+    assert_eq!(a.servers().items["s2"].password, "", "a removed server's password is gone");
+    // the debug text of a source never shows the password
+    assert!(!format!("{:?}", a.servers().items["s1"]).contains("sesame"));
+    // not a web address, a name with a control character, too many: refused
+    assert!(a.add_server(&mine, "s3", src("x", "file:///etc", "u", "p", 500)).is_err());
+    assert!(a.add_server(&mine, "s3", src("x\u{7}", "https://x.example", "u", "p", 500)).is_err());
+    assert!(a.add_server(&mine, "s3", src("x", "https://x.example", "", "p", 500)).is_err());
+    for i in 0..30 { let _ = a.add_server(&mine, &format!("n{i}"), src("n", "https://x.example", "u", "p", 600 + i)); }
+    assert!(a.servers().items.len() <= 20);
+}

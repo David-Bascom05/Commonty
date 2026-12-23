@@ -203,6 +203,7 @@ crate::names: impl Personal :: pub fn marks(space: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn playlist(id: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn podcasts() -> Personal
 crate::names: impl Personal :: pub fn queue() -> Personal
+crate::names: impl Personal :: pub fn servers() -> Personal
 crate::names: impl Personal :: pub fn settings() -> Personal
 crate::names: impl Personal :: pub fn stations() -> Personal
 crate::names: pub const PERSONAL_PREFIX: &str

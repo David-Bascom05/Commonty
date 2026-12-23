@@ -28,7 +28,7 @@ use commonty_music_core::tags::{self, Tags};
 use commonty_photos_core::{fingerprint, kept};
 use commonty_photos_store::cache::{Disk, Memory};
 pub use commonty_photos_store::Blobs;
-use mine::{Item, Mark, Marks, Played, Playlist, Queue, Settings, Sub, Subscriptions};
+use mine::{Item, Mark, Marks, Played, Playlist, Queue, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -241,6 +241,8 @@ struct Own {
     queue: Option<Queue>,
     #[serde(default)]
     subscriptions: Subscriptions,
+    #[serde(default)]
+    servers: Servers,
     #[serde(default)]
     settings: Settings,
 }
@@ -642,6 +644,10 @@ impl Music {
         } else if n == Personal::podcasts().as_str() {
             if let Ok(s) = serde_json::from_slice::<Subscriptions>(bytes) {
                 if s.valid() { own.subscriptions = own.subscriptions.merge(&s); }
+            }
+        } else if n == Personal::servers().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Servers>(bytes) {
+                if s.valid() { own.servers = own.servers.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -1185,6 +1191,36 @@ impl Music {
         Self::put_json(mine.0, n.as_str(), &merged)?;
         self.local.own.subscriptions = merged;
         self.save()
+    }
+
+    pub fn servers(&self) -> &Servers { &self.local.own.servers }
+
+    fn say_servers(&mut self, mine: &Mine, change: Servers) -> Result<(), String> {
+        if !change.valid() { return Err("not a server".into()); }
+        let n = Personal::servers();
+        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Servers>(&b).ok()).filter(Servers::valid).unwrap_or_default();
+        let merged = self.local.own.servers.merge(&there).merge(&change);
+        if !merged.valid() { return Err("too many servers".into()); }
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        self.local.own.servers = merged;
+        self.save()
+    }
+
+    /// A server added (or changed): the id is random, the later word stands.
+    pub fn add_server(&mut self, mine: &Mine, id: &str, mut source: Source) -> Result<(), String> {
+        source.added = self.local.own.servers.items.get(id).map_or(source.at, |s| s.added);
+        let mut c = Servers::default();
+        c.items.insert(id.into(), source);
+        self.say_servers(mine, c)
+    }
+
+    /// A server no longer used: kept as removed, its password dropped, so no device brings it back.
+    pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String> {
+        let mut s = self.local.own.servers.items.get(id).cloned().ok_or("not a server of yours")?;
+        (s.removed, s.at, s.password) = (true, now, String::new());
+        let mut c = Servers::default();
+        c.items.insert(id.into(), s);
+        self.say_servers(mine, c)
     }
 
     /// A podcast followed (again, after a removal: the newer word stands).

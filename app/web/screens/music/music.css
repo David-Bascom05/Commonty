@@ -162,3 +162,5 @@
 .mu-line b, .mu-line small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-how { font-size: 13px; color: var(--mu-amber); white-space: nowrap; }
 .mu-line.none .mu-how { color: var(--mu-muted); }
+.mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; }
+.mu-podcast > .mu-name { margin: 12px 28px 0; max-width: 420px; display: block; }

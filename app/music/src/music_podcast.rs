@@ -88,6 +88,16 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
     Ok((TrackRef::new(SPACE, &id), remote))
 }
 
+/// A song of another server made ready to play: its look and its opened stream, registered under an id the queue holds.
+pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, remote: Arc<Remote>) -> String {
+    let id = id_of("server", key);
+    playing().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), Arc::new(Playing {
+        feed: String::new(), episode: String::new(), title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
+    }));
+    sources().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), remote);
+    id
+}
+
 fn sources() -> &'static Mutex<HashMap<String, Arc<Remote>>> {
     static S: OnceLock<Mutex<HashMap<String, Arc<Remote>>>> = OnceLock::new();
     S.get_or_init(Default::default)

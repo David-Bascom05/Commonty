@@ -65,6 +65,7 @@ let status = null;
 let panel = null; // "queue" | "lyrics" | null
 let query = "";
 let podcasts = [];
+let servers = [];
 let ticks = 0;
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
@@ -126,6 +127,7 @@ function load() {
     lib = l;
     status = l.player;
     ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {});
+    ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {});
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
@@ -191,7 +193,8 @@ function importMenu() {
     el("button", { type: "button", role: "menuitem", text: "Add songs…", onclick: () => { pop.remove(); run(false); } }),
     el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }),
     el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }),
-    el("button", { type: "button", role: "menuitem", text: "Follow a podcast…", onclick: () => { pop.remove(); podcastFollow(); } }));
+    el("button", { type: "button", role: "menuitem", text: "Follow a podcast…", onclick: () => { pop.remove(); podcastFollow(); } }),
+    el("button", { type: "button", role: "menuitem", text: "Add a server…", onclick: () => { pop.remove(); serverAdd(); } }));
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   return pop;
@@ -240,6 +243,7 @@ function savedItems(l) {
     albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })),
     playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, to: { kind: "playlist", id: p.id } })),
     artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", round: true, to: { kind: "artist", id: a.id } })),
+    servers: servers.map((v) => ({ key: `v:${v.id}`, name: v.name, sub: v.http ? "Server · not encrypted" : "Server", to: { kind: "server", id: v.id } })),
     podcasts: podcasts.map((p) => ({ key: `c:${p.feed}`, name: p.title || p.feed, sub: "Podcast", to: { kind: "podcast", id: p.feed } })),
   };
   return lists[chip] ?? [];
@@ -249,7 +253,7 @@ function drawSide(l) {
   const side = page.querySelector(".mu-side");
   const nav = (name, on, text, onclick, disabled) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, disabled, onclick, title: disabled ? "Coming in a later update" : undefined },
     icon(name), el("span", { text }), disabled ? el("em", { text: "Soon" }) : null);
-  const chips = ["playlists", "albums", "artists", "podcasts"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
+  const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
     text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }));
   const items = savedItems(l).map((i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
     cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub }))));
@@ -302,7 +306,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, podcast: podcastView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -369,6 +373,70 @@ function podcastView() {
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
   return body;
+}
+
+// another Subsonic server: its newest albums, or a search of it; opening one lists its songs
+function serverView() {
+  const id = view.id;
+  const name = servers.find((v) => v.id === id)?.name ?? "Server";
+  const body = el("div", { className: "mu-podcast" });
+  const list = el("div", { className: "mu-cards" });
+  const find = el("input", { type: "search", className: "mu-name", placeholder: `Search ${name}`, ariaLabel: `Search ${name}`,
+    onkeydown: (k) => { if (k.key === "Enter") load(find.value); } });
+  const load = (query) => {
+    list.replaceChildren(el("p", { className: "mu-empty", text: "Asking the server…" }));
+    ask({ do: "serverBrowse", id, query }).then((r) => {
+      list.replaceChildren(
+        ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: null }, () => show({ kind: "serveralbum", id, album: a.id }))),
+        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: null }, () => serverPlay(id, null, so.id))));
+      if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
+    }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The server did not answer: ${e}` })));
+  };
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
+  head.style.setProperty("--h", hue(name));
+  body.append(head, find,
+    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => {
+      if (!confirm(`Remove ${name}? Its albums stay on the server; only this link to it goes.`)) return;
+      ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail);
+    } })), list);
+  load("");
+  return body;
+}
+
+function serverAlbumView() {
+  const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the server…" }));
+  ask({ do: "serverAlbum", id: view.id, album: view.album }).then((r) => {
+    const head = el("div", { className: "mu-hero" }, cover(r.album.name, null), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
+      el("span", { className: "by" }, el("b", { text: r.album.artist }), r.album.year ? ` · ${r.album.year}` : "")));
+    head.style.setProperty("--h", hue(r.album.name));
+    const rows = r.songs.map((so) => el("tr", { tabIndex: 0, onclick: () => serverPlay(view.id, r.album.id, so.id), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so.id); } },
+      el("td", { className: "n", text: so.track ?? "" }), el("td", {}, el("b", { text: so.title }), el("small", { text: so.artist })), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
+    body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
+  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The server did not answer: ${e}` })));
+  return body;
+}
+
+function serverPlay(id, album, song) {
+  ask({ do: "serverPlay", id, album: album ?? "", song }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); });
+}
+
+// add a server: its address, the account and its password (checked once, then kept with the person's own records)
+function serverAdd() {
+  page.querySelector(".mu-modal")?.remove();
+  const close = () => modal.remove();
+  const f = (label, type, ph) => el("input", { type, className: "mu-name", placeholder: ph, ariaLabel: label, autocomplete: "off" });
+  const [name, base, user, pass] = [f("Name", "text", "A name for it (optional)"), f("Address", "url", "https://… the server's address"), f("Account", "text", "Account"), f("Password", "password", "Password")];
+  const note = el("p", { className: "mu-modal-note", text: "The password is kept with your own records and is never sent to the server: each request carries a one-time token made from it." });
+  const go = () => {
+    note.textContent = "Checking the server…";
+    ask({ do: "serverAdd", name: name.value, base: base.value, user: user.value, password: pass.value }).then((r) => ask({ do: "servers" }).then((p) => { servers = p.servers; close(); chip = "servers"; show({ kind: "server", id: r.id }); }), (e) => { note.textContent = String(e); });
+  };
+  const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Add a server" },
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Add a server" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))),
+      el("div", { className: "mu-modal-body" }, name, base, user, pass, note, el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Add", onclick: go })))));
+  modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter") go(); });
+  page.append(modal);
+  base.focus();
 }
 
 function playEpisode(feed, episode) {
