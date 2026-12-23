@@ -14,6 +14,8 @@
 .gate .out .link { text-decoration: none; }
 .gate .out .link:hover { text-decoration: underline; }
 .gate .out .new { margin-top: 8px; }
+/* a phone's links are big enough to press */
+@media (max-width: 720px) { .gate .out .link { min-height: 44px; display: inline-flex; align-items: center; } .gate .out { gap: 2px; } }
 .gate .titled { display: flex; align-items: center; gap: 14px; }
 .gate .tile { width: 44px; height: 44px; border-radius: var(--r-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--ground); color: var(--navy); }
 .gate .tile.amber { background: var(--wait-bg); color: #8A5A12; }
@@ -26,10 +28,14 @@
 
 .approve-card { align-items: center; }
 .approve-card > h1, .approve-card > .lead { align-self: stretch; }
+.approve-card .mine { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.approve-card .older { align-self: stretch; display: flex; flex-direction: column; gap: 14px; }
+/* the digits both screens show, big enough to compare at a glance */
+.check-number { font: 600 44px var(--mono); letter-spacing: 0.08em; color: var(--navy); text-align: center; white-space: nowrap; }
 .approve-card canvas { width: 220px; height: 220px; image-rendering: pixelated; }
 .approve-card .words { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .approve-card .words span:first-child { font-size: 13px; color: var(--ink-4); }
-.approve-card .words code { font: 600 18px var(--mono); color: var(--navy); text-align: center; word-break: break-all; user-select: all; }
+.approve-card .words code { font: 600 20px var(--mono); color: var(--navy); text-align: center; overflow-wrap: break-word; max-width: 100%; user-select: all; }
 .approve-card c-notice { justify-content: center; }
 .approve-card c-pin, .approve-card c-button { align-self: stretch; }
 
@@ -41,9 +47,14 @@
 .locked .state { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-4); }
 .locked .state .icon { width: 14px; height: 14px; }
 .locked c-pin, .locked c-button, .locked c-notice { align-self: stretch; }
+/* the same card over a page (Passwords' unlock): the page dimmed behind it */
+.locked.over { position: fixed; inset: 0; z-index: 60; background: rgba(15, 31, 51, .55); }
+.locked form { align-self: stretch; display: flex; flex-direction: column; gap: 18px; align-items: center; }
 
 @media (max-width: 720px) {
   .gate { align-items: flex-start; padding-top: 32px; }
   .gate .card-in { padding: 24px 20px; }
 }
 .locked form { display: contents; }
+.locked .opening { align-self: stretch; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); font-weight: 700; overflow-wrap: anywhere; }
+.locked .opening .icon { color: var(--ink-3); }

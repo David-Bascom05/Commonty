@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!-- Signing a Bitwarden app in (docs/design/passwords.md, Keys and unlock):
+     the extension, desktop app and command line open {base}/#/sso?...; the
+     Android app opens {base}/identity/connect/authorize?... . This page asks
+     the Commonty app, which shows the PIN step, then hands the app its code -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Commonty Passwords</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+  main { max-width: 28rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .75rem; }
+  p { margin: 0; opacity: .75; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Commonty Passwords</h1>
+  <p id="say">Checking…</p>
+</main>
+<script>
+"use strict";
+(async () => {
+  const title = document.getElementById("title");
+  const say = document.getElementById("say");
+  const show = (t, s) => { title.textContent = t; say.textContent = s; };
+  // the server's own address: the first part of the path is the secret
+  const secret = location.pathname.split("/")[1];
+  const base = `${location.origin}/${secret}`;
+  // the extension, desktop app and command line put the sign-in in the
+  // fragment; the Android app in the query, with OAuth's names
+  let q;
+  if (location.hash.startsWith("#/sso")) {
+    const h = new URLSearchParams(location.hash.slice(location.hash.indexOf("?") + 1));
+    q = { clientId: h.get("clientId"), redirectUri: h.get("redirectUri"), state: h.get("state"), codeChallenge: h.get("codeChallenge") };
+  } else {
+    const s = new URLSearchParams(location.search);
+    q = { clientId: s.get("client_id"), redirectUri: s.get("redirect_uri"), state: s.get("state"), codeChallenge: s.get("code_challenge") };
+  }
+  if (!q.clientId || !q.redirectUri || !q.state || !q.codeChallenge) {
+    show("Nothing to sign in", "Open this from a Bitwarden app's “Log in with SSO”.");
+    return;
+  }
+  let asked;
+  try {
+    const r = await fetch(`${base}/sso/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(q) });
+    if (r.status === 401) { show("Commonty is locked", "Unlock the Commonty app, then try again."); return; }
+    if (!r.ok) { show("This sign-in is not allowed", "Try again from the Bitwarden app."); return; }
+    asked = await r.json();
+  } catch {
+    show("The Commonty app is not answering", "Start it, then try again.");
+    return;
+  }
+  show(`Bitwarden: ${asked.app}`, "Approve it in the Commonty app with your PIN.");
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, 700));
+    let w;
+    try {
+      w = await (await fetch(`${base}/sso/wait?id=${encodeURIComponent(asked.id)}`)).json();
+    } catch {
+      continue;
+    }
+    if (w.state === "approved") {
+      show("Approved", "Going back to Bitwarden…");
+      const to = new URL(w.redirect);
+      to.searchParams.set("code", w.code);
+      to.searchParams.set("state", w.returnState);
+      location.replace(to.toString());
+      return;
+    }
+    if (w.state === "refused") { show("Refused", "You can close this page."); return; }
+    if (w.state === "ended") { show("This sign-in ended", "Try again from the Bitwarden app."); return; }
+  }
+})();
+</script>
+</body>
+</html>

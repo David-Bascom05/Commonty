@@ -765,6 +765,10 @@ impl Job {
             self.halt();
             return Err(e);
         }
+        // the game plays on: the last power off's copy is not its world now
+        if r.settings.os == Os::Games {
+            crate::games::forget_copy(&self.config, self.id());
+        }
         r.running = true;
         r.asleep = false;
         Ok((Change::Set(r), json!({"running": self.id()})))
@@ -773,6 +777,11 @@ impl Job {
     /// Asked to shut down; stopped outright if it has not in `secs`
     fn shut_down(&self, r: &Record, secs: u64) {
         if self.running() {
+            // a game server's game stops first, its world copied out (one
+            // put to sleep has done both)
+            if r.settings.os == Os::Games && !self.sleep {
+                crate::games::before_power_off(&self.config, r);
+            }
             let asked = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"system_powerdown"}"#));
             if let Err(e) = asked {
                 eprintln!("{}: not asked to shut down: {e}", self.id());

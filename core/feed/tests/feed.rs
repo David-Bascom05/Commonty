@@ -181,6 +181,24 @@ async fn a_change_reaches_a_follower_at_once_and_only_one_that_follows() {
     assert_eq!(b.wakes.requests(), 0);
 }
 
+// a change is not signalled back to the device that made it
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_is_not_told_of_its_own_change() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let (laptop, phone) = (key(10), key(11));
+    let mine = space(1);
+    w.rules.allow(&laptop, &mine);
+    w.rules.allow(&phone, &mine);
+    let (fl, mut rl) = follow(w.device(&laptop), &laptop, &[&b], own(&mine), b"");
+    let (fp, mut rp) = follow(w.device(&phone), &phone, &[&b], own(&mine), b"");
+    connected(&fl).await;
+    connected(&fp).await;
+    assert!(b.hub.stored_by(&format!("{mine}index/laptop.1"), b"x", &laptop.verifying_key().to_bytes()));
+    assert!(next_change(&mut rp, Duration::from_secs(1)).await.is_some(), "the other device heard");
+    assert!(next_change(&mut rl, Duration::from_millis(300)).await.is_none(), "told of its own change");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_space_the_device_may_not_read_is_refused() {
     let w = World::new();

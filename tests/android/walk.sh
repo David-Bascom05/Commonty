@@ -17,18 +17,42 @@ pkg=org.commonty.app
 
 say() { echo "android: $*" >&2; }
 
+# What the phone was doing when a step did not come: what answers slowly
+# (ANRs and their main threads), the busiest processes, the memory left
+why() {
+  { $adb shell dumpsys window | grep -E "mCurrentFocus|isKeyguardShowing" | head -2
+    $adb shell dumpsys power | grep "mWakefulness="
+    $adb shell dumpsys activity processes 2>/dev/null | grep -iE "notResponding|crashing" | head -10
+    $adb shell 'dumpsys activity lastanr 2>/dev/null | head -150'
+    # the image is userdebug: the traces of what stopped answering
+    $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
+    $adb shell top -b -n 1 -m 12 2>/dev/null
+    $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
+  } | sed 's/^/  why: /' >&2 || true
+}
+
+# The phone's memory at a point of the walk: what is left, swap in use,
+# and what the app's process holds
+mem() {
+  local m
+  m=$($adb shell cat /proc/meminfo 2>/dev/null | awk '/MemAvailable|SwapTotal|SwapFree/ { printf "%s %d MB  ", $1, $2 / 1024 }')
+  say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
+}
+
 # Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
 most=60
 until_ok() {
   local what=$1; shift
   local end=$(( $(date +%s) + most ))
   until "$@" > /dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; return 1; fi
+    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
     sleep 0.5
   done
 }
 
-# An Android 13 phone (the test phone's system) at a phone's size
+# An Android 13 phone (the test phone's system) at a phone's size, with a
+# phone's memory and cores: at 2 GB and 2 cores the Google image swapped
+# from boot and its system threads starved (a 20 s ANR in System UI's start)
 cat > "$ANDROID_AVD_HOME/walk.ini" <<EOF
 avd.ini.encoding=UTF-8
 path=$ANDROID_AVD_HOME/walk.avd
@@ -38,8 +62,8 @@ cat > "$ANDROID_AVD_HOME/walk.avd/config.ini" <<EOF
 image.sysdir.1=system-images/android-33/google_apis/x86_64/
 abi.type=x86_64
 hw.cpu.arch=x86_64
-hw.cpu.ncore=2
-hw.ramSize=2048
+hw.cpu.ncore=4
+hw.ramSize=4096
 vm.heapSize=256
 disk.dataPartition.size=2G
 hw.lcd.width=1080
@@ -55,7 +79,7 @@ hw.camera.front=none
 EOF
 
 "$sdk/emulator/emulator" -avd walk -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-  -gpu swiftshader_indirect -no-metrics -port 5554 -memory 2048 -accel on > emulator.log 2>&1 &
+  -gpu swiftshader_indirect -no-metrics -port 5554 -memory 4096 -accel on > emulator.log 2>&1 &
 emu=$!
 trap 'kill $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
 export ANDROID_SERIAL=emulator-5554
@@ -64,7 +88,10 @@ booted() { [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
 most=600 until_ok "the emulator booting" booted || { tail -40 emulator.log >&2; exit 1; }
 # the package manager answers once boot has really settled
 most=120 until_ok "the package manager" $adb shell pm path android
-say "booted"
+# and the system's own start is over once the home screen has the focus
+home() { $adb shell dumpsys window | grep mCurrentFocus | grep -q Launcher; }
+most=120 until_ok "the home screen" home
+say "booted on $(nproc) host cores, $(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)"
 
 $adb install -r "$apk" >&2
 $adb shell pm path $pkg | grep -q base.apk
@@ -85,6 +112,7 @@ most=120 until_ok "the sign-in screen" screen_says "Join with an invite" || {
   exit 1
 }
 say "the sign-in screen shows"
+mem "at the sign-in screen"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
@@ -114,7 +142,8 @@ service_stopped() { ! service_runs; }
 secure() { $adb shell dumpsys window windows | grep -A15 "$pkg/$pkg.MainActivity" | grep -q SECURE; }
 not_secure() { ! secure; }
 note_shows() { $adb shell dumpsys notification --noredact | grep -qF "2 new messages"; }
-awake() { $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
+awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
 background() {
   $adb shell am force-stop $pkg
   $adb shell run-as $pkg touch files/background-test
@@ -156,6 +185,7 @@ notifykey=$(log | sed -n 's/^.*notify test: key //p' | tail -1)
 note=$(log | sed -n 's/^.*notify test: note //p' | tail -1)
 stranger=$(log | sed -n 's/^.*notify test: stranger //p' | tail -1)
 say "the notify store kept"
+mem "before the mail"
 
 # "You have mail" with the phone locked and the app not running: the app
 # gets an address from the phone's push distributor (a test one, as a real
@@ -184,9 +214,12 @@ body=$(node "$pushmjs" "$mailworker" "$address" - "$notifykey")
 $adb shell input keyevent KEYCODE_HOME
 # the app's process ended, as the phone ends it in the background (am kill
 # leaves a process the phone still counts as recent)
-$adb shell run-as $pkg kill "$($adb shell pidof $pkg | tr -d '\r')"
-gone_now() { ! $adb shell pidof $pkg; }
-most=30 until_ok "the app stopped" gone_now
+pid=$($adb shell pidof $pkg | tr -d '\r')
+$adb shell run-as $pkg kill "$pid"
+# ended for the phone once the activity manager has taken the death in: a
+# message sent before that goes to the process that is gone, and is lost
+died() { $adb logcat -d -v raw -s ActivityManager:I | grep -qF "Process $pkg (pid $pid) has died"; }
+most=30 until_ok "the app stopped" died
 $adb shell input keyevent KEYCODE_SLEEP
 $adb shell am broadcast -n org.commonty.testdistributor/.Forward -a org.commonty.testdistributor.FORWARD \
   --es token "$token" --es body "$body" >&2
@@ -251,13 +284,19 @@ say "push: a note by a key the album does not name said Someone"
 # lately: the emulator gets a PIN and is unlocked with it
 $adb shell am force-stop $pkg
 $adb shell locksettings set-pin 1111 >&2
+# each key once the screen it is for is up: a key sent while the phone is
+# still waking is lost, and the PIN then goes nowhere
 $adb shell input keyevent KEYCODE_SLEEP
+asleep() { ! awake_power; }
+most=30 until_ok "the emulator asleep" asleep
 $adb shell input keyevent KEYCODE_WAKEUP
+lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+most=30 until_ok "the lock screen" lock_screen
 $adb shell input keyevent KEYCODE_MENU
+most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
 $adb shell input text 1111
 $adb shell input keyevent KEYCODE_ENTER
-unlocked_screen() { $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
-most=30 until_ok "the emulator unlocked" unlocked_screen
+most=30 until_ok "the emulator unlocked" awake
 $adb shell run-as $pkg touch files/keystore-test
 $adb logcat -c
 $adb shell am start -W -n $pkg/.MainActivity >&2

@@ -1,12 +1,12 @@
-/* Settings: a column of sections on the left, the picked one's rows on the
-   right; on a phone the column is a list that opens each section. Each change
-   on a page of its own */
+/* Settings: its sidebar on the left (Back to the app it was opened from,
+   then its sections), the picked one in one column beside it; on a phone
+   the sidebar is a list that opens each section. Each change on a page of
+   its own */
 
 .settings { flex: 1; display: flex; }
-.settings > .side { width: 248px; flex-shrink: 0; padding: 28px 12px; border-right: 1px solid var(--line); }
-.settings > .side c-sidenav { position: sticky; top: 28px; }
-.settings > .page { flex: 1; min-width: 0; padding: 40px 56px; display: flex; flex-direction: column; gap: 28px; }
-.settings .page-title { display: none; }
+.settings > c-sidebar { position: sticky; top: 0; height: calc(100vh - var(--header)); }
+.settings > .page { flex: 1; min-width: 0; max-width: 880px; padding: 24px 40px 40px; display: flex; flex-direction: column; gap: 20px; }
+.settings .page-title { font-size: 24px; font-weight: 700; color: var(--navy); letter-spacing: -0.01em; }
 /* the gap between sections: the tab's own, and the same between sections
    grouped inside one of its parts */
 .settings { --sect-gap: 36px; }
@@ -40,10 +40,10 @@
 
 @media (max-width: 720px) {
   .settings { flex-direction: column; }
-  .settings > .side { width: auto; padding: 16px; border-right: 0; }
-  .settings > .page { padding: 20px 16px; gap: 20px; }
+  .settings > c-sidebar { position: static; height: auto; }
+  .settings > .page { max-width: none; padding: 20px 16px; gap: 20px; }
   .settings.open > .side, .settings:not(.open) > .page { display: none; }
-  .settings .page-title { display: block; font-size: 22px; font-weight: 700; color: var(--navy); }
+  .settings .page-title { font-size: 22px; }
   .settings { --sect-gap: 28px; }
   .flow { padding: 20px 16px; }
   .flow .card-in { padding: 24px 20px; }
@@ -74,3 +74,27 @@
 .network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
+
+/* This device, Files: the room the kept and recent things take */
+.files-card .room { padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line-soft); }
+.files-card .room .bar { height: 8px; border-radius: 4px; background: var(--line-soft); overflow: hidden; display: flex; }
+.files-card .room .k { background: var(--green); }
+.files-card .room .r { background: var(--navy-2); }
+.files-card .room .legend { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.kept-end { display: flex; align-items: center; gap: 14px; }
+.kept-end .mono { font-size: 14px; color: var(--ink-2); }
+.kept-list .empty { padding: 18px 20px; color: var(--ink-3); }
+.row-ask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.row-ask .ask { font-size: 14px; color: var(--ink-2); }
+
+/* Add a device: the code for the new one, then who is asking */
+.adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
+.adding .show-code { align-items: center; text-align: center; }
+.adding .show-code p { margin: 0; }
+.adding canvas { width: 220px; height: 220px; image-rendering: pixelated; }
+.adding code { font: 600 24px var(--mono); color: var(--navy); user-select: all; }
+.adding .hint { font-size: 13px; color: var(--ink-4); }
+.adding .who { margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.adding .check-number { font: 600 44px var(--mono); letter-spacing: 0.08em; color: var(--navy); text-align: center; white-space: nowrap; }
+.adding .two { display: flex; gap: 10px; }
+.adding .two > * { flex: 1; }

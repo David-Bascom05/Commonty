@@ -17,6 +17,10 @@
   scratchGiB ? 32,
   # seconds the job may take to reach its result
   candidateTimeout ? 360,
+  # the engine the box runs Linux jobs on (docs/design/ci.md, VM engines)
+  engine ? "cloud-hypervisor",
+  # the job's network: "None", or "Outbound" (the egress test's)
+  network ? "None",
 }:
 { pkgs, lib, ... }:
 let
@@ -45,6 +49,7 @@ in {
     environment.systemPackages = [ executor fixture pkgs.git pkgs.python3 pkgs.jq pkgs.curl ];
     commonty.ci = {
       enable = true;
+      engines.linux = engine;
       settings = { target_key = pins.target; start_pins = pins; };
       installed = {
         images = { }; # populated by the fixture with the actual built image hash
@@ -62,7 +67,7 @@ in {
       config = json.load(open(path))
       image = open('${catalog}/path').read().strip()
       digest = open('${catalog}/hash').read().strip()
-      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=json.loads(subprocess.check_output(['${pkgs.qemu_kvm}/bin/qemu-img', 'info', '-U', '--output=json', image]))['virtual-size'], name='nixos', previous=False)
+      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=json.loads(subprocess.check_output(['${pkgs.qemu_kvm}/bin/qemu-img', 'info', '-U', '--output=json', image]))['virtual-size'], name='nixos', previous=False, engines=['qemu', 'cloud-hypervisor'])
       # /etc points into the immutable store. Replace only the test symlink.
       import os
       os.unlink(path)
@@ -75,5 +80,5 @@ in {
       PY
     '';
   };
-  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; memoryMiB = toString memoryMiB; scratchGiB = toString scratchGiB; candidateTimeout = toString candidateTimeout; };
+  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; memoryMiB = toString memoryMiB; scratchGiB = toString scratchGiB; candidateTimeout = toString candidateTimeout; inherit engine network; };
 }

@@ -43,24 +43,32 @@ crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Check
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub event: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub assignment: JobAssignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub failing: bool
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub notice: commonty_control_worker::jobs::PublicNotice
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub signed: Option<Signed>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub started: u64
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub assignment: JobAssignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub failing: bool
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub notice: JobNotice
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub signed: Option<Signed>
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub started: u64
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub event: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub job_name: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub name: Option<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub repository: Option<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub revision: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub workflow: String
 crate::private: pub const IMAGE_NOT_READY: &str
+crate::private: pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String>
 crate::private: pub fn claimed(owner: bool, left: bool) -> bool
+crate::private: pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport>
 crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
 crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>
 crate::private: pub fn start(notice: &JobNotice, store: &dyn PieceStore, exec: &mut impl Executor, ready: Option<&std::collections::BTreeSet<String>>) -> Result<Running, String>
 crate::private: pub fn start_public(notice: &commonty_control_worker::jobs::PublicNotice, store: &dyn PieceStore, exec: &mut impl Executor, bundler: &mut impl Bundler, work: &std::path::Path, ready: Option<&std::collections::BTreeSet<String>>, now: u64) -> Result<PublicRunning, String>
+crate::private: pub fn stop(assignment: &JobAssignment, exec: &mut impl Executor) -> Result<(), String>
 crate::private: pub trait Bundler
 crate::private: pub trait Bundler :: fn bundle(&mut self, space: &str, repo: &str, commit: &str, out: &std::path::Path) -> Result<(), String>
 crate::private: pub trait Executor
@@ -95,6 +103,7 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: 
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub contracts: Vec<ServiceContract>
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_epoch: u64
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_key: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub copies_file: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub endpoint: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub fleet: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub headroom: ResourceRequest
@@ -113,9 +122,11 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub en
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Running
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Unknown
 crate::v2: impl Config
+crate::v2: impl Config :: pub fn by_boxes(&self, contract: &ServiceContract) -> bool
 crate::v2: impl Config :: pub fn initialize(&self) -> Result<Journal, String>
 crate::v2: impl Config :: pub fn validate(&self) -> Result<(), String>
 crate::v2: pub fn apply(config: &Config, journal: &mut Journal, driver: &mut impl Driver) -> Result<(), String>
+crate::v2: pub fn copies_wanted(contracts: &[ServiceContract], text: &[u8], now: u64) -> Option<Vec<(Adapter, bool)>>
 crate::v2: pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String>
 crate::v2: pub fn migrate_if_changed(config: &Config, journal: &mut Journal) -> Result<(), String>
 crate::v2: pub fn receive(config: &Config, journal: &mut Journal, reply: &Envelope, now: u64) -> Result<(), String>

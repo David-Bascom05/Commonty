@@ -174,6 +174,7 @@ pub fn required(
 /// The checks a repository holds, as branch protection reads them (git.md,
 /// Branch protection): each whose signatures hold and whose run one of the
 /// owner's devices assigned. Read the same way by the device and the box.
+#[derive(Clone)]
 pub struct Held {
     pub checks: Vec<Check>,
     pub assigners: BTreeSet<String>,
@@ -205,6 +206,12 @@ impl Held {
         let assigners = checks.iter().map(|k| k.assignment.assigner.clone()).collect();
         let owners = read_owners(area);
         Held { checks, assigners, repository, owners }
+    }
+
+    /// Only the runs that gave a result: a cancelled one is none
+    pub fn results(mut self) -> Held {
+        self.checks.retain(|c| c.conclusion != commonty_ci_workflow::checks::Conclusion::Cancelled);
+        self
     }
 
     /// What a required check reads for one commit of a pull request by

@@ -34,12 +34,11 @@ pub fn held(device: &Device) -> u64 {
     commonty_git::mirrors::held(&git_dirs(device))
 }
 
-/// The copies brought within what is left of the recently viewed budget
-/// (Settings, cacheMb) after Photos', Movies', the map's and Games' covers, least recently
-/// used first (commonty_git::mirrors)
+/// The copies brought within what is left of the space for recent things
+/// after the other recent caches' (recent.rs), least recently used first
+/// (commonty_git::mirrors)
 pub fn trim(device: &Device) {
-    let cap = device.settings().cache_mb.saturating_mul(1 << 20)
-        .saturating_sub(commonty_app_device::hooks::held_except(device, &["git"]));
+    let cap = commonty_app_device::recent::share(device, "git");
     commonty_git::mirrors::trim(&git_dirs(device), cap);
 }
 
@@ -70,7 +69,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Fork { .. }
         | Action::NewForkPull { .. }
         | Action::Merge { .. }
-        | Action::Revise { .. } => true,
+        | Action::Revise { .. }
+        // the queue merges, and judges with git
+        | Action::Queue { .. }
+        | Action::QueuePass { .. }
+        | Action::QueueSetting { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
         | Action::Notifications { .. }
@@ -79,6 +82,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
+        | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
         // a saved image and an entry's settings need no git
@@ -100,6 +104,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Paths { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
+        | Action::RunSummary { .. }
+        | Action::Secrets { .. }
+        | Action::SecretSet { .. }
+        | Action::SecretDelete { .. }
+        | Action::OnFailure { .. }
         | Action::Releases { .. }
         | Action::ReleaseSave { .. }
         | Action::Caches { .. }
@@ -108,6 +117,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Packages { .. }
         | Action::PackageSave { .. }
         | Action::Images { .. }
+        | Action::PullDiff { .. }
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }

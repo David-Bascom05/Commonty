@@ -101,6 +101,24 @@ pub enum Git {
     Runs { repo: String },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
+    RunSummary { repo: String, run: String },
+    /// the repository's CI secrets and what a failed job does to the others
+    Secrets { repo: String },
+    SecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    SecretDelete { repo: String, name: String },
+    OnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -222,6 +240,39 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// a comment on a line of a pull request's change, or a reply in such a
+    /// conversation (`reply`, its first comment's id; path and line unused)
+    LineComment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        start: Option<u32>,
+        #[serde(default)]
+        old: bool,
+        text: String,
+        #[serde(default)]
+        reply: Option<String>,
+    },
+    /// a pull request's change as a diff, from the member's own copy
+    PullDiff { repo: String, number: u64 },
+    /// a pull request into the merge queue or out of it
+    Queue { repo: String, number: u64, on: bool },
+    /// one pass of the repository's merge queue
+    QueuePass { repo: String },
+    /// the queue's depth; left out, the queue off
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -449,7 +500,20 @@ impl Git {
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
             ),
-            Git::RunDelete { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::Secrets { repo: r } => repo(r),
+            Git::SecretDelete { repo: r, name } => repo(r).and(secret_name(name)),
+            Git::SecretSet { repo: r, name, value, branches, workflows } => repo(r).and(secret_name(name)).and(
+                if value.is_empty() || value.len() > 48 << 10 || branches.len() > 32 || workflows.len() > 32 || branches.iter().chain(workflows).any(|p| p.is_empty() || p.len() > 1024 || p.chars().any(char::is_control)) {
+                    Err("a secret is a name, a value of at most 48 KiB, and at most 32 branches and workflows".into())
+                } else {
+                    Ok(())
+                },
+            ),
+            Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
+                None | Some("finish" | "stop" | "default") => Ok(()),
+                _ => Err("finish, stop or default".into()),
+            }),
             Git::RunSave { repo: r, run, name } => repo(r).and(run_ok(run)).and(if path_ok(name) { Ok(()) } else { Err("not an output name".into()) }),
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
@@ -481,7 +545,18 @@ impl Git {
                 if matches!(verdict.as_str(), "approve" | "changes" | "comment") { Ok(()) } else { Err("a review approves, asks for changes or comments".into()) },
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
+            Git::LineComment { owner, repo: r, number, path, line, text, reply, .. } => owner_opt(owner)
+                .and(repo(r))
+                .and(number_ok(*number))
+                .and(if reply.is_some() || (*line > 0 && !path.is_empty() && path.len() <= 4096 && !path.chars().any(char::is_control)) { Ok(()) } else { Err("a file and a line".into()) })
+                .and(if !text.is_empty() && text.len() <= 65536 { Ok(()) } else { Err("a comment has up to 65536 bytes".into()) }),
+            Git::PullDiff { repo: r, number } => repo(r).and(number_ok(*number)),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Queue { repo: r, number, .. } => repo(r).and(number_ok(*number)),
+            Git::QueuePass { repo: r } => repo(r),
+            Git::QueueSetting { repo: r, depth, checks } => repo(r)
+                .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
+                .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
@@ -532,6 +607,15 @@ fn number_ok(n: u64) -> Result<(), String> {
     }
 }
 
+// a CI secret's name, as the command line takes it
+fn secret_name(s: &str) -> Result<(), String> {
+    if (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        Ok(())
+    } else {
+        Err("a secret's name is letters, digits and _".into())
+    }
+}
+
 // a CI run's id: 1 to 64 of a-z, 0-9 and '-'
 fn run_ok(s: &str) -> Result<(), String> {
     if (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -544,6 +628,21 @@ fn run_ok(s: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ci_settings_are_bounded_as_the_command_lines_are() {
+        let ok = |json: &str| serde_json::from_str::<Git>(json).unwrap().check().is_ok();
+        assert!(ok(r#"{"do":"secretSet","repo":"a","name":"A_1","value":"v","branches":["main"],"workflows":[]}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A B","value":"v"}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":""}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","branches":["a\nb"]}"#));
+        assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
+        assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
+        assert!(ok(r#"{"do":"onFailure","repo":"a"}"#));
+        assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
+        assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
+        assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
+    }
 
     #[test]
     fn actions_parse_as_the_page_sends_them() {

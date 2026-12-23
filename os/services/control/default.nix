@@ -10,6 +10,11 @@
 }:
 let
   cfg = config.commonty.control;
+  copiesFile =
+    if (config.commonty.storage.enable or false) && config.commonty.storage.copies != null then
+      "${dirOf config.commonty.storage.keyFile}/fleet-copies.json"
+    else
+      "";
   installed = {
     fleet = config.commonty.fleet.usersOwner;
     controller_key = config.commonty.fleet.controlKey;
@@ -18,6 +23,9 @@ let
     service_domain = if config.commonty.fleet.sshDomain == null then "" else config.commonty.fleet.sshDomain;
     # private jobs come through the box's store (docs/design/ci.md)
     storage_dir = if config.commonty.storage.enable or false then config.commonty.storage.dataDir else "";
+    # which fleet services the boxes placed here: storage writes it
+    # (commonty_storage_net::copies), the agent starts and stops them
+    copies_file = copiesFile;
     box_id = cfg.boxId;
     box_epoch = cfg.boxEpoch;
     inherit (cfg) capacity headroom;
@@ -121,7 +129,7 @@ let
       }
     )
     ++ lib.optional config.commonty.mail.enable (
-      # placed by the controller: two fetchers on different homes where it
+      # placed by the boxes (commonty_storage_net::copies): two fetchers on different homes where it
       # can, one when there is only one box; fetchers overlap safely (a take
       # is kept before it is acknowledged, an acknowledgement is idempotent,
       # the hold drops a message only once two boxes keep it)
@@ -255,6 +263,10 @@ in
         message = "The control adapter cannot use Git's legacy shared fleet tunnel token; use per-box Cloudflare routing.";
       }
     ];
+    # this release starts what the boxes placed here by itself: the box says
+    # so in its signed release, and only then does the controller let go of
+    # its own placement here (scheduler.rs, PLACES_COPIES)
+    commonty.control.capabilities = lib.mkIf (copiesFile != "") [ "copies:boxes" ];
     environment.etc."commonty-control/config.json".source = settings;
     environment.etc."commonty-control/contracts.json".source = contracts;
     # the code to add this box, on the console's login screen

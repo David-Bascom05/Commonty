@@ -129,7 +129,8 @@ missed the repository going private writes nothing in the clear.
 - So no box needs to answer. A public push goes to every box that answers,
   and must reach one the controller places public Git on now (the
   controller's `git-placement`, by box name; a name matching no box the
-  device knows is not used, and with no answer any box does). A box that
+  device knows is not used, and with no answer any box does; it names none
+  once every box places its own copies, addresses.md). A box that
   was away catches up when a device next looks at the repository
   (`repo::repair_public`): only what the device's checked view references
   is carried, never whatever a box lists: the newest repository record, the
@@ -265,7 +266,7 @@ Decided 2026-12-05 (David approved the direction).
 
 Decided 2026-12-05 (David). Everything GitHub has for working together:
 issues, pull requests, reviews, forks, branch protection, notifications.
-Nothing of it is built. CI is its own page (ci.md).
+Partly built (Built and not yet). CI is its own page (ci.md).
 
 ### Records
 
@@ -423,6 +424,95 @@ almost nothing:
   see there (signatures, who signed); every reader's check holds for both.
 - Required checks, and where they must have run: ci.md, Checks.
 
+### Merge queue
+
+A ruleset's "require merge queue" rule, set with a depth (1 to 16, how many
+candidates are tested at once) and the checks each must pass. While it is on,
+nothing else lands on the branch.
+
+- A pull request is queued by someone with Write: a signed record holding the
+  head queued. Anything pushed to it after takes it out, saying so on the
+  pull request; only a person queues it again.
+- A candidate is the merge commit of the base (or the candidate ahead) and
+  the queued head, pushed to `queue/<number>`. Its jobs are raised as
+  `merge_group`.
+- When its required checks passed, the base moves to that very commit, so
+  only a tree that was tested is merged. Every reader checks this from the
+  records: the commit is git's clean merge of the base and a queued head,
+  tree included, and a check of that commit passed. Anything else is judged as a push without the queue,
+  and refused.
+- A run that was cancelled, or never got a runner, is no result: the pull
+  request waits. A failed check takes the front one out; one further back
+  waits for its turn, since what is ahead of it may be the cause.
+- A push of the base raises no job whose check already passed on that commit.
+- Reviews, conversations and the other rules hold for the merge as for any.
+  Not queued: a fork's pull request, and one that changes the workflow a
+  required check comes from (its result could not be trusted). Both are
+  merged by hand with the queue off.
+- Any device may run a pass: the candidate branches are the only state.
+  The app passes after a sync; `commonty queue <repo>` passes on demand.
+
+The rules are `commonty_git_core::queue`, the device's part
+`commonty_git::queue`.
+
+Threats, each with its test (`core/git/core/tests/queue.rs`,
+`app/git/src/e2e_queue.rs`):
+
+- A push slips in after queueing: it takes the pull request out.
+- A failed change lands with one behind it: nothing behind a failure merges.
+- A queued pull request is merged by hand, untested: refused.
+- A pull request brings a workflow that always passes: its runs do not count.
+- Someone who can push replaces a candidate with a merge that carries more
+  than was reviewed: a candidate counts only if its tree is exactly git's
+  merge of its two parents.
+
+### Programs
+
+Scripts and agents use `commonty` (cli.md) as they use `gh`, through the
+running app with Developer settings on. Every command prints the app's JSON
+on standard output.
+
+```
+commonty pr list|view|create|comment|resolve|review|diff|edit|merge|queue|unqueue <repo> ...
+commonty issue list|view|create|comment|edit <repo> ...
+commonty queue <repo> [run | on --checks a,b [--depth n] | off]
+commonty git checks <repo> <commit>
+```
+
+Merging, queueing and the queue's setting are asked in the app each time. A
+failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
+the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
+`failed`. Codes stay; messages may change.
+
+A comment may be on a line of the change, or a reply in such a conversation.
+Lists narrow by title, label and author. A diff is of one's own repository.
+
+Not yet: waiting for a change without polling (the change feed), logs and
+re-runs of a job by these commands, and use without the app unlocked (Limited
+keys). Line conversations have no screen.
+
+### Limited keys: Git's side
+
+One kind of key serves all of Commonty (limited-keys.md, `core/accounts/limited`,
+built apart from this page). Its `Repository` service declares what a key can
+name: a repository and branch patterns, and these actions. Git does not serve
+them yet. Where each is checked:
+
+| action | checked |
+| --- | --- |
+| `fetch` | by whoever holds the repository's read key; a box never holds a private one |
+| `create-branch`, `push`, `force-push`, `delete-branch` | by every reader, on the signed tip |
+| `comment` (reviews that do not approve), `open-pull`, `edit` | by every reader, on the batch |
+| `approve` | by every reader, on the batch; whose approval counts is still the ruleset's to say |
+| `set-check` | by every reader, on the check record, which names its commit (the key limits only the branch) |
+| `merge` (queueing included) | by every reader, on the tip and the queue record |
+
+A box or the Worker is not trusted to hold a key to its limits. It may refuse
+early what it can see is outside them, and every reader checks again from the
+signed records, so a box that does not check gains nothing. A key never widens
+its maker's rung, and never passes a ruleset its maker would not. Settings and
+rulesets are no key's action.
+
 ### Notifications
 
 - In the app: a bell, and phone and desktop pop-ups.
@@ -569,9 +659,9 @@ Built 2026-12-07 (`commonty_git::protect`), for David to review.
   ruleset write the box held before that pass, so a client that leaves
   rules out is refused by the boxes; a reader offline cannot tell that on
   its own (a ruleset write and a push have no order it can check).
-- Not yet: required checks and deployments come with CI's check records
-  (ci.md), and the merge queue with merging in the app; until then a rule
-  needing them refuses, failing closed. Commit signatures count only when git
+- Required checks read CI's check records (ci.md, Checks), and the merge
+  queue is below. Not yet: deployments; a rule needing them refuses, failing
+  closed. Commit signatures count only when git
   on the machine trusts the key.
 
 ### Storing pushes
@@ -982,15 +1072,18 @@ Not yet:
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
-- Mirroring to GitHub, sharing, CI. Issues and pull requests: the records,
-  the counter, their storage and the app's screens are built (Pages); line
-  comments and suggestions on a diff, forks and notifications are not yet.
+- Mirroring to and from GitHub, import from it, sharing. CI is in ci.md.
+  Issues and pull requests: the records, the counter, their storage and the
+  app's screens are built (Pages), with forks and notifications; line
+  comments are records without a screen.
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder
   write rules go there and only narrow a rung), not yet called, as no
   repository is owned by an organisation yet.
 - Git LFS file locking (`git lfs lock`): not served.
+- The merge queue has no screen: it is set and watched with `commonty`
+  (Programs).
 
 ## The way in
 

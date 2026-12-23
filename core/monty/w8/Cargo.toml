@@ -1,0 +1,10 @@
+[package]
+name = "commonty-monty-w8"
+description = "What Passwords, Music, Dictation and the AI app tell Monty: places, routines, controls, state and index (docs/design/monty.md, W8)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-monty-api = { path = "../api" }

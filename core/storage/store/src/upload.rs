@@ -220,7 +220,7 @@ impl Client {
             }))
             .collect();
         PlaceView {
-            protected: self.protection_established(),
+            protected: !self.store_first && self.protection_established(),
             protected_places: self.protection_places().unwrap_or_default(),
             all,
             located: self.located(),

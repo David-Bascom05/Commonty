@@ -49,6 +49,31 @@ pub async fn direct_with(
     .await
 }
 
+// The same, and noting for homes (observe.rs) where each box of the list
+// that made a request this box took came from: one for this box, fresh and
+// signed by a box in the Peer role (Handle::handle_seen), never the users
+// log nor a replay. The address stays in memory.
+pub async fn direct_observed(
+    listener: tokio::net::TcpListener,
+    server: Arc<dyn crate::disks::Handle>,
+    key: SigningKey,
+    observer: Arc<crate::observe::Observer>,
+    listed: Arc<crate::listed::Listed>,
+) -> std::io::Result<()> {
+    crate::noise::serve_from(
+        listener,
+        key,
+        Arc::new(move |frame: &[u8], from: std::net::SocketAddr| {
+            let (answer, seen) = server.handle_seen(frame);
+            if let Some(k) = seen.filter(|k| listed.has(k)) {
+                observer.note(k, from, now());
+            }
+            answer
+        }),
+    )
+    .await
+}
+
 // The relay leg: the box dials out (it is behind a home router), proves its
 // key, and answers what comes down the socket. A frame is a 4-byte id and the
 // request; the answer goes back under the same id.
@@ -124,10 +149,20 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                     };
                     let s = server.clone();
                     let out = out.clone();
+                    let k = key.clone();
                     handlers.spawn(async move {
                         let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
                         drop(data);
+                        // a placement never comes through the Cloudflare relay
+                        if let Ok((req, rid)) = crate::wire::Request::open(&frame) {
+                            if req.op == crate::wire::Op::Place {
+                                let mut msg = id.to_vec();
+                                msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
+                                let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
+                                return;
+                            }
+                        }
                         let Ok((answer, permit)) = tokio::task::spawn_blocking(move || (s.handle(&frame), permit)).await else { return; };
                         if answer.len() > MOST_FRAME { return; }
                         let mut msg = Vec::with_capacity(4 + answer.len());
@@ -691,21 +726,30 @@ impl Repairer {
         let Some(worker_key) = w.receipts else {
             return;
         };
-        let (seen, named) = match w.where_now() {
-            Ok(found) => found,
+        // regions from the Worker; homes from what the boxes saw of each
+        // other and the owners' names, both in the reach book
+        let seen = match w.where_now() {
+            Ok((seen, _)) => seen,
             Err(e) => {
                 eprintln!("where: not heard: {e}");
                 return;
             }
         };
+        let (homes, named) = self.listed.as_ref().map(|l| l.homes()).unwrap_or_default();
+        // a name counts only from the fleet owner's devices (the owners the
+        // box's sealed settings list), never another member's
+        // the book's names are checked already (Listed::homes, by the piece
+        // server's fleet_named_ok); again here, never an owner removed
         let signers: Vec<Signers> = self
-            .serving()
+            .owners
             .iter()
+            .filter(|o| !self.removed.has(o))
             .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
             .collect();
+        let t = now();
         let located = locate_with(&seen, &named, &worker_key, &|n| {
-            signers.iter().any(|s| n.valid(s))
-        });
+            crate::reach::named_ok(n, t) && signers.iter().any(|s| n.valid(s))
+        }, &homes);
         *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
     }
 
@@ -760,7 +804,7 @@ impl Repairer {
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
             if left == 0 { complete_cycle = false; break; }
-            let helpers = Helpers {
+            let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
                 now: t,

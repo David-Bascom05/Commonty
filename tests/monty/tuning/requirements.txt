@@ -1,0 +1,4 @@
+# development environment for the tuning tools only (never shipped, never in CI)
+torch
+transformers
+peft

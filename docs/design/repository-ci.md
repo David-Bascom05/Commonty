@@ -13,16 +13,35 @@ published app version, the download page) stay manual.
 
 ## The gate
 
-Nothing is released or deployed until main's checks passed on that exact
-commit (`.github/release/gate.py`):
+Nothing is released or deployed until GitHub's run records prove the commit
+tested whole (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`,
+alike; main runs no CI, docs/design/ci.md). A queue run tests only what
+differs from the main it was built on, so the gate proves a chain: from the
+commit back along main's first parents (at most 100: about every hundred
+merges a full run is needed anyway), each is a merge the
+queue made whose run passed, as below, until a commit with a full run: each
+floor workflow dispatched on main at exactly that commit with no base (its
+title the workflow's name alone), every required check passed, and
+`MUST_RUN`'s jobs run, none skipped (storage's `tests`, and at least one
+`vm (…)` job: a full run has no base, so every VM test runs). An admin merge breaks the chain; only a
+full run of the released commit itself closes it then, started by hand
+(the refusal prints the command; docs/design/ci.md has it). For each commit
+of the chain:
 
 - the commit is on main, and no tag is named `main`;
-- each of `app`, `os`, `proofs`, `deps` and `storage` has a run for the push of that
-  commit to main in this repository (never a pull request's, a fork's,
-  another branch's or a dispatch's), and its newest run succeeded;
+- the queue made it: a merge whose two parents are main before and the pull
+  request's head, with the tree of the queue's commit built from exactly
+  those two (its message names them as `Queue-Base` and `Queue-Head`, on
+  `queue/<Queue-PR>`, both full commit ids);
+- each of `app`, `os`, `proofs`, `deps`, `storage` and `vm` has a run of that queue
+  commit that is GitHub Actions' own dispatch on its queue branch, titled
+  exactly `<workflow> queue/base <Queue-Base>`, in this repository (never a
+  push, a pull request's, a fork's or a dispatch by hand), and its newest
+  run succeeded; a skipped `MUST_RUN` job counts only beside a `changes` job
+  that passed;
 - every check main's protection requires ran in those runs and passed, and
   so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
-  `cargo-deny`, `storage-required`) whatever protection names. The list is read from
+  `cargo-deny`, `storage-required`, `vm-required`) whatever protection names. The list is read from
   `GET /repos/…/branches/main` (`protection`), which any token may read, so
   the workflow's own token can. The merge queue's `queue-tested`, which
   protection requires (docs/design/ci.md, How a merge is allowed), is set on
@@ -346,7 +365,9 @@ in the job; on AMD EPYC and other Intel runners they pass. A failure there
 is shown on a run by hand (the job may fail without failing the
 run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
-moves back under `vm-required` once the hang is found and fixed.
+moves back under `vm-required` once the hang is found and fixed. The
+release gates leave its jobs out too (`ADVISORY` in `.github/release/gate.py`
+and `checks.rs`).
 
 `vm-required` also passes when the change reaches no VM test (`changes.py`,
 `vm`: only notes or the Lean proofs changed: anything under `.github` runs
@@ -358,6 +379,34 @@ request runs them like any other workflow; no workflow uses
 os.yml's `checks` job, with the other workflow tests and the merge queue's,
 once a queue run) checks that, and that no workflow names a self-hosted
 runner.
+
+### VM tests' builds
+
+A VM test builds its machines from an empty store, so most of its time is
+compiling Rust. There are two builds of the same code:
+
+- **shipped**: what a box, a member and a release get;
+- **test** ([core/test-build](../../core/test-build/default.nix)):
+  third-party crates at opt-level 1, every crate in 16 codegen units, wrkflw
+  without LTO, and one feature set for the crates the binaries share, so a job
+  compiles each once rather than once for each binary. It is an overlay on the
+  test's package set; nothing shipped is built through it.
+
+A test uses the test build unless [tests/default.nix](../../tests/default.nix)
+lists it in `shipped`, with the reason: the install and releases tests, one
+storage test, one CI test, the full Ubuntu image's test (the image it boots is
+the one a box builds), every test that holds something to a time (the
+`vm` helper refuses one that asserts a time on the test build), and the
+security tests whose proof is who is refused or what stays sealed or
+isolated. No budget differs between the two.
+
+What the test build must not do to a security test, and what holds it:
+
+- a feature that accepts more (`hazmat`, `legacy`, `insecure`, a test hook)
+  reaching a binary that did not ask for it: such features are never shared
+  between binaries (the `vm-builds` check);
+- the packages a test-build machine takes drifting from the flake's: the
+  `vm-builds` check compares them.
 
 GitHub hands a job an Intel or an AMD machine, about half each (two runs of
 2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
@@ -417,6 +466,10 @@ What changes in coverage:
 - The container shares the runner's kernel, so `boot.kernel.sysctl`,
   kernel module loading and udev in the box's configuration do nothing
   there; the box's memory is the runner's (16 GB), not a VM's.
+- Ubuntu's AppArmor refuses unprivileged user namespaces, which passt (a
+  Cloud Hypervisor VM's network, ci.md VM engines) needs for its sandbox and
+  a box allows: the workflows set `kernel.apparmor_restrict_unprivileged_userns=0`
+  on the runner, beside its KVM setup.
 - Its network is veth pairs on host bridges rather than QEMU NICs, and
   the runner's bridges carry the vlans' host addresses.
 - These tests need a host with the `zfs` module, `/dev/kvm` and root:

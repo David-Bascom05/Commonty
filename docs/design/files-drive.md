@@ -1,7 +1,8 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; nothing built. What is still open
+to the open questions from the same day; steps 1 to 3 built (Built and not
+yet). What is still open
 for David (macOS signing) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
@@ -232,10 +233,11 @@ platform:
 
 ## The cache, eviction and pinning
 
-- What is kept: files opened lately, within the drive's budget ("Keep
-  recently opened files", Settings, This device; 5 GB or a tenth of the
-  disk, whichever is smaller, unless the person changes it), and what the
-  person pinned, outside the budget.
+- What is kept: files opened lately, within the device's one budget for
+  recent things ("Space for recent things", Settings, This device; 5 GB or
+  a tenth of the disk, whichever is smaller, unless the person changes it),
+  shared with Photos, Movies, the map and Git (David, 2026-12-20), and what
+  the person pinned, outside the budget.
 - Where the bytes are:
   - Windows and macOS keep hydrated bytes in the placeholder itself, as
     the systems require: plaintext on the disk while unlocked, protected by
@@ -306,10 +308,17 @@ platform:
   Symbolic links, hard links and device files are refused in the folder
   (Linux and Android refuse them; Windows does not sync a reparse point and
   marks it with an error).
-- Mass changes: when one program deletes or rewrites more than 200 files
-  in five minutes, the drive stops committing that program's deletions and
-  asks in the app: "A program deleted 1,240 files in Commonty. Delete them
-  / Put them back." Rewrites go on (history keeps the old versions) but are
+- Mass changes: when one program, or all programs together, delete more
+  than 200 files in five minutes, the drive stops committing those
+  deletions and asks in the app: "A program deleted 1,240 files in
+  Commonty. Delete them / Put them back." A program is known by what it
+  cannot change (on Linux its executable, that file's device and inode,
+  and its user; never the name a process gives itself), and callers the
+  drive cannot identify are counted together. A question covers the
+  deletions up to the last one it shows, its count is exactly those, and
+  its answer settles exactly those: any deletion after it stays held and
+  is asked about anew, so no answer allows a program on. When one program rewrites more
+  than 200, the rewrites go on (history keeps the old versions) but are
   shown in the same notice. Ransomware cannot delete for good either way.
 
 ### From other devices to the folder
@@ -704,4 +713,290 @@ For David:
 
 ## Built and not yet
 
-Nothing built yet.
+Built:
+
+- Step 1, storage for the drive (What storage needs for it):
+  - Renames and moves as one change (`Client::rename`, `rename_folder`):
+    the new name points at the same chunks, the old one is deleted in the
+    same log record, and a folder with everything in it is one record. The
+    new name's history reaches back through the old one; a rename onto an
+    existing file is a new version of it, so editors' saves by rename keep
+    one history.
+  - Saves on a known version (`put_on`, `put_reader_on`, `rename_on`): a
+    name that moved on gets the new bytes beside it as a conflict.
+  - Empty folders (`make_folder`, `folders`, `delete_folder`): an entry of
+    their own that syncs, merges and deletes like a file, restorable.
+  - Names with `..`, `.`, empty parts, backslashes or NUL refused by every
+    drive write (`safe_name`, for the tree too).
+  - A Photos original read by range from its kept form (`kept::Original`):
+    a streamable video's index rebuilt in memory and only the media covering
+    the range read; Lepton decoded whole once.
+  - Big saves staged while the client is out (`staging.rs`): sealed to the
+    account's inbox key segment by segment, never plaintext on the disk,
+    whole only once finished, taken in with the inbox as a save on their
+    base (`take_staged`).
+  - Tests: core/storage/store/tests/drive.rs (a crash at every step of a
+    rename, conflicts across two devices, the hostile-name threat, staging
+    across a quit), core/photos/core/tests/range.rs and the Lepton test
+    (property tests against the original's bytes).
+
+- Step 2, the drive core (`core/drive`), with no system calls of its own
+  and tested the same on every system:
+  - `tree`: the folder from the catalog's listing and folder entries, the
+    spaces' listings and the Photos records (the person's own library, not
+    hidden, not in Trash), with the Files screen's own filter
+    (`tree::shows`, which the app's Files listing now uses too). A space's
+    folder read only at Read and Comment, and fixed; an own folder with a
+    space's name shown as "<name> (mine)"; same-named photos as
+    "IMG_0001 (3fa2).JPG", the first taken keeping the name; the date taken
+    as both times, and each photo's metadata on its node. Swapped in whole
+    (`Shared`): a listing takes the pointer only.
+  - `names`: each system's rules (Windows' forbidden characters to their
+    full-width forms, trailing dots and spaces, reserved names; 255 UTF-16
+    units on Windows and macOS, 255 bytes on Linux and Android, shortened
+    with a short hash; names not UTF-8 marked and read only), clashes
+    settled with "(2)" in stored order, every shown name mapped back
+    through its folder; climbing parts refused when the tree is built.
+  - `diff`: what to tell the system, in batches: deletions deepest first,
+    then changes, then creations shallowest first.
+  - `cache`: least recently opened first within the budget, or while the
+    disk has under a tenth free; never a pinned, unsaved or open file; the
+    budget shared with the other recent caches (`set_others`), pinned files
+    counting against neither; a pin that does not fit says how much is
+    pinned and free; a pinned folder pins what comes later; what leaves the
+    tree leaves the device, pinned or not; the lock's plan on Windows and
+    macOS and the pins to put back at the unlock.
+  - `stage`: changes recorded as the platform layer sees them, committed
+    from their net effect once the folder is quiet (2 s): saves on the
+    version they began from, renames and folder renames as one change, an
+    editor's save by a temporary file (LibreOffice, vim, Word) as a new
+    version of the original, cross-space moves as a copy and a delete (a
+    copy only out of a read-only space). Litter stays on this device; links
+    are refused; every write in a Read or Comment space is refused, at
+    recording and again before any call.
+  - `store` and `client`: the `DriveStore` trait, on the storage client for
+    the person's own files (`put_reader_on`, `rename_on`, `rename_folder`,
+    `make_folder`, `delete_folder`, `restore`); `MemStore` with storage's
+    rules for the tests.
+  - `photos`: each edit in the Photos folder as the one library change in
+    the table above; none deletes bytes.
+  - `guard`: over 200 deletions by one program, or by all programs
+    together, in five minutes holds them and asks; deletions wait 60 s before committing, so
+    a fast burst is held whole, and those committed before the question are
+    restored by "Put them back"; rewrites go on and are reported.
+  - The app keeps the settings ("Files in the file manager", on by default)
+    and the pins, sealed in the device's folder (`drive/pins`, under a key
+    sealed to the device key), held while unlocked and dropped at the lock;
+    the `drive` command answers what is kept and "Keep on this device".
+  - Tests: core/drive/tests (the tree against the Files screen's filter,
+    spaces and Photos; names reversible with hostile names, a property
+    test; differences applied and any order of signals, property tests;
+    eviction against pins, a property test; the editors' saves; conflicts
+    on an old version; read-only spaces; mass deletions held and put back;
+    the Photos edits; the same plans on the real client; listing 10,000
+    files under 100 ms and the Photos folder of 50,000 under 500 ms with
+    nothing asked of storage).
+
+- Step 3, Linux (`app/tauri/src/drive/`, `fuser` with no libfuse):
+  - ~/Commonty mounted through the system's `fusermount3` for this user
+    only (no `allow_other`, the top 0700), auto-unmounted where
+    fusermount3 can; a dead mount from a crash undone first; refused with a
+    reason when ~/Commonty holds files of its own or fusermount3 is
+    missing (the `drive` command's `status`: `no-fuse`, `not-empty`). On
+    while the switch is (on by default); added once to GTK's bookmarks and
+    KDE's places (only when KDE's file exists) and taken off when turned
+    off. The .deb and .rpm depend on `fuse3`.
+  - Names and attributes answered on the session's thread from the tree
+    (swapped in whole after each sync and unlock, with every own file's
+    plan) and the stage's overlay (`Stage::staged`, `staged_in`), never the
+    client or the device's state; opens, reads and writes on threads of
+    their own.
+  - Reads by plan (storage's `FilePlan::chunks`, `sealed_chunk`,
+    `open_chunk`), only the chunks covering each read, each held to its
+    name before a byte is served; fetched once for all who ask, two chunks
+    read ahead while a program reads in order; a 20 s deadline a call. The
+    kernel keeps its pages while the version is unchanged. What is fetched
+    is kept as sealed chunks by name in the storage folder, found again
+    after a restart by the plans, evicted within the budget, which is
+    shared with Photos', Movies', the map's and Git's recent caches.
+  - Writes to a sealed scratch (blocks sealed under a key in memory, what
+    was not written read from the stored version), recorded with the stage
+    on the version the handle opened at (`Stage::wrote_on`), held from
+    committing while open (`hold`, `unhold`). Each closed file is sealed as
+    a staged save (storage's staging) so a quit loses nothing; staged saves
+    from before a quit are taken in at the first unlock
+    (`take_staged_named`). The worker commits with the client lent, the
+    stage held only to take the calls and to settle them (`Stage::take`,
+    `Batch::run`, `Stage::finish`); a change recorded meanwhile stays.
+  - Read-only spaces and nodes 0444/0555 and EROFS on every change; links,
+    hard links and device files refused; litter local; the mass-change
+    question told to the window and answered with the `drive` command.
+    `user.commonty.keep` sets and clears "Keep on this device"; every other
+    attribute is read only.
+  - Locked: listing from memory; an open waits up to 30 s while the unlock
+    window shows (event `commonty-drive`, `{unlock: true}`), then EACCES;
+    a new file may be written while locked and is staged sealed. After a
+    restart the folder is empty until the first unlock. Offline: kept files
+    open, others fail at once with EIO and an `offline` notice. After each
+    sync the kernel is told only what changed (`inval_entry`,
+    `inval_inode`). A revoked device's kept chunks go.
+  - Tests: app/tauri/src/drive/fs_tests.rs (handlers called directly on
+    the real storage client with boxes in memory: listing and metadata
+    read no chunk, partial reads, a bad box and all bad, kept chunks
+    changed on disk, offline, locked, a change elsewhere invalidating only
+    it, a conflict on a moved version, view-only spaces, mass deletion put
+    back, vim's and LibreOffice's saves, hostile names, no call waits on a
+    held client, 10,000 names under 100 ms, no plaintext or names on disk,
+    a save while locked taken in after a quit, the bookmarks, and a real
+    mount where /dev/fuse is).
+
+  - Spaces: each family or organisation the person is in shows under Files
+    at their rung on its Files (Write and above writable, else 0444/0555
+    and EROFS), read again on the worker every two minutes (the users
+    service, each shared namespace opened): a reader per file, read by
+    range through its shared file chunk by chunk, kept sealed and pinned
+    like the person's own (a grant taken back takes its pins and chunks);
+    each file carries its version (its length and chunks), so a save over
+    another member's newer one goes beside it as a conflict; writes, renames and
+    deletions through the space's own content, a move between a space and
+    the person's own files as a copy and a deletion. A name two of a
+    space's shared folders hold is shown by neither. The calls keep the
+    batch's order across the two stores (`Batch::run_where`): one put off
+    puts off every later call touching its roots, so a space away or
+    refusing never holds up the own files, and a refusal stays on this
+    device, marked. The readers go at the lock and a revocation and come
+    back only from a reading of the new sitting.
+  - The real mount in CI: the app workflow's linux job runs the drive's
+    tests on an Ubuntu runner with FUSE, the kernel mount required: a
+    round trip through the kernel (listing, reading, writing, truncating and appending, renaming,
+    a folder made, a deletion, links refused), the unmount, the commit,
+    and the mount again. It found the kernel's O_TRUNC sent as an open and
+    a size set apart: a handle's first write now goes over the file as it
+    is then, never as it was at the open.
+  - The space store (`space.rs` in the core, the app's namespaces opened
+    through its shared-content session) tested on real shared content
+    (core/accounts/keys tests, drive_space): a Write member's files made,
+    renamed and deleted land and the owner reads them; saves on an old
+    version land beside as "(conflict)" and "(conflict 2)"; a Read
+    member's save and deletion are refused by the content itself.
+  - Saves made while locked: the unlock's own pass takes the inbox and the
+    staged saves left from before (`take_inbox_items`, then the drive's
+    leftovers); the drive commits its own in order with the renames around
+    them, so a stored file changed and renamed while locked is one file
+    with one history.
+  - The walk's DriveDownloads step: 50 files read through the drive's
+    handlers at once, the boxes answering 3 s a chunk, while the window
+    draws on the Files screen; judged on the drive's listing (all 50, under
+    100 ms) with the reads still waiting, the frame gaps said (as the walk
+    does for PhotosScrollLoad: they are the machine's).
+
+- The screens, to David's mockup (2026-12-20, "B Quiet" and "Settings one
+  column"):
+  - Files has a sidebar (the kit's `c-sidebar`, for other apps' sidebars
+    later): New (a folder), My files, Recent, Shared with me, the spaces,
+    Kept on this device with its size, Trash, the sync errors ("1 sync
+    error · Show"), Files settings, and the account's storage meter. No
+    status column: a file here shows nothing, one online only is greyed, a
+    kept one carries a pin, and only syncing (a thin bar and its percent),
+    "Waiting to upload" and "Sync error" with Retry speak on the row;
+    Conflict and View only stay pills. A right-click menu (Open, Keep on
+    this device or Free up space, Retry, Rename, Delete) and the pane beside
+    the list (Keep on this device, size, changed, a sync error with Retry, a
+    pin that does not fit, a view-only copy with Save to my Files, a
+    conflict's two versions each renamed or deleted). Renames, deletions
+    asked in the row, new folders, and Trash with Put back, on storage's
+    own (`Client::deleted`, `restore`).
+  - Settings is one column with its own sidebar, "Back to <app>" at its
+    top. This device starts with Files: the drive's switch (turning it off
+    asks in its row), "Space for recent things", the room kept and recent
+    things take, and what is kept, each with Free up space.
+  - One budget for recent things (`recent.rs`): "Space for recent things"
+    drives the drive's cache and Photos', Movies', the map's and Git's; the
+    old "Keep recently viewed" is read once as its value unless it was
+    still the old default (200 MB).
+  - The drive's notes (`drive_notes.rs`), said by each platform layer and
+    drawn by the page: the first run (in the file manager; needs fuse3;
+    allow in System Settings), a mass deletion held (a banner on every
+    screen: Put them back, Delete them asked again in place), syncing,
+    waiting and failing files, a file opened offline ("needs the boxes"),
+    a change refused in a view-only space, a file that is not a photo, files
+    still open at the lock, and a file opened while locked (the locked
+    screen names it: Unlock and open). Linux's notices (`Notice`) go
+    through them: Unlock, Offline, Refused (a sync error with its reason),
+    the mass-change Question (answered with its `upto`); its status gives
+    the first run (`no-fuse`, `not-empty`, or mounted and not said before on
+    this device). Answers go to the layer (`mass_answer`, a kick of the
+    worker for Try again and Retry, the folder opened for Open folder) and
+    to any other layer's hook (`drive_notes::on_answer`).
+  - Tests: the app walk (Files' sidebar, the quiet states, Retry, right-click
+    Keep and Free up space, the pane's switch, a pin too big, rename,
+    delete, Trash and Put back, a new folder, the mass deletion both ways,
+    the first run, the other notes, Settings in one column with Back to
+    Files, the one budget, Free up space there, the locked screen naming a
+    file; Files and This device drawn under 100 ms on an 800 ms network);
+    the settings' move to one budget; Trash in storage.
+  - Finished for PR 388: the Linux layer says syncing (a staged file's
+    upload by how much of it the store has read, a pinned file's download
+    by chunk), waiting to upload (each closed change not committed) and
+    view only (a change refused at once in a space the person may only
+    view, and one the edge or a rung taken back refused, kept here) through
+    `drive_notes`. "Free up space" (the Files screen, Settings, or the
+    `user.commonty.keep` attribute off) takes the file's kept chunks off the
+    disk at once; a file open or with a change not committed keeps them
+    until that ends, and the worker's next turn takes them (`Fs::free_up`,
+    `freed_later`, `Cache::freed`). Settings' and Files' "Kept on this
+    device" list every space's kept files and one's own together, each
+    freed in its own root. The Files screen renames, deletes and makes
+    folders in a space the person may write in, through the drive's space
+    store (`commonty_drive::space`, the same the folder commits through,
+    opened on the app's shared content by `drive/content.rs`), and in a
+    space they may only view is refused with the view-only note. A move out
+    of a view-only space in the folder is the copy the stage plans; only a
+    move within it is refused at once. Inside Files the header searches
+    files ("Search files"). Tests: free_up_space_takes_kept_chunks_off_now_or_when_closed_and_committed,
+    rows_say_waiting_syncing_and_view_only, a_pinned_download_says_its_percent,
+    the_files_screens_space_changes_go_through_the_space_store,
+    a_move_out_of_a_view_only_space_is_a_copy,
+    kept_lists_every_space_and_ones_own, and the walk's FilesSpace* steps,
+    FilesSettings with both roots, SettingsFreeUpSpaceSpace and FilesSearch.
+  - A store saying "not now" (a first device's log: the users service busy,
+    a recovery commitment pending, a shared file still being protected,
+    767 times in a row) is asked again after growing pauses (`retry.rs`:
+    2 s doubling up to 5 minutes, half to all of each by chance), each root
+    on its own (`Batch::hold`), at once only when something changed (a
+    sync, an unlock, the network back); its changes stay staged and show as
+    waiting. The three refusals are the same "not now" to the drive: a
+    shared file still being protected is not told apart from a busy service.
+    Tests: a_store_saying_not_now_is_asked_after_growing_pauses (each of the
+    three over a simulated hour), a_space_in_its_pause_holds_up_only_itself.
+  - A change made in a space while it could not commit is staged like one's
+    own (staging.rs `space_path`): the client passes it over, and after a
+    restart the drive finds it by its space, path and base
+    (`Client::staged_spaces`, `read_staged`). Test:
+    a_spaces_staged_save_is_the_drives_after_a_restart.
+  - Linux: the worker holds each root in its pause and does no pass while
+    only paused roots have changes (no snapshot, so nothing kicks it again);
+    a sync or the boxes answering again ends the pauses. A space's closed
+    change is staged like one's own while it waits; after a restart and
+    the unlock it is read back (`Fs::restore`) and in the folder again once
+    the space is listed (`record_restored`), committed as before. Locked
+    since the app started, a folder of files is never listed empty: the
+    unlock window shows and the call waits as an open does, then EACCES.
+    The Files screen lists the files changed here and not sent yet, as
+    waiting, and says "No files yet" only once the list is read. Tests:
+    a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart
+    (each of the three refusals over a simulated hour), the walk's
+    FilesUnsentShown and FilesUnsentSent.
+
+Not yet:
+
+- A copy within one store reads and saves the bytes again.
+- The Photos folder's files on Linux (step 6): it is listed empty and read
+  only; the xattrs for photo metadata are written but have no files yet.
+- `drive_notes::not_photo`, `open_at_lock` and `restoring` have no caller
+  on Linux: they are the Photos folder's (step 6) and Windows' and macOS's.
+- A folder made from the Files screen in a space shows for the sitting
+  only until a file is in it: a space keeps no empty folders.
+- macOS compares names without Unicode normalization; two names APFS takes
+  for one only by their normalization are not told apart yet.
+- Steps 4 to 7.

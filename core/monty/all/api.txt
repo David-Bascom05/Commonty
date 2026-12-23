@@ -1,0 +1,10 @@
+# commonty-monty-all: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const NOT_YET: &[&str]
+crate: pub const PRESENT: &[&str]
+crate: pub fn live() -> Result<Registry, Vec<Problem>>
+crate: pub fn manifests() -> Vec<Manifest>
+crate: pub fn registry() -> Result<Registry, Vec<Problem>>
+crate: pub fn requests() -> RequestSet
+crate: pub fn space() -> SpaceView
+crate: pub fn space_without<S: AsRef<str>>(off: &[S]) -> SpaceView
+crate: pub use commonty_monty_api as api

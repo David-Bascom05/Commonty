@@ -14,6 +14,10 @@
 # and TMDB's read token, handed to members' devices, which ask TMDB themselves
 # (docs/design/movies.md, Metadata):
 #   wrangler secret put TMDB_TOKEN --name commonty-users
+# and the allowance tokens' seed, 64 hex digits (`openssl rand -hex 32`): each
+# month's VOPRF key is derived from it (allowance.rs); unset, no tokens are
+# given or checked:
+#   wrangler secret put ALLOWANCE_SEED --name commonty-users
 name = "commonty-users"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
@@ -38,6 +42,16 @@ ADMIN_KEYS = """
 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare
 """
+
+# fleet/fleet.json storageWorkerKey: the storage Worker's key, which signs the
+# boxes list; a box shows its entry to have allowance tokens checked.
+# deploy.sh fills it in from fleet.json; empty, no check is answered
+STORAGE_WORKER_KEY = ""
+# where the storage Worker answers: its current boxes list is read from here
+# at most hourly, and a box not in it is refused. Through the STORAGE service
+# binding when one is added (binding = "STORAGE", the storage Worker's
+# script), else at this URL
+STORAGE_URL = "https://storage.commonty.org"
 
 # where invite links point (the mail Worker's LINK_ORIGIN)
 LINK_ORIGIN = "https://commonty.org"
