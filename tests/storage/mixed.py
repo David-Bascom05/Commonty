@@ -259,19 +259,27 @@ def settled():
     return True
 
 
-# a sync while each box in turn is away leaves one copy of every piece
+# a sync while each box in turn is away leaves one copy of every piece: the
+# lower box of a double has to have been the one away, so all take a turn
+# before it is looked at. A box of 0.46 rebuilds what the box away held at once
 def doubles_go():
     for name, m in named.items():
+        names = frozenset(p.split("/")[-1] for whose in (owner, other) for p in pieces(name, whose))
+        rebuilds({})
         m.succeed("systemctl stop commonty-storage")
         laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
         m.succeed("systemctl start commonty-storage")
         m.wait_for_open_port(7480)
-        one_copy_each(name)
-    until("quiet", settled)
+        laptop.succeed("commonty-storage sync", f"{theirs} /etc/older/bin/commonty-storage sync")
+        until(f"quiet after {name}", settled)
+        rebuilds({}, names)
+    one_copy_each("every box")
 
 
 def lost_in_turn(worker, kinds, which=None, synced=True):
     start, at = relayed(), time.time()
+    if not synced:
+        laptop.succeed("systemctl stop loadw")
     did: set[str] = set()
     for name in which or named:
         did |= lose(name, synced)
@@ -288,6 +296,7 @@ def lost_in_turn(worker, kinds, which=None, synced=True):
     all_read()
     if not synced:
         doubles_go()
+        write_load()
     # what each asked of the relay, for the record: a box holds itself to its
     # budget on a relay that bills (https), which this one is not, so that is
     # proved in core/storage/net/tests/net.rs
@@ -356,7 +365,14 @@ laptop.succeed("head -c 24000000 /dev/urandom > /tmp/big", f"{load} commonty-sto
 files_now = " ".join(files)
 for n in range(3):
     laptop.succeed(f"systemd-run --unit=load{n} --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do for f in big {files_now}; do commonty-storage get $f /tmp/load{n}.out && echo done one; done; done'")
-laptop.succeed(f"systemd-run --unit=loadw --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do head -c 3000000 /dev/urandom > /tmp/loadw; commonty-storage put /tmp/loadw loadw && commonty-storage sync && echo done one; sleep 20; done'")
+
+
+# the writer syncs, so it is off while no device is to
+def write_load():
+    laptop.succeed(f"systemd-run --unit=loadw --setenv={load} --setenv=PATH=$PATH sh -c 'while :; do head -c 3000000 /dev/urandom > /tmp/loadw; commonty-storage put /tmp/loadw loadw && commonty-storage sync && echo done one; sleep 20; done'")
+
+
+write_load()
 
 with subtest("the released Worker: boxes of both releases repair"):
     lost_in_turn("old", {"old", "new"})
