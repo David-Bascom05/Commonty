@@ -1,10 +1,12 @@
 // A device set up again: what its earlier storage never sent is in the new one.
-use commonty_storage::boxes::{DirStore, Faults, MemStore, PieceStore};
+#[path = "support/door.rs"]
+mod door;
+
+use commonty_storage::boxes::{DirStore, Faults, MemStore};
 use commonty_storage::client::{Client, ALL_SENT};
 use commonty_storage::keys::Keys;
-use std::io;
+use door::Door;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -175,28 +177,13 @@ fn what_another_box_has_is_the_same_version_not_a_second_one() {
     }
 }
 
-// a box that takes catalogs, and pieces only while `open`
-struct Slow(Arc<MemStore>, AtomicBool);
-
-impl PieceStore for Slow {
-    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
-        let small = ["index/", "account", "rec/", "keeps/"].iter().any(|p| n.starts_with(p));
-        if small || self.1.load(Ordering::SeqCst) { self.0.put(n, b) } else { Err(io::Error::other("the link is slow")) }
-    }
-    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.0.get(n) }
-    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
-    fn exists(&self, n: &str) -> io::Result<bool> { self.0.exists(n) }
-    fn delete(&self, n: &str) -> io::Result<()> { self.0.delete(n) }
-    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.0.list(p) }
-    fn free(&self) -> io::Result<u64> { self.0.free() }
-}
-
 // A catalog is told while its files are still going up: everybody knows the
 // version, and its content is in the earlier storage alone
 #[test]
 fn what_was_told_and_never_went_up_is_taken_in() {
     let (w, _) = world(4096);
-    let (mut old, slow) = (w.client("slow"), Arc::new(Slow(w.store.clone(), AtomicBool::new(false))));
+    let (mut old, slow) = (w.client("slow"), Door::new(w.store.clone()));
+    slow.slow(true);
     old.attach(1, "r", "h", "b", slow);
     old.put("going up", b"only its name is there").unwrap();
     let _ = old.sync();
