@@ -274,7 +274,7 @@ fn machine_now() -> u64 {
 }
 
 fn client(object: &Arc<Mutex<Object>>, dir: &tempfile::TempDir) -> Users {
-    let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+    let u = Users::new(Box::new(Net(object.clone())), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl")).unwrap();
     u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
     u
 }
@@ -817,6 +817,8 @@ enum Watched {
     World(Op),
     Reads(Lie),
     Restart,
+    // a byte of the kept log is another at the next start
+    Damaged(u32, u8),
     // the boxes' copy brought to the device
     Copy,
 }
@@ -826,6 +828,7 @@ fn watched() -> impl Strategy<Value = Watched> {
         4 => op().prop_map(Watched::World),
         6 => lie().prop_map(Watched::Reads),
         1 => Just(Watched::Restart),
+        1 => (any::<u32>(), 1..=255u8).prop_map(|(at, by)| Watched::Damaged(at, by)),
         1 => Just(Watched::Copy),
     ]
 }
@@ -970,12 +973,14 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
     let mut runner = TestRunner::new_with_rng(config, rng);
     // sequences in which the device was shown two histories and saw it
     let caught = AtomicUsize::new(0);
+    // damaged logs that held less until they were read again
+    let mended = AtomicUsize::new(0);
     let result = runner.run(&prop::collection::vec(watched(), 1..40), |ops| {
         let mut w = World::new();
         let liar = Liar { object: w.object.clone(), lie: Arc::new(Mutex::new(Lie::Honest)), second: Default::default(), served: Default::default() };
         let dir = tempfile::tempdir().unwrap();
         let open = || {
-            let u = Users::new(Box::new(liar.clone()), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+            let u = Users::new(Box::new(liar.clone()), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl")).unwrap();
             u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
             u
         };
@@ -984,6 +989,8 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
         let (mut stopped, mut altered) = (false, false);
         // the boxes' copy is at hand, with its own head, until a restart
         let mut copied = false;
+        // its log was damaged, and is not known yet to hold all it held
+        let mut mending = false;
         for (n, step) in ops.iter().enumerate() {
             let fail = |why: String| TestCaseError::fail(format!("step {n} {step:?}: {why}"));
             match step {
@@ -1013,12 +1020,45 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
                     }
                 }
                 Watched::Restart => (device, copied) = (open(), false),
+                Watched::Damaged(at, by) => {
+                    let file = dir.path().join("users-log.jsonl");
+                    let mut bytes = std::fs::read(&file).unwrap_or_default();
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let at = *at as usize % bytes.len();
+                    bytes[at] ^= by;
+                    std::fs::write(&file, bytes).unwrap();
+                    (device, copied, mending) = (open(), false, true);
+                }
                 Watched::Copy => {
                     copied = true;
                     device.set_copy(Arc::new(Boxes(w.object.clone())));
                     *liar.lie.lock().unwrap() = Lie::Away;
                     let _ = device.state();
                 }
+            }
+            // a device with a damaged log decides nothing on less than it held
+            // (the last record itself may be the damaged one, and nothing
+            // but a signed head tells of it then)
+            if mending {
+                let decides = device.state().is_ok();
+                let (now, sure) = (device.records(), held.len().saturating_sub(1));
+                if stopped && device.forked().is_none() {
+                    return Err(fail("forgot it was shown two histories".into()));
+                }
+                if !now.starts_with(&held[..sure]) {
+                    if decides {
+                        return Err(fail(format!("decided on {} records, held {}", now.len(), held.len())));
+                    }
+                    if device.forked().is_some() && !stopped && liar.second.lock().unwrap().is_empty() && !altered {
+                        return Err(fail("accused a service that signed one history".into()));
+                    }
+                    mended.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                held.truncate(now.iter().zip(&held).take_while(|(a, b)| a == b).count());
+                mending = false;
             }
             let now = device.records();
             if now.len() < held.len() || now[..held.len()] != held[..] {
@@ -1053,6 +1093,8 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
     }
     let caught = caught.into_inner();
     assert!(caught >= 5, "two histories were seen in only {caught} sequences");
+    let mended = mended.into_inner();
+    assert!(mended >= 5, "a damaged log held less in only {mended} steps");
 }
 
 // ---- organisations, their access records and keys, and the join mailbox ----
