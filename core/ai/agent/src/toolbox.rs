@@ -8,11 +8,11 @@ use commonty_ai::runtime::backend::{Tool, ToolCall};
 
 #[derive(Default)]
 pub struct Toolbox {
-    sets: Vec<Box<dyn Tools>>,
+    sets: Vec<Box<dyn Tools + Send>>,
 }
 
 impl Toolbox {
-    pub fn with(mut self, set: Box<dyn Tools>) -> Toolbox {
+    pub fn with(mut self, set: Box<dyn Tools + Send>) -> Toolbox {
         self.sets.push(set);
         self
     }

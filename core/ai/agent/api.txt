@@ -14,6 +14,7 @@ crate: pub mod asks
 crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
+crate: pub mod host
 crate: pub mod net
 crate: pub mod nettool
 crate: pub mod runtool
@@ -69,6 +70,27 @@ crate::folder: impl Folder :: pub fn resolve(&self, p: &str) -> Result<PathBuf, 
 crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result<(), Refused>
 crate::folder: pub const MAX_READ: usize
 crate::folder: pub struct Folder
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchAsk
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchSession
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooMany
+crate::host: #[derive(Default)] pub struct Host
+crate::host: impl Host
+crate::host: impl Host :: pub fn answer(&self, id: &str, ask: &str, a: Answer) -> Result<(), Refused>
+crate::host: impl Host :: pub fn count(&self) -> usize
+crate::host: impl Host :: pub fn events(&self, id: &str, from: usize, ms: u64) -> Result<Vec<Value>, Refused>
+crate::host: impl Host :: pub fn send(&self, id: &str, message: &str) -> Result<(), Refused>
+crate::host: impl Host :: pub fn start(&self, made: Made, now: u64) -> Result<String, Refused>
+crate::host: impl Host :: pub fn stop(&self, id: &str) -> Result<(), Refused>
+crate::host: impl Shared
+crate::host: pub const MOST_SESSIONS: usize
+crate::host: pub struct Made
+crate::host: pub struct Made :: pub max_turns: usize
+crate::host: pub struct Made :: pub member: Rules
+crate::host: pub struct Made :: pub mode: Mode
+crate::host: pub struct Made :: pub model: Box<dyn Model + Send>
+crate::host: pub struct Made :: pub program: Option<Rules>
+crate::host: pub struct Made :: pub tools: Box<dyn Tools + Send>
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Address
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadHost
@@ -106,5 +128,5 @@ crate::sandbox: pub struct ProcessSandbox :: pub path: String
 crate::sandbox: pub struct ProcessSandbox :: pub seconds: u64
 crate::toolbox: #[derive(Default)] pub struct Toolbox
 crate::toolbox: impl Toolbox
-crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools>) -> Toolbox
+crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools + Send>) -> Toolbox
 crate::toolbox: impl Tools for Toolbox

@@ -7,6 +7,7 @@ pub mod asks;
 pub mod command;
 pub mod filetools;
 pub mod folder;
+pub mod host;
 pub mod net;
 pub mod nettool;
 pub mod runtool;
