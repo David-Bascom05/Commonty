@@ -603,9 +603,17 @@ crate::pages::sync_: impl Chain :: pub fn position(&self) -> u64
 crate::pages::sync_: impl Chain :: pub fn revoked_at(&self, d: &DeviceKey) -> Option<u64>
 crate::pages::sync_: impl Pages
 crate::pages::sync_: impl Pages :: pub fn after_edit(&mut self, o: &mut dyn Objects, now_ms: u64) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn done(&mut self, step: &Step)
+crate::pages::sync_: impl Pages :: pub fn finish_push(&mut self, o: &mut dyn Objects, compacted: Result<(), String>) -> Result<(), String>
 crate::pages::sync_: impl Pages :: pub fn flush_if_due(&mut self, o: &mut dyn Objects, now_ms: u64, force: bool) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn plan_compact(&mut self, o: &dyn Objects) -> Vec<Step>
+crate::pages::sync_: impl Pages :: pub fn plan_push(&mut self, o: &dyn Objects) -> Vec<Step>
 crate::pages::sync_: impl Pages :: pub fn problems(&self) -> &[String]
 crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn pull_apply(&mut self, o: &dyn Objects, got: Vec<(String, Result<Vec<u8>, String>)>) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn pull_begin(&mut self, o: &dyn Objects)
+crate::pages::sync_: impl Pages :: pub fn pull_end(&mut self, o: &dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn pull_wanted(&self, o: &dyn Objects, pass: usize) -> Vec<String>
 crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
 crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
 crate::pages::sync_: impl Pages :: pub fn remote(&self) -> u64
@@ -614,6 +622,9 @@ crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, f
 crate::pages::sync_: impl Pages :: pub fn unreadable(&self) -> &[String]
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
+crate::pages::sync_: pub fn run_step(step: &Step, o: &mut dyn Objects) -> Result<(), String>
+crate::pages::sync_: pub fn sync_unlocked(with: &Holder<'_>, o: &mut dyn Objects) -> Result<(), String>
+crate::pages::sync_: pub struct Step
 crate::pages::sync_: pub trait Objects
 crate::pages::sync_: pub trait Objects :: fn age_secs(&self, _path: &str) -> Option<u64>
 crate::pages::sync_: pub trait Objects :: fn chain(&self) -> Chain
@@ -626,6 +637,7 @@ crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<St
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn set_aside(&mut self, _name: &str) -> Result<String, String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
+crate::pages::sync_: pub type Holder<'a> = dyn Fn(&mut dyn FnMut(&mut Pages)) + 'a
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: pub fn aside(dir: &Path, name: &str) -> Result<String, String>

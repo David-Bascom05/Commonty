@@ -583,7 +583,8 @@ impl Pages {
                 text_ok(t)?;
                 let b = self.real(id, s("block")?);
                 let d = self.page_doc(page)?;
-                let old = d.blocks().iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                // the block's own text: not every block of the page made for each key
+                let old = d.text_of(&b).map_err(|_| "no such block".to_string())?;
                 let (at, del, ins) = diff(&old, t);
                 d.splice(&b, at, del, &ins).map_err(err)?;
             }
@@ -617,7 +618,7 @@ impl Pages {
                 let kind = s("type")?;
                 if !KINDS.contains(&kind) { return Err("unknown block type".into()); }
                 let d = self.page_doc(page)?;
-                let at = after.and_then(|a| d.blocks().iter().position(|x| x.id == a)).map_or(0, |i| i + 1);
+                let at = after.and_then(|a| d.position_of(&a)).map_or(0, |i| i + 1);
                 let new = d.add_block(None, at, kind).map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -627,9 +628,8 @@ impl Pages {
                 if !KINDS.contains(&kind) { return Err("unknown block type".into()); }
                 let at = e["at"].as_u64().ok_or("no at")? as usize;
                 let d = self.page_doc(page)?;
-                let blocks = d.blocks();
-                let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
+                let i = d.position_of(&b).ok_or("no such block")?;
+                let text = d.text_of(&b).map_err(err)?;
                 let len = utf16(&text);
                 let at = at.min(len);
                 let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
@@ -642,9 +642,8 @@ impl Pages {
                 let b = self.real(id, s("block")?);
                 let into = self.real(id, s("into")?);
                 let d = self.page_doc(page)?;
-                let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
-                let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
+                let text = d.text_of(&b).map_err(|_| "no such block".to_string())?;
+                let end = d.text_of(&into).map(|t| utf16(&t)).map_err(|_| "no such block".to_string())?;
                 d.splice(&into, end, 0, &text).map_err(err)?;
                 d.delete_block(&b).map_err(err)?;
             }
@@ -695,7 +694,7 @@ mod db;
 mod comments;
 #[path = "pages_sync.rs"]
 mod sync_;
-pub use sync_::{Chain, KeptError, Objects};
+pub use sync_::{sync_unlocked, Chain, KeptError, Objects};
 use sync_::Syncing;
 
 /// The block kinds the window draws
@@ -992,6 +991,152 @@ pub(crate) mod tests {
         assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "an edit here is not another device's");
         a.pull(&ma).unwrap();
         assert!(a.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap() > 0);
+    }
+
+    // ---- typing in a long page while a sync runs: counts, not times ----
+
+    // this device's disk and nothing else, for the typing: a key's call must never reach for storage, so every
+    // storage method is a failure of the test; it counts what is kept on the disk and how much
+    #[derive(Default)]
+    struct KeyPath { keeps: usize, biggest: usize, full_saves: usize }
+    impl Objects for KeyPath {
+        fn list(&self, _: &str) -> Vec<String> { panic!("a key asked storage for a list") }
+        fn get(&self, _: &str) -> Result<Vec<u8>, String> { panic!("a key read an object from storage") }
+        fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { panic!("a key wrote an object to storage") }
+        fn delete(&mut self, _: &str) -> Result<(), String> { panic!("a key deleted an object in storage") }
+        fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+        fn device(&self) -> DeviceKey { [1; 32] }
+        fn chain(&self) -> Chain { Chain::default() }
+        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.keeps += 1;
+            self.biggest = self.biggest.max(bytes.len());
+            if name == "state" { self.full_saves += 1; }
+            Ok(())
+        }
+        fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, KeptError> { Ok(None) }
+    }
+
+    // storage as the sync meets it: every call to it counted, and each one is the moment the window types, as
+    // it can while storage answers. The typing takes the pages, so a sync that holds them over a call fails
+    struct Slow<'a> {
+        inner: &'a mut Mem,
+        calls: Rc<Cell<usize>>,
+        typing: RefCell<Box<dyn FnMut() + 'a>>,
+    }
+    impl Slow<'_> {
+        fn meet(&self) {
+            self.calls.set(self.calls.get() + 1);
+            (self.typing.borrow_mut())();
+        }
+    }
+    impl Objects for Slow<'_> {
+        fn list(&self, prefix: &str) -> Vec<String> { self.inner.list(prefix) }
+        fn age_secs(&self, path: &str) -> Option<u64> { self.inner.age_secs(path) }
+        fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.meet(); self.inner.get(path) }
+        fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> { self.meet(); self.inner.put(path, bytes) }
+        fn delete(&mut self, path: &str) -> Result<(), String> { self.meet(); self.inner.delete(path) }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { self.inner.sign(m) }
+        fn device(&self) -> DeviceKey { self.inner.device() }
+        fn chain(&self) -> Chain { self.inner.chain() }
+        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.inner.keep(name, bytes) }
+        fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, KeptError> { self.inner.kept(name) }
+    }
+
+    // a page of `n` blocks, made in the document itself (a window cannot add ten thousand blocks in a test's time)
+    fn long_page(p: &mut Pages, n: usize) -> (String, Vec<String>) {
+        let (page, first_block) = first(p);
+        let id = unhex(&page).unwrap();
+        let d = p.pages.get_mut(&id).unwrap();
+        let mut ids = vec![first_block];
+        for i in 1..n {
+            let b = d.add_block(None, i, "text").unwrap();
+            d.splice(&b, 0, 0, &format!("Block number {i}, with some words in it to make it a line")).unwrap();
+            ids.push(b);
+        }
+        p.touched.push(id);
+        (page, ids)
+    }
+
+    #[test]
+    fn typing_in_a_page_of_ten_thousand_blocks_while_a_sync_runs_waits_for_nothing() {
+        let (mut ma, mut mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, ids) = long_page(&mut a, 10_000);
+        a.push(&mut ma).unwrap();
+        // another device's change is waiting to be taken in, and this one has typed since it last pushed
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        let blk_b = b.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": blk_b, "text": "from the other device" }]));
+        b.push(&mut mb).unwrap();
+        let before = files.borrow().len();
+        let state_size = { let mut m = KeyPath::default(); a.save(&mut m, true).unwrap(); m.biggest };
+        let cell = RefCell::new(a);
+        let key_disk = RefCell::new(KeyPath::default());
+        let typed = Cell::new(0usize);
+        let reads_before = cell.borrow().pages[&unhex(&page).unwrap()].block_reads();
+        let key = |n: usize| {
+            let id = &ids[5_000 + n % 100];
+            // the window's call: the edit, then kept on this device. Panics if the pages are held (a sync)
+            let mut p = cell.try_borrow_mut().expect("a key had to wait: the sync holds the pages");
+            p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": id, "text": format!("typed {n}") }] })).unwrap();
+            p.after_edit(&mut *key_disk.borrow_mut(), 1_000 + n as u64).unwrap();
+            typed.set(typed.get() + 1);
+        };
+        // keys before the sync, so the journal holds some
+        for n in 0..20 { key(n); }
+        let calls = Rc::new(Cell::new(0));
+        {
+            let mut slow = Slow { inner: &mut ma, calls: calls.clone(), typing: RefCell::new(Box::new(|| key(typed.get()))) };
+            sync_unlocked(&|f| f(&mut cell.borrow_mut()), &mut slow).unwrap();
+        }
+        let mut a = cell.into_inner();
+        let kd = key_disk.into_inner();
+        // the sync met storage (it took the other device's change in and wrote this one's), and a key was
+        // typed at each meeting, with the pages free every time
+        assert!(calls.get() >= 3, "storage was met {} times", calls.get());
+        assert!(typed.get() >= 20 + calls.get(), "{} keys, {} meetings", typed.get(), calls.get());
+        // no key made every block of the page, not one
+        assert_eq!(a.pages[&unhex(&page).unwrap()].block_reads() - reads_before, 0, "a key made every block of the page");
+        // each key was one write to this device's disk (the journal), and none of them the whole page again
+        assert_eq!(kd.keeps, typed.get(), "{} keys, {} writes on the disk", typed.get(), kd.keeps);
+        assert_eq!(kd.full_saves, 0);
+        assert!(kd.biggest * 20 < state_size, "a key wrote {} bytes of a page of {state_size}", kd.biggest);
+        // and nothing was lost: what was typed during the sync is on the page and goes out with the next
+        let last = typed.get() - 1;
+        let shown = a.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(shown["blocks"][0]["text"], "from the other device");
+        assert!(shown["blocks"].as_array().unwrap().iter().any(|b| b["text"] == format!("typed {last}")));
+        assert!(files.borrow().len() > before);
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let there = b.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert!(there["blocks"].as_array().unwrap().iter().any(|x| x["text"] == format!("typed {last}")));
+    }
+
+    // the test above means what it says: reading the page does count, and a sync that holds the pages over
+    // storage's answer is caught by a key that cannot take them
+    #[test]
+    fn the_count_and_the_held_pages_are_seen_by_the_typing_test() {
+        let (mut ma, _mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, ids) = long_page(&mut a, 50);
+        let id = unhex(&page).unwrap();
+        let r = a.pages[&id].block_reads();
+        a.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(a.pages[&id].block_reads(), r + 1);
+        a.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": ids[3], "text": "x" }] })).unwrap();
+        assert_eq!(a.pages[&id].block_reads(), r + 1, "a key reads no page");
+        // held over the answer: the key finds the pages taken
+        let cell = RefCell::new(a);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let held = cell.borrow_mut();
+            let _ = &held;
+            let key = || { cell.try_borrow_mut().expect("a key had to wait: the sync holds the pages"); };
+            let slow = Slow { inner: &mut ma, calls: Rc::new(Cell::new(0)), typing: RefCell::new(Box::new(key)) };
+            let _ = slow.get("anything");
+        }));
+        assert!(caught.is_err());
     }
 
     #[test]

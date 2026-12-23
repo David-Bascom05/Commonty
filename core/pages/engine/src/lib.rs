@@ -108,6 +108,8 @@ pub struct Doc {
     taken: i32,
     undo: Option<UndoManager>,
     waiting: bool,
+    // how many times every block was made (`blocks`): what a count test asks
+    reads: std::cell::Cell<u64>,
 }
 
 fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
@@ -131,7 +133,7 @@ impl Doc {
     pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
         let peer = peer_id(device, &id);
         let doc = new_loro(peer)?;
-        Ok(Doc { doc, id, peer, taken: 0, undo: None, waiting: false })
+        Ok(Doc { doc, id, peer, taken: 0, undo: None, waiting: false, reads: Default::default() })
     }
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
@@ -287,7 +289,7 @@ impl Doc {
     pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
         self.commit();
         let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
-        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false };
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false, reads: Default::default() };
         Ok(d.blocks())
     }
 
@@ -415,7 +417,30 @@ impl Doc {
         Ok(())
     }
 
+    /// What a block's text is now, as plain text: read from the block alone, not by making every block
+    pub fn text_of(&self, id: &str) -> Result<String, Error> {
+        let meta = self.block_meta(id)?;
+        Ok(match meta.get("text") {
+            Some(ValueOrContainer::Container(Container::Text(t))) => t.to_string(),
+            _ => String::new(),
+        })
+    }
+
+    /// Where a block is among the page's blocks, counted as `blocks()` lists them: from the ids alone
+    pub fn position_of(&self, id: &str) -> Option<usize> {
+        let t = self.blocks_tree();
+        let want = tree_id(id).ok()?;
+        t.children(TreeParentId::Root)?.into_iter().filter(|k| !t.is_node_deleted(k).unwrap_or(true)).position(|k| k == want)
+    }
+
+    /// How many times every block of this page has been made (`blocks`): what a count test asks, to hold
+    /// that typing makes none
+    pub fn block_reads(&self) -> u64 {
+        self.reads.get()
+    }
+
     pub fn blocks(&self) -> Vec<Block> {
+        self.reads.set(self.reads.get() + 1);
         self.commit();
         let t = self.blocks_tree();
         children_blocks(&t, TreeParentId::Root)

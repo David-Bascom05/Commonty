@@ -13,7 +13,7 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
-use commonty_app_core::pages::{Objects, Pages};
+use commonty_app_core::pages::{sync_unlocked, Objects, Pages};
 use commonty_app_core::pages_boxes::{Boxes, Disk};
 use commonty_app_device::device::Device;
 use commonty_storage::keys::Key;
@@ -120,19 +120,23 @@ impl PagesExt for Device {
                 // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
                 let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
                 o.pages.after_edit(&mut disk, now_ms()).map_err(|e| format!("could not keep the change on this device: {e}"))?;
-                let prefs = json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string();
-                let is_prefs = action["do"] == "prefs";
-                let (pages, dir, seal) = (&mut o.pages, &o.dir, o.seal);
-                let saved = self.with_client_away(|c| {
-                    let mut b = Boxes { client: c, dir, seal };
-                    if is_prefs { b.put(PREFS, prefs.as_bytes())?; }
-                    pages.flush_if_due(&mut b, now_ms(), false)?;
-                    b.client.save().map_err(|e| e.to_string())
-                });
-                match saved {
-                    Some(Err(e)) => eprintln!("pages: kept here, saved at the next sync: {e}"),
-                    None => eprintln!("pages: kept here, saved at the next sync"),
-                    Some(Ok(())) => {}
+                // Nothing here waits for storage (counted by the test of a page of ten thousand blocks typed in
+                // during a sync): what was just kept leaves in the sync the window's command asks for in a
+                // moment (`sync_soon`), which holds the pages only while it works on them. A choice (prefs) is the
+                // exception, a rare one and not a key: it is written at once if the client is free
+                if action["do"] == "prefs" {
+                    let prefs = json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string();
+                    let (dir, seal) = (&o.dir, o.seal);
+                    let saved = self.with_client_away(|c| {
+                        let mut b = Boxes { client: c, dir, seal };
+                        b.put(PREFS, prefs.as_bytes())?;
+                        b.client.save().map_err(|e| e.to_string())
+                    });
+                    match saved {
+                        Some(Err(e)) => eprintln!("pages: kept here, saved at the next sync: {e}"),
+                        None => eprintln!("pages: kept here, saved at the next sync"),
+                        Some(Ok(())) => {}
+                    }
                 }
             }
             Ok(out)
@@ -143,29 +147,33 @@ impl PagesExt for Device {
 /// During a sync: what this device has not written goes out, what the
 /// others wrote comes in, and a snapshot goes out where one is due
 fn sync_pages(sitting: &Sitting, client: &mut Client) {
-    sitting.memory(|d: &mut Docs| sync_open(&mut d.0, &sitting.device().dir, client));
+    // opened here if this device kept any and nothing has opened it (holding the pages: nothing is typed yet)
+    let held = sitting.memory(|d: &mut Docs| {
+        open_if_kept(&mut d.0, &sitting.device().dir, client);
+        d.0.as_ref().map(|o| (o.dir.clone(), o.seal))
+    });
+    let Some(Some((dir, seal))) = held else { return };
+    // the pages are held only while they are worked on: storage's answers are waited for without them, so a key
+    // typed during a sync does not wait for it
+    let with = |f: &mut dyn FnMut(&mut Pages)| {
+        sitting.memory(|d: &mut Docs| if let Some(o) = d.0.as_mut() { f(&mut o.pages) });
+    };
+    let mut b = Boxes { client, dir: &dir, seal };
+    if let Err(e) = sync_unlocked(&with, &mut b).and_then(|_| b.client.save().map_err(|e| e.to_string())) {
+        eprintln!("pages: left for the next sync: {e}");
+    }
 }
 
-// the sync's work on the open documents (none yet: opened here if this device kept any)
-fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
-    // a sync at unlock reaches what was kept before the page was opened: opened here, no
-    // rule that Pages must have been
+// the sync's first step: the documents opened here if this device kept any (no rule that Pages must have been
+// opened: a sync at unlock reaches what was kept before the page was opened)
+fn open_if_kept(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
     if state.is_none() {
         let kept = dir.join("pages");
         if !kept.exists() { return; }
         match open_with(kept, client) {
             Ok(open) => *state = Some(open),
-            Err(e) => {
-                eprintln!("pages: {e}");
-                return;
-            }
+            Err(e) => eprintln!("pages: {e}"),
         }
-    }
-    let Some(o) = state.as_mut() else { return };
-    let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
-    let p = &mut o.pages;
-    if let Err(e) = p.push(&mut b).and_then(|_| p.pull(&b)).and_then(|_| p.push(&mut b)).and_then(|_| b.client.save().map_err(|e| e.to_string())) {
-        eprintln!("pages: left for the next sync: {e}");
     }
 }
 
@@ -201,6 +209,18 @@ mod tests {
     use commonty_storage::catalog::BoxRec;
     use commonty_storage::client::{finish_join, request_join};
     use std::sync::Arc;
+
+    // the sync's work, as the device runs it, on documents held in a cell instead of the sitting's memory
+    fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
+        open_if_kept(state, dir, client);
+        let Some(o) = state.as_mut() else { return };
+        let cell = std::cell::RefCell::new(&mut o.pages);
+        let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
+        let with = |f: &mut dyn FnMut(&mut Pages)| f(&mut cell.borrow_mut());
+        if let Err(e) = sync_unlocked(&with, &mut b).and_then(|_| b.client.save().map_err(|e| e.to_string())) {
+            eprintln!("pages: left for the next sync: {e}");
+        }
+    }
 
     fn rec(i: usize) -> BoxRec {
         BoxRec { place: i as u64 + 1, path: format!("mem:{}", i + 1), region: format!("r{i}"), home: format!("h{i}"), name: format!("b{i}") }

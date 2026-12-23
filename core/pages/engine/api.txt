@@ -34,6 +34,7 @@ crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize
 crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
 crate: impl Doc :: pub fn block_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn block_count(&self) -> usize
+crate: impl Doc :: pub fn block_reads(&self) -> u64
 crate: impl Doc :: pub fn blocks(&self) -> Vec<Block>
 crate: impl Doc :: pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error>
 crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
@@ -57,6 +58,7 @@ crate: impl Doc :: pub fn page_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
 crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
+crate: impl Doc :: pub fn position_of(&self, id: &str) -> Option<usize>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
@@ -73,6 +75,7 @@ crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]
 crate: impl Doc :: pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error>
+crate: impl Doc :: pub fn text_of(&self, id: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn track_undo(&mut self)
 crate: impl Doc :: pub fn undo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn version(&self) -> Vec<u8>
