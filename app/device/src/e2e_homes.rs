@@ -196,7 +196,7 @@ fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
     assert_eq!(boxes, public.len(), "the fleet's boxes");
     let distinct: std::collections::BTreeSet<&String> = homes.values().collect();
     assert_eq!(distinct.len(), 3, "a home each: {homes:?}");
-    assert!(status.current_protected, "{status:?}");
+    assert_eq!(status.current_protected, commonty_storage::protection::ON, "{status:?}");
     assert_eq!(ann.status().homes_short, None, "nothing to say with three homes");
 
     // a second device, approved by the first

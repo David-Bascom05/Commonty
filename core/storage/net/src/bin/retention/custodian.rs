@@ -1001,6 +1001,7 @@ mod tests {
         assert!(check_namespace(root.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).is_err());
     }
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn deleting_daemon_pins_never_releases_a_root_admitted_latest_commit() {
         let root=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();
         let old_store=DirStore::create_local(old.path()).unwrap();DirStore::create_local(new.path()).unwrap();
@@ -1039,6 +1040,7 @@ mod tests {
         set_latch(root.path(),&candidate.namespace).unwrap();assert!(latch_receipt(root.path(),&candidate.namespace,&key(root.path()).unwrap()).is_ok());
     }
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn renewed_snapshot_coverage_invalidates_prior_root_version_clock() {
         let root=tempfile::tempdir().unwrap();let view=tempfile::tempdir().unwrap();let store=DirStore::create_local(view.path()).unwrap();
         store.put("o/user/pieces/data",b"reintroduced").unwrap();let version=store.retained_versions().unwrap().pop().unwrap();
@@ -1065,6 +1067,7 @@ mod tests {
         assert_eq!(fresh().audit_pins(view.path(),&names,&mut |_|{}).err().unwrap().kind(),io::ErrorKind::WouldBlock,"tampering restarts independent source work rather than supplying negative evidence");
     }
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn snapshot_clock_reset_resumes_bounded_pages_before_release() {
         let root=tempfile::tempdir().unwrap();let view=tempfile::tempdir().unwrap();DirStore::create_local(root.path()).unwrap();let store=DirStore::create_local(view.path()).unwrap();prepare(&config(root.path())).unwrap();
         let state=journal(root.path());let mut absent=std::collections::BTreeSet::new();
@@ -1080,6 +1083,7 @@ mod tests {
         vec![MemoBinding{view:old.into(),dataset_guid:7,snapshot_guid:11,ledger_generation:root_generation(root).unwrap(),capture_generation:vec![1]},MemoBinding{view:new.into(),dataset_guid:7,snapshot_guid:12,ledger_generation:root_generation(root).unwrap(),capture_generation:vec![2]}]
     }
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn root_source_audit_resumes_authenticated_directory_cookie_after_restart() {
         let root=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();
         DirStore::create_local(root.path()).unwrap();let old_store=DirStore::create_local(old.path()).unwrap();DirStore::create_local(new.path()).unwrap();let cfg=config(root.path());prepare(&cfg).unwrap();
@@ -1093,6 +1097,7 @@ mod tests {
         assert_eq!(bytes_read,0,"authenticated completed source audit survives invocation restart");assert!(!release_prepared(&cfg,root.path(),&cached).unwrap());
     }
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn root_source_audit_rejects_tampering_and_invalidates_changed_publication() {
         let root=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();
         DirStore::create_local(root.path()).unwrap();let old_store=DirStore::create_local(old.path()).unwrap();DirStore::create_local(new.path()).unwrap();let cfg=config(root.path());prepare(&cfg).unwrap();old_store.put("o/member/pieces/value",b"held").unwrap();
