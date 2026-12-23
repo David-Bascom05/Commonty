@@ -77,6 +77,14 @@ impl Decoder {
         }
     }
 
+    /// An endless stream read forward only (internet radio): no length, no
+    /// gapless cut, no seek. MP3, AAC and Vorbis in their usual wrappers.
+    pub fn open_live(stream: Box<dyn std::io::Read + Send + Sync>) -> Result<Decoder, Error> {
+        let mss = MediaSourceStream::new(Box::new(crate::source::Live(stream)), Default::default());
+        let s = SymRaw::from_stream(mss)?;
+        Ok(Decoder::new(Box::new(s), 0, 0, None, None))
+    }
+
     fn new(raw: Box<dyn Raw>, delay: u64, hold: usize, end: Option<u64>, frames: Option<u64>) -> Decoder {
         Decoder { raw, delay, hold, end, raw_pos: 0, start: delay, tail: Vec::new(), scratch: Vec::new(), frames, done: false }
     }
@@ -177,7 +185,10 @@ fn sym(e: SymError) -> Error {
 
 impl SymRaw {
     fn open(src: Arc<dyn RangeSource>) -> Result<SymRaw, Error> {
-        let mss = MediaSourceStream::new(Box::new(Cursor::new(src)), Default::default());
+        SymRaw::from_stream(MediaSourceStream::new(Box::new(Cursor::new(src)), Default::default()))
+    }
+
+    fn from_stream(mss: MediaSourceStream) -> Result<SymRaw, Error> {
         // gapless is ours: the entry's delay and padding are cut above
         let fmt = FormatOptions { enable_gapless: false, ..Default::default() };
         let meta = MetadataOptions { limit_metadata_bytes: Limit::Maximum(1 << 20), limit_visual_bytes: Limit::Maximum(0) };

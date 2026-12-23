@@ -98,6 +98,46 @@ pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&
     id
 }
 
+/// A radio station's stream: endless, with no size, read forward only.
+struct Station(String, bool);
+struct Forward<R>(std::sync::Mutex<R>);
+impl<R: std::io::Read> std::io::Read for Forward<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> { self.0.get_mut().unwrap_or_else(|e| e.into_inner()).read(buf) }
+}
+impl FileHandle for Station {
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Err(std::io::Error::other("a live stream is not opened by range")) }
+    fn live(&self) -> Option<std::io::Result<Box<dyn std::io::Read + Send + Sync>>> {
+        let (url, allow_local) = (self.0.as_str(), self.1);
+        Some((|| {
+            if !(url.starts_with("https://") || url.starts_with("http://")) { return Err(std::io::Error::other("not a web address")); }
+            if !allow_local && local_host(url) { return Err(std::io::Error::other("an address on this computer's own network is not asked")); }
+            // no timeout over the whole answer: it does not end; a stall of the connection does
+            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(15))).timeout_recv_body(Some(Duration::from_secs(30)))
+                .http_status_as_error(true).max_redirects(5).user_agent("Commonty").build().into();
+            // the stream's own words (titles inside it) are not asked for
+            let resp = agent.get(url).header("Icy-MetaData", "0").call().map_err(std::io::Error::other)?;
+            let reader = resp.into_body().into_reader();
+            Ok(Box::new(Forward(std::sync::Mutex::new(reader))) as Box<dyn std::io::Read + Send + Sync>)
+        })())
+    }
+}
+
+type Stations = Mutex<HashMap<String, (Arc<Playing>, Arc<Station>)>>;
+fn stations() -> &'static Stations {
+    static S: OnceLock<Stations> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// A station made ready to play: registered under an id the queue holds. Nothing is asked of it until it plays.
+pub(crate) fn register_station(name: &str, mime: Option<&str>, url: &str, allow_local: bool) -> Result<TrackRef, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return Err("not a web address".into()); }
+    let id = id_of("station", url);
+    let p = Arc::new(Playing { feed: String::new(), episode: String::new(), title: name.into(), show: "Radio".into(), seconds: None, mime: mime.map(str::to_string) });
+    stations().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), (p.clone(), Arc::new(Station(url.into(), allow_local))));
+    playing().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), p);
+    Ok(TrackRef::new(SPACE, &id))
+}
+
 fn sources() -> &'static Mutex<HashMap<String, Arc<Remote>>> {
     static S: OnceLock<Mutex<HashMap<String, Arc<Remote>>>> = OnceLock::new();
     S.get_or_init(Default::default)
@@ -111,6 +151,17 @@ impl FileHandle for Web1 {
 /// The player's item for an episode prepared: its look made up from the feed,
 /// its audio the server's, read by ranges.
 pub(crate) fn item(r: &TrackRef) -> Option<Item> {
+    if let Some((p, st)) = stations().lock().unwrap_or_else(|e| e.into_inner()).get(&r.id).cloned() {
+        let (container, codec) = match p.mime.as_deref() {
+            Some(m) if m.contains("aac") || m.contains("mp4") => (Container::Mp4, Codec::Aac),
+            Some(m) if m.contains("ogg") => (Container::Ogg, Codec::Vorbis),
+            _ => (Container::Mp3, Codec::Mp3),
+        };
+        let read = Read { container, codec, rate: 44_100, channels: 2, depth: None, length_ms: None, bitrate: None, delay: 0, padding: 0,
+            tags: Tags { title: Some(p.title.clone()), artists: vec!["Radio".into()], album: Some("Radio".into()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
+        let track = Track::from_read(&r.id, "00000000000000000000000000000000", 0, &read, 0);
+        return Some(Item { track_ref: r.clone(), original: st, small: None, track });
+    }
     let p = playing().lock().unwrap_or_else(|e| e.into_inner()).get(&r.id).cloned()?;
     let src = sources().lock().unwrap_or_else(|e| e.into_inner()).get(&r.id).cloned()?;
     let (container, codec) = match p.mime.as_deref().or(Some("audio/mpeg")) {
@@ -169,5 +220,36 @@ mod tests {
         // an episode that was prepared is playable as an item; one that was not, is not
         assert!(item(&TrackRef::new(SPACE, "pnothing")).is_none());
         assert!(Web.text("http://localhost/feed").is_err() && Web.text("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn a_station_is_read_forward_from_its_own_stream_asking_for_no_inline_titles() {
+        use std::io::{BufRead, BufReader, Read as _, Write as _};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(String::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut c, _)) = l.accept() {
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                    seen.lock().unwrap().push_str(&line.to_lowercase());
+                }
+                let _ = write!(c, "HTTP/1.0 200 OK\r\ncontent-type: audio/mpeg\r\n\r\nENDLESS-BYTES");
+            }
+        });
+        let r = register_station("Test FM", Some("audio/mpeg"), &format!("http://127.0.0.1:{port}/live"), true).unwrap();
+        let item = item(&r).unwrap();
+        assert_eq!(item.track.size, 0, "a station has no size");
+        assert!(item.original.open().is_err(), "never opened by range");
+        let mut stream = item.original.live().unwrap().unwrap();
+        let mut got = String::new();
+        stream.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "ENDLESS-BYTES");
+        assert!(asked.lock().unwrap().contains("icy-metadata: 0"), "{}", asked.lock().unwrap());
+        // a station that is not a web address is not registered
+        assert!(register_station("x", None, "file:///etc/passwd", true).is_err());
     }
 }

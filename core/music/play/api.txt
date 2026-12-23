@@ -30,6 +30,7 @@ crate::decode: impl Decoder
 crate::decode: impl Decoder :: pub fn channels(&self) -> usize
 crate::decode: impl Decoder :: pub fn frames(&self) -> Option<u64>
 crate::decode: impl Decoder :: pub fn open(src: Arc<dyn RangeSource>, delay: u32, padding: u32, length: Option<u64>) -> Result<Decoder, Error>
+crate::decode: impl Decoder :: pub fn open_live(stream: Box<dyn std::io::Read + Send + Sync>) -> Result<Decoder, Error>
 crate::decode: impl Decoder :: pub fn rate(&self) -> u32
 crate::decode: impl Decoder :: pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, Error>
 crate::decode: impl Decoder :: pub fn seek(&mut self, frame: u64) -> Result<(), Error>
@@ -199,6 +200,7 @@ crate::queue: pub struct Item :: pub track: Track
 crate::queue: pub struct Item :: pub track_ref: TrackRef
 crate::queue: pub struct LockedQueue
 crate::queue: pub trait FileHandle: Send + Sync
+crate::queue: pub trait FileHandle: Send + Sync :: fn live(&self) -> Option<io::Result<Box<dyn io::Read + Send + Sync>>>
 crate::queue: pub trait FileHandle: Send + Sync :: fn open(&self) -> io::Result<Arc<dyn RangeSource>>
 crate::queue: pub trait Library
 crate::queue: pub trait Library :: fn item(&self, r: &TrackRef) -> Result<Item, Error>
@@ -211,7 +213,10 @@ crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mu
 crate::resample: pub struct Resampler
 crate::source: impl Cursor
 crate::source: impl Read for Cursor
+crate::source: impl Read for Live
 crate::source: impl Seek for Cursor
+crate::source: impl Seek for Live
 crate::source: impl symphonia::core::io::MediaSource for Cursor
+crate::source: impl symphonia::core::io::MediaSource for Live
 crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
 crate::source: pub use commonty_music_core::source::RangeSource

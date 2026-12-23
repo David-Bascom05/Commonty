@@ -45,7 +45,9 @@ crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
 crate::music_lookup: impl Fetch for Http
 crate::music_podcast: impl Feeds for Web
+crate::music_podcast: impl FileHandle for Station
 crate::music_podcast: impl FileHandle for Web1
+crate::music_podcast: impl<R: std::io::Read> std::io::Read for Forward<R>
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Remote
 crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>

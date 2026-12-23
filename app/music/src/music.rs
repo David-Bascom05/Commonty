@@ -709,6 +709,15 @@ impl MusicExt for Device {
                 p.set_queue(queue, 0).map_err(refused)?;
                 Ok(status_json(&p))
             }
+            // internet radio: searched by the words typed, a station played by its id from the last search
+            Some("radioSearch") => crate::music_radio::search(&crate::music_podcast::Web, &crate::music_radio::SERVERS, action["name"].as_str().unwrap_or_default(), action["tag"].as_str()),
+            Some("radioPlay") => {
+                let r = crate::music_radio::prepare(action["id"].as_str().ok_or("no station")?, false)?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let p = player()?;
+                p.set_queue(queue, 0).map_err(refused)?;
+                Ok(status_json(&p))
+            }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))

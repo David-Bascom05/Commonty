@@ -261,7 +261,7 @@ function drawSide(l) {
   side.replaceChildren(
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" })),
-      nav("sound", false, "Radio", () => {}, true)),
+      nav("sound", view.kind === "radio", "Radio", () => show({ kind: "radio" }))),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
         el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
@@ -307,7 +307,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, radio: radioView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -374,6 +374,24 @@ function podcastView() {
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
   return body;
+}
+
+// internet radio: stations of the Radio Browser directory, searched by the words typed (only those are sent)
+function radioView() {
+  const list = el("div", { className: "mu-cards" }, el("p", { className: "mu-empty", text: "Search stations by name, or by a kind of music such as jazz or news." }));
+  const find = el("input", { type: "search", className: "mu-name", placeholder: "Search radio stations", ariaLabel: "Search radio stations",
+    onkeydown: (k) => {
+      if (k.key !== "Enter" || !find.value.trim()) return;
+      list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
+      ask({ do: "radioSearch", name: find.value }).then((r) => {
+        list.replaceChildren(...(r.stations.length ? r.stations.map((st) => tile({ name: st.name, sub: [st.country, st.codec.toUpperCase(), st.kbps ? `${st.kbps} kbps` : ""].filter(Boolean).join(" · "), art: null },
+          () => ask({ do: "radioPlay", id: st.id }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); }))) : [el("p", { className: "mu-empty", text: "No stations found." })]));
+      }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The directory did not answer: ${e}` })));
+    } });
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Live" }), el("h1", { text: "Radio" })));
+  head.style.setProperty("--h", hue("Radio"));
+  setTimeout(() => find.focus());
+  return el("div", { className: "mu-podcast" }, head, find, list);
 }
 
 // the Internet Archive's audio: searched by the words typed (only those are sent), played from the Archive

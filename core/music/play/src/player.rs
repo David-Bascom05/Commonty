@@ -184,10 +184,13 @@ fn decode(
         (Version::Small, Some(s)) => (s.clone(), 0, 0),
         _ => (item.original.clone(), item.track.delay, item.track.padding),
     };
-    let src = handle.open()?;
-    let mut dec = Decoder::open(src, delay, padding, None)?;
+    // a live stream is read forward from where it is now: no seek, no start
+    let (mut dec, live) = match handle.live() {
+        Some(stream) => (Decoder::open_live(stream?)?, true),
+        None => (Decoder::open(handle.open()?, delay, padding, None)?, false),
+    };
     let rate = dec.rate();
-    if start_ms > 0 {
+    if start_ms > 0 && !live {
         dec.seek(start_ms.saturating_mul(u64::from(rate)) / 1000)?;
     }
     let ch = dec.channels();

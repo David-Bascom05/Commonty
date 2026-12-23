@@ -297,3 +297,45 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     assert!(cleared.load(Ordering::Acquire));
     assert!(p.status().track.is_none());
 }
+
+// ---- a live stream (internet radio): read forward from where it is, no length, no seek
+
+struct Radio {
+    bytes: Vec<u8>,
+    seekable_open_called: std::sync::atomic::AtomicBool,
+}
+impl commonty_music_play::FileHandle for Radio {
+    fn open(&self) -> std::io::Result<std::sync::Arc<dyn commonty_music_play::RangeSource>> {
+        self.seekable_open_called.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(std::io::Error::other("a live stream is not opened by range"))
+    }
+    fn live(&self) -> Option<std::io::Result<Box<dyn std::io::Read + Send + Sync>>> {
+        Some(Ok(Box::new(std::io::Cursor::new(self.bytes.clone()))))
+    }
+}
+struct Station(std::sync::Arc<Radio>, commonty_music_core::entry::Track);
+impl commonty_music_play::Library for Station {
+    fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+        Ok(commonty_music_play::Item { track_ref: r.clone(), track: self.1.clone(), original: self.0.clone(), small: None })
+    }
+}
+
+#[test]
+fn a_live_stream_plays_forward_without_a_size_and_is_never_opened_by_range() {
+    let s = tone(R, 2, 20_000, 440.0, 0.5);
+    let bytes = wav(R, 2, &s);
+    let mut track = entry("radio", &bytes);
+    track.length_ms = None;
+    let radio = std::sync::Arc::new(Radio { bytes, seekable_open_called: Default::default() });
+    let (p, clock) = player(R, 2);
+    let r = commonty_music_core::entry::TrackRef::new("radio", "radio");
+    p.set_queue(LockedQueue::build(&Station(radio.clone(), track), &[r]).unwrap(), 0).unwrap();
+    let got = clock.take(20_000);
+    let want = to_f32(&s);
+    let worst = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    assert!(worst < 1e-6, "the live samples are the stream's: off by {worst}");
+    assert!(!radio.seekable_open_called.load(std::sync::atomic::Ordering::SeqCst), "never opened by range");
+    // a position asked for is not honoured: a live stream has none to go to
+    p.seek(5_000).ok();
+    assert!(p.status().length_ms.is_none());
+}

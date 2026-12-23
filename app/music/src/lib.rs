@@ -7,6 +7,7 @@ mod music_cast;
 mod music_cast_serve;
 mod music_lookup;
 mod music_podcast;
+mod music_radio;
 mod music_servers;
 mod music_remote;
 mod music_server;

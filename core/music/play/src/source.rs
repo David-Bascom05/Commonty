@@ -57,3 +57,20 @@ impl symphonia::core::io::MediaSource for Cursor {
         Some(self.src.size())
     }
 }
+
+/// An endless stream that cannot be sought or measured (internet radio): read
+/// forward only. Symphonia is told it is not seekable and has no length.
+pub(crate) struct Live(pub(crate) Box<dyn Read + Send + Sync>);
+
+impl Read for Live {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> { self.0.read(buf) }
+}
+
+impl Seek for Live {
+    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "a live stream cannot be sought")) }
+}
+
+impl symphonia::core::io::MediaSource for Live {
+    fn is_seekable(&self) -> bool { false }
+    fn byte_len(&self) -> Option<u64> { None }
+}
