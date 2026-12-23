@@ -109,6 +109,11 @@ impl Server {
         c
     }
 
+    // why `what` did not start: a missing file alone does not say which
+    fn not_started(command: &Command, what: &str, e: std::io::Error) -> String {
+        format!("{what} could not start: running {}: {e}", command.get_program().to_string_lossy())
+    }
+
     fn pipe_output(&self, child: &mut Child, ready: Option<Arc<Mutex<bool>>>, ready_line: Option<String>) -> Vec<std::thread::JoinHandle<()>> {
         let mut handles = Vec::new();
         let outs: Vec<Box<dyn std::io::Read + Send>> = [
@@ -154,7 +159,8 @@ impl Server {
         let script = self.spec.game.recipe.install.replace("\r\n", "\n").replace('\r', "\n");
         let stubs = "chown() { :; }; apt() { :; }; apt-get() { :; }; sudo() { \"$@\"; }\nexport -f chown apt apt-get sudo\n";
         self.console.push("== installing");
-        let mut child = self.command(&format!("{stubs}{script}")).stdin(Stdio::null()).spawn().map_err(|e| format!("the install could not start: {e}"))?;
+        let mut command = self.command(&format!("{stubs}{script}"));
+        let mut child = command.stdin(Stdio::null()).spawn().map_err(|e| Self::not_started(&command, "the install", e))?;
         let readers = self.pipe_output(&mut child, None, None);
         let status = child.wait().map_err(|e| e.to_string())?;
         for r in readers {
@@ -202,7 +208,8 @@ impl Server {
             _ => None,
         };
         self.console.push("== starting");
-        let mut child = self.command(&line).stdin(Stdio::piped()).spawn().map_err(|e| format!("the game could not start: {e}"))?;
+        let mut command = self.command(&line);
+        let mut child = command.stdin(Stdio::piped()).spawn().map_err(|e| Self::not_started(&command, "the game", e))?;
         let ready = Arc::new(Mutex::new(self.spec.game.recipe.ready.is_none()));
         self.pipe_output(&mut child, Some(ready.clone()), self.spec.game.recipe.ready.clone());
         let stdin = child.stdin.take();
@@ -374,6 +381,18 @@ mod tests {
         s.stop();
         assert_eq!(s.status(), Status::Stopped);
         assert!(s.console.wait_for(0, "got exit", Duration::from_secs(5)));
+    }
+
+    // "No such file or directory" alone said nothing of what was missing
+    #[test]
+    fn a_program_that_is_not_there_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = probe(dir.path(), "echo up", "echo installed", None, "stop");
+        s.layout.wrap = vec!["/no/such/runtime".into()];
+        let why = s.install().unwrap_err();
+        assert!(why.starts_with("the install could not start: running /no/such/runtime: "), "{why}");
+        let why = s.start(Duration::from_secs(1)).unwrap_err();
+        assert!(why.starts_with("the game could not start: running /no/such/runtime: "), "{why}");
     }
 
     #[test]

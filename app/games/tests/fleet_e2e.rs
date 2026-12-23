@@ -202,6 +202,9 @@ mod fleet {
     }
 
     fn vm(args: &[String]) {
+        // the box starts its VMs with an empty environment, and the guest has
+        // its own: the runner's PATH has the tools (core/games/guest.nix)
+        std::env::set_var("PATH", std::fs::read_to_string(Path::new(&args[0]).with_file_name("path")).unwrap());
         let python = std::fs::read_to_string(&args[0]).unwrap();
         let (qmp, game, home) = (part(args, "qmp.sock"), part(args, "game.sock"), part(args, "home.qcow2"));
         let disks = Path::new(home).parent().unwrap().join("guest");
@@ -340,6 +343,7 @@ mod fleet {
         }
         let python = std::env::var("PATH").unwrap().split(':').map(|d| Path::new(d).join("python3")).find(|p| p.exists()).expect("python3");
         std::fs::write(bin.join("python"), python.to_str().unwrap()).unwrap();
+        std::fs::write(bin.join("path"), std::env::var("PATH").unwrap()).unwrap();
         std::fs::create_dir_all(dir.join("images")).unwrap();
         std::fs::write(dir.join("images/games.qcow2"), b"image").unwrap();
         attach(&dir.join("attach.sock"));
@@ -520,10 +524,25 @@ mod fleet {
         }
     }
 
+    // each box's VMs' own errors, and each server's console and status
+    fn logs(dir: &Path) {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if f.is_dir() && !f.is_symlink() {
+                logs(&f);
+            } else if name == "game.log" || name == "status.json" || name.ends_with(".log") {
+                eprintln!("--- {}\n{}", f.display(), String::from_utf8_lossy(&std::fs::read(&f).unwrap_or_default()));
+            }
+        }
+    }
+
     struct Vms(PathBuf);
 
     impl Drop for Vms {
         fn drop(&mut self) {
+            if std::thread::panicking() {
+                logs(&self.0);
+            }
             for b in ["box1", "box2"] {
                 for f in std::fs::read_dir(self.0.join(b).join("bin")).into_iter().flatten().flatten() {
                     if f.path().extension().is_some_and(|e| e == "pid") {
@@ -617,6 +636,8 @@ mod fleet {
             until(want, || {
                 ask(json!({ "do": "servers" }))?;
                 let p = page(id);
+                // a server that failed stays failed: no waiting on it
+                assert!(p["state"]["state"] != "failed", "{want}: {p}");
                 (p["state"]["state"] == want).then_some(p.clone()).ok_or_else(|| p.to_string())
             })
         };
