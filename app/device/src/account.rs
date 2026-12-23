@@ -958,7 +958,7 @@ impl Device {
         // saved while locked, and the apps' saves still waiting (saves.rs):
         // sealed to the account, not the old key, so the new storage takes
         // them in at the unlock
-        for folder in [commonty_storage::inbox::INBOX, crate::saves::FOLDER] {
+        for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
             if let Ok(items) = std::fs::read_dir(old.join(folder)) {
                 let to = live.join(folder);
                 let _ = std::fs::create_dir_all(&to);
