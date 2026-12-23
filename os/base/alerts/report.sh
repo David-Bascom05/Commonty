@@ -7,7 +7,7 @@
 # tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where its
 # settings name no other box storing with it, STORAGE_PEERS the program that
 # lists the storing boxes the storage Worker signed (asked when
-# STORAGE_ALONE=1), RESTARTS (how many in an hour is "keeps
+# STORAGE_ALONE=1; STATE_DIRECTORY keeps what it last said), RESTARTS (how many in an hour is "keeps
 # restarting"), SHED (a file: each service that may be shed, and what covers
 # it while it is down).
 dir=/boot/commonty/unlock
@@ -45,17 +45,51 @@ restarting() {
     END {for (u in last) if (last[u] - first[u] >= most) printf "%s ", u}' "$kept"
 }
 
-# Whether this box is the only one storing: it has no peers in its own
-# settings, and the storage Worker names no other box in entries signed with
-# its key (STORAGE_PEERS, `commonty-storage-box peers`, checks each). Anything
-# that cannot be checked counts as alone: the alert stays rather than hides
+# The storing boxes the storage Worker last signed for (`commonty-storage-box
+# peers` checks each entry and retries), asked only for a box whose settings name
+# no other. A list that was read is kept with when: a fetch that fails changes
+# nothing. With none read yet, when the first fetch failed is kept instead
+boxes() {
+  local kept=${STATE_DIRECTORY:-/var/lib/commonty-report} names now
+  [ "${STORAGE_ALONE:-}" = 1 ] && [ -n "${STORAGE_PEERS:-}" ] || return 0
+  now=$(date +%s)
+  if names=$("$STORAGE_PEERS" peers 2>/dev/null); then
+    printf '%s\n' "$now" "$names" >"$kept/boxes.new"
+    mv "$kept/boxes.new" "$kept/boxes"
+    rm -f "$kept/boxes-unread"
+  elif [ ! -s "$kept/boxes" ] && [ ! -s "$kept/boxes-unread" ]; then
+    echo "$now" >"$kept/boxes-unread"
+  fi
+}
+
+# Said only after a day without a list: until then the one in hand does
+listing() {
+  local kept=${STATE_DIRECTORY:-/var/lib/commonty-report} at what
+  [ "${STORAGE_ALONE:-}" = 1 ] && [ -n "${STORAGE_PEERS:-}" ] || return 0
+  if [ -s "$kept/boxes" ]; then
+    at=$(head -n1 "$kept/boxes")
+    what="the list read at $(date -u -d "@$at" '+%F %T') UTC is used"
+  else
+    at=$(cat "$kept/boxes-unread")
+    what="none has been read since $(date -u -d "@$at" '+%F %T') UTC"
+  fi
+  if [ $(($(date +%s) - at)) -lt 86400 ]; then
+    check boxes-list true
+  else
+    check boxes-list false "the list of boxes could not be fetched for a day: $what"
+  fi
+}
+
+# Whether this box is the only one storing: its settings name no other, and the
+# last list that was read names no other box either. A list none of whose
+# entries check out names none. With no list read yet it is not known, which
+# `listing` says after a day
 alone() {
-  local names
+  local kept=${STATE_DIRECTORY:-/var/lib/commonty-report}
   [ "${STORAGE_ALONE:-}" = 1 ] || return 1
   [ -n "${STORAGE_PEERS:-}" ] || return 0
-  names=$("$STORAGE_PEERS" peers 2>/dev/null) || return 0
-  [ -n "$names" ] || return 0
-  ! grep -qvxF -- "$BOX" <<<"$names"
+  [ -s "$kept/boxes" ] || return 1
+  awk -v me="$BOX" 'NR > 1 && $0 != "" && $0 != me {other = 1} END {exit other}' "$kept/boxes"
 }
 
 # The piece server's last repair round: stripes that cannot be rebuilt until
@@ -191,7 +225,11 @@ checks() {
   again=$(restarting)
   if [ -z "$again" ]; then check restarting true; else check restarting false "keeps restarting: $again"; fi
 
-  if [ "${STORAGE:-}" = 1 ]; then storage; fi
+  if [ "${STORAGE:-}" = 1 ]; then
+    boxes
+    listing
+    storage
+  fi
 }
 
 checks | jq -cs . | tr -d '\n' >"$work/report"

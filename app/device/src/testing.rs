@@ -111,7 +111,7 @@ pub fn cli() -> PathBuf {
         .skip(1)
         .map(|dir| dir.join("commonty"))
         .find(|p| p.is_file())
-        .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
+        .expect("the e2e tests run the commonty command: build it once before them, as .github/app-build.sh does (cargo build --profile test -p commonty --bins), or set COMMONTY_CLI")
 }
 
 pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {

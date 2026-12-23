@@ -136,7 +136,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Request::GitPublic { repo } => visibility(with, local, &repo, true, false),
         Request::GitPrivate { repo, lose_missing } => visibility(with, local, &repo, false, lose_missing),
         Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             commonty_agent::server::require_authorized()?;
             let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
             Settings::remember(&local.dir, &repo, m.seq)?;
@@ -201,7 +201,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitRunDelete { repo, run: id } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::ci::delete(c, &repo, &id, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -213,7 +213,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
         }),
         Request::GitReleasePublish { repo, tag, name, notes, draft, prerelease, assets } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             let r = crate::releases::publish(
                 c,
                 &repo,
@@ -246,7 +246,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitReleaseDelete { repo, tag } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::releases::delete(c, &repo, &tag, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -263,7 +263,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 return Err("the file is not the size it said".into());
             }
             run(with, |c| {
-                let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
                 let opts = crate::packages::Options { name: name.clone(), tag: tag.clone(), file: Some(file.clone()) };
                 let p = crate::packages::publish(c, &repo, &kind, path, &opts, crate::repo::now(), &fresh)?;
                 Ok(Reply::Json(serde_json::to_value(&p).map_err(|e| e.to_string())?))
@@ -282,7 +282,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
         }
         Request::GitPackageDelete { repo, kind, name, version } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
@@ -291,7 +291,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
         }),
         Request::GitCacheDelete { repo, key } => run(with, |c| {
-            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
             Ok(Reply::Json(json!({ "deleted": n })))
         }),
@@ -351,7 +351,7 @@ fn run_card(r: &crate::record::RunRecord) -> Value {
 
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
     run(with, |c| {
-        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         commonty_agent::server::require_authorized()?;
         let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
         Settings::remember(&local.dir, repo, m.seq)?;
@@ -371,7 +371,7 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
         eprintln!("git {repo}: left out, did not check out: {r}");
     }
     let seen_file = local.kept(repo).join("seen");
-    let mut marks = repo::read_marks(&seen_file);
+    let mut marks = repo::read_marks(&seen_file)?;
     let behind = l.behind(&marks);
     if !behind.is_empty() {
         return Err(format!(
@@ -445,7 +445,7 @@ fn push(
         }
     }
     let answers = run(with, |c| {
-        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         // Sync can block on the network. Recheck before beginning publication,
         // including ordinary refs in a push that also needed confirmation.
         commonty_agent::server::require_authorized()?;
@@ -453,7 +453,7 @@ fn push(
         let (answers, l): (repo::Answers, Loaded) =
             repo::push(c, &git, repo, &local.username, &updates, listed, &fresh, &kept, &allow);
         let seen_file = kept.join("seen");
-        let mut marks = repo::read_marks(&seen_file);
+        let mut marks = repo::read_marks(&seen_file)?;
         marks.extend(l.marks());
         repo::write_marks(&seen_file, &marks)?;
         if let Some((_, m)) = &l.meta {

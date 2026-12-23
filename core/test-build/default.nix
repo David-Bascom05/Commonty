@@ -73,10 +73,9 @@ final: prev: {
       # a workspace member of `workspace` (Cargo.nix, imported with its
       # sources and `overrides`) built this way
       build =
-        workspace: overrides: packageId:
+        workspace: overrides: features: packageId:
         (workspace.internal.builtRustCratesWithFeatures {
-          inherit packageId;
-          features = [ "default" ];
+          inherit packageId features;
           crateConfigs = lib.mapAttrs (
             id: crate:
             # the member's own sources are this import's, its dependencies

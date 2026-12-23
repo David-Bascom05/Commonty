@@ -3,7 +3,7 @@
 //! the starting point asserted small, and a format 1 ledger at that format's
 //! read bound migrated the same way, and one name's 1,000,000 references in
 //! the reference index streamed. One test: the allocator is global.
-//! Run with `cargo test --release -p commonty-storage --test scale_pins -- --ignored`.
+//! Run with `cargo test --release -p commonty-storage --features home-loss-protection --test scale_pins -- --ignored`.
 use commonty_storage::boxes::DirStore;
 use commonty_storage::pin_ledger::{self, Dep};
 use commonty_storage::reference_index::ReferenceIndex;
