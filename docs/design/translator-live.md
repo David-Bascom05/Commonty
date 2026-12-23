@@ -80,9 +80,14 @@ measure them.
 
 In this order, each measured on the talk by COMET and by the slowest tenth:
 
-1. **A limit on the disagreement**: after the third translation the word is
-   shown as it stands. It should bring the slowest tenth from 1.8 to about
-   1.4 s and hardly move the median. No new model.
+1. **A limit on the disagreement** (built): after the third translation the
+   word is shown as it stands. Ten minutes of the talk, live on a laptop, once
+   with and once without: of the moments at which words appear, the slowest
+   tenth came after 1.06 s instead of 1.51 s, the median stayed (0.56 and
+   0.58 s), and the longest wait for new words fell from 3.6 to 1.5 s. Counted
+   by word the slowest tenth hardly moved (1.06 and 1.09 s): the late moments
+   bring few words. It costs a little quality: COMET 70.3 against 71.2 (-0.9,
+   95% range -1.5 to -0.3). Not yet measured on the phone.
 2. **Confirm sooner, but not more easily**: the 160 ms listener, with agreement
    counted over 480 ms of sound and not over two translations. It gives step
    1's 0.16 s. With the old rule and cutter the phone did 0.28 + 0.89 = 1.17 s,
@@ -159,6 +164,24 @@ laptop GPU with the same layout):
   offers it (VK_EXT_external_memory_host) and the engine has the code, switched
   off. The file would have to be stored in our layout. Whether the driver then
   lets Android take those pages back is not tested.
+
+## The engine inside the app
+
+`core/translate` is a library that runs in the app's own process: `load`,
+`start`, `feed`, `stop`, `unload`, and one channel of events (`engine.rs`).
+
+- **The translating half is built.** ggml with our patches is one library of
+  ours with three C functions (`core/translate/native`), opened when a talk
+  first needs it, so an app without the models never loads it.
+- **Baseline ARM code only.** An app has one build for every phone, so the CPU
+  part assumes nothing beyond arm64; the work is the GPU's.
+- **The listening half waits** for David's decision on sherpa-onnx and ONNX
+  Runtime. Until then `load` answers `Unsupported`; the screens are built on
+  the stand-in (feature `stand-in`), which keeps the same contract tests.
+- **`unload` gives the memory back.** Shown on a laptop, three times loaded
+  and closed; not yet on the phone.
+- **The models are a pack** (`pack.json`): six files, 1.21 GB, each with its
+  size, hash and licence. Where it is downloaded from is not decided.
 
 ## What the app has to do
 
