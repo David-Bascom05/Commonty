@@ -581,7 +581,7 @@ jobs:
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
           UI_AGENT: ${{ matrix.agent && '1' || '0' }}
-        run: ./check-native-ui.sh
+        run: ../.github/no-way-out.sh ./check-native-ui.sh
       - name: Native window test logs
         if: env.MODE == 'test' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
