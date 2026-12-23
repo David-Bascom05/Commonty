@@ -109,10 +109,14 @@ pub(crate) fn state(dir: &std::path::Path) -> Value {
 
 fn tried_path(dir: &std::path::Path) -> std::path::PathBuf { dir.join("music").join("lookups.json") }
 
+/// Locked: what the last run found is let go (the run itself ends at its next step)
+pub(crate) fn forget(dir: &std::path::Path) {
+    looking().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+}
+
 /// A run on a thread of its own: only when none is under way here.
-pub(crate) fn start(app: tauri::AppHandle, lib: std::sync::Arc<RwLock<Music>>, retry: bool) -> Value {
-    use tauri::Manager;
-    let dir = app.state::<commonty_app_device::device::Device>().dir.clone();
+pub(crate) fn start(on: &commonty_app_device::device::Device, lib: std::sync::Arc<RwLock<Music>>, retry: bool) -> Value {
+    let dir = on.dir.clone();
     {
         let mut all = looking().lock().unwrap_or_else(|e| e.into_inner());
         let l = all.entry(dir.clone()).or_default();
@@ -120,9 +124,9 @@ pub(crate) fn start(app: tauri::AppHandle, lib: std::sync::Arc<RwLock<Music>>, r
         *l = Looking { running: true, ..Default::default() };
     }
     let again = dir.clone();
-    std::thread::spawn(move || {
-        let device = app.state::<commonty_app_device::device::Device>();
-        let store = crate::music::Store(&device);
+    let began = on.behind("music", move |s| {
+        let device = s.device();
+        let store = crate::music::Store(device);
         // what was tried before: no file is nothing, one that cannot be read stops the run (and is not written over)
         let read = if retry { Ok(Some(BTreeSet::new())) } else {
             commonty_storage::kept::read(&tried_path(&dir)).map(|b| b.map(|b| serde_json::from_slice(&b).unwrap_or_default()))
@@ -135,10 +139,14 @@ pub(crate) fn start(app: tauri::AppHandle, lib: std::sync::Arc<RwLock<Music>>, r
         let rep = if device.unlocked_here().is_ok() {
             run(&lib, &store, &Http, &mut tried, &Instant::now, &std::thread::sleep)
         } else { Report::default() };
+        // the same file, written the way a device keeps files (never half written)
         let _ = std::fs::create_dir_all(dir.join("music"));
-        let _ = std::fs::write(tried_path(&dir), serde_json::to_vec(&tried).unwrap_or_default());
+        let _ = commonty_storage::kept::write(&tried_path(&dir), &serde_json::to_vec(&tried).unwrap_or_default());
         looking().lock().unwrap_or_else(|e| e.into_inner()).insert(dir, Looking { running: false, lyrics: rep.lyrics, covers: rep.covers, asked: rep.asked });
     });
+    if !began {
+        looking().lock().unwrap_or_else(|e| e.into_inner()).insert(again.clone(), Looking::default());
+    }
     state(&again)
 }
 

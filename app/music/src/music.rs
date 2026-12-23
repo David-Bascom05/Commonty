@@ -194,6 +194,11 @@ pub fn forget(device: &Device) {
     // the Subsonic server keeps the queue's tracks kept whole, and lets the library go
     let queued: Vec<String> = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
     crate::music_server::locked(device, &queued);
+    // what is cast stops with its address, and what a lock must not keep is let go
+    crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
+    importing().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    crate::music_lookup::forget(&device.dir);
+    crate::music_podcast::forget();
     if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
 }
 
@@ -212,11 +217,10 @@ pub(crate) fn lock_player(p: &Player, lib: Option<Arc<RwLock<Music>>>) {
 
 /// The smart cache keeps what is queued (the playing track first), behind
 /// the window: each in turn, within the cap, so a lock finds it whole.
-fn keep_queue(app: tauri::AppHandle, lib: Arc<RwLock<Music>>, ids: Vec<String>) {
-    std::thread::spawn(move || {
-        use tauri::Manager;
-        let device = app.state::<Device>();
-        let store = Store(&device);
+fn keep_queue(on: &Device, lib: Arc<RwLock<Music>>, ids: Vec<String>) {
+    on.behind("music", move |s| {
+        let device = s.device();
+        let store = Store(device);
         let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
         let _ = lib.write().unwrap_or_else(|e| e.into_inner()).cache_queue(&refs);
         for id in &ids {
@@ -460,7 +464,7 @@ fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, righ
 pub trait MusicExt {
     fn music_unlocked(&self) -> Result<(), String>;
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
-    fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
+    fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
 }
@@ -561,7 +565,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, action["start"].as_u64().unwrap_or(0) as usize).map_err(refused)?;
-                keep_queue(app.clone(), o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
+                keep_queue(self, o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
                 Ok(status_json(&p))
             }
             Some("control") => {
@@ -611,7 +615,7 @@ impl MusicExt for Device {
                 Ok(lib.lyrics(id).map_or(json!({ "plain": null, "synced": [] }), |l| json!({ "plain": l.plain, "synced": l.synced })))
             }
             // lyrics and covers from outside, when the person has look-ups on
-            Some("lookup") => Ok(crate::music_lookup::start(app.clone(), o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
+            Some("lookup") => Ok(crate::music_lookup::start(self, o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
             Some("lookupState") => Ok(crate::music_lookup::state(&self.dir)),
             // a playlist from a file or pasted text: each line matched to a song of this library, for the person to look over
             Some("playlistRead") => read_playlist(&o.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
@@ -784,7 +788,7 @@ impl MusicExt for Device {
 
     /// The person picked files or folders in the system's dialog: Import
     /// runs on a thread of its own and `importState` says how far it is.
-    fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
+    fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
         let (files, unread) = walk_audio(&picked);
@@ -794,11 +798,9 @@ impl MusicExt for Device {
             if st.running { return Err("Import is running already".into()); }
             *st = Importing { running: true, total: files.len(), ..Default::default() };
         }
-        let app = app.clone();
-        std::thread::spawn(move || {
-            use tauri::Manager;
-            let device = app.state::<Device>();
-            let store = Store(&device);
+        let began = self.behind("music", move |s| {
+            let device = s.device();
+            let store = Store(device);
             let dir = device.dir.clone();
             let progress = |i: usize| { if let Some(s) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { s.done = i; } };
             let done = import_files(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &store, &files, now() as i64, &progress);
@@ -806,6 +808,10 @@ impl MusicExt for Device {
             let failed = unread.into_iter().chain(done.failed).collect();
             all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed });
         });
+        if !began {
+            importing().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), Importing::default());
+            return Err("Commonty is locked".into());
+        }
         Ok(self.music_import_state())
     }
 

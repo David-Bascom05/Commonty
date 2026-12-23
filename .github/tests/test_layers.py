@@ -137,6 +137,9 @@ THREADS = {
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     # told to stop, and a moment more: to be moved to `behind`
+    "app/music/src/music_cast_serve.rs": (2, "yes, a moment: the accept loop ends when the lock stops the cast (`Cast::lock`), and the answer being sent ends with its connection"),
+    "core/music/play/src/output.rs": (1, "the sound output: it plays on after a lock only a queue kept whole on this device, which holds one key per file; any other queue is dropped first"),
+    "core/music/play/src/player.rs": (1, "the decoder of the track playing, ended with the queue: the lock drops any queue not kept whole (`lock_out`)"),
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
@@ -170,6 +173,10 @@ KEEPS = {
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
+    "app/music/src/music.rs": (["C", "I", "OPEN", "OPENING", "P"], "OPEN, I: emptied by `forget`; C: the cast, stopped by it; P: the player, which plays on only a queue kept whole; OPENING: a turn"),
+    "app/music/src/music_lookup.rs": (["L"], "emptied by `forget`"),
+    "app/music/src/music_podcast.rs": (["P", "S"], "emptied by `forget`"),
+    "app/music/src/music_server.rs": (["R"], "the server a person turned on: it keeps running locked, its library let go (`locked`), and holds no key"),
     "app/computers/src/computers.rs": (["LIST"], "a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),

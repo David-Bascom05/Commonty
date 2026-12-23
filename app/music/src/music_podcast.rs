@@ -98,6 +98,12 @@ pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&
     id
 }
 
+/// Locked: no episode stays open for the player, which was told to drop its queue
+pub(crate) fn forget() {
+    playing().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    sources().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn sources() -> &'static Mutex<HashMap<String, Arc<Remote>>> {
     static S: OnceLock<Mutex<HashMap<String, Arc<Remote>>>> = OnceLock::new();
     S.get_or_init(Default::default)
