@@ -9,6 +9,7 @@ use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{Store, Stored};
 use commonty_passwords::Passwords;
+use commonty_storage::client::{parse_version, show_version, Client};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -145,18 +146,41 @@ impl DeviceStore {
     }
 }
 
-impl DeviceStore {
-    /// Where a file is: a conflict copy is deleted by its listed name
-    fn target(&self, name: &str) -> Result<String, String> {
-        match name.split_once("#conflict:") {
-            Some((of, copy)) => {
-                let dir = path(of)?;
-                let dir = dir.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
-                Ok(format!("{dir}/{copy}"))
-            }
-            None => path(name),
+// The records in the member's storage, every one told by its version: a
+// conflict copy's listed name can pass to another copy
+
+fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
+    let mut out = Vec::new();
+    for l in c.list() {
+        let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
+        // attachments are fetched when one is asked for
+        if rest.starts_with("files/") {
+            continue;
         }
+        let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("a record changed while it was read")?;
+        let bytes = c.read_version(&v).map_err(|e| e.to_string())?;
+        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(show_version(&l.version)) });
     }
+    Ok(out)
+}
+
+// "x (conflict from phone).json": phone
+fn written_by(listed: &str) -> String {
+    let from = listed.rsplit_once(" (conflict from ").map_or(listed, |(_, f)| f);
+    from.rsplit_once(')').map_or(from, |(d, _)| d).to_string()
+}
+
+fn write_on(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<String, String> {
+    let on = made_from.map(|v| parse_version(v).ok_or("not a version")).transpose()?;
+    let v = c.put_on(&path(name)?, bytes, on).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())?;
+    Ok(show_version(&v))
+}
+
+fn delete_one(c: &mut Client, name: &str, version: &str) -> Result<bool, String> {
+    let gone = c.delete_version(&path(name)?, parse_version(version).ok_or("not a version")?).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())?;
+    Ok(gone)
 }
 
 fn path(name: &str) -> Result<String, String> {
@@ -166,23 +190,15 @@ fn path(name: &str) -> Result<String, String> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        self.with(|d| {
-            d.with_client(|c| {
-                let mut out = Vec::new();
-                for l in c.list() {
-                    let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
-                    // attachments are fetched when one is asked for
-                    if rest.starts_with("files/") {
-                        continue;
-                    }
-                    let bytes = c.get(&l.name).map_err(|e| e.to_string())?;
-                    // a conflict copy is listed under its own name beside the path
-                    let conflict = l.conflict.then(|| l.name.rsplit('/').next().unwrap_or(&l.name).to_string());
-                    out.push(Stored { name: rest.to_string(), bytes, conflict });
-                }
-                Ok(out)
-            })
-        })
+        self.with(|d| d.with_client(read_all))
+    }
+
+    fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
+        self.with(|d| d.with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+    }
+
+    fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
+        self.with(|d| d.with_client_lent(|c| delete_one(c, name, version)))
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -209,7 +225,7 @@ impl Store for DeviceStore {
     fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
         let mut todo = Vec::new();
         for (name, bytes) in changes {
-            todo.push((self.target(name)?, bytes.as_deref()));
+            todo.push((path(name)?, bytes.as_deref()));
         }
         self.with(|d| {
             d.with_client_lent(|c| {
@@ -229,7 +245,7 @@ impl Store for DeviceStore {
     }
 
     fn delete(&self, name: &str) -> Result<(), String> {
-        let target = self.target(name)?;
+        let target = path(name)?;
         self.with(|d| {
             d.with_client_lent(|c| {
                 c.delete(&target).map_err(|e| e.to_string())?;
@@ -463,5 +479,225 @@ mod tests {
         for bad in ["", "../x", "items/../../x", "a b", "items/a.json\n"] {
             assert!(super::path(bad).is_err(), "{bad:?}");
         }
+    }
+
+    use super::*;
+    use commonty_passwords::vault::{attachments, Vault, VaultError};
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::catalog::BoxRec;
+    use commonty_storage::client::{finish_join, request_join};
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+
+    // a device's own storage, as DeviceStore reaches it
+    struct Mine(Mutex<Client>);
+
+    impl Mine {
+        fn c(&self) -> std::sync::MutexGuard<'_, Client> {
+            self.0.lock().unwrap()
+        }
+        fn sync(&self) {
+            self.c().sync().unwrap();
+        }
+    }
+
+    impl Store for Mine {
+        fn load(&self) -> Result<Vec<Stored>, String> {
+            read_all(&self.c())
+        }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            let mut c = self.c();
+            c.put(&path(name)?, bytes).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        }
+        fn delete(&self, name: &str) -> Result<(), String> {
+            let mut c = self.c();
+            c.delete(&path(name)?).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        }
+        fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
+            write_on(&mut self.c(), name, bytes, made_from).map(Some)
+        }
+        fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
+            delete_one(&mut self.c(), name, version)
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.c().get(&path(name)?).map_err(|e| e.to_string())
+        }
+    }
+
+    // a laptop and a phone of one account, over the same boxes
+    fn two_devices(dir: &Path) -> (Mine, Mine) {
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let attach = |c: &mut Client| {
+            for (i, b) in boxes.iter().enumerate() {
+                c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), b.clone());
+            }
+        };
+        let (mut a, _) = Client::init(&dir.join("laptop"), "laptop").unwrap();
+        attach(&mut a);
+        a.sync().unwrap();
+        let phone = dir.join("phone");
+        let rec = BoxRec { place: 1, path: "mem:1".into(), region: "r0".into(), home: "h0".into(), name: "b0".into() };
+        let code = request_join(&phone, "phone", boxes[0].clone(), &rec).unwrap();
+        a.approve(&code.to_lowercase()).unwrap();
+        let (mut b, _) = finish_join(&phone, boxes[0].clone()).unwrap();
+        attach(&mut b);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        (Mine(Mutex::new(a)), Mine(Mutex::new(b)))
+    }
+
+    fn login(password: &str) -> Value {
+        json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": password } })
+    }
+
+    // each login there is, by its password: its id, and whether it is the item
+    fn logins(s: &Mine) -> std::collections::BTreeMap<String, (String, bool)> {
+        let all = Vault::load(s).unwrap().all_items();
+        let n = all.len();
+        let by: std::collections::BTreeMap<_, _> =
+            all.into_iter().map(|(r, own)| (r["login"]["password"].as_str().unwrap().to_string(), (r["id"].as_str().unwrap().to_string(), own))).collect();
+        assert_eq!(by.len(), n, "two show the same login");
+        by
+    }
+
+    fn shown(s: &Mine) -> Vec<String> {
+        logins(s).into_keys().collect()
+    }
+
+    // the laptop's login, and beside it two the phone saved on the same one
+    fn two_copies(a: &Mine, b: &Mine) -> String {
+        let made = Vault::load(a).unwrap().create(a, login("first")).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let name = format!("items/{id}.json");
+        let on = b.load().unwrap()[0].version.clone().unwrap();
+        for p in ["phone one", "phone two"] {
+            let mut r = made.clone();
+            r["login"]["password"] = p.into();
+            write_on(&mut b.c(), &name, r.to_string().as_bytes(), Some(&on)).unwrap();
+        }
+        Vault::load(a).unwrap().update(a, &id, login("laptop"), None).unwrap();
+        b.sync();
+        a.sync();
+        b.sync();
+        id
+    }
+
+    #[test]
+    fn two_copies_of_one_login_are_both_there_and_one_is_deleted() {
+        for goes in ["phone one", "phone two"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            two_copies(&a, &b);
+            assert_eq!(shown(&a), ["laptop", "phone one", "phone two"], "each with its own content");
+            let mut v = Vault::load(&a).unwrap();
+            let before = v.all_items();
+            let names: std::collections::BTreeSet<&str> = before.iter().map(|(r, _)| r["name"].as_str().unwrap()).collect();
+            assert_eq!(names.len(), 3, "told apart by name: {names:?}");
+            v.purge(&a, &logins(&a)[goes].0).unwrap();
+            a.sync();
+            b.sync();
+            for d in [&a, &b] {
+                let left: Vec<Value> = Vault::load(d).unwrap().all_items().into_iter().map(|(r, _)| r["login"].clone()).collect();
+                let mut want: Vec<Value> = before.iter().map(|(r, _)| r["login"].clone()).filter(|l| l["password"] != goes).collect();
+                let by = |l: &Value| l["password"].as_str().unwrap().to_string();
+                want.sort_by_key(by);
+                let mut left = left;
+                left.sort_by_key(by);
+                assert_eq!(left, want, "{goes}");
+            }
+        }
+    }
+
+    // The list on the screen is hours old, and the phone changed or deleted
+    // what is deleted here meanwhile: nothing goes, and it is said
+    #[test]
+    fn a_late_delete_takes_only_what_was_on_the_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let mut screen = Vault::load(&a).unwrap();
+        Vault::load(&b).unwrap().update(&b, &id, login("from the phone"), None).unwrap();
+        b.sync();
+        a.sync();
+        assert_eq!(screen.purge(&a, &id), Err(VaultError::Changed));
+        assert_eq!(shown(&a), ["from the phone"]);
+        // read again by itself: now it is what is on the screen
+        assert_eq!(screen.item(&id).unwrap().0["login"]["password"], "from the phone");
+        screen.purge(&a, &id).unwrap();
+        a.sync();
+        b.sync();
+        assert!(shown(&a).is_empty() && shown(&b).is_empty());
+
+        // a copy the phone let go already: the other copy, which may have its
+        // name by now, stays
+        two_copies(&a, &b);
+        let mut screen = Vault::load(&a).unwrap();
+        let first = logins(&a)["phone one"].0.clone();
+        Vault::load(&b).unwrap().purge(&b, &logins(&b)["phone one"].0).unwrap();
+        b.sync();
+        a.sync();
+        assert_eq!(screen.purge(&a, &first), Err(VaultError::Changed));
+        assert_eq!(shown(&a), ["laptop", "phone two"]);
+    }
+
+    // An edit made on what was read, after the phone's came in: both are there
+    #[test]
+    fn a_late_edit_goes_beside_what_it_did_not_see() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let mut screen = Vault::load(&a).unwrap();
+        Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
+        b.sync();
+        a.sync();
+        screen.update(&a, &id, login("laptop"), None).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!((shown(&a), shown(&b)), (vec!["laptop".to_string(), "phone".into()], vec!["laptop".to_string(), "phone".into()]));
+        // the next one goes on top of its own, not beside it
+        screen.update(&a, &id, login("laptop again"), None).unwrap();
+        assert_eq!(shown(&a), ["laptop again", "phone"]);
+    }
+
+    // An item deleted while a copy of it stays: the copy's files stay too
+    #[test]
+    fn a_file_a_copy_still_names_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let mut v = Vault::load(&a).unwrap();
+        let id = v.create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&a, &id, &att, "deed.pdf", b"the deed").unwrap();
+        a.sync();
+        b.sync();
+        Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
+        v.update(&a, &id, login("laptop"), None).unwrap();
+        a.sync();
+        b.sync();
+        a.sync();
+        let mut v = Vault::load(&a).unwrap();
+        v.purge(&a, &id).unwrap();
+        let left = Vault::load(&a).unwrap().all_items();
+        assert_eq!(left.len(), 1);
+        assert_eq!(attachments(&left[0].0)[0]["id"], att.as_str());
+        assert_eq!(a.get(&format!("files/{id}/{att}")).unwrap(), b"the deed");
+        // the last one takes it along
+        let id = left[0].0["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        assert!(a.get(&format!("files/{id}/{att}")).is_err());
+    }
+
+    #[test]
+    fn the_device_that_wrote_a_copy_is_named() {
+        assert_eq!(written_by("items/x (conflict from phone).json"), "phone");
+        assert_eq!(written_by("items/x (conflict from Ann's phone (old)).json"), "Ann's phone (old)");
     }
 }
