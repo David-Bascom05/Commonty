@@ -338,7 +338,8 @@ def scenario(box, kind, mode, at, timer_first):
 
 def waits_on_battery(box):
     """nothing is installed while the box runs on its battery, and it is once
-    the mains is back"""
+    the mains is back; a release that fails its health check is still taken
+    back off, on battery or not"""
     for name, files in [("AC", {"type": "Mains", "online": "0"}), ("BAT0", {"type": "Battery"})]:
         for file, value in files.items():
             write(f"{POWER}/{name}/{file}", value + "\n")
@@ -350,6 +351,15 @@ def waits_on_battery(box):
     box.settle(False)
     if box.state()["counter"] != 2:
         raise Broken("on-battery", "the mains is back and it took nothing")
+    # an unhealthy release, the cord pulled as it is switched to
+    box.make_system(3, "no-ssh")
+    write(f"{system(3, 'no-ssh')}/unplugs", "")
+    box.publish(3, "no-ssh")
+    box.run_agent("update")
+    if read(f"{POWER}/AC/online").strip() != "0":
+        raise Broken("on-battery", "the cord was not pulled")
+    if os.path.realpath("/run/current-system") != system(2, "good") or 3 not in box.state().get("failed", []):
+        raise Broken("on-battery", "on battery it did not go back from a release that failed")
     shutil.rmtree(f"{POWER}/AC")
     shutil.rmtree(f"{POWER}/BAT0")
 

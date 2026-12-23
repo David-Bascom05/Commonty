@@ -106,6 +106,7 @@ async function remember(storage, kind, text) {
   await storage.put('history', history.slice(-HISTORY));
 }
 // an open check as kept before 2026-12-09 was its detail alone, and mailed
+const onBattery = (o) => (o && openOf(o).well === undefined ? openOf(o).since : null);
 const utc = (at) => `${new Date(at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 const openOf = (v) => (typeof v === 'string' ? { detail: v, since: 0, said: 'email' } : { ...v });
 
@@ -599,6 +600,8 @@ export class Box {
       when: seen?.when ?? 0,
       release: (await this.storage.get('release')) ?? null,
       healthy: (await this.storage.get('healthy')) ?? null,
+      // since when it has run on its battery, if it last said it does
+      battery: onBattery((await this.storage.get('open'))?.power),
       failure: identifiedFailure(await this.storage.get('failure'), box),
     };
   }
@@ -880,25 +883,42 @@ export class Fleet {
       const checked = rollout.checked?.[k];
       if (checked && now() - checked.at < ask) return wait(checked.why, checked.at + ask + more);
       const seen = [];
+      // on battery a day, a box installs nothing: the wave goes on without it
+      const unplugged = [];
       for (const name of before) {
         const v = Object.hasOwn(list.boxes, name) ? await this.viewOf(name) : null;
         const reachable = Boolean(v?.known) && now() - v.when < seconds(this.env.SILENCE, SILENCE);
         const took = Math.max(v?.release?.trial ?? -1, v?.release?.kept ?? -1) >= counter;
         const on = Boolean(v?.healthy) && v.release?.booted && v.release.trial === null &&
           v.healthy.counter === v.release.kept && v.healthy.bootId === v.release.bootId && v.healthy.counter >= counter;
-        seen.push({ name, reachable, took, settled: reachable && took && on && now() - v.healthy.since >= wave });
+        const battery = v?.battery ?? null;
+        if (!took && battery !== null && now() - battery >= wave) {
+          unplugged.push(name);
+          continue;
+        }
+        seen.push({ name, reachable, took, battery: battery !== null, settled: reachable && took && on && now() - v.healthy.since >= wave });
       }
       // an empty wave holds nobody back
-      if (!before.length || waveAdvances(seen, Boolean(rollout.proven))) {
+      if (!seen.length || waveAdvances(seen, Boolean(rollout.proven))) {
         rollout.proven = Boolean(rollout.proven) || seen.some((b) => b.settled);
         rollout.started[k] = now();
         delete rollout.checked?.[k];
         await this.storage.put('waves', waves);
+        if (unplugged.length) {
+          try {
+            await this.notify('update', `0.${counter}: ${WAVE_NAMES[k]} goes on without ${unplugged.join(', ')}`, [
+              `${unplugged.join(', ')}: on battery for a day, so not on release 0.${counter}; it takes it once the mains is back.`,
+              ...(rollout.proven ? [] : [`No box has yet been healthy on 0.${counter} for a day.`]),
+            ]);
+          } catch (error) {
+            console.error(`not mailed: ${error.message}`);
+          }
+        }
         continue;
       }
       const weighed = seen.filter((b) => b.reachable && b.took);
       const waiting = seen.filter((b) => !b.settled).map((b) => `${b.name} (${
-        !b.reachable ? 'silent' : !b.took ? 'not on it yet' : 'on it, not a day healthy yet'})`);
+        b.battery && !b.took ? 'on battery' : !b.reachable ? 'silent' : !b.took ? 'not on it yet' : 'on it, not a day healthy yet'})`);
       const why = `${WAVE_NAMES[k]} waits for ${WAVE_NAMES[k - 1]}: ${weighed.filter((b) => b.settled).length} of ` +
         `${weighed.length} reachable boxes on the release healthy a day (needs 9 in 10, and one proven); waiting: ` +
         `${waiting.slice(0, 8).join(', ')}${waiting.length > 8 ? ` and ${waiting.length - 8} more` : ''}`;

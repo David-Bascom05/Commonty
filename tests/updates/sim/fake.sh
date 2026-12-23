@@ -62,6 +62,8 @@ case $program in
     case $2 in
       test)
         ln -sfn "$system" /run/current-system.new && mv -T /run/current-system.new /run/current-system
+        # the cord pulled while this release is being tried
+        if [ -e "$system/unplugs" ]; then echo 0 >/sys/class/power_supply/AC/online; fi
         if [ -e "$system/hangs" ]; then
           : >"$SIM/hung"
           kill -KILL 0

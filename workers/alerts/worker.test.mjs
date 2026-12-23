@@ -1328,3 +1328,37 @@ test('silence and power go to the box\'s own owner and to nobody else', async ()
   assert.ok(s.mail.length >= 3);
   assert.deepEqual([...new Set(s.mail.map((m) => m.to))], ['ann@example.org']);
 });
+
+test('a first-wave box left on battery a day is gone on without, and the admin told', async () => {
+  const [s, k] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, mains, release(4)]);
+  const first = await s.asks('b', 5, ['a']);
+  assert.equal(first.go, false);
+  // the cord comes out two hours into the wave's day
+  later(2 * 60 * 60);
+  await s.report('a', k.a, [...well, battery(), release(4)]);
+  later(23 * 60 * 60);
+  await s.report('a', k.a, [...well, battery(50), release(4)]);
+  const waiting = await s.asks('b', 5, ['a']);
+  assert.equal(waiting.go, false);
+  assert.match(waiting.why, /a \(on battery\)/);
+  const told = () => s.mail.filter((m) => /goes on without a/.test(m.subject));
+  assert.equal(told().length, 0);
+  later(2 * 60 * 60);
+  await s.report('a', k.a, [...well, battery(40), release(4)]);
+  assert.equal((await s.asks('b', 5, ['a'])).go, true);
+  assert.equal(told().length, 1);
+  assert.match(told()[0].text, /No box has yet been healthy on 0\.5/);
+  assert.equal((await s.asks('b', 5, ['a'])).go, true);
+  assert.equal(told().length, 1, 'once');
+});
+
+test('a box that took the release and then lost its mains is still weighed', async () => {
+  const [s, k] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, mains, release(5)]);
+  await s.report('a', k.a, [...well, battery(), release(5, { booted: false })]);
+  await s.asks('b', 5, ['a']);
+  later(30 * 60 * 60);
+  await s.report('a', k.a, [...well, battery(), release(5, { booted: false })]);
+  assert.equal((await s.asks('b', 5, ['a'])).go, false, 'not healthy on it yet: it holds as any box does');
+});

@@ -179,8 +179,10 @@ battery, within moments of the change (a udev event). After two minutes of it
 the box's owner is mailed, once, and once when the mains has been back two
 minutes. A silent box's mail says since when, and what the battery had if it
 was last on it. Power never stops a rollout, and a box on battery installs no
-release until the mains is back (a first-wave box left so holds the later waves
-while it reports). A box without a battery says nothing of power. The service
+release until the mains is back. It still goes back from a release that fails.
+A box on battery for a day that has not taken a release is left out of its
+wave, and the admin told; if it was the whole wave, the next one starts with
+nothing yet proven, and must itself prove the release before the one after. A box without a battery says nothing of power. The service
 watches the boxes in the admin's published list only: a box a member added is
 not in it, so its owner is not mailed. In the app, the row of a box you added
 says it is on battery, with what is left, and since when it has not been
