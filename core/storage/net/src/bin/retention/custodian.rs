@@ -1060,7 +1060,7 @@ mod tests {
         for _ in 0..2{assert_eq!(fresh().audit_pins(view.path(),&names,&mut |_|{}).err().unwrap().kind(),io::ErrorKind::WouldBlock);}
         let evidence=fresh().audit_pins(view.path(),&names,&mut |_|{}).unwrap().unwrap();for i in 0..17{assert!(evidence.pinned(view.path(),"target",&[i;32]).unwrap());}
         let mut bytes=0;fresh().audit_pins(view.path(),&names,&mut |n|bytes+=n).unwrap();assert_eq!(bytes,0,"complete checkpoint avoids another source-ledger pass");
-        let directory=journal(root.path()).join("pin-audits").join(blake3::hash(view.path().as_os_str().as_encoded_bytes()).to_hex().to_string());
+        let directory=journal(root.path()).join("pin-audits").join(blake3::hash(view.path().as_os_str().as_encoded_bytes()).to_hex().as_str());
         let path=fs::read_dir(directory).unwrap().next().unwrap().unwrap().path();let mut checkpoint:PinCheckpoint=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();checkpoint.mac[0]^=1;fs::write(path,serde_json::to_vec(&checkpoint).unwrap()).unwrap();
         assert_eq!(fresh().audit_pins(view.path(),&names,&mut |_|{}).err().unwrap().kind(),io::ErrorKind::WouldBlock,"tampering restarts independent source work rather than supplying negative evidence");
     }

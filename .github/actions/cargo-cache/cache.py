@@ -133,7 +133,8 @@ def family(key):
 
 def stale(caches):
     """The keys to delete: older caches of a cargo family, and every cache
-    no workflow writes any more (rust-cache's, magic-nix-cache's store paths)"""
+    no workflow writes any more (rust-cache's, magic-nix-cache's store paths,
+    Mac caches from before they named their image)"""
     newest = {}
     for c in caches:
         k = c["key"]
@@ -144,7 +145,11 @@ def stale(caches):
     out = []
     for c in caches:
         k = c["key"]
-        if k.startswith("cargo-") and newest[family(k)] is not c:
+        # a Mac's caches name its image (cargo-macOS26-...) since 2026-12-22;
+        # the ones before it (cargo-macOS-...) no workflow writes or reads
+        if k.startswith("cargo-macOS-"):
+            out.append(c)
+        elif k.startswith("cargo-") and newest[family(k)] is not c:
             out.append(c)
         elif k.startswith("v0-rust-") or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)

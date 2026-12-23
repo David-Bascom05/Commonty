@@ -616,4 +616,25 @@ q
 [ "$(state 83)" = merged ] || fail "#83 not merged on the queue's own run: $(state 83) $(labels 83)"
 ok "a rerun by someone else counts for nothing; the queue's own attempt decides"
 
+# 21. By default a job GitHub gave no machine is asked for again on the very
+# next pass, no gap, and the pull request goes out only after six attempts
+unset QUEUE_NO_MACHINE_WAIT QUEUE_NO_MACHINE_TRIES
+pr 84 eightyfour t84.txt
+fake set no_machine '{"deps.yml": 9}'
+fake label 84 queue
+q
+r0=$(reruns)
+fake ci
+q
+[ "$(reruns)" = $((r0 + 1)) ] || fail "the failed jobs not asked for again on the next pass: $(( $(reruns) - r0 ))"
+for _ in 1 2 3 4; do fake ci; q; done
+[ "$(labels 84)" = queue ] || fail "#84 taken out before its sixth attempt: $(labels 84)"
+fake ci
+q
+[ "$(labels 84)" = queue-failed ] || fail "#84 not taken out after six attempts: $(labels 84)"
+comments 84 | grep -q 'in 6 attempts' || fail "#84's comment does not say six attempts"
+comments 84 | grep -q "GitHub's capacity" || fail "#84's comment does not say it was GitHub's capacity"
+fake set no_machine '{}'
+ok "no machine: asked for again at once, out after six attempts, told it was GitHub's capacity"
+
 echo "$pass passed"
