@@ -1,9 +1,10 @@
 //! The long run: new seeds for SIM_MINUTES, all cores. Counts every kind of
 //! failure; fails, with the smallest story and its seed, on one that must
 //! not happen (the gate's list, docs/design/storage-sim.md).
-use commonty_sim::{run_many, shrink, story};
+use commonty_sim::{run_many, run_seed, shrink, story};
 use commonty_storage_sim::boxes::Boxes;
 use commonty_storage_sim::durable::Durable;
+use commonty_storage_sim::silent::{self, Silent};
 use commonty_storage_sim::{Config, Faults, Kind, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -85,6 +86,23 @@ fn nightly() {
         if let Some(seed) = bad {
             let (steps, o) = shrink(&boxes, seed).expect("it failed once");
             panic!("the client and harmed boxes: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
+        }
+        // and stores that give no answer. The two copies made at once for a
+        // silent box are known (tests/silent.rs)
+        let quiet = Silent::default();
+        let tally = Mutex::new((0u64, None::<u64>));
+        run_many(&quiet, next..next + 500, |seed, o| {
+            let mut t = tally.lock().unwrap_or_else(|e| e.into_inner());
+            t.0 += o.ops;
+            if o.kind().is_some_and(|k| !matches!(k, silent::Kind::Copied | silent::Kind::CopiedFromSilent)) && t.1.is_none_or(|s| seed < s) {
+                t.1 = Some(seed);
+            }
+        });
+        let (n, bad) = tally.into_inner().unwrap_or_else(|e| e.into_inner());
+        ops += n;
+        if let Some(seed) = bad {
+            // not shrunk: which box holds a piece differs from run to run
+            panic!("stores that give no answer: SIM_SEED={seed}\n{}", story(seed, &[] as &[silent::Step], &run_seed(&quiet, seed, true)));
         }
         next += 5000;
     }

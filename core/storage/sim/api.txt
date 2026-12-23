@@ -8,6 +8,7 @@ crate: pub mod real
 crate: pub mod remote
 crate: pub mod script
 crate: pub mod shared
+crate: pub mod silent
 crate: pub mod world
 crate: pub type Outcome = commonty_sim::Outcome<Kind>
 crate: pub use script::
@@ -179,6 +180,59 @@ crate::shared: pub struct Call<'a> :: pub removed: RefCell<Vec<(String, Content)
 crate::shared: pub struct Call<'a> :: pub rung: Option<Rung>
 crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
 crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
+crate::silent: #[derive(Clone, Copy, Debug)] pub struct Silent
+crate::silent: #[derive(Clone, Copy, Debug)] pub struct Silent :: pub steps: u32
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: After
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Busy
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Landed
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Late
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Lost
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Refused
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Away { on: u8 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Back
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Clean
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: NoArbiter { len: u8 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Pass { secs: u32 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Rounds
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { name: u8, size: u32 }
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Silent(Silence)
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Sync
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub calls: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub from: Option<u8>
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub how: How
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub len: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub names: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Silence :: pub on: u8
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: CalledBad
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Copied
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: CopiedFromSilent
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Deleted
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: LastCopy
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Panic
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: SignedAway
+crate::silent: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Unreadable
+crate::silent: impl Arbiter for Arbitration
+crate::silent: impl Arbitration
+crate::silent: impl Default for Silent
+crate::silent: impl Disk for MemStore
+crate::silent: impl Model for Silent
+crate::silent: impl PieceStore for Seen
+crate::silent: impl Seen
+crate::silent: impl Sim
+crate::silent: impl World
+crate::silent: pub const DEVICE: u8
+crate::silent: pub const KEEPS: u8
+crate::silent: pub const LOOKS: u8
+crate::silent: pub const OTHERS: u8
+crate::silent: pub const PIECES: u8
+crate::silent: pub const READS: u8
+crate::silent: pub const RETENTION: u8
+crate::silent: pub const STRIPES: u8
+crate::silent: pub const WRITES: u8
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool

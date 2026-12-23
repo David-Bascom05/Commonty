@@ -317,6 +317,39 @@ file. Not covered: slow disks,
 space used returning after deletion (retention keeps it, and expiry needs
 signed time evidence), and who may read what beyond the drive's side.
 
+## Stores that give no answer
+
+`src/silent.rs`: a device and four boxes, the real client and the real box
+repair. Any call of any store, by the device or by a box, to its own store or
+a sibling's, may for any length of time get no answer (done or not), "busy", a
+refusal, a late answer, or be done after the caller gave up. The arbiter may
+not answer either. Nothing is damaged, so **no answer is never a fact about a
+piece**: nothing is deleted, signed away, called damaged or copied again for
+it (a rebuild after ten minutes of silence or more is allowed).
+
+Seeds of 0..2000 that broke it, the first rule broken counted:
+
+| | main | with #478 | v0.46 | app-v0.12 |
+|---|---|---|---|---|
+| a good piece called damaged | yes | none | yes | yes |
+| a stripe's piece or record deleted | yes | none | yes | yes |
+| a copy signed away | yes | none | yes | yes |
+| a piece copied at once | yes | yes | yes | yes |
+
+Still so with #478, both kept in `tests/silent.rs`: a box that answers nothing
+at all, not even how much room it has, has its piece placed again at once by
+the next recovery commit; and one that does say, while its reads and its
+retention authority do not answer, too (`retention_capability()` with no
+answer leaves the box out without noting that it did not say).
+
+The released versions have no recovery commits or quiet clock: the model was
+run on them without those calls. Chunk encryption is randomised, so a seed
+does not fix which box holds which piece: the kept runs are tried 30 times,
+and a failure found by a new seed may need several.
+
+Not covered: the network layer under the store interface (#478's `busy`
+answers between a box of 0.46 and one of main), and a second device.
+
 ## Status
 
 Done: the simulator with its faults and operations, shrinking, coverage

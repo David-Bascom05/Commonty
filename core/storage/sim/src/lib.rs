@@ -10,6 +10,7 @@ pub mod real;
 pub mod remote;
 pub mod script;
 pub mod shared;
+pub mod silent;
 pub mod world;
 
 pub use script::{Config, Faults, Step};
