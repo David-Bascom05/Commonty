@@ -146,8 +146,8 @@ None. (1) enables tokio's `test-util`, already in `Cargo.lock`.
 ## Known faults held by tests
 
 Each is asserted to happen, so the test fails when it is fixed and then
-becomes a promise. Both lose the record until the sender reconnects or its
-records change. Owner: whoever owns #454's holding.
+becomes a promise. Both lose the record until the sender offers it again, as a
+device does when it reconnects. Owner: whoever owns #454's holding.
 
 - `known_fault_an_access_page_before_its_log_is_lost`: an organisation's
   access page that reaches a box before the log it names, from a device or a
