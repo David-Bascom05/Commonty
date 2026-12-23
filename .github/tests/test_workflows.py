@@ -225,7 +225,7 @@ class MainRunsNoCI(unittest.TestCase):
         self.assertIn("self.dispatch(cur, BASE, start, CACHES)", queue)
 
     def test_every_gated_workflow_refuses_a_base_that_is_not_a_full_commit_id(self):
-        for wf in ("app.yml", "os.yml", "proofs.yml", "deps.yml", "storage.yml"):
+        for wf in ("app.yml", "os.yml", "proofs.yml", "deps.yml", "storage.yml", "vm.yml"):
             text = self.text(wf)
             self.assertIn("- name: The base, a full commit id or none", text, wf)
             self.assertIn("! [[ \"$BASE_IN\" =~ ^[0-9a-f]{40}$ ]]", text, wf)
@@ -295,7 +295,7 @@ class MainRunsNoCI(unittest.TestCase):
 
 class Advisory(unittest.TestCase):
     """Jobs with continue-on-error fail without failing their run; GitHub's
-    job data does not say which, so queue.py lists them (ADVISORY) and the
+    job data does not say which, so gate.py lists them (ADVISORY) and the
     merge queue never takes a pull request out for one"""
 
     def constant(self, path, name):
@@ -311,13 +311,14 @@ class Advisory(unittest.TestCase):
             for job, lines in jobs(path.read_text()).items():
                 if re.search(r"^    continue-on-error:\s*(true|\$\{\{)", lines, re.M):
                     found.setdefault(path.name, []).append(job)
-        listed = self.constant("queue.py", "ADVISORY")
+        listed = self.constant("release/gate.py", "ADVISORY")
         self.assertEqual({k: sorted(v) for k, v in found.items()}, {k: sorted(v) for k, v in listed.items()})
 
-    def test_no_advisory_job_is_in_a_release_floor_workflow(self):
-        floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
-        self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
-                         "the release gates count every failed job of the floor's runs")
+    def test_both_release_gates_leave_out_the_same_advisory_jobs(self):
+        # the CLI gate's list, as Rust writes it: ("vm.yml", &["vm-windows"])
+        rust = (GITHUB.parent / "core/cli/src/releases/checks.rs").read_text()
+        for wf, names in self.constant("release/gate.py", "ADVISORY").items():
+            self.assertIn(f'("{wf}", &[{", ".join(chr(34) + n + chr(34) for n in names)}])', rust)
 
 
 class Skipped(unittest.TestCase):

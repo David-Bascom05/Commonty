@@ -38,6 +38,9 @@ def run(path, number, status="completed", conclusion="success", **over):
     return r
 
 
+FULL_NAMES = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required", "vm-required"]
+
+
 def check_run(name, suite, status="completed", conclusion="success", id=None):
     return {"name": name, "head_sha": QUEUE, "check_suite": {"id": suite}, "status": status, "conclusion": conclusion,
             "id": id if id is not None else suite * 100 + 1}
@@ -49,7 +52,7 @@ def job(name, conclusion="success", machine=True, id=None):
 
 
 def facts():
-    names = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]
+    names = FULL_NAMES
     return {
         "branch": {"protected": True, "protection": {"required_status_checks": {
             "contexts": names, "checks": [{"context": n, "app_id": 15368} for n in names]}}},
@@ -60,7 +63,8 @@ def facts():
             "queue": {"sha": QUEUE, "tree": TREE, "parents": [BASE, HEAD],
                       "message": f"queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n"},
             "runs": [run(p, i + 1) for i, p in enumerate(gate.FLOOR)],
-            "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)] + [check_run("tests", 50, id=50_002)],
+            "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)] + [check_run("tests", 50, id=50_002),
+                                                                                     check_run("vm (boot)", 60, id=60_002)],
             # each run's one attempt, as GitHub's job data has it
             "jobs": {(i + 1, 1): [job(n, id=(i + 1) * 1000 + 1)] for i, n in enumerate(names)},
         }],
@@ -70,15 +74,13 @@ def facts():
     }
 
 
-FULL_NAMES = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]
-
-
 def full_runs(sha, first=101):
     """Every floor workflow dispatched by hand on main at sha, no base: passed"""
     runs = [run(p, first + i, head_sha=sha, head_branch="main", triggering_actor={"login": "David-Bascom05"},
                 display_title=p.rsplit("/", 1)[-1][:-4]) for i, p in enumerate(gate.FLOOR)]
     checks = [dict(check_run(n, (first + i) * 10), head_sha=sha) for i, n in enumerate(FULL_NAMES)]
     checks.append(dict(check_run("tests", (first + 4) * 10, id=(first + 4) * 1000 + 2), head_sha=sha))
+    checks.append(dict(check_run("vm (boot)", (first + 5) * 10, id=(first + 5) * 1000 + 2), head_sha=sha))
     jobs = {(first + i, 1): [job(n, id=(first + i) * 1000 + 1)] for i, n in enumerate(FULL_NAMES)}
     return {"runs": runs, "check_runs": checks, "jobs": jobs}
 
@@ -338,6 +340,47 @@ class Gate(unittest.TestCase):
                                              for k in f["before"]["full"]["check_runs"]]
         f["before"]["full"]["check_runs"].append(dict(check_run("changes", 1050, id=1050_003), head_sha=BASE))
         self.assertIsNotNone(gate.judge(f, REV), "a full run that skipped a floor job")
+
+    def test_vm_is_required_like_the_rest_of_the_floor(self):
+        # no vm run of the queue commit, or its gate failed
+        f = facts()
+        f["candidates"][0]["runs"] = [r for r in f["candidates"][0]["runs"] if not r["path"].endswith("vm.yml")]
+        self.assertIn("vm.yml: no run", gate.judge(f, REV))
+        f = facts()
+        f["candidates"][0]["check_runs"] = [dict(k, conclusion="failure") if k["name"] == "vm-required" else k
+                                            for k in f["candidates"][0]["check_runs"]]
+        self.assertIsNotNone(gate.judge(f, REV))
+        # a full run with a red VM test, its gate notwithstanding
+        f = facts()
+        f["before"]["full"]["check_runs"] = [dict(k, conclusion="failure") if k["name"] == "vm (boot)" else k
+                                             for k in f["before"]["full"]["check_runs"]]
+        self.assertIsNotNone(gate.judge(f, REV))
+        # the advisory Windows tests failing changes nothing
+        f = facts()
+        f["before"]["full"]["jobs"][(106, 1)].append(job("vm-windows (windows-install)", "failure", id=7))
+        f["before"]["full"]["check_runs"].append(dict(check_run("vm-windows (windows-install)", 1060, conclusion="failure",
+                                                                id=7), head_sha=BASE))
+        self.assertIsNone(gate.judge(f, REV))
+        # but a failed job of any other name is a failed attempt
+        f["before"]["full"]["jobs"][(106, 1)].append(job("vm (windows-install)", "failure", id=8))
+        self.assertIsNotNone(gate.judge(f, REV))
+
+    def test_no_vm_test_needed_is_right_only_in_a_chain(self):
+        def unneeded(c):
+            c["check_runs"] = [k for k in c["check_runs"] if not k["name"].startswith("vm (")]
+            c["check_runs"].append(dict(check_run("changes", 60, id=60_003), head_sha=c["check_runs"][0]["head_sha"]))
+        f = facts()
+        unneeded(f["candidates"][0])
+        self.assertIsNone(gate.judge(f, REV))
+        f = facts()
+        f["candidates"][0]["check_runs"] = [k for k in f["candidates"][0]["check_runs"] if not k["name"].startswith("vm (")]
+        self.assertIsNotNone(gate.judge(f, REV), "without a changes job that passed")
+        # a full run that ran no VM test closes nothing
+        f = facts()
+        full = f["before"]["full"]
+        full["check_runs"] = [k for k in full["check_runs"] if not k["name"].startswith("vm (")]
+        full["check_runs"].append(dict(check_run("changes", 1060, id=1060_003), head_sha=BASE))
+        self.assertIn("vm.yml vm (*): no run", gate.judge(f, REV))
 
     def test_one_bound_queue_commit_that_passed_is_enough(self):
         f = facts()

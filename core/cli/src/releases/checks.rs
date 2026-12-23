@@ -24,6 +24,7 @@ pub const REQUIRED: &[&str] = &[
     ".github/workflows/proofs.yml",
     ".github/workflows/deps.yml",
     ".github/workflows/storage.yml",
+    ".github/workflows/vm.yml",
 ];
 
 /// The floor workflows' gate jobs, required in main's runs whatever the
@@ -34,7 +35,15 @@ pub const FLOOR_CHECKS: &[&str] = &[
     "proofs-required",
     "cargo-deny",
     "storage-required",
+    "vm-required",
 ];
+
+/// Jobs with continue-on-error, by workflow file name and job id (a matrix
+/// job's name is "<id> (<values>)"): their failure does not fail their run,
+/// and GitHub's job data does not say so. Left out before an attempt is
+/// classified; the same list as ADVISORY in .github/release/gate.py
+/// (.github/tests/test_workflows.py holds both)
+pub const ADVISORY: &[(&str, &[&str])] = &[("vm.yml", &["vm-windows"])];
 
 /// The merge queue's check: main's protection requires it on pull requests'
 /// heads, and it is never on main's own commits (docs/design/ci.md, How a
@@ -45,7 +54,29 @@ pub const QUEUE_CHECKS: &[&str] = &["queue-tested"];
 /// a gate passes over a skipped job (a change that does not touch it). In a
 /// queue run of the chain a skipped one counts beside a `changes` job that
 /// passed; a full run leaves out nothing
-pub const MUST_RUN: &[(&str, &[&str])] = &[(".github/workflows/storage.yml", &["tests"])];
+/// "<id> (*)" is a matrix job: at least one of its jobs ran, and every one passed
+pub const MUST_RUN: &[(&str, &[&str])] = &[
+    (".github/workflows/storage.yml", &["tests"]),
+    (".github/workflows/vm.yml", &["vm (*)"]),
+];
+
+/// Whether a check run's name is the MUST_RUN job's (a matrix's: any of its jobs)
+fn is_job(name: &str, job: &str) -> bool {
+    match job.strip_suffix(" (*)") {
+        Some(id) => name.starts_with(&format!("{id} (")) && name.ends_with(')'),
+        None => name == job,
+    }
+}
+
+/// A job whose failure does not fail its run (ADVISORY)
+fn advisory(wf: &str, job: &Value) -> bool {
+    let name = job["name"].as_str().unwrap_or_default();
+    ADVISORY
+        .iter()
+        .filter(|(w, _)| *w == wf)
+        .flat_map(|(_, ids)| ids.iter())
+        .any(|a| name == *a || name.starts_with(&format!("{a} (")))
+}
 
 /// First parents walked back to a fully tested commit, at most
 pub const CHAIN: usize = 100;
@@ -277,7 +308,9 @@ fn full_run_needed(rev: &str) -> String {
     let names: Vec<&str> = REQUIRED.iter().map(|p| name_of(p)).collect();
     format!(
         "Only a full run of {rev} itself closes the chain: with main at {rev}, start each floor workflow by hand \
-         with no base, then ask the gate again:\n  for w in {} vm; do gh workflow run $w.yml --ref main; done",
+         with no base, then ask the gate again:\n  for w in {}; do gh workflow run $w.yml --ref main; done\n\
+         (the chain is walked at most {CHAIN} first parents back: about every {CHAIN} merges a full run is needed \
+         anyway)",
         names.join(" ")
     )
 }
@@ -301,12 +334,19 @@ pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
         if parent.as_ref().is_some_and(|p| p != sha) {
             bail!("{rev} is not proven: the chain read is not main's first parents. Nothing is signed");
         }
-        if full.as_ref().is_some_and(|f| f.queue["sha"].as_str() == Some(sha) && judge_runs(f, &contexts, true).is_ok()) {
-            return Ok(());
+        let mut full_why = None;
+        if let Some(f) = full.as_ref().filter(|f| f.queue["sha"].as_str() == Some(sha)) {
+            match judge_runs(f, &contexts, true) {
+                Ok(()) => return Ok(()),
+                // said only when there is a full run of it at all
+                Err(e) if !newest_runs(f).is_empty() => full_why = Some(e.to_string()),
+                Err(_) => {}
+            }
         }
         if let Err(e) = judge_link(merge, candidates, &contexts) {
+            let full_why = full_why.map(|w| format!("; its full run: {w}")).unwrap_or_default();
             bail!(
-                "{rev} is not proven: the chain back to a fully tested commit breaks at {sha}: {e}. {}. Nothing is signed",
+                "{rev} is not proven: the chain back to a fully tested commit breaks at {sha}: {e}{full_why}. {}. Nothing is signed",
                 full_run_needed(rev)
             );
         }
@@ -519,7 +559,8 @@ pub fn attempts(facts: &Candidate, rev: &str) -> Result<BTreeSet<u64>> {
                 wrong.push(format!("{name}: attempt {a}'s jobs not read"));
                 continue;
             };
-            match (classify(jobs, gate), a == last) {
+            let counted: Vec<Value> = jobs.iter().filter(|j| !advisory(name, j)).cloned().collect();
+            match (classify(&counted, gate), a == last) {
                 (Attempt::Unread, _) => wrong.push(format!("{name}: attempt {a}'s jobs not read")),
                 (Attempt::Clean, _) => {}
                 (_, true) => wrong.push(format!("{name}: attempt {a} is not green")),
@@ -589,11 +630,13 @@ pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str
         for job in *jobs {
             let runs: Vec<&Value> = check_runs
                 .iter()
-                .filter(|c| c["name"].as_str() == Some(job))
+                .filter(|c| is_job(c["name"].as_str().unwrap_or_default(), job))
                 .filter(|c| c["head_sha"].as_str() == Some(rev))
                 .filter(|c| c["check_suite"]["id"].as_u64() == Some(*suite))
                 .collect();
-            if runs.is_empty() {
+            // a matrix GitHub skipped whole may leave no job at all: right
+            // only where a skip is (a queue run, its changes job passed)
+            if runs.is_empty() && !(job.ends_with(" (*)") && !strict && changed) {
                 wrong.push(format!("{name} {job}: no run"));
             }
             for c in runs {
@@ -729,10 +772,11 @@ mod tests {
             queue: json!({ "sha": sha }),
             full: true,
             runs,
-            check_runs: (101..=105)
+            check_runs: (101..=106)
                 .map(|i| on(check(i * 10, "completed", Some("success"))))
                 .chain(FLOOR_CHECKS.iter().zip(101..).map(|(n, i)| on(job(n, i * 10, "completed", Some("success")))))
                 .chain([on(job("tests", 1050, "completed", Some("success")))])
+                .chain([on(job("vm (boot)", 1060, "completed", Some("success")))])
                 .collect(),
             jobs: FLOOR_CHECKS
                 .iter()
@@ -756,10 +800,11 @@ mod tests {
                            "message": format!("queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n") }),
             full: false,
             runs: green(),
-            check_runs: (1..=5)
+            check_runs: (1..=6)
                 .map(|i| check(i * 10, "completed", Some("success")))
                 .chain(FLOOR_CHECKS.iter().zip(1..).map(|(n, i)| job(n, i * 10, "completed", Some("success"))))
                 .chain([job("tests", 50, "completed", Some("success"))])
+                .chain([job("vm (boot)", 60, "completed", Some("success"))])
                 .collect(),
             // each run's one attempt, as GitHub's job data has it
             jobs: FLOOR_CHECKS
@@ -882,17 +927,17 @@ mod tests {
         // storage.yml's run passed and its gate too, but its tests were
         // skipped: this tree was never tested
         let mut f = facts();
-        let at = f.candidates[0].check_runs.len() - 1;
+        let at = f.candidates[0].check_runs.iter().position(|c| c["name"] == "tests").unwrap();
         f.candidates[0].check_runs[at] = job("tests", 50, "completed", Some("skipped"));
         let e = judge(&f, REV).unwrap_err().to_string();
         assert!(e.contains("storage.yml tests: skipped"), "{e}");
         // never run at all
         let mut f = facts();
-        f.candidates[0].check_runs.pop();
+        f.candidates[0].check_runs.retain(|c| c["name"] != "tests");
         assert!(judge(&f, REV).is_err());
         // a passing run of the tests elsewhere (a pull request's suite)
         let mut f = facts();
-        let at = f.candidates[0].check_runs.len() - 1;
+        let at = f.candidates[0].check_runs.iter().position(|c| c["name"] == "tests").unwrap();
         f.candidates[0].check_runs[at] = job("tests", 77, "completed", Some("success"));
         assert!(judge(&f, REV).is_err());
     }
@@ -1006,6 +1051,60 @@ mod tests {
         changes["head_sha"] = json!(BASE);
         full.check_runs.push(changes);
         assert!(judge(&f, REV).is_err(), "a full run that skipped a floor job");
+    }
+
+    #[test]
+    fn vm_is_required_like_the_rest_of_the_floor() {
+        // no vm run of the queue commit, or its gate failed
+        let mut f = facts();
+        f.candidates[0].runs.retain(|r| r["path"] != ".github/workflows/vm.yml");
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains("vm.yml: no run"), "{e}");
+        let mut f = facts();
+        for k in f.candidates[0].check_runs.iter_mut() {
+            if k["name"] == "vm-required" {
+                k["conclusion"] = json!("failure");
+            }
+        }
+        assert!(judge(&f, REV).is_err());
+        // a full run with a red VM test, its gate notwithstanding
+        let mut f = facts();
+        for k in f.before[0].full.as_mut().unwrap().check_runs.iter_mut() {
+            if k["name"] == "vm (boot)" {
+                k["conclusion"] = json!("failure");
+            }
+        }
+        assert!(judge(&f, REV).is_err());
+        // the advisory Windows tests failing changes nothing
+        let mut f = facts();
+        let full = f.before[0].full.as_mut().unwrap();
+        full.jobs.get_mut(&(106, 1)).unwrap().push(attempt_job("vm-windows (windows-install)", "failure", true, 7));
+        let mut w = job("vm-windows (windows-install)", 1060, "completed", Some("failure"));
+        w["head_sha"] = json!(BASE);
+        full.check_runs.push(w);
+        judge(&f, REV).unwrap();
+        // but a failed job of any other name is a failed attempt
+        let full = f.before[0].full.as_mut().unwrap();
+        full.jobs.get_mut(&(106, 1)).unwrap().push(attempt_job("vm (windows-install)", "failure", true, 8));
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn no_vm_test_needed_is_right_only_in_a_chain() {
+        let mut f = facts();
+        f.candidates[0].check_runs.retain(|k| !k["name"].as_str().unwrap_or_default().starts_with("vm ("));
+        assert!(judge(&f, REV).is_err(), "without a changes job that passed");
+        f.candidates[0].check_runs.push(job("changes", 60, "completed", Some("success")));
+        judge(&f, REV).unwrap();
+        // a full run that ran no VM test closes nothing
+        let mut f = facts();
+        let full = f.before[0].full.as_mut().unwrap();
+        full.check_runs.retain(|k| !k["name"].as_str().unwrap_or_default().starts_with("vm ("));
+        let mut c = job("changes", 1060, "completed", Some("success"));
+        c["head_sha"] = json!(BASE);
+        full.check_runs.push(c);
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains("vm.yml vm (*): no run"), "{e}");
     }
 
     #[test]

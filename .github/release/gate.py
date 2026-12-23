@@ -34,13 +34,20 @@ if not (API == "https://api.github.com" or re.fullmatch(r"http://127\.0\.0\.1:\d
     sys.exit("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>")
 # workflows that must have passed on the push to main whatever the protection names
 FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
-         ".github/workflows/storage.yml"]
+         ".github/workflows/storage.yml", ".github/workflows/vm.yml"]
 # their gate jobs, which must have passed in those runs whatever the protection
 # names: main's protection now requires only the merge queue's check
 QUEUE_CHECKS = {"queue-tested"}
-FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"}
+FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required", "vm-required"}
 # each floor workflow's gate job, which reports its jobs' results
-GATE_OF = dict(zip(FLOOR, ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]))
+GATE_OF = dict(zip(FLOOR, ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required",
+                           "vm-required"]))
+# jobs with continue-on-error: their failure does not fail their run, and
+# GitHub's job data does not say so, so it is said here (by job id; a matrix
+# job's name is "<id> (<values>)"); the merge queue reads it from here too.
+# .github/tests/test_workflows.py holds this to every job-level
+# continue-on-error in .github/workflows, and checks.rs to the same
+ADVISORY = {"vm.yml": ["vm-windows"]}
 FULL = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -61,11 +68,16 @@ class Refused(Exception):
 # - failed: anything else; a job that got a machine and failed, was cancelled
 #   or timed out is a result, and no later attempt makes it green
 # A job with continue-on-error fails without failing its run, and GitHub's
-# job data does not say which those are: none is in a floor workflow (the
-# only one, vm.yml's vm-windows, is in queue.py's ADVISORY and vm is not in
-# FLOOR; .github/tests/test_workflows.py holds both), so here every failure
+# job data does not say which those are: ADVISORY names them, and they are
+# left out before an attempt is classified (advisory()); every other failure
 # counts.
 GREEN = ("success", "skipped", "neutral")
+
+
+def advisory(wf, job):
+    """A job whose failure does not fail its run (ADVISORY)"""
+    name = job.get("name") or ""
+    return any(name == a or name.startswith(f"{a} (") for a in ADVISORY.get(wf, []))
 
 
 def unstarted(job):
@@ -157,7 +169,15 @@ QUEUE_BOT = "github-actions[bot]"
 CHAIN = 100
 # jobs that must have run where a run is the whole proof (a full run); in a
 # queue run they may be skipped as not needed, the changes job having passed
-MUST_RUN = {".github/workflows/storage.yml": ["tests"]}
+# "<id> (*)": a matrix job, at least one of whose jobs ran, and every one passed
+MUST_RUN = {".github/workflows/storage.yml": ["tests"], ".github/workflows/vm.yml": ["vm (*)"]}
+
+
+def is_job(name, job):
+    """Whether a check run's name is the MUST_RUN job's (a matrix's: any of its jobs)"""
+    if job.endswith(" (*)"):
+        return name.startswith(job[:-2]) and name.endswith(")")
+    return name == job
 
 
 def said(message):
@@ -298,7 +318,9 @@ def required(branch):
 def full_run_needed(rev):
     return (f"Only a full run of {rev} itself closes the chain: with main at {rev}, start each floor workflow "
             f"by hand with no base, then ask the gate again:\n"
-            f"  for w in {' '.join(name_of(p) for p in FLOOR)} vm; do gh workflow run $w.yml --ref main; done")
+            f"  for w in {' '.join(name_of(p) for p in FLOOR)}; do gh workflow run $w.yml --ref main; done\n"
+            f"(the chain is walked at most {CHAIN} first parents back: about every {CHAIN} merges a full run is needed "
+            f"anyway)")
 
 
 def judge(f, rev):
@@ -317,11 +339,18 @@ def judge(f, rev):
         # each link is the first parent of the one before it
         if parent is not None and sha != parent:
             return f"{rev} is not proven: the chain read is not main's first parents"
-        if node.get("full") is not None and judge_runs(node["full"], names, lambda r, s=sha: of_full(r, s), sha,
-                                                       strict=True) is None:
-            return None
+        full = node.get("full")
+        full_why = None
+        if full is not None:
+            full_why = judge_runs(full, names, lambda r, s=sha: of_full(r, s), sha, strict=True)
+            if full_why is None:
+                return None
+            if not newest_runs(full.get("runs") or [], lambda r, s=sha: of_full(r, s)):
+                full_why = None
         why = judge_link(node, names)
         if why is not None:
+            if full_why is not None:
+                why += f"; its full run: {full_why}"
             return (f"{rev} is not proven: the chain back to a fully tested commit breaks at {sha}: {why}. "
                     + full_run_needed(rev))
         parent = node["merge"]["parents"][0]
@@ -374,7 +403,7 @@ def judge_runs(c, names, counts, rev, strict):
             if jobs is None:
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
                 continue
-            kind, _ = classify(jobs, GATE_OF[path])
+            kind, _ = classify([j for j in jobs if not advisory(name, j)], GATE_OF[path])
             if kind == "unread":
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
             elif a == last and kind != "clean":
@@ -391,8 +420,10 @@ def judge_runs(c, names, counts, rev, strict):
         mine = [k for k in checks if (k.get("check_suite") or {}).get("id") == suite]
         changed = any(k.get("name") == "changes" and k.get("conclusion") == "success" for k in mine)
         for job in must:
-            ran = [k for k in mine if k.get("name") == job]
-            if not ran:
+            ran = [k for k in mine if is_job(k.get("name") or "", job)]
+            # a matrix GitHub skipped whole may leave no job at all: right
+            # only where a skip is (a queue run, its changes job passed)
+            if not ran and not (job.endswith(" (*)") and not strict and changed):
                 wrong.append(f"{name_of(path)}.yml {job}: no run")
             for k in ran:
                 if k.get("conclusion") == "success":

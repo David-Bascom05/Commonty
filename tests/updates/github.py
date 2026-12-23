@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 REPO = "David-Bascom05/Commonty"
 # the floor's workflows and the jobs the gate asks of each
 WORKFLOWS = {"app": ["app-required"], "os": ["os-required"], "proofs": ["proofs-required"],
-             "deps": ["cargo-deny"], "storage": ["storage-required", "tests"]}
+             "deps": ["cargo-deny"], "storage": ["storage-required", "tests"], "vm": ["vm-required", "vm (boot)"]}
 MAIN = "f" * 40
 BASE, HEAD, QUEUE, TREE = "a" * 40, "b" * 40, "e" * 40, "d" * 40
 
