@@ -83,6 +83,7 @@ impl OfSitting for Count {
 const TEXT: usize = 100 << 10;
 const FILES: usize = 1500;
 const PART: usize = 4 << 20;
+const FILM: usize = 16 << 20;
 
 // bytes that no sealing makes smaller
 fn noise(n: usize) -> Vec<u8> {
@@ -98,7 +99,7 @@ fn device(dir: &std::path::Path) -> Device {
     }
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
-    let film = noise(16 << 20);
+    let film = noise(FILM);
     d.with_client_mut_bg(|c| {
         for i in 0..FILES {
             c.put(&format!("notes/{i}.txt"), format!("note {i}").as_bytes()).map_err(|e| e.to_string())?;
@@ -181,7 +182,7 @@ fn what_each_call_costs() {
         println!("| {name} | {:.1?} | {:.1?} | {:.1?} | {:.1?} | {} | {} | {copies:.1} |", one.time, eight.time, one_out.time, eight_out.time, one.read, one.written);
         found.insert(*name, one);
     }
-    let (text, part) = (TEXT as u64, PART as u64);
+    let text = TEXT as u64;
     // no save reads what waits, of its own app or another's (64 texts do here)
     let c = found["saves.save_now, a new name"];
     assert!(c.read < 8 << 10 && c.written < text + (8 << 10) && c.taken <= 6 * text, "{c:?}");
@@ -194,10 +195,10 @@ fn what_each_call_costs() {
         let c = found[name];
         assert!(c.read < text + (8 << 10) && c.taken <= 4 * text + (8 << 10), "{name}: {c:?}");
     }
-    // as it is on the disk and as it is shown, and at each end one chunk that
-    // is wanted in part: no copy between
-    let c = found["a film's 4 MiB (plans::read)"];
-    assert!(c.read < 2 * part && c.taken - c.read - part < part / 2, "{c:?}");
+    // large data: as it is on the disk and as it is shown, no copy between
+    // (a part's two ends are chunks wanted in part, so the whole is counted)
+    let c = cost(|| assert_eq!(commonty_app_device::plans::read(&d, "movies/o/film", 0, FILM as u64).unwrap().len(), FILM));
+    assert!(c.taken <= c.read + FILM as u64 + (64 << 10), "{c:?}");
     for name in ["with_client, nothing done", "this_sitting, now", "sitting.memory", "behind, begun"] {
         let c = found[name];
         assert_eq!((c.read, c.written, c.taken), (0, 0, 0), "{name}");
@@ -259,4 +260,20 @@ fn memory_that_panics_holds_no_lock_up() {
     assert_eq!(sitting.memory(|c: &mut Count| c.0), Some(0));
     d.lock(Why::Asked);
     assert_eq!(sitting.memory(|c: &mut Count| c.0), None);
+}
+
+// The catalog is not written with each small file: the log has it
+#[test]
+fn a_small_file_is_there_when_storage_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    for text in ["one", "two", "three"] {
+        d.save_file("photos/settings", text.as_bytes()).unwrap();
+    }
+    d.save_file("photos/other", b"kept").unwrap();
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(d.get_file("photos/settings").unwrap(), b"three");
+    assert_eq!(d.get_file("photos/other").unwrap(), b"kept");
+    d.lock(Why::Asked);
 }
