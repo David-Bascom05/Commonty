@@ -1,0 +1,89 @@
+# One VM test on this runner: vm.yml's test jobs, each after its checkout.
+name: vm-test
+description: build and run one VM test
+inputs:
+  check:
+    description: the check, a name under checks.x86_64-linux
+    required: true
+  drv:
+    description: the drv the plan named, empty when the test was not planned
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: The machine
+      shell: bash
+      run: |
+        grep -m1 '^model name' /proc/cpuinfo
+        nproc; free -g; df -h / /mnt
+        ls -l /dev/kvm
+        cat /sys/module/kvm_*/parameters/nested || true
+    - name: KVM for the build users
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      with:
+        extra_nix_config: |
+          system-features = nixos-test benchmark big-parallel kvm
+          http-connections = 32
+    # the one flake reference (.github/vm-plan.py flake), and the drv this
+    # job builds: a planned test fails unless its own evaluation names the
+    # very drv the plan did.
+    # A test whose box is a container (tests/lib/box-container.nix) runs
+    # its driver as root here, so the box's VMs are two levels deep; the
+    # driver keeps the machines' state (a container's root) under
+    # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
+    - id: kind
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+        PLANNED: ${{ inputs.drv }}
+      run: |
+        ref="$(python3 .github/vm-plan.py flake)#checks.x86_64-linux.$CHECK"
+        found=$(nix eval --json --no-write-lock-file "$ref" --apply 'c: let box = c ? config && c.config.containers != { }; in { drv = c.drvPath; container = box; driver = if box then c.driver.outPath else ""; }')
+        drv=$(jq -r .drv <<<"$found")
+        echo "drv $drv"
+        if [ -n "$PLANNED" ] && [ "$drv" != "$PLANNED" ]; then
+          echo "::error::$CHECK evaluates to $drv here, and the plan named $PLANNED"
+          exit 1
+        fi
+        # a box container's driver runs below, outside the sandbox: the drv
+        # must do nothing but run that same driver
+        if [ "$(jq -r .container <<<"$found")" = true ]; then
+          python3 .github/vm-plan.py named "$drv" "$(jq -r .driver <<<"$found")"
+        fi
+        { echo "ref=$ref"; echo "container=$(jq -r .container <<<"$found")"; } >> "$GITHUB_OUTPUT"
+    - name: The host of a box container
+      if: steps.kind.outputs.container == 'true'
+      shell: bash
+      run: |
+        sudo modprobe zfs
+        sudo mkdir -p /var/lib/commonty-test-zfs
+        sudo apt-get install -y -qq systemd-container
+    - name: The test's machines
+      env:
+        CHECK: ${{ inputs.check }}
+        REF: ${{ steps.kind.outputs.ref }}
+      shell: bash
+      run: time nix build "$REF.driver" -L -o "$RUNNER_TEMP/driver"
+    - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
+      if: steps.kind.outputs.container != 'true'
+      env:
+        CHECK: ${{ inputs.check }}
+        REF: ${{ steps.kind.outputs.ref }}
+      shell: bash
+      run: time nix build "$REF" -L --no-link
+    - name: ${{ inputs.check }}, the box a container
+      if: steps.kind.outputs.container == 'true'
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+        time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
+          systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
+    - if: always()
+      shell: bash
+      run: df -h /
