@@ -410,10 +410,10 @@ jobs:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: env.CARGO_CACHE_FRESH != 'true'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+          save: "true"
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -504,7 +504,8 @@ jobs:
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 2 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          # several test binaries at a time, not one after another
+          if [ ${#p[@]} -gt 2 ]; then python3 -B .github/test-run.py $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-features -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own:
           # the same packages as above, so the same features and nothing built
@@ -549,10 +550,9 @@ jobs:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the window
         if: env.MODE == 'test'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       # the commands Developer settings puts beside the app
       # (check-native-ui.sh finds them next to it); the walk's git world
       # pushes with stock git, which finds git-remote-commonty on PATH,
@@ -883,9 +883,8 @@ jobs:
       - name: Linux libraries
         if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux')
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       # the oldest macOS the Apple-silicon build runs on, said rather than
       # left to the SDK: arm64's own floor, as the released 0.12 has
       # (.github/macos/minimum.py checks the bundle)
@@ -976,7 +975,7 @@ jobs:
           path: bundle
       - name: Samples, made outside the containers
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh" && sudo apt-get install -y ffmpeg
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" ffmpeg
           bash tests/photos/samples.sh ffmpeg samples
           ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov

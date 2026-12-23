@@ -1233,6 +1233,18 @@ The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) is the queue's blind spot: main tests nothing again.
 
+### apt
+
+A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file
+stalled seven minutes. Every install goes through `.github/apt-install.sh`: a
+silent connection is dropped after 15 s, an attempt after 2 min, and the next
+takes Ubuntu's main archive first, keeping what was already fetched.
+
+The app's Linux jobs keep the `.deb` files (`.github/actions/apt`), saved by
+main's `linux` job once a week and image, about 0.2 GB of the 10. apt itself
+takes a file it finds in its folder on its size alone, so the script hands it
+only those whose SHA-256 is the signed index's. A release keeps nothing.
+
 ### Caches from main
 
 Decided by David 2026-12-20: "cache the build of each OS and thing that is
@@ -1349,6 +1361,12 @@ that crate has not, which the packaging job's build would show. In the app's
 build these are new: `ureq` (gzip), `flate2` (zlib-rs), `hyper-util` (server),
 `tokio` (process), `rustix` (termios), `tower` (make), and two `default`s.
 A test fails when the file is stale: run `python3 .github/features.py`.
+
+`cargo test` runs one test binary after another, and most of a binary's time
+is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
+and hands each binary over, and four run at a time, the longest first. On four
+cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
+A test must therefore keep to folders and ports of its own.
 
 ### Debug information and optimisation
 
