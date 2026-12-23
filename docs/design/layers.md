@@ -213,7 +213,7 @@ that means harm.
 - **The checks can be passed by.** Threads and statics are found by how they
   are usually written: one started by a library, or a `thread_local!`, is
   not seen.
-- **What is still wrong** is listed, each with what ends it: 16 dependencies
+- **What is still wrong** is listed, each with what ends it: 8 dependencies
   (`STILL_WRONG`), among them box and Worker programs that are built with an
   app's code; and the threads and statics in `THREADS` and `KEEPS`, a few of
   which outlive a lock.

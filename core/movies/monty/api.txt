@@ -1,0 +1,9 @@
+# commonty-movies-monty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl IndexProvider for Movies
+crate: impl MontyApp for Movies
+crate: pub fn manifest() -> Manifest
+crate: pub fn phrasings() -> Vec<Phrasing>
+crate: pub struct Movies
+crate: pub struct Movies :: pub lib: Library
+crate: pub struct Movies :: pub tab: String
+crate: pub struct Movies :: pub visible: Vec<String>

@@ -21,9 +21,10 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-movies-core" "commonty-movies-store" "commonty-movies-convert" ]
+    lib.getAttrs [ "commonty-movies-core" "commonty-movies-monty" "commonty-movies-store" "commonty-movies-convert" ]
       (rust.workspace {
         commonty-movies-core = crate ./core [ ./core/tests ];
+        commonty-movies-monty = crate ./monty [ ./monty/tests ];
         commonty-movies-store = crate ./store [ ./store/tests ];
         commonty-movies-convert = crate ./convert [ ./convert/tests ];
       }).workspaceMembers;

@@ -803,6 +803,7 @@ const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
 
     // a terminal of the test's own: a script, run as a terminal is
     #[cfg(target_os = "linux")]

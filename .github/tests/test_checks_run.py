@@ -118,10 +118,10 @@ CHECKED = {
     "core/games/package.nix": "games-core games-mods games-runner",
     "core/git/package.nix": "git git-box git-core git-testing git-view",
     "core/mail/package.nix": "mail mail-box mail-core",
-    "core/movies/package.nix": "movies-convert movies-core movies-store",
+    "core/movies/package.nix": "movies-convert movies-core movies-monty movies-store",
     "core/network/package.nix": "network network-testing",
     "core/pages/package.nix": "pages-core pages-engine",
-    "core/photos/package.nix": "photos-codecs photos-core photos-import photos-render photos-store",
+    "core/photos/package.nix": "photos-codecs photos-core photos-import photos-monty photos-render photos-store",
     "core/updates/provenance/package.nix": "provenance",
     "tests/default.nix": "updates-core",
 }

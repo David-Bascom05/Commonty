@@ -2,8 +2,8 @@
 //! titles as the index. agent.md has no Movies request (nothing in the CLI
 //! or the agent edge reaches Movies), so Movies publishes places, routines
 //! and an index and no actions; that is a gap, not an omission.
-use crate::phrasings::{p, Phrasing};
-use crate::{control, item, place};
+use commonty_monty_api::phrasings::{p, Phrasing};
+use commonty_monty_api::rows::{control, item, place};
 use commonty_monty_api::manifest::{Manifest, Routine, Step, WaitEvent};
 use commonty_monty_api::state::{AppState, Field, FieldSpec, ItemRef, Origin, Share, StateSchema};
 use commonty_monty_api::{IndexItem, IndexProvider, IndexSpec, MontyApp};

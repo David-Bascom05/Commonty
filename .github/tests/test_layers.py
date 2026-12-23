@@ -34,23 +34,7 @@ STILL_WRONG = {
     ("app/device", "core/ci/workflow", "ships"):
         "with control.rs's CI jobs",
     # one app and another
-    ("app/photos", "core/movies/convert", "ships"):
-        "a still from a film moves to a crate of its own, below both",
-    ("core/movies/store", "core/photos/core", "ships"):
-        "kept and fingerprint move down",
-    ("core/movies/store", "core/photos/store", "ships"):
-        "the picture cache and Blobs move down",
-    ("core/monty/w5", "core/movies/core", "ships"):
-        "Movies' tools move to core/movies, as Git's are (batch 4, #376)",
-    ("core/monty/w5", "core/photos/core", "ships"):
-        "Photos' tools move to core/photos (batch 4, #376)",
     # only tests
-    ("app/photos", "app/movies", "tests"):
-        "the lock's test of both moves to app/tauri",
-    ("core/accounts/keys", "core/photos/core", "tests"):
-        "the album test moves to core/photos",
-    ("core/accounts/keys", "core/photos/store", "tests"):
-        "with it",
 }
 
 
@@ -110,16 +94,12 @@ THREADS = {
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
-    "core/movies/convert/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     # told to stop, and a moment more: to be moved to `behind`
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
-    "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
-    "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
-    "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
@@ -144,8 +124,6 @@ KEEPS = {
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
-    "core/movies/convert/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
-    "core/movies/convert/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`

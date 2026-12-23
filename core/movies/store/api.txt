@@ -60,7 +60,7 @@ crate: impl Movies :: pub fn set_place(&mut self, mine: &Mine, video: &str, p: P
 crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String>
 crate: impl Movies :: pub fn set_probed(&mut self, b: &dyn Blobs, found: Vec<(String, commonty_movies_core::probe::Probe)>) -> Result<(), String>
 crate: impl Movies :: pub fn set_recent(&self, bytes: u64)
-crate: impl Movies :: pub fn set_safe(&self, safe: commonty_photos_store::cache::Safe)
+crate: impl Movies :: pub fn set_safe(&self, safe: cache::Safe)
 crate: impl Movies :: pub fn settle(&self)
 crate: impl Movies :: pub fn snapshot(&self) -> Snapshot
 crate: impl Movies :: pub fn store_prefs(mine: &Mine, p: &Prefs) -> Result<(), String>
@@ -105,7 +105,7 @@ crate: pub struct Opening
 crate: pub struct Opening :: pub at: u64
 crate: pub struct Opening :: pub len: u64
 crate: pub struct Opening :: pub object: String
-crate: pub use commonty_photos_store::Blobs
+crate: pub use commonty_storage_media::Blobs
 crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
 crate::record: impl Fresh for std::collections::BTreeMap<String, i64>

@@ -1,11 +1,9 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
 crate: pub mod plan
-crate: pub mod sandbox
 crate: pub mod segments
-crate: pub mod serve
-crate: pub mod still
 crate: pub use commonty_storage_convert as order
+crate: pub use commonty_storage_ffmpeg::
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy
@@ -34,33 +32,6 @@ crate::plan: pub fn args(input: &str, container: &str, enc: Encoder, t: Target, 
 crate::plan: pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String>
 crate::plan: pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool
 crate::plan: pub use commonty_storage_convert::demuxer
-crate::sandbox: #[cfg(all(unix, not(target_os = "linux")))] pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command
-crate::sandbox: #[cfg(not(target_os = "linux"))] pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool
-crate::sandbox: #[cfg(target_os = "linux")] pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command
-crate::sandbox: #[cfg(target_os = "linux")] pub fn handed(peer: std::net::SocketAddr, session_port: u16) -> bool
-crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment
-crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment :: Bubblewrap
-crate::sandbox: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Containment :: Landlock
-crate::sandbox: impl Drop for UidGuard
-crate::sandbox: impl Uids
-crate::sandbox: impl Uids :: pub fn new(first: u32, count: u32) -> Uids
-crate::sandbox: impl Uids :: pub fn parse(range: &str) -> Option<Uids>
-crate::sandbox: impl Uids :: pub fn take(self: &std::sync::Arc<Self>) -> Option<UidGuard>
-crate::sandbox: pub const FILES: u64
-crate::sandbox: pub const MEMORY: u64
-crate::sandbox: pub const UNSAFE: &str
-crate::sandbox: pub fn command(ffmpeg: &str, args: &[String]) -> Result<Command, String>
-crate::sandbox: pub fn command_with(ffmpeg: &str, args: &[String], how: Option<Containment>) -> Result<Command, String>
-crate::sandbox: pub fn containment() -> Option<Containment>
-crate::sandbox: pub fn limited(ffmpeg: &str, args: &[String]) -> Command
-crate::sandbox: pub fn spawn(cmd: Command) -> std::io::Result<std::process::Child>
-crate::sandbox: pub struct UidGuard
-crate::sandbox: pub struct UidGuard :: pub id: u32
-crate::sandbox: pub struct Uids
-crate::sandbox::landlock: impl Bpf
-crate::sandbox::landlock: pub fn command(_: &str, _: &[String]) -> Result<std::process::Command, String>
-crate::sandbox::landlock: pub fn command(ffmpeg: &str, args: &[String]) -> Result<Command, String>
-crate::sandbox::landlock: pub fn usable() -> bool
 crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece
 crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Init(Vec<u8>)
 crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Media(Vec<u8>)
@@ -70,39 +41,3 @@ crate::segments: impl<R: Read> Segments<R> :: pub fn next_piece(&mut self) -> st
 crate::segments: impl<R: Read> Segments<R> :: pub fn retimed(r: R) -> Self
 crate::segments: pub const MOST_BOX: u64
 crate::segments: pub struct Segments<R>
-crate::serve: #[cfg(not(target_os = "linux"))] pub fn owned_by(_pid: u32, _peer_port: u16, _our_port: u16) -> bool
-crate::serve: #[cfg(not(target_os = "linux"))] pub fn peer_inode(_peer_port: u16, _our_port: u16) -> Option<u64>
-crate::serve: #[cfg(not(target_os = "linux"))] pub fn socket_uid(_peer_port: u16, _our_port: u16) -> Option<u32>
-crate::serve: #[cfg(target_os = "linux")] pub fn owned_by(pid: u32, peer_port: u16, our_port: u16) -> bool
-crate::serve: #[cfg(target_os = "linux")] pub fn peer_inode(peer_port: u16, our_port: u16) -> Option<u64>
-crate::serve: #[cfg(target_os = "linux")] pub fn socket_uid(peer_port: u16, our_port: u16) -> Option<u32>
-crate::serve: #[derive(Clone)] pub enum Peer
-crate::serve: #[derive(Clone)] pub enum Peer :: FirstAddress
-crate::serve: #[derive(Clone)] pub enum Peer :: Process(Arc<OnceLock<u32>>)
-crate::serve: #[derive(Clone)] pub enum Peer :: Uid(u32)
-crate::serve: impl Drop for Session
-crate::serve: impl Session
-crate::serve: impl Session :: pub fn stop(&self)
-crate::serve: pub const AHEAD: usize
-crate::serve: pub const DEADLINE: Duration
-crate::serve: pub const FIRST_PART: u64
-crate::serve: pub const IDLE: Duration
-crate::serve: pub const MAX_CONN: usize
-crate::serve: pub const MAX_HEADERS: usize
-crate::serve: pub const MAX_LINE: u64
-crate::serve: pub const PART: u64
-crate::serve: pub fn line(r: &mut impl BufRead) -> std::io::Result<Option<String>>
-crate::serve: pub fn range(header: Option<&str>, total: u64) -> Option<(u64, u64)>
-crate::serve: pub fn request(r: &mut impl BufRead, deadline: Instant) -> std::io::Result<Option<Asked>>
-crate::serve: pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session>
-crate::serve: pub struct Session
-crate::serve: pub struct Session :: pub url: String
-crate::serve: pub type Asked = (String, String, Option<String>, bool)
-crate::serve: pub type Ranges = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
-crate::still: impl Drop for Reaped
-crate::still: pub const STILL_MOST: usize
-crate::still: pub const STILL_WAIT: Duration
-crate::still: pub fn available() -> bool
-crate::still: pub fn frame_of(bytes: Vec<u8>, total: u64) -> Option<Vec<u8>>
-crate::still: pub fn have_ffmpeg() -> bool
-crate::still: pub fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>>

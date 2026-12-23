@@ -1,0 +1,35 @@
+# commonty-accounts-testing: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Boxes
+crate: impl Boxes :: pub fn new(w: &World) -> Boxes
+crate: impl GatedStore
+crate: impl Transport for Liar
+crate: impl World
+crate: impl World :: pub fn change(&self, op: Value)
+crate: impl World :: pub fn epoch(&self, at: &Where) -> u64
+crate: impl World :: pub fn person(&self, invite: u8, name: &str, root: u8, dev: u8) -> Key
+crate: impl World :: pub fn revoke_second(&self)
+crate: impl commonty_storage::boxes::PieceStore for GatedStore
+crate: pub fn admin() -> ssh_key::PrivateKey
+crate: pub fn key(i: u8) -> SigningKey
+crate: pub fn retaining_store(w: &World, capacity:u64) -> Arc<commonty_storage::boxes::MemStore>
+crate: pub fn world() -> World
+crate: pub struct Boxes
+crate: pub struct Boxes :: pub disks: Vec<Arc<commonty_storage::boxes::MemStore>>
+crate: pub struct Boxes :: pub gates: Vec<Arc<commonty_storage_net::shared::SharedGate>>
+crate: pub struct Boxes :: pub seen: Arc<std::sync::Mutex<Vec<Key>>>
+crate: pub struct GatedStore
+crate: pub struct GatedStore :: pub by: Key
+crate: pub struct GatedStore :: pub disk: Arc<commonty_storage::boxes::MemStore>
+crate: pub struct GatedStore :: pub gate: Arc<commonty_storage_net::shared::SharedGate>
+crate: pub struct GatedStore :: pub seen: Arc<std::sync::Mutex<Vec<Key>>>
+crate: pub struct Liar
+crate: pub struct Liar :: pub mode: Arc<AtomicU8>
+crate: pub struct Liar :: pub real: Local
+crate: pub struct World
+crate: pub struct World :: pub admins: Vec<String>
+crate: pub struct World :: pub david: Key
+crate: pub struct World :: pub david_dev: SigningKey
+crate: pub struct World :: pub fleet: Key
+crate: pub struct World :: pub local: Local
+crate: pub struct World :: pub record: Key
+crate: pub struct World :: pub u: Users

@@ -28,8 +28,7 @@ commonty-storage-net = { path = "../../storage/net" }
 commonty-feed = { path = "../../feed" }
 commonty-transport = { path = "../../transport" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
-commonty-photos-core = { path = "../../photos/core" }
-commonty-photos-store = { path = "../../photos/store" }
+commonty-accounts-testing = { path = "../testing" }
 tempfile = "3"
 ed25519-dalek = "2"
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

@@ -1312,10 +1312,9 @@ dependencies = [
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-testing",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-storage-net",
@@ -1358,6 +1357,20 @@ name = "commonty-accounts-order"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-accounts-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "serde_json",
+ "ssh-key",
 ]
 
 [[package]]
@@ -1796,15 +1809,14 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
- "commonty-app-movies",
  "commonty-app-org",
  "commonty-feed",
- "commonty-movies-convert",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-ffmpeg",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -2281,7 +2293,9 @@ dependencies = [
  "commonty-monty-w5",
  "commonty-monty-w8",
  "commonty-monty-w9",
+ "commonty-movies-monty",
  "commonty-pages-monty",
+ "commonty-photos-monty",
  "commonty-projects-monty",
  "serde_json",
 ]
@@ -2312,8 +2326,6 @@ name = "commonty-monty-w5"
 version = "0.1.0"
 dependencies = [
  "commonty-monty-api",
- "commonty-movies-core",
- "commonty-photos-core",
  "serde_json",
 ]
 
@@ -2337,6 +2349,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-movies-core",
  "commonty-storage-convert",
+ "commonty-storage-ffmpeg",
  "getrandom 0.3.4",
  "libc",
 ]
@@ -2352,14 +2365,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-movies-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-movies-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "commonty-movies-core",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-media",
  "serde",
  "serde_json",
  "tempfile",
@@ -2490,6 +2511,7 @@ name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-storage-media",
  "hex",
  "proptest",
  "serde",
@@ -2515,6 +2537,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -2534,10 +2565,18 @@ name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-testing",
+ "commonty-accounts-worker",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",
  "commonty-storage",
+ "commonty-storage-media",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "hex",
  "image",
@@ -2608,6 +2647,24 @@ name = "commonty-storage-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-storage-ffmpeg"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+]
+
+[[package]]
+name = "commonty-storage-media"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "hex",
+ "tempfile",
 ]
 
 [[package]]

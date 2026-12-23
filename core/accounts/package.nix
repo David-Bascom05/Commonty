@@ -28,6 +28,7 @@ let
         commonty-accounts = crate ./client [ ./client/tests ];
         commonty-accounts-keys = crate ./keys [ ./keys/tests ];
         commonty-accounts-mail-test = crate ./mailtest [ ./mailtest/tests ];
+        commonty-accounts-testing = crate ./testing [ ];
       }).workspaceMembers;
 in
 if runTests then

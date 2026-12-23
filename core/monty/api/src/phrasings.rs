@@ -1,7 +1,7 @@
 //! The phrasings each place, routine and action ships with (monty.md,
 //! Evaluation: at least five each). W3's evaluation set takes them in its
 //! own format; until then this is the list and its check.
-use commonty_monty_api::Manifest;
+use crate::Manifest;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phrasing {
@@ -33,12 +33,4 @@ pub fn check(m: &Manifest, set: &[Phrasing]) -> Vec<String> {
         }
     }
     bad
-}
-
-pub fn all() -> Vec<(Manifest, Vec<Phrasing>)> {
-    vec![
-        (crate::files::manifest(), crate::files::phrasings()),
-        (crate::photos::manifest(), crate::photos::phrasings()),
-        (crate::movies::manifest(), crate::movies::phrasings()),
-    ]
 }

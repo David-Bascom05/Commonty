@@ -118,6 +118,8 @@ crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
+crate::ask_pace: impl Device
+crate::ask_pace: impl Device :: pub fn ssh_key(&self) -> Result<SigningKey, String>
 crate::ask_pace: pub const BUSY_FOR: u64
 crate::ask_pace: pub const LIST_BUSY_EVERY: u64
 crate::ask_pace: pub const LIST_EVERY: u64
@@ -690,6 +692,7 @@ crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
+crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>

@@ -7,9 +7,11 @@ crate: pub mod kit
 crate: pub mod limits
 crate: pub mod manifest
 crate: pub mod mock
+crate: pub mod phrasings
 crate: pub mod problem
 crate: pub mod registry
 crate: pub mod requests
+crate: pub mod rows
 crate: pub mod shortlist
 crate: pub mod state
 crate: pub mod store
@@ -178,6 +180,11 @@ crate::mock: pub struct MockApp :: pub items: Vec<IndexItem>
 crate::mock: pub struct MockApp :: pub manifest: Manifest
 crate::mock: pub struct MockApp :: pub state: Option<AppState>
 crate::mock: pub struct MockApp :: pub state_calls: Cell<u32>
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing :: pub target: &'static str
+crate::phrasings: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Phrasing :: pub text: &'static str
+crate::phrasings: pub fn check(m: &Manifest, set: &[Phrasing]) -> Vec<String>
+crate::phrasings: pub fn p(target: &'static str, text: &'static str) -> Phrasing
 crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code
 crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadId
 crate::problem: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Code :: BadItem
@@ -230,6 +237,10 @@ crate::requests: impl RequestSet :: pub fn agent() -> RequestSet
 crate::requests: impl RequestSet :: pub fn floor(&self, name: &str) -> Option<Effect>
 crate::requests: impl RequestSet :: pub fn names(&self) -> impl Iterator<Item = &str>
 crate::requests: impl RequestSet :: pub fn with(mut self, name: &str, floor: Effect) -> RequestSet
+crate::rows: pub fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: Effect, request: &str, undo: Option<&str>, needs: &str) -> Action
+crate::rows: pub fn control(id: &str, place: &str, label: &str) -> Control
+crate::rows: pub fn item(name: &str, kind: &str) -> Param
+crate::rows: pub fn place(id: &str, title: &str, description: &str, say: &[&str], screen: &str, params: Vec<Param>, needs: &str) -> Place
 crate::shortlist: impl Embedder for HashEmbedder
 crate::shortlist: pub fn shortlist<'a>(store: &'a IndexStore, query: &str, space: &'a str, limit: usize, embedder: Option<&dyn Embedder>) -> Vec<Hit<'a>>
 crate::shortlist: pub struct HashEmbedder

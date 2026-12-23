@@ -46,6 +46,7 @@ crate: pub const MOST_FRAME: usize
 crate: pub const MOST_ORDER: usize
 crate: pub const MOST_RANGE: u64
 crate: pub const NO_BURN: u8
+crate: pub fn asked(height: u32, kbps: u32) -> (u32, u32)
 crate: pub fn burn_of(b: u8) -> Option<u32>
 crate: pub fn demuxer(container: &str) -> Option<&'static str>
 crate: pub fn head(b: &[u8]) -> Result<Head, String>

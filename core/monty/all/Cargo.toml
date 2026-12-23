@@ -13,6 +13,8 @@ commonty-monty-w8 = { path = "../w8" }
 commonty-monty-w9 = { path = "../w9" }
 commonty-monty-docs = { path = "../docs" }
 commonty-mail = { path = "../../mail/seal" }
+commonty-photos-monty = { path = "../../photos/monty" }
+commonty-movies-monty = { path = "../../movies/monty" }
 commonty-git-monty = { path = "../../git/monty" }
 commonty-projects-monty = { path = "../../projects/monty" }
 commonty-pages-monty = { path = "../../pages/monty" }

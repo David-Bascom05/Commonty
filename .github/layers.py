@@ -54,6 +54,7 @@ LAYERS = {
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
+    "core/accounts/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,

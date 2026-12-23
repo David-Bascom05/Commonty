@@ -1,12 +1,13 @@
-# Writes tests/monty/fixtures/files+photos+movies@v1.json and tests/monty/eval/w5.jsonl from this crate's manifests and phrasings.
-# usage: python3 core/monty/w5/eval-gen.py <path to tests/monty>   (W3, tests/monty/README.md, has the format)
+# Writes tests/monty/fixtures/files+photos+movies@v1.json and tests/monty/eval/w5.jsonl from the manifests and phrasings.
+# usage: python3 core/monty/all/eval-gen.py <path to tests/monty>   (W3, tests/monty/README.md, has the format)
 import re, json, subprocess, sys
 import os
 here = os.path.dirname(os.path.abspath(__file__))
-root = here + "/src/"
+core = here + "/../../"
+sources = {"files": "monty/w5/src/files.rs", "photos": "photos/monty/src/lib.rs", "movies": "movies/monty/src/lib.rs"}
 out = sys.argv[1]
 # the manifests, as the crate builds them (W3's registry format is a subset)
-m = json.loads(subprocess.check_output(["cargo","run","-q","-p","commonty-monty-w5","--example","dump"], cwd=here))
+m = json.loads(subprocess.check_output(["cargo","run","-q","-p","commonty-monty-all","--example","dump"], cwd=here))
 def ptype(t):
     t=dict(t); ty=t.pop("type")
     if ty=="path": return {"type":"text","max":200}
@@ -40,7 +41,7 @@ json.dump({"name":name,"places":places,"routines":routines,"actions":actions,"it
 # phrasings and the right decision for each
 ph=[]
 for f in ("files","photos","movies"):
-    src=open(root+f+".rs").read()
+    src=open(core+sources[f]).read()
     ph+=re.findall(r'p\("([a-z.\-]+)", "([^"]+)"\)',src)
 ITEM={ # text -> (item id | None)
  "open the taxes folder":"folder:Taxes","go to my tax papers":"folder:Taxes","tax folder":"folder:Taxes","show me what is in the backup folder":"folder:Backup",

@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-storage-convert = { path = "../../storage/convert" }
+commonty-storage-ffmpeg = { path = "../../storage/ffmpeg" }
 getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]

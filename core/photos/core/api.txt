@@ -1,6 +1,5 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod exif
-crate: pub mod fingerprint
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
@@ -9,6 +8,7 @@ crate: pub mod pack
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
+crate: pub use commonty_storage_media::fingerprint
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -25,16 +25,6 @@ crate::exif: pub fn parse_offset(s: &str) -> Option<i16>
 crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
-crate::fingerprint: impl Hasher
-crate::fingerprint: impl Hasher :: pub fn finish(&self) -> Fingerprint
-crate::fingerprint: impl Hasher :: pub fn new(key: &[u8; 32]) -> Self
-crate::fingerprint: impl Hasher :: pub fn update(&mut self, bytes: &[u8])
-crate::fingerprint: pub fn key(account_secret: &[u8; 32]) -> [u8; 32]
-crate::fingerprint: pub fn of(key: &[u8; 32], original: &[u8]) -> Fingerprint
-crate::fingerprint: pub fn parse(text: &str) -> Option<Fingerprint>
-crate::fingerprint: pub fn text(fp: &Fingerprint) -> String
-crate::fingerprint: pub struct Hasher(blake3::Hasher)
-crate::fingerprint: pub type Fingerprint = [u8; 32]
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub duration_ms: u32
@@ -80,20 +70,16 @@ crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Raf
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RawTiff
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Video
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Webp
-crate::kept: pub const HEAD: usize
-crate::kept: pub const STORED: u8
-crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
 crate::kept: pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8>
 crate::kept: pub fn keep_streamable(original: &[u8], codec: &dyn Codec) -> Vec<u8>
 crate::kept: pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8>, String>
 crate::kept: pub fn sniff(b: &[u8]) -> Kind
-crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
-crate::kept: pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8>
 crate::kept: pub trait Codec: Send + Sync
 crate::kept: pub trait Codec: Send + Sync :: fn id(&self) -> u8
 crate::kept: pub trait Codec: Send + Sync :: fn kind(&self) -> Kind
 crate::kept: pub trait Codec: Send + Sync :: fn restore(&self, shrunk: &[u8]) -> Result<Vec<u8>, String>
 crate::kept: pub trait Codec: Send + Sync :: fn shrink(&self, original: &[u8]) -> Option<Vec<u8>>
+crate::kept: pub use commonty_storage_media::kept::
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Favourites
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Hidden

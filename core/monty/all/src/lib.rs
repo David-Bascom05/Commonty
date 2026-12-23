@@ -50,7 +50,7 @@ pub fn requests() -> RequestSet {
 
 /// Every manifest, the not-yet apps' included.
 pub fn manifests() -> Vec<Manifest> {
-    let mut v = commonty_monty_w5::manifests();
+    let mut v = vec![commonty_monty_w5::files::manifest(), commonty_photos_monty::manifest(), commonty_movies_monty::manifest()];
     v.push(commonty_mail::monty::manifest());
     v.push(commonty_git_monty::manifest());
     v.push(commonty_projects_monty::manifest());

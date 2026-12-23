@@ -2,8 +2,8 @@
 //! albums as the index, the program requests of agent.md as actions.
 //! Hidden photos are never in the state or the index, and the Hidden view
 //! shares no photo, count or title (photos.md, Browsing).
-use crate::phrasings::{p, Phrasing};
-use crate::{action, control, item, place};
+use commonty_monty_api::phrasings::{p, Phrasing};
+use commonty_monty_api::rows::{action, control, item, place};
 use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
 use commonty_monty_api::state::{AppState, Field, FieldSpec, ItemRef, Origin, Share, StateSchema};
 use commonty_monty_api::{IndexItem, IndexProvider, IndexSpec, MontyApp};

@@ -39,7 +39,7 @@ crate::observe: pub fn behind(file: &Path) -> Vec<String>
 crate::observe: pub fn image_builds(dir: &Path) -> Vec<ImageBuild>
 crate::observe: pub fn observe(root: &Path, box_key: &str) -> Observed
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub
-crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub assignment: commonty_ci_workflow::checks::Assignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub assignment: commonty_control_jobs::checks::Assignment
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub event: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub assignment: JobAssignment

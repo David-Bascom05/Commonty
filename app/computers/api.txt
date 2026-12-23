@@ -45,7 +45,7 @@ crate::computers: pub trait ComputersExt :: fn computers_kept(&self, username: &
 crate::computers: pub trait ComputersExt :: fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>
 crate::computers: pub trait ComputersExt :: fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>
 crate::computers: pub trait ComputersExt :: fn keep_computers(&self, username: &str, all: &Value)
-crate::computers: pub trait ComputersExt :: fn ssh_key(&self) -> Result<SigningKey, String>
+crate::computers: pub use commonty_app_device::ask_pace::openssh_public
 crate::images: impl ImagesExt for Device
 crate::images: pub fn attach(answer: &mut Value, builds: &Value)
 crate::images: pub trait ImagesExt
