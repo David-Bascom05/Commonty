@@ -512,9 +512,13 @@ does not stop a job it has taken.
 
 ## Caches on the owner's box
 
-Built, for queued jobs on the owner's own boxes. Each repository has, for each
-runner image, a cache disk on the box (`ci.cachesDir`, at most `ci.cacheGiB`
-on disk in all, 64 by default). A job gets a thin copy-on-write overlay of it,
+Built, for queued jobs on the owner's own boxes. Each job of a repository's
+workflows has, for each runner image, a cache disk on the box (`ci.cachesDir`,
+at most `ci.cacheGiB` on disk in all, 64 by default): a matrix's legs share
+their job's, so jobs running side by side do not replace each other's, and a
+job with none yet starts from the one the repository's other jobs wrote last.
+What one job built reaches another only that way. A job gets a thin
+copy-on-write overlay of its disk,
 mounted at `/var/cache/commonty`: the engine keeps what `actions/cache` saves
 there (so a cargo target saved by one run is there for the next), and Nix
 reads what earlier runs built as a local binary cache before fetching. Only a
@@ -558,12 +562,12 @@ are not counted beyond the 4 GiB.
 | Small change, warm store | unchanged test results come from the cache; each job still boots and checks | about 2 h | about 40 min |
 
 The warm figures are the least certain. They need the default branch's runs
-to have saved the results, a cache disk large enough for them (64 GiB by
-default may not be), and no two jobs saving at once (the last one to finish
-keeps its disk, and the others' additions are lost).
+to have saved the results and caches large enough for them (64 GiB by
+default may not be, since each job's disk holds its own copy of what jobs
+share). Of a matrix's legs saving at once, only the last one's additions stay.
 
-What would help most, in order: one store that jobs add to, not a disk the
-last writer keeps; then faster boxes.
+What would help most, in order: one store that jobs add to, not a disk per
+job; then faster boxes.
 
 ## Secrets
 

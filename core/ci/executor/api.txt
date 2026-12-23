@@ -109,6 +109,7 @@ crate::cache: impl Drop for Held
 crate::cache: impl Held
 crate::cache: impl Held :: pub fn path(&self) -> &Path
 crate::cache: impl Store<'_>
+crate::cache: impl Store<'_> :: pub fn job_key(family: &str, workflow: &str, job: &str) -> String
 crate::cache: impl Store<'_> :: pub fn keep(&self, key: &str, overlay: &Path) -> Result<(), String>
 crate::cache: impl Store<'_> :: pub fn key(owner: &str, repo: &str, image: &str) -> String
 crate::cache: impl Store<'_> :: pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<Held, String>

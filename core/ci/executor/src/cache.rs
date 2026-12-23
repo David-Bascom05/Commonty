@@ -1,6 +1,7 @@
 //! The box owner's CI caches (docs/design/ci.md, Caches on the owner's box):
-//! a disk a repository and runner image. A job gets a thin copy-on-write
-//! overlay of it, thrown away with the job; only a successful run the
+//! a disk a repository, runner image and workflow job. A job gets a thin
+//! copy-on-write overlay of its disk (or, the first time, of the one the
+//! repository's other jobs wrote last), thrown away with the job; only a successful run the
 //! owner's device marked to write (a protected branch's own) has its overlay
 //! kept as the disk the next jobs read. Nothing else ever writes the base.
 use std::{
@@ -42,8 +43,14 @@ impl Store<'_> {
         commonty_ci_client::digest(format!("commonty-ci/cache/v1\0{owner}\0{repo}\0{image}").as_bytes())
     }
 
+    /// One job's disk among `family`'s (a repository's for one image)
+    pub fn job_key(family: &str, workflow: &str, job: &str) -> String {
+        format!("{family}-{}", commonty_ci_client::digest(format!("commonty-ci/cache-job/v1\0{workflow}\0{job}").as_bytes()))
+    }
+
     fn base(&self, key: &str) -> Result<PathBuf, String> {
-        if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let hex = |p: &str| p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit());
+        if !key.split('-').all(hex) || key.split('-').count() > 2 {
             return Err("not a cache key".into());
         }
         Ok(self.dir.join(format!("{key}.qcow2")))
@@ -69,7 +76,11 @@ impl Store<'_> {
     pub fn overlay(&self, key: &str, at: &Path, size: u64) -> Result<Held, String> {
         let base = self.base(key)?;
         self.sweep()?;
-        if !base.is_file() {
+        // a job with no disk yet starts from what its repository's jobs
+        // wrote last, and keeps under its own name
+        let sibling = if base.is_file() { None } else { self.newest(key.split('-').next().unwrap_or(key))? };
+        let from = sibling.as_deref().unwrap_or(&base);
+        if !from.is_file() {
             let part = self.part(key);
             self.img(&["create".as_ref(), "-q".as_ref(), "-f".as_ref(), "qcow2".as_ref(), part.as_os_str(), size.to_string().as_ref()])?;
             // never over a disk another job kept meanwhile
@@ -83,12 +94,29 @@ impl Store<'_> {
         }
         let held = Held(self.dir.join(format!(".{key}.{}.held", std::process::id())));
         let _ = fs::remove_file(held.path());
-        fs::hard_link(&base, held.path()).map_err(|e| e.to_string())?;
+        fs::hard_link(from, held.path()).map_err(|e| e.to_string())?;
         self.img(&[
             "create".as_ref(), "-q".as_ref(), "-f".as_ref(), "qcow2".as_ref(), "-F".as_ref(), "qcow2".as_ref(),
             "-b".as_ref(), held.path().as_os_str(), at.as_os_str(),
         ])?;
         Ok(held)
+    }
+
+    /// The disk of `family` written last
+    fn newest(&self, family: &str) -> Result<Option<PathBuf>, String> {
+        let mut newest = None;
+        for entry in fs::read_dir(self.dir).map_err(|e| e.to_string())?.flatten() {
+            let path = entry.path();
+            let ours = path.extension().is_some_and(|e| e == "qcow2") && entry.file_name().to_str().is_some_and(|n| n.starts_with(family));
+            if !ours {
+                continue;
+            }
+            let at = entry.metadata().and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+            if newest.as_ref().is_none_or(|(t, _)| at > *t) {
+                newest = Some((at, path));
+            }
+        }
+        Ok(newest.map(|(_, p)| p))
     }
 
     /// The names a killed job left behind, which would keep old disks' space
@@ -206,5 +234,34 @@ mod tests {
         let none = Store { most: 0, ..small };
         none.keep(&b, &overlay).unwrap();
         assert!(!caches.join(format!("{b}.qcow2")).exists());
+    }
+
+    #[test]
+    fn jobs_side_by_side_keep_their_own_disks_and_a_new_job_starts_warm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caches = tmp.path().join("caches");
+        fs::create_dir(&caches).unwrap();
+        let qemu_img = fake(tmp.path());
+        let store = Store { dir: &caches, qemu_img: &qemu_img, most: 1 << 20 };
+        let family = Store::key("o", "a", "i");
+        let job = |name| Store::job_key(&family, "ci.yml", name);
+        let (long, short) = (job("long"), job("short"));
+        assert_ne!(long, short);
+        assert!(store.base(&format!("{long}-{short}")).is_err());
+        let overlay = tmp.path().join("job.qcow2");
+        for (key, wrote) in [(&short, "short's"), (&long, "long's")] {
+            fs::write(&overlay, wrote).unwrap();
+            store.keep(key, &overlay).unwrap();
+        }
+        assert_eq!(fs::read_to_string(store.base(&short).unwrap()).unwrap(), "short's");
+        fs::File::options().write(true).open(store.base(&short).unwrap()).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        // a third job reads the newest, another repository's none of them
+        let held = store.overlay(&job("third"), &overlay, 1 << 30).unwrap();
+        assert_eq!(fs::read_to_string(held.path()).unwrap(), "long's");
+        assert!(!store.base(&job("third")).unwrap().exists());
+        drop(held);
+        let other = Store::job_key(&Store::key("o", "b", "i"), "ci.yml", "third");
+        let held = store.overlay(&other, &overlay, 1 << 30).unwrap();
+        assert_eq!(fs::read_to_string(held.path()).unwrap(), "empty\n");
     }
 }
