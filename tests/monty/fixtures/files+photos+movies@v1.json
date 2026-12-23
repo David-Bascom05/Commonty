@@ -1,0 +1,568 @@
+{
+ "name": "files+photos+movies@v1",
+ "places": [
+  {
+   "id": "files.home",
+   "title": "Files",
+   "description": "Your files by folder, with search by name",
+   "say": [
+    "files",
+    "my files",
+    "documents"
+   ],
+   "params": []
+  },
+  {
+   "id": "files.folder",
+   "title": "A folder",
+   "description": "One folder of your files, opened from the top or from the folder you name",
+   "say": [
+    "open folder",
+    "go to the folder"
+   ],
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.file",
+   "title": "A file",
+   "description": "One file, shown in the app, as text when it is text",
+   "say": [
+    "open file",
+    "show me the file"
+   ],
+   "params": [
+    {
+     "name": "file",
+     "type": "item",
+     "kind": "file"
+    }
+   ]
+  },
+  {
+   "id": "photos.timeline",
+   "title": "Photos",
+   "description": "Every photo and video by the date it was taken, newest first",
+   "say": [
+    "photos",
+    "pictures",
+    "my photos",
+    "timeline"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.favourites",
+   "title": "Favourites",
+   "description": "The photos and videos you starred",
+   "say": [
+    "favorites",
+    "starred photos"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.albums",
+   "title": "Albums",
+   "description": "Your albums, to open one or start a new one",
+   "say": [
+    "albums",
+    "photo albums"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.album",
+   "title": "An album",
+   "description": "The photos and videos of one album, and who it is shared with",
+   "say": [
+    "open album",
+    "the album"
+   ],
+   "params": [
+    {
+     "name": "album",
+     "type": "item",
+     "kind": "album"
+    }
+   ]
+  },
+  {
+   "id": "photos.map",
+   "title": "Map",
+   "description": "Your photos on a map, by where they were taken",
+   "say": [
+    "photo map",
+    "where was this taken"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.hidden",
+   "title": "Hidden",
+   "description": "Photos you hid, opened only after this device's own check",
+   "say": [
+    "hidden photos",
+    "private photos"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.trash",
+   "title": "Trash",
+   "description": "Photos you deleted, kept for a while, to restore or empty",
+   "say": [
+    "bin",
+    "deleted photos",
+    "recycle bin"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.import",
+   "title": "Import",
+   "description": "Add photos and videos from this device, a folder or Google Takeout",
+   "say": [
+    "import photos",
+    "add photos",
+    "upload photos"
+   ],
+   "params": []
+  },
+  {
+   "id": "photos.backup",
+   "title": "Backup and Trash",
+   "description": "Whether this device's photos are backed up, and how long the Trash keeps photos",
+   "say": [
+    "backup status",
+    "photo backup",
+    "backup settings"
+   ],
+   "params": []
+  },
+  {
+   "id": "movies.all",
+   "title": "Movies & TV",
+   "description": "Your films and shows together, with what to continue watching",
+   "say": [
+    "movies",
+    "tv",
+    "my library"
+   ],
+   "params": []
+  },
+  {
+   "id": "movies.films",
+   "title": "Films",
+   "description": "Only your films",
+   "say": [
+    "films",
+    "movies only"
+   ],
+   "params": []
+  },
+  {
+   "id": "movies.shows",
+   "title": "Shows",
+   "description": "Only your shows and their episodes",
+   "say": [
+    "shows",
+    "tv shows",
+    "series"
+   ],
+   "params": []
+  },
+  {
+   "id": "movies.title",
+   "title": "A film or show",
+   "description": "One film or show, to play it or pick its episode and subtitles",
+   "say": [
+    "play",
+    "watch"
+   ],
+   "params": [
+    {
+     "name": "title",
+     "type": "item",
+     "kind": "title"
+    }
+   ]
+  }
+ ],
+ "routines": [
+  {
+   "id": "files.tour",
+   "title": "Tour of Files",
+   "description": "A short tour of the Files page: folders, search and opening a file"
+  },
+  {
+   "id": "files.where-search",
+   "title": "Where to search files",
+   "description": "Points at the search box of the Files page"
+  },
+  {
+   "id": "photos.tour",
+   "title": "Tour of Photos",
+   "description": "A short tour of Photos: the timeline, albums, Trash and where to import"
+  },
+  {
+   "id": "photos.where-import",
+   "title": "Where to import photos",
+   "description": "Points at where photos and videos are added"
+  },
+  {
+   "id": "photos.backup-check",
+   "title": "Is my backup working",
+   "description": "Shows where Photos says whether this device's photos are backed up"
+  },
+  {
+   "id": "movies.tour",
+   "title": "Tour of Movies",
+   "description": "A short tour of Movies: continue watching, the tabs and Import"
+  },
+  {
+   "id": "movies.where-import",
+   "title": "Where to import films",
+   "description": "Points at where films and shows are added"
+  },
+  {
+   "id": "movies.where-subtitles",
+   "title": "Where the subtitles are",
+   "description": "Says where subtitles are chosen: while a film or episode plays"
+  }
+ ],
+ "actions": [
+  {
+   "id": "files.list",
+   "title": "List files",
+   "description": "List the files and folders under a folder, or every file when no folder is given",
+   "effect": "read",
+   "params": [
+    {
+     "name": "prefix",
+     "type": "text",
+     "max": 200
+    }
+   ]
+  },
+  {
+   "id": "files.delete",
+   "title": "Delete a file",
+   "description": "Delete one file by name",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "file",
+     "type": "item",
+     "kind": "file"
+    }
+   ]
+  },
+  {
+   "id": "photos.list",
+   "title": "List photos",
+   "description": "List photos and videos of a view or an album, by date, place or words",
+   "effect": "read",
+   "params": [
+    {
+     "name": "text",
+     "type": "text",
+     "max": 200
+    }
+   ]
+  },
+  {
+   "id": "photos.albums-list",
+   "title": "List albums",
+   "description": "List the albums with how many photos each holds",
+   "effect": "read",
+   "params": []
+  },
+  {
+   "id": "photos.album-add",
+   "title": "Add to an album",
+   "description": "Add the chosen photos to an album",
+   "effect": "change",
+   "params": [
+    {
+     "name": "album",
+     "type": "item",
+     "kind": "album"
+    },
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.album-remove",
+   "title": "Remove from an album",
+   "description": "Take the chosen photos out of an album; they stay in Photos",
+   "effect": "change",
+   "params": [
+    {
+     "name": "album",
+     "type": "item",
+     "kind": "album"
+    },
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  },
+  {
+   "id": "photos.move-to-trash",
+   "title": "Move to Trash",
+   "description": "Move the chosen photos to the Trash, where they stay until it is emptied",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "ids",
+     "type": "item",
+     "kind": "photo"
+    }
+   ]
+  }
+ ],
+ "items": [
+  {
+   "id": "folder:Taxes",
+   "kind": "folder",
+   "title": "Taxes",
+   "description": "Taxes, 41 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Backup",
+   "kind": "folder",
+   "title": "Backup",
+   "description": "Backup, 120 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Receipts 2026",
+   "kind": "folder",
+   "title": "Receipts 2026",
+   "description": "Receipts 2026, 33 files",
+   "origin": "member"
+  },
+  {
+   "id": "file:budget.txt",
+   "kind": "file",
+   "title": "budget.txt",
+   "description": "In Taxes",
+   "origin": "member"
+  },
+  {
+   "id": "file:notes.md",
+   "kind": "file",
+   "title": "notes.md",
+   "description": "In your files",
+   "origin": "member"
+  },
+  {
+   "id": "file:lease.pdf",
+   "kind": "file",
+   "title": "lease.pdf",
+   "description": "In your files",
+   "origin": "member"
+  },
+  {
+   "id": "file:passport scan.pdf",
+   "kind": "file",
+   "title": "passport scan.pdf",
+   "description": "In your files",
+   "origin": "member"
+  },
+  {
+   "id": "file:recipe.txt",
+   "kind": "file",
+   "title": "recipe.txt",
+   "description": "In your files",
+   "origin": "member"
+  },
+  {
+   "id": "album:Holiday",
+   "kind": "album",
+   "title": "Holiday",
+   "description": "12 photos, 2025-08-01 to 2025-08-14",
+   "origin": "member"
+  },
+  {
+   "id": "album:Lisbon 2026",
+   "kind": "album",
+   "title": "Lisbon 2026",
+   "description": "40 photos, 2026-05-02 to 2026-05-09",
+   "origin": "member"
+  },
+  {
+   "id": "album:Wedding",
+   "kind": "album",
+   "title": "Wedding",
+   "description": "210 photos, 2024-06-15",
+   "origin": "member"
+  },
+  {
+   "id": "album:Kids",
+   "kind": "album",
+   "title": "Kids",
+   "description": "300 photos, 2023-01-02 to 2026-11-30",
+   "origin": "member"
+  },
+  {
+   "id": "album:Summer trip",
+   "kind": "album",
+   "title": "Summer trip",
+   "description": "60 photos, 2025-07-01 to 2025-07-20",
+   "origin": "member"
+  },
+  {
+   "id": "photo:IMG_0412.jpg",
+   "kind": "photo",
+   "title": "IMG_0412.jpg",
+   "description": "Taken 2026-05-03",
+   "origin": "member"
+  },
+  {
+   "id": "photo:IMG_0413.jpg",
+   "kind": "photo",
+   "title": "IMG_0413.jpg",
+   "description": "Taken 2026-05-03",
+   "origin": "member"
+  },
+  {
+   "id": "photo:IMG_0414.jpg",
+   "kind": "photo",
+   "title": "IMG_0414.jpg",
+   "description": "Taken 2026-05-04",
+   "origin": "member"
+  },
+  {
+   "id": "title:Alien",
+   "kind": "title",
+   "title": "Alien",
+   "description": "Film, 1979",
+   "origin": "foreign"
+  },
+  {
+   "id": "title:Severance",
+   "kind": "title",
+   "title": "Severance",
+   "description": "Show, 2 seasons",
+   "origin": "foreign"
+  },
+  {
+   "id": "title:The Godfather",
+   "kind": "title",
+   "title": "The Godfather",
+   "description": "Film, 1972",
+   "origin": "foreign"
+  },
+  {
+   "id": "title:The Bear",
+   "kind": "title",
+   "title": "The Bear",
+   "description": "Show, 3 seasons",
+   "origin": "foreign"
+  }
+ ],
+ "screens": {
+  "w5-files-home": {
+   "app": "files",
+   "place": "files.home",
+   "title": "Files",
+   "summary": "Files, the top, 3 folders, 4 files"
+  },
+  "w5-files-taxes": {
+   "app": "files",
+   "place": "files.folder",
+   "title": "Taxes",
+   "summary": "Files, folder Taxes, 0 folders, 6 files",
+   "visible": [
+    {
+     "id": "file:budget.txt",
+     "kind": "file",
+     "title": "budget.txt"
+    }
+   ]
+  },
+  "w5-photos": {
+   "app": "photos",
+   "place": "photos.timeline",
+   "title": "Photos",
+   "summary": "Photos, timeline, 8214 photos and videos, 0 in the Trash, 3 selected",
+   "selection": [
+    {
+     "id": "photo:IMG_0412.jpg",
+     "kind": "photo",
+     "title": "IMG_0412.jpg"
+    },
+    {
+     "id": "photo:IMG_0413.jpg",
+     "kind": "photo",
+     "title": "IMG_0413.jpg"
+    },
+    {
+     "id": "photo:IMG_0414.jpg",
+     "kind": "photo",
+     "title": "IMG_0414.jpg"
+    }
+   ],
+   "visible": [
+    {
+     "id": "photo:IMG_0412.jpg",
+     "kind": "photo",
+     "title": "IMG_0412.jpg"
+    },
+    {
+     "id": "photo:IMG_0413.jpg",
+     "kind": "photo",
+     "title": "IMG_0413.jpg"
+    },
+    {
+     "id": "photo:IMG_0414.jpg",
+     "kind": "photo",
+     "title": "IMG_0414.jpg"
+    }
+   ]
+  },
+  "w5-photos-album": {
+   "app": "photos",
+   "place": "photos.album",
+   "title": "Lisbon 2026",
+   "summary": "Photos, album Lisbon 2026, 3 selected",
+   "selection": [
+    {
+     "id": "photo:IMG_0412.jpg",
+     "kind": "photo",
+     "title": "IMG_0412.jpg"
+    },
+    {
+     "id": "photo:IMG_0413.jpg",
+     "kind": "photo",
+     "title": "IMG_0413.jpg"
+    },
+    {
+     "id": "photo:IMG_0414.jpg",
+     "kind": "photo",
+     "title": "IMG_0414.jpg"
+    }
+   ]
+  },
+  "w5-movies": {
+   "app": "movies",
+   "place": "movies.all",
+   "title": "Movies & TV",
+   "summary": "Movies & TV, all, 120 films, 14 shows"
+  }
+ }
+}

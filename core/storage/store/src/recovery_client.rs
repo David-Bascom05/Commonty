@@ -15,10 +15,20 @@ pub enum Protection {
     Established,
 }
 
+// whether some of a file's chunks have no place known yet (arrival.rs): its
+// device named it before sending it, as a shared catalog names every file and
+// only the places of chunks already stored
+fn coming(cat: &Catalog, content: &Hash) -> bool {
+    cat.manifests.get(content).is_some_and(|refs| refs.iter().any(|r| !cat.chunks.get(&r.id).is_some_and(|l| cat.bundles.contains_key(&l.bundle))))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ProtectionStatus {
     pub established: bool,
     pub current_protected: bool,
+    /// files another device has listed and not finished sending: the rest is
+    /// protected without them, and they once they arrive
+    pub on_their_way: usize,
     pub pending: bool,
     pub granted_bytes:u64,
     pub charged_bytes:u64,
@@ -642,6 +652,15 @@ impl Client {
         Ok(if unknown && !(self.account_confirmed() && !self.account.links.is_empty()) { Protection::Unknown } else { Protection::BestEffort })
     }
 
+    /// For files that are not protected because the boxes are in too few
+    /// homes: in how many they are (one or two). None once protected, with
+    /// three homes, or before any box's home is known
+    pub fn homes_short(&self) -> Option<usize> {
+        if self.protection_established() { return None; }
+        let homes: BTreeSet<u64> = self.protection_places().ok()?.into_iter().filter(|p| p.up && p.home != 0).map(|p| p.home).collect();
+        (1..3).contains(&homes.len()).then_some(homes.len())
+    }
+
     // protected, or not known not to be: never best effort by mistake
     pub fn protection_established(&self) -> bool {
         !matches!(self.protection_state(), Ok(Protection::BestEffort))
@@ -655,6 +674,22 @@ impl Client {
             hash.update(&(bytes.len() as u64).to_le_bytes());hash.update(&bytes);
         }
         Ok(hash.finalize().to_hex().to_string())
+    }
+
+    /// Whether what this device has taken in is held as safely as the rest of
+    /// the account, so another service's copy of it (mail waiting in its
+    /// hold) may be let go: every bundle on the boxes and, for an account
+    /// that is protected, the recovery commitment over it verified. A box
+    /// that cannot say whether the account is protected, among boxes that
+    /// keep retention, counts as protected
+    pub fn holds_safely(&self) -> bool {
+        if self.waiting_uploads() > 0 { return false; }
+        let protected = self.account.protected() || match self.protection_state() {
+            Ok(Protection::Established) => true,
+            Ok(Protection::BestEffort) => false,
+            _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
+        };
+        !protected || { let s = self.protection_status(); s.current_protected && s.on_their_way == 0 }
     }
 
     pub fn protection_status(&self) -> ProtectionStatus {
@@ -672,7 +707,8 @@ impl Client {
                 _=>capacity_unavailable+=1,
             }
         }
-        ProtectionStatus { established, current_protected, pending: !current_protected,granted_bytes,charged_bytes,capacity_unavailable }
+        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat, &v.content)).count();
+        ProtectionStatus { established, current_protected, on_their_way, pending: !current_protected || on_their_way > 0,granted_bytes,charged_bytes,capacity_unavailable }
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
@@ -914,6 +950,13 @@ impl Client {
         for p in &mut eligible {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
+        // where an earlier part of this move already put them
+        for (id, rec) in &mut snapshot.catalog.bundles {
+            let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
+            if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
+                rec.stripe = Some(now.clone());
+            }
+        }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
         for (id, holders) in checked.holders {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
@@ -966,13 +1009,34 @@ impl Client {
             // again, and the next commit writes it back (storage-expiry)
             let keep=self.last_keep(st).0;
             let candidates:Vec<(u64,u64)>=eligible.iter().filter(|p|p.up && p.home!=0 && p.free>=size).map(|p|(p.id,p.home)).collect();
+            let spread=next_holders.clone();
             respect_let_go(&mut next_holders,keep.as_ref(),&candidates,&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
+            // but the spread wins over the old record: it may let go the very
+            // copy that now goes to another house, and the record signed below
+            // keeps that one, so its box does not drop it
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){next_holders=spread;}
             if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
-            for holder in &next.holders {
-                // a verified copy already there is not written again
-                if holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place) {continue;}
+            // a verified copy already there (pinned, or written for another
+            // record of the same stripe) is not written again
+            let to_write:Vec<&Holder>=next.holders.iter().filter(|holder|
+                !holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place)
+                && crate::repair::good_piece(self.stores[&holder.place].as_ref(),st,holder.piece as u32).is_none()).collect();
+            // at least one group a commit, then no longer than a flush's
+            // budget: the rest with the next one, so a whole store is never
+            // moved at once
+            if !to_write.is_empty() {
+                match (self.respread_began, self.flush_budget) {
+                    (None, _) => self.respread_began = Some(std::time::Instant::now()),
+                    (Some(began), Some(budget)) if began.elapsed() >= budget => {
+                        self.respread_left = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            for holder in to_write {
                 let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
                 eprintln!("commonty-storage: placing {name} again at place {} for home-loss spread",holder.place);
                 recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
@@ -999,6 +1063,10 @@ impl Client {
             self.put_keep(&next,&kept,top.saturating_add(1),seen);
             self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
+        }
+        if self.respread_left {
+            self.save()?;
+            return Err(Error::Refused("stored data is still being moved to other homes; the next flush goes on".into()));
         }
         Ok(())
     }
@@ -1150,6 +1218,8 @@ impl Client {
         crate::recovery::bounded_json(&existing,limit)?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
+        // the next flush commits it, whatever the last one said
+        let _=fs::remove_file(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.
@@ -1268,6 +1338,8 @@ impl Client {
     }
 
     fn commit_recovery_inner(&mut self) -> Result<ProtectionStatus, Error> {
+        self.respread_began = None;
+        self.respread_left = false;
         if self.account.links.is_empty() { return Ok(self.protection_status()); }
         self.cat.check_encoded_budget(recovery::MAX_METADATA)?;
         // unknown waits as protected does, but marks and latches nothing
@@ -1313,6 +1385,11 @@ impl Client {
             }
         }
         let mut snapshot = Snapshot { catalog:(*self.cat).clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
+        // a file listed by a device that has not finished sending it has
+        // nothing here to hold on to yet: the rest is committed without it,
+        // and it is covered by the commit after it arrives
+        let waiting: BTreeSet<Hash> = snapshot.catalog.index.versions.iter().filter(|v| !v.deleted && coming(&snapshot.catalog, &v.content)).map(|v| v.content).collect();
+        snapshot.catalog.index.versions.retain(|v| v.deleted || !waiting.contains(&v.content));
         if protect { self.repair_recovery(&mut snapshot,&places)?; }
         let current_state=snapshot_state(&snapshot)?;
         let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;

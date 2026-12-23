@@ -102,6 +102,7 @@ pub fn unlock(shell: &Arc<dyn Shell>, pin: Option<&str>) -> Result<(), String> {
 
 /// The person quits the app (the tray's Quit), before the process ends
 pub fn quit(device: &Device) {
+    device.send_before_close(crate::send::BEFORE_CLOSE);
     device.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -131,6 +132,16 @@ fn follow_signals(shell: &dyn Shell) {
             if !told.get() {
                 shell.feed(&p);
             }
+            // what the signal's topics did not name (mail's files), and
+            // Photos again now its library is read
+            let named = p.services();
+            let changed: Vec<&'static str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner()))
+                .into_iter()
+                .filter(|s| *s == "photos" || !named.contains(s))
+                .collect();
+            if !changed.is_empty() {
+                shell.changed(&changed);
+            }
         }
     }
 }
@@ -143,7 +154,7 @@ fn tick(shell: Arc<dyn Shell>) {
         }
         let device = shell.device();
         device.tick();
-        if device.with_client(|_| Ok(())).is_ok() && !Device::uploading() {
+        if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
             let s = shell.clone();
             std::thread::spawn(move || s.device().upload_loop());
         }

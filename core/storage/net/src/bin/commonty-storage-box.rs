@@ -5,7 +5,7 @@ use commonty_storage_net::config::{load_or_make_key, BoxConfig};
 use commonty_storage_net::disks::{DiskServers, Handle, Watched};
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::{describe, direct, relay, Repairer};
+use commonty_storage_net::service::{describe, relay, Repairer};
 use commonty_storage_net::status;
 use commonty_storage_net::wire::{hex, unhex32};
 use std::path::PathBuf;
@@ -222,11 +222,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             let link = cfg.transport.then(|| commonty_storage_net::link::Link::new(rt.handle().clone()));
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
+            // what this box sees of the others, for homes: in memory only
+            let observer = Arc::new(commonty_storage_net::observe::Observer::new(key.verifying_key().to_bytes()));
             // the boxes the storage Worker signs for, filled by the refresh below
             let listed = Arc::new(match (cfg.worker_key()?, cfg.key_file.parent()) {
                 (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
                 _ => commonty_storage_net::listed::Listed::default(),
             });
+            listed.set_peers(peers.clone());
             // one daemon: its disks share peer observations and one repair allowance
             let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::default());
             let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
@@ -308,7 +311,79 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .collect();
             let boxed = DiskServers::new(key.clone(), servers, states);
             let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
+            // the reach book keeps only names the fleet owner's devices signed
+            if let Some(first) = disk_servers.first().cloned() {
+                listed.set_names_ok(Arc::new(move |n| first.fleet_named_ok(n)));
+            }
             let server: Arc<dyn Handle> = Arc::new(boxed);
+            // copies across homes (copies.rs): this box's room, the fleet
+            // services it runs where the book names it, members' copies
+            let copies = cfg.copies.clone().map(|c| {
+                let copies = commonty_storage_net::copies::Copies::new(
+                    Arc::new(key.clone()),
+                    listed.clone(),
+                    c,
+                    owners.clone(),
+                    cfg.key_file.parent().map(PathBuf::from),
+                );
+                for s in &disk_servers {
+                    let _ = s.copies.set(copies.clone());
+                }
+                // copies for other members are paid with allowance tokens,
+                // checked with the users Worker in padded hourly batches
+                let allowance = match (cfg.users.clone(), cfg.key_file.parent()) {
+                    (Some(users), Some(dir)) => {
+                        let a = Arc::new(commonty_storage_net::allowance::Allowance::at(dir));
+                        let _ = copies.payment.set(a.clone() as Arc<dyn commonty_storage_net::copies::Payment>);
+                        copies.migrate_payment();
+                        Some((a, users, dir.join(commonty_storage_net::listed::FILE)))
+                    }
+                    _ => None,
+                };
+                let signing = key.clone();
+                let seen = observer.clone();
+                let again = copies.clone();
+                let every = Duration::from_secs(again.cfg.every.clamp(5, 600));
+                let puller = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
+                std::thread::spawn(move || {
+                    let mut last_pull = std::time::Instant::now();
+                    let mut last_seen: Option<std::time::Instant> = None;
+                    loop {
+                        // what this box saw of the others, signed into its
+                        // book every two minutes: homes follow soon
+                        if last_seen.is_none_or(|at| at.elapsed() >= Duration::from_secs(120)) {
+                            let k = signing.clone();
+                            again.listed.take_statements(seen.statements(commonty_storage_net::wire::now(), &|m| ed25519_dalek::Signer::sign(&k, m).to_bytes()), vec![]);
+                            last_seen = Some(std::time::Instant::now());
+                        }
+                        if let Some((a, users, list)) = &allowance {
+                            // this box's entry in the storage Worker's signed list
+                            let text = std::fs::read_to_string(list).unwrap_or_default();
+                            let listed = text.split_once('\n').map(|(_, t)| t).unwrap_or_default();
+                            match commonty_storage_net::allowance::own_entry(listed, &signing.verifying_key().to_bytes()) {
+                                Some(entry) => {
+                                    if let Err(e) = a.check_due(users, &signing, &entry) {
+                                        eprintln!("allowance: tokens not checked: {e}");
+                                    }
+                                }
+                                None => eprintln!("allowance: this box is not in the signed list yet"),
+                            }
+                        }
+                        let run = again.round();
+                        eprintln!("copies: running {run:?}");
+                        // rooms run out in an hour: the book is pulled every
+                        // five minutes while this box places copies
+                        if last_pull.elapsed() >= Duration::from_secs(300) {
+                            if let Some(p) = &puller {
+                                p.pull_book();
+                            }
+                            last_pull = std::time::Instant::now();
+                        }
+                        std::thread::sleep(every);
+                    }
+                });
+                copies
+            });
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
             let mut named: Vec<(String, [u8; 32])> = cfg
@@ -391,6 +466,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
                 let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
+                let (observer, signing) = (observer.clone(), key.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
                 let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
@@ -405,6 +481,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     match heard {
                         Ok((text, list)) => {
                             listed.heard(&text, list.clone());
+                            // what this box saw of the others, signed, then the
+                            // book from two others (statements and records)
+                            let signing = signing.clone();
+                            listed.take_statements(observer.statements(commonty_storage_net::wire::now(), &|m| ed25519_dalek::Signer::sign(&signing, m).to_bytes()), vec![]);
                             if let Some(f) = first.as_ref() {
                                 f.pull_book();
                             }
@@ -524,6 +604,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
+                }
+                if copies.is_some() {
+                    c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
+                    c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
                 }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
@@ -677,7 +761,31 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game));
+                let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(c) = &copies {
+                    // a newer placement passed on by another copy counts as
+                    // the owner's device signed it, by the owner's account here
+                    let first = disk_servers.first().cloned();
+                    let signers: commonty_storage_net::replica::SignersOf = Arc::new(move |o: &[u8; 32]| first.as_ref().map(|s| s.signers_now(o)));
+                    let replicas = commonty_storage_net::replica::Replicas::new(c.clone(), t.clone(), signers, cfg.key_file.parent().map(PathBuf::from));
+                    rt.spawn(replicas.clone().beat());
+                    extra.push((commonty_storage_net::replica::ALPN, Arc::new(move |conn| Box::pin(replicas.clone().answer(conn)))));
+                    let c2 = c.clone();
+                    extra.push((commonty_storage_net::front::ALPN, Arc::new(move |conn| Box::pin(commonty_storage_net::front::answer(c2.clone(), conn)))));
+                    if let Some(at) = c.cfg.front.clone() {
+                        let (c3, t3) = (c.clone(), t.clone() as Arc<dyn commonty_transport::Transport>);
+                        rt.spawn(async move {
+                            match tokio::net::TcpListener::bind(&at).await {
+                                Ok(l) => {
+                                    eprintln!("front door on {at}");
+                                    commonty_storage_net::front::listen(l, c3, Some(t3)).await
+                                }
+                                Err(e) => eprintln!("front door {at}: {e}"),
+                            }
+                        });
+                    }
+                }
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();
@@ -752,7 +860,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     });
                 }
-                direct(listener, server, key).await
+                commonty_storage_net::service::direct_observed(listener, server, key, observer, listed).await
             })?;
         }
     }

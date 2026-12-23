@@ -266,17 +266,38 @@ pub async fn serve_with(
     handle: Handler,
     budget: crate::resource::Budget,
 ) -> io::Result<()> {
+    serve_from_with(listener, key, std::sync::Arc::new(move |frame: &[u8], _| handle(frame)), budget).await
+}
+
+// what answers each frame, told where the connection came from
+pub type FromHandler = std::sync::Arc<dyn Fn(&[u8], std::net::SocketAddr) -> Vec<u8> + Send + Sync>;
+
+// The same, the handler told the peer's address with each frame
+pub async fn serve_from(
+    listener: tokio::net::TcpListener,
+    key: SigningKey,
+    handle: FromHandler,
+) -> io::Result<()> {
+    serve_from_with(listener, key, handle, crate::resource::network().clone()).await
+}
+
+async fn serve_from_with(
+    listener: tokio::net::TcpListener,
+    key: SigningKey,
+    handle: FromHandler,
+    budget: crate::resource::Budget,
+) -> io::Result<()> {
     bound_socket(socket2::SockRef::from(&listener))?;
     let s = std::sync::Arc::new(Static::of(&key));
     loop {
-        let (conn, _) = listener.accept().await?;
+        let (conn, from) = listener.accept().await?;
         let Ok(connection_permit) = budget.connections.clone().try_acquire_owned() else { continue; };
         let conn = conn.into_std()?;
         conn.set_nonblocking(false)?;
         let (s, handle, budget) = (s.clone(), handle.clone(), budget.clone());
         tokio::task::spawn_blocking(move || {
             let _connection_permit = connection_permit;
-            let _ = serve_connection_with(conn, &s, handle.as_ref(), &budget);
+            let _ = serve_connection_with(conn, &s, &|frame: &[u8]| handle(frame, from), &budget);
         });
     }
 }

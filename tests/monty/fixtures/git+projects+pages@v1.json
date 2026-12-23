@@ -1,0 +1,1420 @@
+{
+ "name": "git+projects+pages@v1",
+ "places": [
+  {
+   "description": "The list of the member's repositories",
+   "id": "git.repos",
+   "params": [],
+   "say": [
+    "repos",
+    "repositories",
+    "my code"
+   ],
+   "title": "Repositories"
+  },
+  {
+   "description": "One repository: its code, branches, issues and pull requests",
+   "id": "git.repo",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Repository"
+  },
+  {
+   "description": "The files of a repository at a branch",
+   "id": "git.repo-code",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "files",
+    "source"
+   ],
+   "title": "Code"
+  },
+  {
+   "description": "The commits of a repository, newest first",
+   "id": "git.repo-commits",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "commits",
+    "log"
+   ],
+   "title": "History"
+  },
+  {
+   "description": "The branches and tags of a repository",
+   "id": "git.repo-branches",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "tags"
+   ],
+   "title": "Branches"
+  },
+  {
+   "description": "A repository's own issues",
+   "id": "git.repo-issues",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "bugs"
+   ],
+   "title": "Issues"
+  },
+  {
+   "description": "A repository's open and merged pull requests",
+   "id": "git.repo-pulls",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "prs",
+    "merge requests"
+   ],
+   "title": "Pull requests"
+  },
+  {
+   "description": "One pull request: its changes, reviews and checks",
+   "id": "git.pull",
+   "params": [
+    {
+     "kind": "pull",
+     "name": "pull",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Pull request"
+  },
+  {
+   "description": "The CI runs of a repository and whether they passed",
+   "id": "git.repo-checks",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "builds",
+    "ci"
+   ],
+   "title": "Checks"
+  },
+  {
+   "description": "A repository's releases and packages",
+   "id": "git.repo-releases",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "packages"
+   ],
+   "title": "Releases"
+  },
+  {
+   "description": "A repository's description, visibility, protection and deletion",
+   "id": "git.repo-settings",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Repository settings"
+  },
+  {
+   "description": "Make a new, empty repository",
+   "id": "git.new-repo",
+   "params": [],
+   "say": [
+    "create a repo"
+   ],
+   "title": "New repository"
+  },
+  {
+   "description": "A public repository's page on git.commonty.org",
+   "id": "git.site",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "website"
+   ],
+   "title": "The public page"
+  },
+  {
+   "description": "What needs the member's attention: mentions, assignments, updates",
+   "id": "projects.inbox",
+   "params": [],
+   "say": [
+    "notifications"
+   ],
+   "title": "Inbox"
+  },
+  {
+   "description": "The issues assigned to the member",
+   "id": "projects.my-issues",
+   "params": [],
+   "say": [
+    "my tasks",
+    "assigned to me"
+   ],
+   "title": "My issues"
+  },
+  {
+   "description": "One team's issues, projects and views",
+   "id": "projects.team",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Team"
+  },
+  {
+   "description": "Issues waiting to be accepted, declined or snoozed",
+   "id": "projects.triage",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Triage"
+  },
+  {
+   "description": "A team's issues as a list",
+   "id": "projects.issues",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "list view"
+   ],
+   "title": "Issues"
+  },
+  {
+   "description": "A team's issues as columns by status",
+   "id": "projects.board",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "kanban"
+   ],
+   "title": "Board"
+  },
+  {
+   "description": "A team's issues by due date",
+   "id": "projects.calendar",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Calendar"
+  },
+  {
+   "description": "The team's current cycle and its issues",
+   "id": "projects.active-cycle",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "sprint"
+   ],
+   "title": "Active cycle"
+  },
+  {
+   "description": "A team's projects with progress, lead and target",
+   "id": "projects.projects",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Projects"
+  },
+  {
+   "description": "One project: its issues, milestones, updates and pages",
+   "id": "projects.project",
+   "params": [
+    {
+     "kind": "project",
+     "name": "project",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Project"
+  },
+  {
+   "description": "One issue with its thread and properties",
+   "id": "projects.issue",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Issue"
+  },
+  {
+   "description": "The space's projects on a time line",
+   "id": "projects.roadmap",
+   "params": [],
+   "say": [
+    "timeline"
+   ],
+   "title": "Roadmap"
+  },
+  {
+   "description": "The projects a guest was added to",
+   "id": "projects.shared-with-me",
+   "params": [],
+   "say": [],
+   "title": "Shared with me"
+  },
+  {
+   "description": "A project's issues on a time line with dependencies",
+   "id": "projects.gantt",
+   "params": [
+    {
+     "kind": "project",
+     "name": "project",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Gantt"
+  },
+  {
+   "description": "Who has how much to do, by week",
+   "id": "projects.workload",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Workload"
+  },
+  {
+   "description": "Time tracked on issues",
+   "id": "projects.time",
+   "params": [],
+   "say": [
+    "timesheet"
+   ],
+   "title": "Time"
+  },
+  {
+   "description": "Reports over issues, time and money",
+   "id": "projects.reports",
+   "params": [],
+   "say": [],
+   "title": "Reports"
+  },
+  {
+   "description": "A team's statuses, labels, cycles and Git rules",
+   "id": "projects.team-settings",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Team settings"
+  },
+  {
+   "description": "Who is on a team and their roles. Go there to change them",
+   "id": "projects.members",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "people"
+   ],
+   "title": "Team members"
+  },
+  {
+   "description": "Bring issues in from another tracker",
+   "id": "projects.import",
+   "params": [],
+   "say": [],
+   "title": "Import"
+  },
+  {
+   "description": "Links to Git repositories and Pages",
+   "id": "projects.integrations",
+   "params": [],
+   "say": [],
+   "title": "Integrations"
+  },
+  {
+   "description": "What Projects tells the member and where",
+   "id": "projects.notifications",
+   "params": [],
+   "say": [],
+   "title": "Notification settings"
+  },
+  {
+   "description": "The member's pages and sections",
+   "id": "pages.home",
+   "params": [],
+   "say": [
+    "my notes",
+    "documents"
+   ],
+   "title": "Pages"
+  },
+  {
+   "description": "One page",
+   "id": "pages.page",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Page"
+  },
+  {
+   "description": "One database: its table, board and other views",
+   "id": "pages.database",
+   "params": [
+    {
+     "kind": "database",
+     "name": "database",
+     "type": "item"
+    }
+   ],
+   "say": [
+    "table"
+   ],
+   "title": "Database"
+  },
+  {
+   "description": "A section's sidebar of pages",
+   "id": "pages.section",
+   "params": [
+    {
+     "kind": "section",
+     "name": "section",
+     "type": "item"
+    }
+   ],
+   "say": [],
+   "title": "Section"
+  },
+  {
+   "description": "Search the member's pages",
+   "id": "pages.search",
+   "params": [],
+   "say": [
+    "find a page"
+   ],
+   "title": "Search"
+  },
+  {
+   "description": "Pages moved to Trash, kept 30 days; restore them here",
+   "id": "pages.trash",
+   "params": [],
+   "say": [
+    "deleted pages",
+    "bin"
+   ],
+   "title": "Trash"
+  },
+  {
+   "description": "The pages the member made public and their links",
+   "id": "pages.published",
+   "params": [],
+   "say": [
+    "public pages",
+    "shared links"
+   ],
+   "title": "Published pages"
+  },
+  {
+   "description": "Bring pages in from files or another tool",
+   "id": "pages.import",
+   "params": [],
+   "say": [],
+   "title": "Import"
+  },
+  {
+   "description": "Save pages as files",
+   "id": "pages.export",
+   "params": [],
+   "say": [],
+   "title": "Export"
+  },
+  {
+   "description": "How Pages keeps and shares pages",
+   "id": "pages.settings",
+   "params": [],
+   "say": [],
+   "title": "Pages settings"
+  }
+ ],
+ "routines": [
+  {
+   "description": "Walk through making a new repository",
+   "id": "git.add-repo-tour",
+   "title": "Add a repository"
+  },
+  {
+   "description": "Show where the clone line of a repository is",
+   "id": "git.clone-tour",
+   "title": "Clone a repository"
+  },
+  {
+   "description": "Explain what going public means and show the switch",
+   "id": "git.go-public-tour",
+   "title": "Make a repository public"
+  },
+  {
+   "description": "Show how to ask for a branch to be merged",
+   "id": "git.pull-request-tour",
+   "title": "Open a pull request"
+  },
+  {
+   "description": "Show how to make a new issue",
+   "id": "projects.new-issue-tour",
+   "title": "Make an issue"
+  },
+  {
+   "description": "Show the board and how to switch views",
+   "id": "projects.board-tour",
+   "title": "Use the board"
+  },
+  {
+   "description": "Show how to accept or decline new issues",
+   "id": "projects.triage-tour",
+   "title": "Triage issues"
+  },
+  {
+   "description": "Show how to link a repository to a team so its pull requests update issues",
+   "id": "projects.link-git-tour",
+   "title": "Link a Git repository"
+  },
+  {
+   "description": "Show where to bring issues in from another tracker",
+   "id": "projects.import-tour",
+   "title": "Import issues"
+  },
+  {
+   "description": "Show how to make a new page",
+   "id": "pages.new-page-tour",
+   "title": "Make a page"
+  },
+  {
+   "description": "Show how to share a page with someone",
+   "id": "pages.share-tour",
+   "title": "Share a page"
+  },
+  {
+   "description": "Explain public links and show the publish button",
+   "id": "pages.publish-tour",
+   "title": "Publish a page"
+  },
+  {
+   "description": "Show how to add a view to a database",
+   "id": "pages.database-tour",
+   "title": "Use a database"
+  },
+  {
+   "description": "Show where to bring pages in",
+   "id": "pages.import-tour",
+   "title": "Import pages"
+  }
+ ],
+ "actions": [
+  {
+   "description": "List the member's repositories",
+   "effect": "read",
+   "id": "git.repos-list",
+   "params": [],
+   "title": "List repositories"
+  },
+  {
+   "description": "List the branches and tags of one repository",
+   "effect": "read",
+   "id": "git.refs-list",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "List branches and tags"
+  },
+  {
+   "description": "Set a repository's description",
+   "effect": "change",
+   "id": "git.describe",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    },
+    {
+     "max": 300,
+     "name": "description",
+     "type": "text"
+    }
+   ],
+   "title": "Describe a repository"
+  },
+  {
+   "description": "Make a public repository private again",
+   "effect": "change",
+   "id": "git.private",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "Make private"
+  },
+  {
+   "description": "Make a repository public, so anyone can read it",
+   "effect": "risky",
+   "id": "git.public",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "Make public"
+  },
+  {
+   "description": "List the open pull requests of one repository",
+   "effect": "read",
+   "id": "git.pulls-list",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "List pull requests"
+  },
+  {
+   "description": "Open a pull request from one branch into another",
+   "effect": "change",
+   "id": "git.pull-create",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    },
+    {
+     "kind": "branch",
+     "name": "from",
+     "type": "item"
+    },
+    {
+     "kind": "branch",
+     "name": "into",
+     "type": "item"
+    },
+    {
+     "max": 200,
+     "name": "title",
+     "type": "text"
+    }
+   ],
+   "title": "Open a pull request"
+  },
+  {
+   "description": "Approve a pull request as a reviewer",
+   "effect": "change",
+   "id": "git.pull-approve",
+   "params": [
+    {
+     "kind": "pull",
+     "name": "pull",
+     "type": "item"
+    }
+   ],
+   "title": "Approve a pull request"
+  },
+  {
+   "description": "Merge a pull request into its branch",
+   "effect": "risky",
+   "id": "git.pull-merge",
+   "params": [
+    {
+     "kind": "pull",
+     "name": "pull",
+     "type": "item"
+    },
+    {
+     "name": "how",
+     "type": "enum",
+     "values": [
+      "merge",
+      "squash",
+      "rebase"
+     ]
+    }
+   ],
+   "title": "Merge a pull request"
+  },
+  {
+   "description": "List the open issues of one repository",
+   "effect": "read",
+   "id": "git.issues-list",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "List issues"
+  },
+  {
+   "description": "Open an issue in a repository",
+   "effect": "change",
+   "id": "git.issue-create",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    },
+    {
+     "max": 200,
+     "name": "title",
+     "type": "text"
+    },
+    {
+     "max": 2000,
+     "name": "description",
+     "type": "text"
+    }
+   ],
+   "title": "Open an issue"
+  },
+  {
+   "description": "Add a comment to an issue or pull request as the member",
+   "effect": "change",
+   "id": "git.issue-comment",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "on",
+     "type": "item"
+    },
+    {
+     "max": 2000,
+     "name": "comment",
+     "type": "text"
+    }
+   ],
+   "title": "Comment on an issue"
+  },
+  {
+   "description": "Close an issue",
+   "effect": "change",
+   "id": "git.issue-close",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    }
+   ],
+   "title": "Close an issue"
+  },
+  {
+   "description": "Delete a repository for good",
+   "effect": "risky",
+   "id": "git.delete",
+   "params": [
+    {
+     "kind": "repo",
+     "name": "repo",
+     "type": "item"
+    }
+   ],
+   "title": "Delete a repository"
+  },
+  {
+   "description": "Find issues the member can open",
+   "effect": "read",
+   "id": "projects.search",
+   "params": [
+    {
+     "max": 100,
+     "name": "query",
+     "type": "text"
+    }
+   ],
+   "title": "Search issues"
+  },
+  {
+   "description": "Make a new issue in a team",
+   "effect": "change",
+   "id": "projects.issue-create",
+   "params": [
+    {
+     "kind": "team",
+     "name": "team",
+     "type": "item"
+    },
+    {
+     "max": 200,
+     "name": "title",
+     "type": "text"
+    },
+    {
+     "max": 2000,
+     "name": "description",
+     "type": "text"
+    }
+   ],
+   "title": "New issue"
+  },
+  {
+   "description": "Move an issue to another status, or cancel it",
+   "effect": "change",
+   "id": "projects.issue-status",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "name": "status",
+     "type": "enum",
+     "values": [
+      "triage",
+      "backlog",
+      "todo",
+      "in-progress",
+      "in-review",
+      "done",
+      "cancelled"
+     ]
+    }
+   ],
+   "title": "Set status"
+  },
+  {
+   "description": "Set an issue's priority",
+   "effect": "change",
+   "id": "projects.issue-priority",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "name": "priority",
+     "type": "enum",
+     "values": [
+      "urgent",
+      "high",
+      "medium",
+      "low",
+      "none"
+     ]
+    }
+   ],
+   "title": "Set priority"
+  },
+  {
+   "description": "Assign an issue to a member of its team",
+   "effect": "change",
+   "id": "projects.issue-assign",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "kind": "member",
+     "name": "assignee",
+     "type": "item"
+    }
+   ],
+   "title": "Assign"
+  },
+  {
+   "description": "Assign an issue to the member",
+   "effect": "change",
+   "id": "projects.issue-assign-me",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    }
+   ],
+   "title": "Assign to me"
+  },
+  {
+   "description": "Set an issue's due date",
+   "effect": "change",
+   "id": "projects.issue-due",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "max": 40,
+     "name": "due",
+     "type": "text"
+    }
+   ],
+   "title": "Set due date"
+  },
+  {
+   "description": "Add a comment to an issue as the member",
+   "effect": "change",
+   "id": "projects.issue-comment",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "max": 2000,
+     "name": "comment",
+     "type": "text"
+    }
+   ],
+   "title": "Comment"
+  },
+  {
+   "description": "Link an issue to a pull request, branch or page the member can read",
+   "effect": "change",
+   "id": "projects.issue-link",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "kind": "link",
+     "name": "target",
+     "type": "item"
+    }
+   ],
+   "title": "Link"
+  },
+  {
+   "description": "Accept a triaged issue into a status",
+   "effect": "change",
+   "id": "projects.triage-accept",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "name": "status",
+     "type": "enum",
+     "values": [
+      "backlog",
+      "todo"
+     ]
+    }
+   ],
+   "title": "Accept from triage"
+  },
+  {
+   "description": "Decline a triaged issue, with a reason",
+   "effect": "change",
+   "id": "projects.triage-decline",
+   "params": [
+    {
+     "kind": "issue",
+     "name": "issue",
+     "type": "item"
+    },
+    {
+     "max": 300,
+     "name": "reason",
+     "type": "text"
+    }
+   ],
+   "title": "Decline from triage"
+  },
+  {
+   "description": "Find pages by their title or, where allowed, their text",
+   "effect": "read",
+   "id": "pages.page-search",
+   "params": [
+    {
+     "max": 100,
+     "name": "query",
+     "type": "text"
+    }
+   ],
+   "title": "Search pages"
+  },
+  {
+   "description": "Make a new page under a section, with a title",
+   "effect": "change",
+   "id": "pages.page-create",
+   "params": [
+    {
+     "kind": "section",
+     "name": "section",
+     "type": "item"
+    },
+    {
+     "max": 200,
+     "name": "title",
+     "type": "text"
+    }
+   ],
+   "title": "New page"
+  },
+  {
+   "description": "Change a page's title",
+   "effect": "change",
+   "id": "pages.page-rename",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    },
+    {
+     "max": 200,
+     "name": "title",
+     "type": "text"
+    }
+   ],
+   "title": "Rename a page"
+  },
+  {
+   "description": "Move a page into a section or under another page",
+   "effect": "change",
+   "id": "pages.page-move",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    },
+    {
+     "kind": "section",
+     "name": "into",
+     "type": "item"
+    }
+   ],
+   "title": "Move a page"
+  },
+  {
+   "description": "Move a page to Trash; it is kept 30 days",
+   "effect": "change",
+   "id": "pages.page-trash",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "title": "Move to Trash"
+  },
+  {
+   "description": "Bring a page back from Trash",
+   "effect": "change",
+   "id": "pages.page-restore",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "title": "Restore a page"
+  },
+  {
+   "description": "Make a page public by a link anyone can open",
+   "effect": "risky",
+   "id": "pages.page-publish",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "title": "Publish a page"
+  },
+  {
+   "description": "Take a page's public link down",
+   "effect": "change",
+   "id": "pages.page-unpublish",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "title": "Unpublish a page"
+  },
+  {
+   "description": "Save a page as a file",
+   "effect": "read",
+   "id": "pages.page-export",
+   "params": [
+    {
+     "kind": "page",
+     "name": "page",
+     "type": "item"
+    }
+   ],
+   "title": "Export a page"
+  }
+ ],
+ "items": [
+  {
+   "id": "repo:alice/site",
+   "kind": "repo",
+   "title": "alice/site",
+   "description": "A small website (private)",
+   "origin": "member"
+  },
+  {
+   "id": "repo:alice/blog",
+   "kind": "repo",
+   "title": "alice/blog",
+   "description": "My blog (public)",
+   "origin": "member"
+  },
+  {
+   "id": "repo:bob/tools",
+   "kind": "repo",
+   "title": "bob/tools",
+   "description": "Shared build tools (public)",
+   "origin": "foreign"
+  },
+  {
+   "id": "branch:fix-gate",
+   "kind": "branch",
+   "title": "fix-gate",
+   "description": "Fix the gate",
+   "origin": "foreign"
+  },
+  {
+   "id": "branch:main",
+   "kind": "branch",
+   "title": "main",
+   "description": "First commit",
+   "origin": "foreign"
+  },
+  {
+   "id": "pull:Fix the gate",
+   "kind": "pull",
+   "title": "Fix the gate",
+   "description": "Open pull request 7 of alice/site",
+   "origin": "foreign"
+  },
+  {
+   "id": "issue:Gate sticks",
+   "kind": "issue",
+   "title": "Gate sticks",
+   "description": "Open issue of alice/site",
+   "origin": "member"
+  },
+  {
+   "id": "issue:ENG-42 Fix the gate",
+   "kind": "issue",
+   "title": "ENG-42 Fix the gate",
+   "description": "todo, assigned to Sam",
+   "origin": "foreign"
+  },
+  {
+   "id": "issue:ENG-50 Add dark mode",
+   "kind": "issue",
+   "title": "ENG-50 Add dark mode",
+   "description": "triage, assigned to nobody",
+   "origin": "foreign"
+  },
+  {
+   "id": "team:ENG Engineering",
+   "kind": "team",
+   "title": "ENG Engineering",
+   "description": "Team Engineering, 1 projects",
+   "origin": "member"
+  },
+  {
+   "id": "team:HOME Home",
+   "kind": "team",
+   "title": "HOME Home",
+   "description": "Team Home, 0 projects",
+   "origin": "member"
+  },
+  {
+   "id": "project:Launch",
+   "kind": "project",
+   "title": "Launch",
+   "description": "A project of team ENG",
+   "origin": "member"
+  },
+  {
+   "id": "member:Sam",
+   "kind": "member",
+   "title": "Sam",
+   "description": "A member of team ENG",
+   "origin": "foreign"
+  },
+  {
+   "id": "member:Priya",
+   "kind": "member",
+   "title": "Priya",
+   "description": "A member of team ENG",
+   "origin": "foreign"
+  },
+  {
+   "id": "link:PR 7 Fix the gate",
+   "kind": "link",
+   "title": "PR 7 Fix the gate",
+   "description": "A pull request the member can read",
+   "origin": "foreign"
+  },
+  {
+   "id": "link:Design page",
+   "kind": "link",
+   "title": "Design page",
+   "description": "A page the member can read",
+   "origin": "member"
+  },
+  {
+   "id": "page:Trip notes",
+   "kind": "page",
+   "title": "Trip notes",
+   "description": "Page in Trips",
+   "origin": "member"
+  },
+  {
+   "id": "page:Packing list",
+   "kind": "page",
+   "title": "Packing list",
+   "description": "Page in Trips",
+   "origin": "member"
+  },
+  {
+   "id": "database:Budget",
+   "kind": "database",
+   "title": "Budget",
+   "description": "Database, columns Name, Amount, Due",
+   "origin": "member"
+  },
+  {
+   "id": "section:Trips",
+   "kind": "section",
+   "title": "Trips",
+   "description": "Section",
+   "origin": "member"
+  },
+  {
+   "id": "section:Archive",
+   "kind": "section",
+   "title": "Archive",
+   "description": "Section",
+   "origin": "member"
+  },
+  {
+   "id": "section:Work",
+   "kind": "section",
+   "title": "Work",
+   "description": "Section",
+   "origin": "member"
+  }
+ ],
+ "screens": {
+  "git-repos": {
+   "app": "git",
+   "place": "git.repos",
+   "title": "Repositories",
+   "summary": "Git, the list of repositories",
+   "visible": [
+    {
+     "id": "repo:alice/site",
+     "kind": "repo",
+     "title": "alice/site"
+    },
+    {
+     "id": "repo:alice/blog",
+     "kind": "repo",
+     "title": "alice/blog"
+    }
+   ]
+  },
+  "git-repo": {
+   "app": "git",
+   "place": "git.repo",
+   "title": "alice/site",
+   "summary": "Git, alice/site, 30 commits shown",
+   "visible": [
+    {
+     "id": "repo:alice/site",
+     "kind": "repo",
+     "title": "alice/site"
+    }
+   ]
+  },
+  "projects-board": {
+   "app": "projects",
+   "place": "projects.board",
+   "title": "ENG board",
+   "summary": "Projects, ENG, board, 14 issues shown, 0 selected",
+   "visible": [
+    {
+     "id": "issue:ENG-42 Fix the gate",
+     "kind": "issue",
+     "title": "ENG-42 Fix the gate"
+    }
+   ]
+  },
+  "projects-issue": {
+   "app": "projects",
+   "place": "projects.issue",
+   "title": "ENG-42",
+   "summary": "Projects, ENG, 1 issues shown, 0 selected",
+   "visible": [
+    {
+     "id": "issue:ENG-42 Fix the gate",
+     "kind": "issue",
+     "title": "ENG-42 Fix the gate"
+    }
+   ]
+  },
+  "pages-home": {
+   "app": "pages",
+   "place": "pages.home",
+   "title": "Pages",
+   "summary": "Pages, 'Pages', 0 blocks selected",
+   "visible": [
+    {
+     "id": "page:Trip notes",
+     "kind": "page",
+     "title": "Trip notes"
+    },
+    {
+     "id": "page:Packing list",
+     "kind": "page",
+     "title": "Packing list"
+    }
+   ]
+  },
+  "pages-page": {
+   "app": "pages",
+   "place": "pages.page",
+   "title": "Trip notes",
+   "summary": "Pages, 'Trip notes', 0 blocks selected",
+   "visible": [
+    {
+     "id": "page:Trip notes",
+     "kind": "page",
+     "title": "Trip notes"
+    }
+   ]
+  }
+ }
+}

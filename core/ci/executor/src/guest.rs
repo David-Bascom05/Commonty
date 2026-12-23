@@ -61,6 +61,23 @@ pub fn system_env() -> Vec<(String, String)> {
     }
 }
 
+/// The cache disk's mount (`core/ci/guest.nix`), when the job has one: a
+/// filesystem of its own, which mkfs left its `lost+found` in
+pub const CACHE: &str = "/var/cache/commonty";
+pub fn cache_home() -> Option<std::path::PathBuf> {
+    Path::new(CACHE).join("lost+found").is_dir().then(|| Path::new(CACHE).join("home"))
+}
+
+/// The image's script that keeps the cache within its disk and, on a run that
+/// may write, adds what the job built in the Nix store (`core/ci/guest.nix`)
+fn cache_script(what: &str) {
+    let script = "/etc/commonty-ci/cache";
+    if cache_home().is_some() && Path::new(script).exists() {
+        // a cache that could not be tended leaves the next job colder
+        let _ = Command::new(script).arg(what).status();
+    }
+}
+
 /// Where a job's own homes are (Tools::homes): beside its workspace
 pub fn homes(workspace: &Path) -> std::path::PathBuf {
     workspace.parent().unwrap_or(workspace).join("homes")
@@ -108,6 +125,10 @@ pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32] {
 }
 
 fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String> {
+    git_indexed(tools, workspace, &workspace.join(".git").join("index"), arguments)
+}
+
+fn git_indexed(tools: &Tools, workspace: &Path, index: &Path, arguments: &[&str]) -> Result<(), String> {
     let status = Command::new(&tools.git)
         .env_clear()
         .envs(system_env())
@@ -115,6 +136,7 @@ fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String
         .env("HOME", workspace)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_INDEX_FILE", index)
         .current_dir(workspace)
         .args([
             "-c",
@@ -133,6 +155,33 @@ fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String
     } else {
         Err("guest Git checkout failed".into())
     }
+}
+
+/// Where the run's earlier artifacts are laid out for the job: the engine
+/// uploads them again before its steps (engine::inherit_steps)
+pub const INHERITED: &str = "commonty-inherited";
+
+fn inherit_artifacts(tools: &Tools, workspace: &Path, bundle: &Path, commit: &str) -> Result<(), String> {
+    if !(commit.len() == 40 || commit.len() == 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("the run's artifacts are not named by a commit".into());
+    }
+    if workspace.join(INHERITED).symlink_metadata().is_ok() {
+        return Err(format!("the repository holds {INHERITED}, which carries a run's artifacts"));
+    }
+    git(tools, workspace, &["fetch", "--no-tags", bundle.to_str().ok_or("bundle path")?, commit])?;
+    // beside the checkout's index, which stays the source's
+    let prefix = format!("--prefix={INHERITED}/");
+    git_indexed(tools, workspace, &workspace.join(".git").join("commonty-artifacts"), &["read-tree", commit])?;
+    git_indexed(tools, workspace, &workspace.join(".git").join("commonty-artifacts"), &["checkout-index", "-a", &prefix])?;
+    // never a change the job's `git status` shows
+    let exclude = workspace.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude.parent().ok_or("git directory")?).map_err(|e| e.to_string())?;
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(exclude)
+        .and_then(|mut f| writeln!(f, "/{INHERITED}/"))
+        .map_err(|e| e.to_string())
 }
 
 fn bundle_output(root: &Path, file: &Path) -> Result<(), String> {
@@ -253,6 +302,11 @@ pub fn execute(
     fs::create_dir(&homes).map_err(|e| e.to_string())?;
     // Windows: runner's, while they are still empty (runas.rs)
     crate::runas::prepare(&[&workspace, &artifacts, &homes])?;
+    if let Some(cache) = cache_home() {
+        fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+        crate::runas::prepare(&[&cache])?;
+        cache_script("start");
+    }
     for (name, seed) in &tools.homes {
         match seed {
             Some(seed) => seed_home(seed, &homes.join(name))?,
@@ -288,6 +342,9 @@ pub fn execute(
     if !head.status.success() || String::from_utf8_lossy(&head.stdout).trim() != input.revision {
         return Err("the checked-out commit is not the signed revision".into());
     }
+    if let Some(commit) = input.resolved.as_ref().and_then(|r| r.artifacts.as_deref()) {
+        inherit_artifacts(tools, &workspace, &bundle, commit)?;
+    }
     // the engine names the repository from origin and the actor from
     // user.name (commonty_ci_workflow::context)
     if let Some(context) = &input.context {
@@ -295,7 +352,18 @@ pub fn execute(
         git(tools, &workspace, &["config", "user.name", &context.actor])?;
     }
     let log = root.join("engine.log");
-    let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log)?;
+    let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log, &mut || {
+        // the host hears at once; one that does not is told by the result
+        let _ = wire.write_all(FAILING).and_then(|_| wire.flush());
+    })?;
+    if input.cache.as_ref().is_some_and(|c| c.write) {
+        cache_script("save");
+        #[cfg(unix)]
+        // SAFETY: sync has no preconditions
+        unsafe {
+            libc::sync()
+        };
+    }
     // Windows: runner gone before SYSTEM reads what the steps left (runas.rs)
     crate::runas::seal_off(&artifacts)?;
     let archive = root.join("artifacts.tar");
@@ -372,11 +440,62 @@ pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String> 
     copy(&source, &tools.artifacts)
 }
 
+/// The job's last step (engine::report_step): its outputs, from the values
+/// the engine evaluated into this process's environment, and its summary,
+/// written into the job's artifacts. What an upload named the same is replaced.
+pub fn collect_report(artifacts: &Path) -> Result<(), String> {
+    use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_SUMMARY};
+    let names: Vec<String> = serde_json::from_str(&std::env::var("COMMONTY_OUTPUT_NAMES").unwrap_or_else(|_| "[]".into()))
+        .map_err(|e| e.to_string())?;
+    let mut report = Report::default();
+    for (i, name) in names.into_iter().enumerate() {
+        report.outputs.insert(name, std::env::var(format!("COMMONTY_OUTPUT_{i}")).unwrap_or_default());
+    }
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        if let Ok(file) = File::open(path) {
+            let mut bytes = Vec::new();
+            file.take(MOST_SUMMARY as u64).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            report.summary = String::from_utf8_lossy(&bytes).into_owned();
+            while report.summary.len() > MOST_SUMMARY {
+                report.summary.pop();
+            }
+        }
+    }
+    write_report(artifacts, FOLDER, FILE, &serde_json::to_vec(&report).map_err(|e| e.to_string())?)
+}
+
+/// Never through a link a step left in the folder's place
+fn write_report(artifacts: &Path, folder: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
+    let folder = artifacts.join(folder);
+    if let Ok(found) = fs::symlink_metadata(&folder) {
+        if found.is_dir() {
+            fs::remove_dir_all(&folder)
+        } else {
+            fs::remove_file(&folder)
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    fs::write(folder.join(file), bytes).map_err(|e| e.to_string())
+}
+
 /// Receives ciphertext only, with bounded buffers and the admitted local spool
 /// capacity. It never extracts a guest archive on the execution host.
-pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
+pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
+    receive_telling(wire, directory, capacity, &mut || {})
+}
+
+/// Sent before the result, when a step has already failed the job
+pub const FAILING: &[u8; 8] = b"CMTCIF01";
+
+/// `receive`, saying when the guest reports a failed step ahead of its result
+pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String> {
     let mut magic = [0; 8];
     wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic == FAILING {
+        failing();
+        wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    }
     if &magic != b"CMTCIO01" {
         return Err("invalid guest result stream".into());
     }
@@ -422,6 +541,102 @@ pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<O
 }
 
 /// The Windows guest's side of the job's disks (vm.rs, `launch_windows`):
+/// A Linux guest on Cloud Hypervisor (vm.rs, launch_ch): its request on
+/// the disk named `REQUEST_SERIAL` (one `WINDOWS_REQUEST` sector giving its
+/// length, then the request), its source on `SOURCE_SERIAL`'s, and its
+/// result over vsock to the host. Absent the request disk, the guest is on
+/// QEMU (fw_cfg and virtio-serial)
+#[cfg(target_os = "linux")]
+pub mod cloud_hypervisor {
+    use crate::vm::{REQUEST_SERIAL, RESULT_PORT, SECTOR, SOURCE_SERIAL, WINDOWS_REQUEST};
+    use std::{
+        fs::File,
+        io::Read,
+        os::fd::{FromRawFd, OwnedFd},
+        path::PathBuf,
+    };
+
+    pub fn request_disk() -> PathBuf {
+        PathBuf::from(format!("/dev/disk/by-id/virtio-{REQUEST_SERIAL}"))
+    }
+
+    pub fn source_disk() -> PathBuf {
+        PathBuf::from(format!("/dev/disk/by-id/virtio-{SOURCE_SERIAL}"))
+    }
+
+    /// The request, at most `cap` bytes, from a disk starting with its sector
+    pub fn read_request(from: impl Read, cap: u64) -> Result<Vec<u8>, String> {
+        let mut from = from.take(SECTOR + cap);
+        let mut head = [0u8; SECTOR as usize];
+        from.read_exact(&mut head).map_err(|e| format!("the request disk: {e}"))?;
+        if &head[..8] != WINDOWS_REQUEST {
+            return Err("the request disk is not one".into());
+        }
+        let length = u64::from_le_bytes(head[8..16].try_into().unwrap());
+        if length == 0 || length > cap {
+            return Err("the request is empty or too large".into());
+        }
+        let mut request = vec![0u8; length as usize];
+        from.read_exact(&mut request).map_err(|e| format!("the request disk: {e}"))?;
+        Ok(request)
+    }
+
+    /// A stream to the host's vsock port `RESULT_PORT` (CID 2)
+    pub fn result_channel() -> Result<File, String> {
+        #[repr(C)]
+        struct SockaddrVm {
+            family: libc::sa_family_t,
+            reserved: u16,
+            port: u32,
+            cid: u32,
+            flags: u8,
+            zero: [u8; 3],
+        }
+        // SAFETY: a plain socket call; the descriptor is owned at once
+        let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        if fd < 0 {
+            return Err(format!("vsock: {}", std::io::Error::last_os_error()));
+        }
+        // SAFETY: fd is a fresh descriptor of ours
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let address = SockaddrVm { family: libc::AF_VSOCK as _, reserved: 0, port: RESULT_PORT, cid: 2, flags: 0, zero: [0; 3] };
+        // SAFETY: address is a valid sockaddr_vm of the size given
+        let r = unsafe {
+            libc::connect(
+                std::os::fd::AsRawFd::as_raw_fd(&fd),
+                &address as *const SockaddrVm as *const libc::sockaddr,
+                std::mem::size_of::<SockaddrVm>() as libc::socklen_t,
+            )
+        };
+        if r != 0 {
+            return Err(format!("the result channel: {}", std::io::Error::last_os_error()));
+        }
+        Ok(File::from(fd))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_request_is_read_by_its_sector() {
+            let request = br#"{"x":1}"#;
+            let mut disk = vec![0u8; 512];
+            disk[..8].copy_from_slice(WINDOWS_REQUEST);
+            disk[8..16].copy_from_slice(&(request.len() as u64).to_le_bytes());
+            disk.extend_from_slice(request);
+            disk.resize(4096, 0);
+            assert_eq!(read_request(&disk[..], 1 << 20).unwrap(), request);
+            // too large for its cap, or not a request disk at all
+            assert!(read_request(&disk[..], 3).is_err());
+            let mut other = disk.clone();
+            other[0] = b'X';
+            assert!(read_request(&other[..], 1 << 20).is_err());
+            assert!(read_request(&disk[..100], 1 << 20).is_err());
+        }
+    }
+}
+
 /// raw disks found by their first sector, read and written in whole
 /// sectors as Windows requires of a physical drive
 #[cfg(windows)]
@@ -574,6 +789,20 @@ mod tests {
         fs::remove_file(home.join("toolchains/stable/big.dll")).unwrap();
         fs::write(home.join("toolchains/stable/big.dll"), "new").unwrap();
         assert_eq!(fs::read(image.join("toolchains/stable/big.dll")).unwrap().len(), 2 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_report_replaces_what_a_step_left_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let artifacts = dir.path().join("artifacts");
+        fs::create_dir(&artifacts).unwrap();
+        std::os::unix::fs::symlink(&outside, artifacts.join("r")).unwrap();
+        write_report(&artifacts, "r", "report.json", b"{}").unwrap();
+        assert!(!outside.join("report.json").exists());
+        assert_eq!(fs::read(artifacts.join("r/report.json")).unwrap(), b"{}");
     }
 
     #[cfg(unix)]

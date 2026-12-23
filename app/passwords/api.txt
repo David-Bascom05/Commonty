@@ -1,0 +1,34 @@
+# commonty-app-passwords: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Passwords
+crate: pub fn register()
+crate: pub mod icons
+crate: pub mod passwords
+crate: pub mod prelude
+crate::icons: impl Fetch for Web
+crate::icons: impl Resolver for PublicOnly
+crate::icons: pub struct Web
+crate::passwords: impl DeviceStore
+crate::passwords: impl Host for PwHost
+crate::passwords: impl PasswordsExt for Device
+crate::passwords: impl PwHost
+crate::passwords: impl Store for DeviceStore
+crate::passwords: pub const FOLDER: &str
+crate::passwords: pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>
+crate::passwords: pub fn fingerprint_first(on: bool, reader: Option<&dyn Biometric>, reason: &str) -> Result<(), String>
+crate::passwords: pub fn set_biometric(b: Arc<dyn Biometric>)
+crate::passwords: pub fn start(device: &Device, shell: Arc<dyn Shell>)
+crate::passwords: pub struct DeviceStore(Arc<dyn Shell>)
+crate::passwords: pub struct PwHost(pub Arc<dyn Shell>)
+crate::passwords: pub trait Biometric: Send + Sync
+crate::passwords: pub trait Biometric: Send + Sync :: fn available(&self) -> bool
+crate::passwords: pub trait Biometric: Send + Sync :: fn verify(&self, reason: &str) -> Result<(), String>
+crate::passwords: pub trait PasswordsExt
+crate::passwords: pub trait PasswordsExt :: fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::passwords: pub trait PasswordsExt :: fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String>
+crate::passwords: pub trait PasswordsExt :: fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>
+crate::passwords: pub trait PasswordsExt :: fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String>
+crate::passwords: pub trait Shell: Send + Sync
+crate::passwords: pub trait Shell: Send + Sync :: fn device(&self, f: &mut dyn FnMut(&Device))
+crate::passwords: pub trait Shell: Send + Sync :: fn show(&self)
+crate::passwords: pub trait Shell: Send + Sync :: fn tell(&self, js: &str)
+crate::prelude: pub use crate::passwords::PasswordsExt

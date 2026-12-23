@@ -56,7 +56,7 @@ fn an_old_device_adds_its_held_key_and_stops_reading_the_master_key() {
     let box1 = Arc::new(MemStore::new(1 << 30));
 
     // before a box is reached the master key opens the files, from memory
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     assert_eq!(c.get("notes.txt").unwrap(), b"before");
     assert!(c.account().links.is_empty());
     attach(&mut c, &box1);
@@ -77,14 +77,14 @@ fn an_old_device_adds_its_held_key_and_stops_reading_the_master_key() {
 
     // the file is not read any more: another owner's key there changes nothing
     fs::write(dir.join("key"), Keys::generate().unwrap().master()).unwrap();
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &box1);
     assert_eq!(c.get("notes.txt").unwrap(), b"before");
     assert_eq!(c.get("after.txt").unwrap(), b"after");
     no_secret_files(&dir);
 
     // and another key in the store is not this device
-    assert!(Client::open_with(&dir, held(8)).is_err());
+    assert!(Client::open_with(&dir, held(8), commonty_storage::FleetConfig::TOOL).is_err());
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn a_recovery_pending_file_is_taken_the_same_way() {
     Client::open(&dir).unwrap();
     assert!(dir.join("recovery-pending").exists());
     let device = held(3);
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &Arc::new(MemStore::new(1 << 30)));
     c.sync().unwrap();
     assert!(c.account().member(&device.public()).is_some());
@@ -107,7 +107,7 @@ fn a_recovery_pending_file_is_taken_the_same_way() {
         .modified()
         .unwrap();
     drop(c);
-    Client::open_with(&dir, device).unwrap();
+    Client::open_with(&dir, device, commonty_storage::FleetConfig::TOOL).unwrap();
     assert_eq!(
         fs::metadata(dir.join("recovery-pending"))
             .unwrap()
@@ -122,7 +122,7 @@ fn a_device_with_neither_its_key_listed_nor_a_master_key_is_refused() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("d");
     Client::init(&dir, "cli").unwrap();
-    assert!(Client::open_with(&dir, held(1)).is_err());
+    assert!(Client::open_with(&dir, held(1), commonty_storage::FleetConfig::TOOL).is_err());
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn saved_while_locked_is_sealed_and_taken_in_at_unlock() {
     legacy(&dir, &[]);
     let device = held(9);
     let box1 = Arc::new(MemStore::new(1 << 30));
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &box1);
     c.sync().unwrap();
     drop(c);
@@ -148,7 +148,7 @@ fn saved_while_locked_is_sealed_and_taken_in_at_unlock() {
         assert!(!bytes.windows(6).any(|w| w == b"camera" || w == b"edited"));
     }
 
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &box1);
     assert_eq!(c.take_inbox().unwrap(), 2);
     // in the order saved: the later save is current
@@ -165,7 +165,7 @@ fn saved_while_locked_is_sealed_and_taken_in_at_unlock() {
     let last = b.len() - 1;
     b[last] ^= 1;
     fs::write(&p, b).unwrap();
-    let mut c = Client::open_with(&dir, device).unwrap();
+    let mut c = Client::open_with(&dir, device, commonty_storage::FleetConfig::TOOL).unwrap();
     assert!(c.take_inbox().is_err());
     assert!(c.get("x").is_err());
 }
@@ -178,7 +178,7 @@ fn locked_saves_wait_when_the_account_moved_on() {
     legacy(&dir, &[]);
     assert!(inbox::save_locked(&dir, "a", b"b", 1).is_err());
     let device = held(5);
-    let mut c = Client::open_with(&dir, device).unwrap();
+    let mut c = Client::open_with(&dir, device, commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &Arc::new(MemStore::new(1 << 30)));
     c.sync().unwrap();
     drop(c);
@@ -227,7 +227,7 @@ fn the_catalog_is_sealed_at_rest_and_a_plain_one_is_sealed_at_first_open() {
         .any(|w| w == b"tax-return"));
     let device = held(4);
     let box1 = Arc::new(MemStore::new(1 << 30));
-    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    let mut c = Client::open_with(&dir, device.clone(), commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &box1);
     c.sync().unwrap();
     // saves after the catalog was written whole go to the log, sealed too
@@ -241,11 +241,11 @@ fn the_catalog_is_sealed_at_rest_and_a_plain_one_is_sealed_at_first_open() {
     );
 
     // it all opens again with the device key, and with no other
-    let mut c = Client::open_with(&dir, device).unwrap();
+    let mut c = Client::open_with(&dir, device, commonty_storage::FleetConfig::TOOL).unwrap();
     attach(&mut c, &box1);
     assert_eq!(c.get("tax-return-2026.pdf").unwrap(), b"numbers");
     assert_eq!(c.get("letters/secret-plans.txt").unwrap(), b"words");
     assert_eq!(c.get("letters/more-plans.txt").unwrap(), b"words 2");
     drop(c);
-    assert!(Client::open_with(&dir, held(5)).is_err());
+    assert!(Client::open_with(&dir, held(5), commonty_storage::FleetConfig::TOOL).is_err());
 }

@@ -72,6 +72,7 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -79,11 +80,15 @@ crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<Str
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
 crate::commands: pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String>
+crate::commands: pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
+crate::commands: pub fn opened_code() -> Option<String>
 crate::commands: pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String>
+crate::commands: pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
@@ -94,6 +99,152 @@ crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Answer { answer: String, space: Option<String>, name: Option<String> }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Delete { name: String, folder: bool }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Keep { name: String, folder: bool, on: bool, root: Option<String>}
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Kept
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: NewFolder { name: String }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Notes
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: PutBack { name: String }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Rename { name: String, to: String, folder: bool }
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Status
+crate::drive: #[derive(Debug, Deserialize)] pub enum Action :: Trash
+crate::drive: impl DriveExt for Device
+crate::drive: impl commonty_app_device::hooks::Service for Hooks
+crate::drive::bookmarks: impl Places
+crate::drive::bookmarks: impl Places :: pub fn here() -> Option<Places>
+crate::drive::content: impl SharedFiles for ContentFiles<'_, '_>
+crate::drive::content: impl SpacesOpen for DeviceSpaces<'_>
+crate::drive::fs: impl Below for StoredBelow
+crate::drive::fs: impl Fs
+crate::drive::fs: impl Fs :: pub fn access(&self, ino: u64, mask: i32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot>
+crate::drive::fs: impl Fs :: pub fn attr(&self, ino: u64, e: &Entry) -> FileAttr
+crate::drive::fs: impl Fs :: pub fn backend(&self) -> &Arc<dyn Backend>
+crate::drive::fs: impl Fs :: pub fn busy(&self, id: &Id) -> bool
+crate::drive::fs: impl Fs :: pub fn create(&self, parent: u64, name: &OsStr, pid: u32) -> Res<(FileAttr, u64)>
+crate::drive::fs: impl Fs :: pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)>
+crate::drive::fs: impl Fs :: pub fn entry(&self, key: &Key) -> Option<Entry>
+crate::drive::fs: impl Fs :: pub fn free_up(&self, ids: &[Id]) -> Vec<Id>
+crate::drive::fs: impl Fs :: pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id>
+crate::drive::fs: impl Fs :: pub fn fsync(&self, fh: u64) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn getattr(&self, ino: u64) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn getxattr(&self, ino: u64, name: &OsStr) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn ino(&self, k: &Key) -> u64
+crate::drive::fs: impl Fs :: pub fn kept_dir(&self) -> &Path
+crate::drive::fs: impl Fs :: pub fn known(&self, k: &Key) -> Option<u64>
+crate::drive::fs: impl Fs :: pub fn known_entry(&self, tree: &Tree, n: &Node) -> Option<(u64, String)>
+crate::drive::fs: impl Fs :: pub fn known_node(&self, n: &Node) -> Option<u64>
+crate::drive::fs: impl Fs :: pub fn listxattr(&self, ino: u64) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn locked(&self)
+crate::drive::fs: impl Fs :: pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs
+crate::drive::fs: impl Fs :: pub fn open(&self, ino: u64, flags: i32, pid: u32) -> Res<(u64, bool)>
+crate::drive::fs: impl Fs :: pub fn read(&self, fh: u64, offset: u64, size: u32) -> Res<Vec<u8>>
+crate::drive::fs: impl Fs :: pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>>
+crate::drive::fs: impl Fs :: pub fn record_restored(&self, now: u64)
+crate::drive::fs: impl Fs :: pub fn refuse_link(&self) -> Errno
+crate::drive::fs: impl Fs :: pub fn release(&self, fh: u64) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn removexattr(&self, ino: u64, name: &OsStr) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn rename(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn revoked(&self)
+crate::drive::fs: impl Fs :: pub fn rmdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn scratch(&self, id: StageId) -> Option<Arc<Scratch>>
+crate::drive::fs: impl Fs :: pub fn set_size(&self, ino: u64, size: u64, fh: Option<u64>, pid: u32) -> Res<FileAttr>
+crate::drive::fs: impl Fs :: pub fn setxattr(&self, ino: u64, name: &OsStr, value: &[u8]) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn snap(&self) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn swap(&self, s: Snap) -> Arc<Snap>
+crate::drive::fs: impl Fs :: pub fn take_unused(&self) -> Vec<Arc<Scratch>>
+crate::drive::fs: impl Fs :: pub fn unlink(&self, parent: u64, name: &OsStr, pid: u32) -> Res<()>
+crate::drive::fs: impl Fs :: pub fn write(&self, fh: u64, offset: u64, data: &[u8]) -> Res<u32>
+crate::drive::fs: impl Inodes
+crate::drive::fs: impl Key
+crate::drive::fuse: impl Filesystem for Fuse
+crate::drive::linux: impl AppBackend
+crate::drive::linux: impl Backend for AppBackend
+crate::drive::linux: impl Drop for Uploading
+crate::drive::linux: impl HeldSpaces
+crate::drive::linux: impl HeldSpaces :: pub fn due(&self, every: Duration) -> bool
+crate::drive::linux: impl HeldSpaces :: pub fn forget(&self)
+crate::drive::linux: impl HeldSpaces :: pub fn get(&self) -> Arc<Spaces>
+crate::drive::linux: impl HeldSpaces :: pub fn keep(&self, s: Spaces, still: impl FnOnce() -> bool) -> bool
+crate::drive::linux: impl Linux
+crate::drive::linux: impl Linux :: pub fn status(&self, on: bool) -> Value
+crate::drive::linux: impl std::io::Read for Uploading
+crate::drive::read: impl Chunked for FilePlan
+crate::drive::read: impl Chunked for commonty_accounts_keys::content::SharedFile
+crate::drive::read: impl Kept
+crate::drive::read: impl Kept :: pub fn bytes_of(&self, file: &Id) -> u64
+crate::drive::read: impl Kept :: pub fn clear(&self)
+crate::drive::read: impl Kept :: pub fn clear_unknown(&self)
+crate::drive::read: impl Kept :: pub fn drop_file(&self, file: &Id)
+crate::drive::read: impl Kept :: pub fn found(&self, file: &Id, plan: &dyn Chunked)
+crate::drive::read: impl Kept :: pub fn new(dir: &Path) -> Kept
+crate::drive::read: impl ReadErr
+crate::drive::read: impl ReadErr :: pub fn io(e: std::io::Error) -> ReadErr
+crate::drive::read: impl Source
+crate::drive::read: impl Source :: pub fn covering(&self, offset: u64, len: u64) -> std::ops::Range<usize>
+crate::drive::read: impl Source :: pub fn len(&self) -> u64
+crate::drive::read: impl Source :: pub fn new(plan: Arc<dyn Chunked>, file: Id) -> Source
+crate::drive::read: impl std::fmt::Display for ReadErr
+crate::drive::scratch: impl Below for Scratch
+crate::drive::scratch: impl Drop for Scratch
+crate::drive::scratch: impl Scratch
+crate::drive::scratch: impl Scratch :: pub fn durable(&self) -> Option<(String, String)>
+crate::drive::scratch: impl Scratch :: pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>) -> Result<Arc<Scratch>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn reader(self: &Arc<Self>) -> ScratchReader
+crate::drive::scratch: impl Scratch :: pub fn set_durable(&self, item: Option<(String, String)>)
+crate::drive::scratch: impl Scratch :: pub fn settle(&self) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn size(&self) -> u64
+crate::drive::scratch: impl Scratch :: pub fn sync(&self) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn truncate(&self, size: u64) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn waits_on_boxes(&self) -> bool
+crate::drive::scratch: impl Scratch :: pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), ReadErr>
+crate::drive::scratch: impl Scratch :: pub fn writers(&self) -> u32
+crate::drive::scratch: impl Scratch :: pub fn writing(&self, on: bool)
+crate::drive::scratch: impl std::io::Read for ScratchReader
+crate::drive::walk_load: impl Backend for Quiet
+crate::drive::walk_load: impl PieceStore for Slow
+crate::drive::walk_load: impl Slow
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: AllowInSettings
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: NeedsFuse
+crate::drive_notes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Setup :: Ready
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: DeleteThem
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: OpenFolder
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: OpenSystemSettings
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: PutBack
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: Retry { space: Option<String>, name: String }
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: SaveMine { space: String, name: String }
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: TryAgain
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Answer :: Unlocked
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub changed: u64
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub deleted: u64
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub program: String
+crate::drive_notes: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Mass :: pub upto: u64
+crate::drive_notes: pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<String>) -> Result<Value, String>
+crate::drive_notes: pub fn mass(app: &AppHandle, held: Option<Mass>)
+crate::drive_notes: pub fn not_photo(app: &AppHandle, name: &str)
+crate::drive_notes: pub fn offline_open(app: &AppHandle, name: &str)
+crate::drive_notes: pub fn on_answer(hook: Hook)
+crate::drive_notes: pub fn open_at_lock(app: &AppHandle, names: Vec<String>)
+crate::drive_notes: pub fn open_locked(app: &AppHandle, name: Option<&str>)
+crate::drive_notes: pub fn restoring(app: &AppHandle, at: Option<(u64, u64)>)
+crate::drive_notes: pub fn setup(app: &AppHandle, s: Option<Setup>)
+crate::drive_notes: pub fn status(device: &commonty_app_device::device::Device, v: Value) -> Value
+crate::drive_notes: pub fn sync_error(app: &AppHandle, space: Option<&str>, name: &str, why: Option<&str>)
+crate::drive_notes: pub fn syncing(app: &AppHandle, space: Option<&str>, name: &str, pct: Option<u8>)
+crate::drive_notes: pub fn view() -> Value
+crate::drive_notes: pub fn view_only(app: &AppHandle, space: &str, space_name: &str, name: &str)
+crate::drive_notes: pub fn view_only_refused(app: &AppHandle, space: &str, space_name: &str, name: &str)
+crate::drive_notes: pub fn waiting(app: &AppHandle, space: Option<&str>, name: &str, on: bool)
+crate::drive_notes: pub type Hook = Arc<dyn Fn(&AppHandle, Answer) + Send + Sync>
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)
@@ -115,6 +266,12 @@ crate::livecheck: pub fn run(app: tauri::AppHandle)
 crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
 crate::livecheck: pub fn seen_status()
 crate::livecheck: pub fn start()
+crate::monty: impl Default for Monty
+crate::monty: impl Store for DeviceStore<'_>
+crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
+crate::monty: pub struct Inner
+crate::monty: pub struct Monty(Mutex<Inner>)
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
@@ -122,14 +279,18 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
 crate::services: pub fn register()
 crate::services: pub mod prelude
+crate::services: pub struct PasswordsShell(pub tauri::AppHandle)
 crate::services::prelude: pub use commonty_app_computers::prelude::*
 crate::services::prelude: pub use commonty_app_games::prelude::*
 crate::services::prelude: pub use commonty_app_git::prelude::*
 crate::services::prelude: pub use commonty_app_mail::prelude::*
 crate::services::prelude: pub use commonty_app_movies::prelude::*
 crate::services::prelude: pub use commonty_app_org::prelude::*
+crate::services::prelude: pub use commonty_app_pages::prelude::*
+crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn seen_status()
@@ -169,5 +330,10 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_pages: pub fn on() -> bool
+crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
+crate::walk_pages: pub fn set(world: &Value)
+crate::walk_passwords: pub fn on() -> bool
+crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

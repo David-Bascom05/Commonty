@@ -52,6 +52,15 @@ impl Service for Photos {
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
+        // what arrived while the library was not being watched
+        if photos::used_here(device) {
+            photos::read_again(device);
+        }
+    }
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("photos") {
+            photos::read_again(device);
+        }
     }
     fn periodic(&self, device: &Device) {
         device.photos_backup_pass(commonty_app_device::device::now() as i64);

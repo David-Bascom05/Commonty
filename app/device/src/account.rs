@@ -4,6 +4,8 @@
 //! or a password's is made from what that way gives back, only while it is
 //! used. Each speaks for the account at the users service and opens its
 //! files at the boxes; revoking one cuts it off at both.
+mod add;
+pub use add::Offering;
 use crate::device::{now, Device};
 use crate::devkey::HeldKey;
 use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
@@ -23,7 +25,7 @@ use commonty_app_core::commands::{
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{
-    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way_at, request_join_in,
+    join_with_way_at,
     Access, Client,
 };
 use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
@@ -70,10 +72,8 @@ pub enum Pending {
         // a guest's link, not a member's invite: its key is the link's
         guest: bool,
     },
-    Joining {
-        name: String,
-        code: String,
-    },
+    Joining(Box<add::Waiting>),
+
 }
 
 /// the users log as this device checked it, kept so a restart never takes
@@ -248,14 +248,7 @@ impl Device {
                 }),
                 None,
             ),
-            Pending::Joining { name, code } => (
-                None,
-                Some(Joining {
-                    name: name.clone(),
-                    code: code.clone(),
-                    qr: signin::qr(code),
-                }),
-            ),
+            Pending::Joining(w) => (None, Some(w.view())),
             _ => (None, None),
         }
     }
@@ -861,7 +854,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -878,7 +871,9 @@ impl Device {
             | SignIn::SecurityKey { pin, .. }
             | SignIn::NativePasskey { pin, .. }
             | SignIn::Password { pin, .. } => (pin.clone(), false),
+            SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
+            SignIn::Stop => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -896,7 +891,9 @@ impl Device {
         }
         let step = match way {
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1163,7 +1160,9 @@ impl Device {
             SignIn::Create { pin, check } => self.create(pin, check),
             SignIn::Guest { display, pin } => self.guest_create(display, pin),
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1282,13 +1281,13 @@ impl Device {
         let device = Arc::new(device);
         // the keys made by an earlier try, with this root
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(
             client,
@@ -1379,98 +1378,17 @@ impl Device {
         let dir = self.signin_dir();
         let device = Arc::new(device);
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(client, Bound { username: name, account: hex::encode(account), joining: false, guest: true }, transport)?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
         Ok(Step { done: true, ..Step::default() })
-    }
-
-    // a new device of an account: its request in the mailbox, a code to show
-    fn join(&self, name: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let st = self.state_for_sign_in(device.clone())?;
-        let account = st
-            .member_named(name)
-            .ok_or("there is no account by that name")?;
-        let mailbox = self.mailbox(users.clone(), device.clone());
-        let dir = self.signin_dir();
-        let code = request_join_in(&dir, &signin::device_name(), device.as_ref(), &mailbox)
-            .map_err(|e| e.to_string())?;
-        // this device's co-signature, for the approving device to send
-        let w = Way {
-            key: device.public(),
-            kind: DEVICE,
-        };
-        let jname = join_mailbox_name(&dir).map_err(|e| e.to_string())?;
-        let proof = device.sign(&way_bytes(&users.owner(), &account, &w));
-        mailbox
-            .put(&format!("{jname}.way"), &proof)
-            .map_err(|e| e.to_string())?;
-        self.keep_bound(
-            &Bound {
-                username: name.to_string(),
-                account: hex::encode(account),
-                joining: true,
-                guest: false,
-            },
-        )?;
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining {
-            name: name.to_string(),
-            code: code.clone(),
-        };
-        Ok(Step {
-            joining: Some(Joining {
-                name: name.to_string(),
-                qr: signin::qr(&code),
-                code,
-            }),
-            ..Step::default()
-        })
-    }
-
-    // whether a device already in approved it: if so, signed in
-    fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let again = self.again.load(std::sync::atomic::Ordering::SeqCst);
-        let b = self.bound().filter(|b| b.joining || again).ok_or("this device is not joining")?;
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let transport = device.transport_secret();
-        let mailbox = self.mailbox(users, device.clone());
-        let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_in(&self.signin_dir(), device, &mailbox, &connect) {
-            Ok((client, fingerprint)) => {
-                self.signed_in(
-                    client,
-                    Bound {
-                        joining: false,
-                        ..b
-                    },
-                    transport,
-                )?;
-                *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
-                Ok(Step {
-                    done: true,
-                    fingerprint: Some(fingerprint),
-                    ..Step::default()
-                })
-            }
-            Err(commonty_storage::Error::Refused(_)) => {
-                let (_, joining) = self.pending_view();
-                Ok(Step {
-                    joining,
-                    ..Step::default()
-                })
-            }
-            Err(e) => Err(e.to_string()),
-        }
     }
 
     // everything lost but the recovery key
@@ -1492,7 +1410,7 @@ impl Device {
         let transport = device.transport_secret();
         let dir = self.signin_dir();
         let mut client =
-            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
+            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage, self.cfg.fleet())
                 .map_err(|e| e.to_string())?;
         // each box kept by its own record (how it is reached), not as a
         // store in memory: the feed and the private networks follow boxes
@@ -1687,31 +1605,12 @@ impl Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         let step = match m {
-            Manage::Approve { code } => {
-                let mailbox: Arc<dyn PieceStore> = Arc::new(self.mailbox(users.clone(), me.clone()));
-                let jname = join_mailbox_name_for(code).map_err(|e| e.to_string())?;
-                let proof = mailbox
-                    .get(&format!("{jname}.way"))
-                    .map_err(|_| "no device is waiting with that code")?;
-                let approved = self.with_client_mut(|c| {
-                    c.approve_in(code, Some(mailbox.clone())).map_err(|e| e.to_string())
-                })?;
-                // the users Worker's step: sent now, or with it out of reach
-                // kept here and sent once it is back
-                let w = Way { key: approved.sign, kind: DEVICE };
-                let st = self.fresh_state()?;
-                let step = users.add_way_proven_signed(&st, &account, &Speak(me.as_ref()), w, hex::encode(proof));
-                match users.send_signed(&step) {
-                    Ok(()) => {}
-                    Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
-                    Err(e) => return Err(format!("{} can open the files, but the users service did not take it: {e}", approved.name)),
-                }
-                Step {
-                    fingerprint: Some(approved.fingerprint),
-                    done: true,
-                    ..Step::default()
-                }
-            }
+            Manage::Approve { code } => self.let_in(&users, &account, &me, code, None)?,
+            Manage::Offer => self.offer(&users, &account, &b.username, &me)?,
+            Manage::Read { code } => self.read_code(&users, &b.username, &me, code)?,
+            Manage::Watch => self.watch(&users, &me)?,
+            Manage::Allow => self.allow(&users, &account, &me)?,
+            Manage::Deny => self.deny(&users, &me),
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2160,6 +2059,19 @@ impl Device {
             fn free(&self) -> std::io::Result<u64> {
                 self.0.free()
             }
+            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+            }
+            fn space(&self) -> std::io::Result<(u64, u64)> {
+                self.free().map(|f| (f, 0))
+            }
+            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+                Ok(vec![])
+            }
+            fn takes_checkpoints(&self) -> std::io::Result<bool> {
+                Ok(true)
+            }
+            commonty_storage::no_retention!();
         }
         let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
