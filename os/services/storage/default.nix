@@ -560,6 +560,12 @@ in
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-storage/box.json".source = file;
     environment.etc."commonty-storage/retention.json".text = builtins.toJSON retentionMappings;
+    # a data disk that came back is opened anew (os/base/disks/back.sh)
+    commonty.disks.back.units = [
+      "commonty-retention.service"
+      "commonty-storage.service"
+    ];
+
     systemd.services.commonty-retention = {
       description = "Isolated committed-storage and retention authority";
       wantedBy = [ "multi-user.target" ];
