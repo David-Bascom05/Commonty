@@ -304,7 +304,9 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            // a guest has Games alone; a member the apps this build has that
+            // the fleet offers
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| crate::hooks::offered(self, a)).map(|a| a.to_string()).collect() },
             guest,
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),

@@ -397,7 +397,7 @@ impl Engine {
                         // member winding down (export only), so nothing keeps
                         // running for them
                         let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
-                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize")) => Purpose::JobSubmit,
+                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize" | "move")) => Purpose::JobSubmit,
                             ("game-chip-in", _) if chip.as_ref().is_some_and(|c| c.cpu_millis != 0 || c.memory != 0) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
@@ -480,6 +480,11 @@ impl Engine {
                                 // in Trash it is off the networks; back, on them again
                                 match c.what.as_str() {
                                     "delete" => engine.net.remove(&owner, &k.name, now),
+                                    // moved: the same name, on its new box
+                                    "move" => {
+                                        engine.net.remove(&owner, &k.name, now);
+                                        engine.net.place(&owner, &k.name, crate::compute::KIND_GAME, &k.box_key, now).map_err(|e| refuse(400, "bad-server", &e))?;
+                                    }
                                     "restore" => {
                                         engine.net.place(&owner, &k.name, crate::compute::KIND_GAME, &k.box_key, now).map_err(|e| refuse(400, "bad-server", &e))?;
                                     }
@@ -529,10 +534,26 @@ impl Engine {
                                 let policy = &engine.compute_policy;
                                 let room = |mine_only| engine.compute.room(&owner, mine_only, crate::compute::GAMES_OS, &boxes, policy)
                                     .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
+                                // what each box that may run one has free: a
+                                // game that fits none is said before anything
+                                // is made. Another's box counts only while the
+                                // one-server rule there has room
+                                let full = engine.compute.games_elsewhere(&owner, None) >= policy.games_elsewhere;
+                                let each = |mine_only| engine.compute.rooms(&owner, mine_only, crate::compute::GAMES_OS, &boxes, policy)
+                                    .iter().filter(|(_, b)| b.ours || !full)
+                                    .map(|(r, _)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory }))
+                                    .collect::<Vec<_>>();
+                                // games are offered once a box can run them (the
+                                // app hides Games until then), and to a member
+                                // who has a server already
+                                let offered = !list.is_empty() || !given.is_empty()
+                                    || boxes.iter().any(|b| b.active && b.kvm && b.images.iter().any(|i| i == crate::compute::GAMES_OS));
                                 let free = engine.compute.free_elsewhere(&owner, policy, None);
                                 serde_json::to_string(&serde_json::json!({
                                     "games": list, "chippedIn": given,
+                                    "offered": offered,
                                     "room": { "any": room(false), "mine": room(true) },
+                                    "fits": { "any": each(false), "mine": each(true) },
                                     "elsewhere": { "running": engine.compute.games_elsewhere(&owner, None), "most": policy.games_elsewhere,
                                         "free": { "cpuMillis": free.cpu_millis, "memory": free.memory } },
                                 })).map_err(|e| e.to_string())?

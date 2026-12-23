@@ -6221,6 +6221,12 @@ rec {
             usesDefaultFeatures = false;
             features = [ "rustls" ];
           }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
         ];
         devDependencies = [
           {
@@ -6233,8 +6239,30 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-compute-box";
+            packageId = "commonty-compute-box";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-games-runner";
+            packageId = "commonty-games-runner";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" "ed25519" "p256" ];
           }
           {
             name = "tempfile";

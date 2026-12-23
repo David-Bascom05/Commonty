@@ -403,6 +403,18 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live(app.clone()), id, &action, &path);
     }
+    // a world from another host, the zip the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "upload" {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+            return Ok(serde_json::json!({ "rolling": false }));
+        };
+        let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        let src: std::sync::Arc<dyn commonty_app_games::games::Source> = std::sync::Arc::new(crate::games::Live(app.clone()));
+        return crate::games::live().upload(&src, id, &path);
+    }
     crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
 }
 

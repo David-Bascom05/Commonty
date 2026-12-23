@@ -453,6 +453,7 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || JSON.stringify(now.apps ?? []) !== JSON.stringify(status?.apps ?? [])
     || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();

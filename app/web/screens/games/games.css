@@ -73,7 +73,7 @@
   box-shadow: 0 24px 60px -12px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .06); }
 .games-page .cover.big { font-size: 30px; padding: 24px; }
 .games-page .open .body { min-width: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.games-page .open h2 { font-size: 32px; margin: 0 0 8px; letter-spacing: -.02em; }
+.games-page .open h2 { font-size: 32px; margin: 0 0 8px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .games-page .open .desc { color: var(--ink-4); font-size: 15px; margin: 0 0 16px; max-width: 70ch; max-height: 4.5em; overflow: auto; padding-right: 8px; }
 .games-page .open .fields { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 8px 0;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -81,8 +81,12 @@
 .games-page .open .start { padding: 14px 24px; font-size: 16px; white-space: nowrap; }
 .games-page .spec { font-size: 13px; color: var(--ink-4); margin: 0; max-width: 260px; }
 .games-page .spec.fit.free { color: var(--ok-ink); }
+.games-page .spec.short { color: var(--danger); }
+.games-page .move-offer { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.games-page .move-offer .spec { max-width: 520px; }
 @media (max-width: 1100px) {
   .games-page .open { grid-template-columns: 300px minmax(0, 1fr) auto; gap: 32px; padding: 28px 36px; height: 400px; }
+  .games-page .open .actions .spec { max-width: 190px; }
   .games-page .cover.big { width: 300px; margin-block: -80px; }
 }
 @media (max-width: 760px) {
